@@ -19,8 +19,9 @@ use super::{refusal, rescued};
 pub(super) enum SettlementNote<'a> {
     /// An operator-rescued follower claim's merge.
     Rescued(&'a rescued::RecoveredMerge),
-    /// A recorded delivery's merge, with the published head when the pull
-    /// request merged at a verified base refresh of it.
+    /// A recorded delivery's merge. When the pull request merged at a clean
+    /// base refresh, this names the verified starting head: the published
+    /// head, or an accepted complete review's authenticated final candidate.
     Landing {
         refreshed_from: Option<&'a str>,
         backlog_delivery: Option<BacklogDelivery>,
@@ -309,8 +310,9 @@ impl OrbitRuntime {
 }
 
 /// How the task landed (`pull request #N, merged into B at T as C outside Orbit`),
-/// and the landing note its settlement records. A merge at a verified base
-/// refresh of the published head names both heads; the merged head is the
+/// and the landing note its settlement records. A merge at a verified clean
+/// base refresh of the published head, or of an accepted complete review's
+/// authenticated final candidate, names both heads. The merged head is the
 /// delivered candidate.
 fn landing_note(landing: &MergedPullRequest, refreshed_from: Option<&str>) -> (String, String) {
     let refresh = refreshed_from

@@ -18,10 +18,14 @@ or failed claim even without an accepted handoff. That PR must name the task and
 be merged into the landing branch its claim's admission receipt recorded; a
 missing or expired receipt cannot prove it.
 
-A held local delivery's PR that was
-brought up to its base before merging (such as with `gh pr update-branch`) settles
-too, when the commits added after the published head are only clean merges of
-target-branch commits; a merged head with any other commit does not. An owed
+A held local delivery's PR is pinned to its publication's number, branch
+and head, and it settles at that exact published head. For an eligible
+non-backlog native delivery, it also settles at the authenticated final
+candidate of an accepted complete review, and at a verified clean base
+refresh of either starting point (such as `gh pr update-branch`), when every
+commit added after that starting head is only a clean merge of target-branch
+commits. A preserved backlog owner publication settles only at its exact
+published head. A merged head with any other commit does not. An owed
 post-deploy measurement still requires the operator's met record.
 
 A claimed handoff whose completion authority an operator revoked keeps its

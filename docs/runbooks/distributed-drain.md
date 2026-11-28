@@ -2507,12 +2507,19 @@ fences, and operator-revoked handoffs keep their existing settlement route.
 ### External merges of stopped native deliveries
 
 The clock tick or owner drain admission pass can also settle a blocked or
-stalled native delivery. Orbit matches a merged PR's number and URL,
-published head and target branch against the stopped completion run's
-publication checkpoints. This works when the REST quota is exhausted and
-the forge can still list merged PRs. The task history records the PR, merge
-time and merge commit under `external_merge_settled`. A closed, unmerged PR
-leaves the task where it was.
+stalled native delivery. Orbit matches a merged PR's number and URL, head
+branch and target branch against the stopped completion run's publication
+checkpoints. For an eligible non-backlog native delivery, the merged head
+may be the exact published head, the authenticated final candidate of an
+accepted complete review, or a verified clean base refresh of either
+starting point: every commit added after that head is a clean merge of
+commits already on the target branch, and the merge commit's tree is that
+head merged onto the target. A preserved backlog owner publication settles
+only at its exact published head, pull request and landing branch. A merged
+head carrying any other commit does not settle. This works when the REST
+quota is exhausted and the forge can still list merged PRs. The task
+history records the PR, merge time and merge commit under
+`external_merge_settled`. A closed, unmerged PR leaves the task where it was.
 
 A hand-resolved base conflict changes the merge tree and does not qualify as a
 clean base refresh. Automatic settlement and guarded desktop completion refuse
