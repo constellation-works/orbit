@@ -6,7 +6,7 @@ import { $, isSmallViewport, isTaskPaneCovered, PHONE_SHEET_QUERY, syncTaskPaneC
 import * as taskShared from './task-shared.js';
 import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
 import { taskDetailState, taskDrainSignature, taskDrainState } from './task-data.js';
-import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature } from './task-detail.js';
+import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, refreshTaskHold } from './task-detail.js';
 import { buildHostPill, sizeCrewSelect } from './task-lifecycle.js';
 import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
 import { buildCrewUpdateControl } from './task-status-controls.js';
@@ -28,6 +28,7 @@ function refreshDraftDetails(wrap, task, context, readinessTask = task) {
   refreshDraftComplexityControl(wrap, readinessTask, context);
   refreshFixPrControls(wrap, task, context);
   taskFields.refreshFieldCells(wrap, readinessTask);
+  refreshTaskHold(wrap, readinessTask);
   taskReadiness.refreshOperatorRecordFeedback(wrap, task);
   refreshDecisionAnswerFeedback(wrap, task, context);
   if (Array.isArray(readinessTask.context_files)) {

@@ -401,6 +401,26 @@ export function buildHumanTaskPanel(task) {
   return panel;
 }
 
+// Repaint only the hold readout so open field editors retain their drafts.
+export function refreshTaskHold(wrap, task) {
+  const slot = wrap.querySelector(".task-hold");
+  if (!slot || !Array.isArray(task.tags)) return;
+  slot.hidden = !task.tags.includes("no-drain");
+  if (slot.hidden) {
+    slot.replaceChildren();
+    return;
+  }
+  const hold = task.hold;
+  const content = hold
+    ? el("div", {}, [
+      el("p", { text: hold.reason }),
+      el("p", { text: `Release when: ${hold.until}` }),
+      el("p", { class: "muted", text: `Set by ${hold.set_by} · ${hold.set_at}` }),
+    ])
+    : el("p", { text: "No reason recorded." });
+  slot.replaceChildren(el("h4", { class: "section-title" }, [el("span", { class: "field-title", text: "Hold" })]), content);
+}
+
 export function buildTaskDetail(task, context, drain = null) {
   const detail = el("div", { class: "row-detail task-detail" });
   detail.addEventListener("click", (e) => e.stopPropagation());
@@ -547,17 +567,9 @@ export function buildTaskDetail(task, context, drain = null) {
     }
   }
 
-  if (Array.isArray(task.tags) && task.tags.includes("no-drain")) {
-    const hold = task.hold;
-    const content = hold
-      ? el("div", {}, [
-        el("p", { text: hold.reason }),
-        el("p", { text: `Release when: ${hold.until}` }),
-        el("p", { class: "muted", text: `Set by ${hold.set_by} · ${hold.set_at}` }),
-      ])
-      : el("p", { text: "No reason recorded." });
-    addField(leftCol, "Hold", content);
-  }
+  const holdSlot = el("div", { class: "field-block task-hold" });
+  leftCol.appendChild(holdSlot);
+  refreshTaskHold(leftCol, task);
 
   // Criteria the delivery owes until the deployed build is measured; an
   // operator records each with a `post-deploy: met|failed <N>` comment.
