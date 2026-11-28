@@ -84,6 +84,7 @@ impl OrbitRuntime {
         head: Option<&str>,
         manifest: Option<&[ArtifactManifestFileV2]>,
         observational: bool,
+        require_certificate: bool,
     ) -> Result<bool, OrbitError> {
         use crate::application::job::ReviewAdmissionHook;
         use orbit_types::task::ArtifactWriter;
@@ -111,7 +112,8 @@ impl OrbitRuntime {
                 .iter()
                 .any(|member| requires_security_state_review(&member.tags));
         }
-        if !security_review
+        if !require_certificate
+            && !security_review
             && !policy.review_before_pr.value
             && !policy.review_before_landing.value
             && !captured.is_some_and(|admission| gated(admission.timing))

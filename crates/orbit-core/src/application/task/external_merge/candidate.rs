@@ -15,8 +15,8 @@ use orbit_types::workflow::handoff::{
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskJobPort;
 use crate::application::task::pr_closure::unsettled_claim_reason;
+use crate::application::task::{TaskJobPort, TaskReviewPort};
 use crate::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest};
 
 use super::model::{BacklogDelivery, SETTLEABLE_STATUSES};
@@ -604,25 +604,41 @@ impl OrbitRuntime {
             if merged.head_sha == proof.head {
                 return Ok(Some(DeliveryLanding::exact(merged.clone())));
             }
+            let reviewed = self.accepted_review_candidate(task)?;
+            if reviewed.as_deref() == Some(&merged.head_sha) {
+                return Ok(Some(DeliveryLanding::exact(merged.clone())));
+            }
             // A base refresh (such as the forge's branch update) moves the
             // head off the published one. It settles only when every commit
             // it adds is a clean merge of target-branch commits.
-            return match orbit_engine::verify_merged_base_refresh(
-                self.env(),
-                &self.paths().repo_root,
-                &orbit_engine::MergedBaseRefresh {
-                    published_head: &proof.head,
-                    merged_head: &merged.head_sha,
-                    source_branch: &merged.pull.head_branch,
-                    landing_branch: &merged.base_branch,
-                    pull_request: number,
-                    merge_commit: &merged.merge_commit,
-                },
-            ) {
-                Ok(()) => Ok(Some(DeliveryLanding {
+            let refresh_from = reviewed.as_deref().unwrap_or(&proof.head);
+            let verify = |head: &str| {
+                orbit_engine::verify_merged_base_refresh(
+                    self.env(),
+                    &self.paths().repo_root,
+                    &orbit_engine::MergedBaseRefresh {
+                        published_head: head,
+                        merged_head: &merged.head_sha,
+                        source_branch: &merged.pull.head_branch,
+                        landing_branch: &merged.base_branch,
+                        pull_request: number,
+                        merge_commit: &merged.merge_commit,
+                    },
+                )
+            };
+            return match verify(refresh_from)
+                .map(|()| refresh_from)
+                .or_else(|error| {
+                    if refresh_from != proof.head {
+                        verify(&proof.head).map(|()| proof.head.as_str())
+                    } else {
+                        Err(error)
+                    }
+                }) {
+                Ok(verified_from) => Ok(Some(DeliveryLanding {
                     merged: merged.clone(),
                     owner_revision: None,
-                    refreshed_from: Some(proof.head),
+                    refreshed_from: Some(verified_from.to_string()),
                 })),
                 Err(error) => Err(super::refusal::refused(
                     &task.id,
