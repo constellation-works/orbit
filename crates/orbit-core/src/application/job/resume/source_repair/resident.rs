@@ -119,12 +119,17 @@ impl OrbitRuntime {
         }
         let mut plan = self.plan_job_run_resume(source_id)?;
         if plan.source.state != JobRunState::Held
-            || plan
-                .source
-                .steps
-                .last()
-                .and_then(|step| step.error_code.as_deref())
-                != Some(DeliveryRefusal::ForgeObservationUnavailable.error_code())
+            || !matches!(
+                plan.source
+                    .steps
+                    .last()
+                    .and_then(|step| step.error_code.as_deref())
+                    .and_then(DeliveryRefusal::from_error_code),
+                Some(
+                    DeliveryRefusal::ForgeObservationUnavailable
+                        | DeliveryRefusal::MergeQuotaUnsent
+                )
+            )
             || plan.checkpoint_batch_id.as_deref() != Some(source_id)
         {
             return Err(refuse(

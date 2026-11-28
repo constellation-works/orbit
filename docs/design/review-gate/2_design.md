@@ -1758,6 +1758,13 @@ unmerged before it asks again [ORB-21765]. Runs without a pinned head retain
 ordinary `gh pr merge` and repository-enabled auto-merge. See the
 [provider merge contract](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request).
 
+If the host's GitHub quota guard refuses a completion merge or auto-merge
+before dispatch, completion records proof against that attempt's write-ahead
+record and holds as `delivery_merge_quota_unsent`. Earlier attempts retain
+their mutation provenance. A resumed completion waits for the recorded reset
+and available quota, then re-observes the pull request and its gates on the
+same reviewed head before asking GitHub to merge.
+
 The exact `gh: Merge already in progress (HTTP 405)` diagnostic, with an
 empty or consistent JSON error body, instead permits up to three read-only PR
 observations. Completion uses its ordinary poll waits and original deadline,

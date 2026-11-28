@@ -443,8 +443,8 @@ impl GithubQuotaStore {
     }
 
     /// The latest reset among `resources` that the record shows exhausted
-    /// (a current observation with nothing remaining, which a primary
-    /// rate-limit answer also leaves), after [`Self::refresh_if_due`] through
+    /// (a local hold or a current observation with nothing remaining),
+    /// after [`Self::refresh_if_due`] through
     /// `refresh`. A caller that needs a reset therefore shares the interval
     /// with admission instead of reading the endpoint itself. `None` when the
     /// record shows none exhausted or the quota is unknown.
@@ -467,9 +467,13 @@ impl GithubQuotaStore {
         };
         resources
             .iter()
-            .filter_map(|name| record.resources.get(*name)?.current(now))
-            .filter(|(_, remaining, _)| *remaining == 0)
-            .map(|(_, _, reset)| reset)
+            .filter_map(|name| {
+                let entry = record.resources.get(*name)?;
+                let observed = entry
+                    .current(now)
+                    .and_then(|(_, remaining, reset)| (remaining == 0).then_some(reset));
+                observed.max(entry.active_hold(now))
+            })
             .max()
     }
 

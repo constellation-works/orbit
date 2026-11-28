@@ -20,6 +20,9 @@ mod landing_transport;
 mod mentions;
 mod merge_conflict;
 mod merge_in_progress;
+
+mod merge_quota;
+
 mod review_watch;
 #[cfg(target_os = "linux")]
 mod stable_build_mount;
@@ -619,6 +622,8 @@ merge() {
             exit 1 ;;
         queue) refuse 405 "Changes must be made through the merge queue" ;;
         protection) refuse 405 "At least 1 approving review is required by reviewers with write access." ;;
+        rate_limit_403) refuse 403 "API rate limit exceeded for user ID 42." ;;
+        rate_limit_429) refuse 429 "API rate limit exceeded for user ID 42." ;;
         auth) refuse 403 "Resource not accessible by integration" ;;
         head_modified) refuse 409 "Head branch was modified. Review and try the merge again." ;;
         server_error+merged) land "$sha"; refuse 502 "Server Error" ;;
@@ -679,6 +684,9 @@ merge() {
     land "$sha"
     printf '{"sha":"%s","merged":true,"message":"Pull Request successfully merged"}\n' "$(cat "$forge/merged")"
 }
+if [ "$*" = "api rate_limit" ] && [ -f "$forge/merge-quota-limit" ]; then
+    cat "$forge/merge-quota-limit"; exit
+fi
 if [ -f "$forge/failed-command-log" ]; then
     case "$1 ${2:-}" in
         "run view") cat "$forge/failed-command-log"; exit ;;
@@ -1384,6 +1392,7 @@ struct DeliveryHost {
     fail_evidence_writes: Mutex<bool>,
     /// Task-history events whose automation writes this host refuses.
     fail_history_events: Mutex<Vec<String>>,
+    before_merge: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     artifacts: Mutex<BTreeMap<(String, String), Vec<u8>>>,
     artifact_creators: Mutex<BTreeMap<(String, String), String>>,
     releases: Mutex<Vec<ReviewReleaseRequest>>,
@@ -1681,6 +1690,12 @@ impl_test_host! {
         }
 
         fn run_private_vcs_operation(&self, operation: &str, input: Value) -> Res<Value> {
+            if operation == "pr.merge" {
+                let before_merge = locked(&self.before_merge).take();
+                if let Some(before_merge) = before_merge {
+                    before_merge();
+                }
+            }
             if operation == "ci.commit_jobs"
                 && let Some(answer) = locked(&self.scripted).get(operation).cloned()
             {
@@ -3008,6 +3023,8 @@ fn pr_open_stops_transient_creation_at_the_attempt_ceiling_in_the_create_phase(s
 fn pr_open_permanent_create_failures_never_retry_or_look_up_again(sandbox: &Path) {
     for (outcome, diagnostic) in rows_by_name! {
         "auth" => ("Resource not accessible by integration (HTTP 403)");
+        "rate_limit_403" => ("API rate limit exceeded for user ID 42. (HTTP 403)");
+        "rate_limit_429" => ("API rate limit exceeded for user ID 42. (HTTP 429)");
         "unknown_head" => ("Head sha can't be blank");
         "no_commits" => ("No commits between agent-main and orbit/landing-candidate");
         "body_too_long" => ("Body is too long (maximum is 65536 characters)");
@@ -3816,6 +3833,9 @@ fn other_merge_refusals_fail_on_the_first_request(sandbox: &Path) {
         assert!(host.landings().is_empty(), "{outcome}");
         assert!(host.completion_notes().is_empty(), "{outcome}");
         assert_eq!(host.status(TASK_ID), TaskStatus::Review, "{outcome}");
+        assert!(orbit_types::workflow::pr_completion_has_merge_provenance(
+            &host.history(TASK_ID)
+        ));
         test_env::record_scenario_pass(&format!("merge-refusal-{outcome}"));
     }
     ambiguous_reconciliation_refuses(sandbox, "server_error", "Server Error (HTTP 502)");
@@ -3942,6 +3962,9 @@ fn ambiguous_reconciliation_refuses(sandbox: &Path, outcome: &str, diagnostic: &
             "{case}"
         );
         assert_eq!(fx.head(), fx.candidate, "{case}: no rewrite");
+        assert!(orbit_types::workflow::pr_completion_has_merge_provenance(
+            &host.history(TASK_ID)
+        ));
         test_env::record_scenario_pass(&format!(
             "ambiguous-reconciliation-refused-{outcome}-{case}"
         ));

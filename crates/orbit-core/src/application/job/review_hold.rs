@@ -61,18 +61,15 @@ pub struct ReviewHold {
 
 impl ReviewHold {
     /// The command the next step names. A completion hold's command approves
-    /// the task after the pull request is merged; only a forge-observation
-    /// delivery hold resumes its run.
+    /// the task after the pull request is merged. Forge-observation and
+    /// unsent merge quota holds resume their runs.
     #[must_use]
     pub fn next_command(&self, workspace_id: &str, task_id: &str) -> String {
         match self.kind {
             ReviewHoldKind::CompletionHold => {
                 format!("orbit --workspace '{workspace_id}' task update {task_id} --approve")
             }
-            ReviewHoldKind::DeliveryHold
-                if self.code.as_deref()
-                    == Some(DeliveryRefusal::ForgeObservationUnavailable.error_code()) =>
-            {
+            ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 format!(
                     "orbit --workspace '{workspace_id}' job resume {}",
                     self.run_id
@@ -88,20 +85,26 @@ impl ReviewHold {
     }
 
     /// The MCP tool that performs the next step, when one does. A completion
-    /// hold's approve has no MCP tool; a delivery hold resumes only for a
-    /// forge-observation refusal and otherwise shows its run.
+    /// hold's approval has no MCP tool. A resumable completion hold uses
+    /// the resume tool. Other delivery holds show their runs.
     #[must_use]
     pub fn next_tool(&self) -> Option<&'static str> {
         match self.kind {
             ReviewHoldKind::CompletionHold => None,
-            ReviewHoldKind::DeliveryHold
-                if self.code.as_deref()
-                    == Some(DeliveryRefusal::ForgeObservationUnavailable.error_code()) =>
-            {
+            ReviewHoldKind::DeliveryHold if self.resumes_completion() => {
                 Some("orbit.workflow.run.resume")
             }
             ReviewHoldKind::DeliveryHold => Some("orbit.workflow.run.show"),
         }
+    }
+
+    fn resumes_completion(&self) -> bool {
+        matches!(
+            self.code
+                .as_deref()
+                .and_then(DeliveryRefusal::from_error_code),
+            Some(DeliveryRefusal::ForgeObservationUnavailable | DeliveryRefusal::MergeQuotaUnsent)
+        )
     }
 }
 
