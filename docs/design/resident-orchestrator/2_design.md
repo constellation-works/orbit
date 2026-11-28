@@ -160,9 +160,10 @@ cannot start another completion of that hold.
 
 The operator retains decision answers, claim recovery, review resets and reconciliation, handoff
 retry and revocation, and general source-repair submission and reconciliation. For source repair, an open
-final-recovery request permits recovery only when every offered answer is explicitly routine or
-reversible and the request requires no separate human action. Other open requests, unknown risk
-and irreversible options hold recovery. Starting a leaf never records a decision answer.
+block-triage request raised by final recovery permits recovery only when it has at least one answer,
+requires no human action, and both the request and every answer have routine or reversible risk.
+No answer may have an archive, reject or land action, even if its risk is reversible. Other open
+requests hold recovery. Starting a leaf never records a decision answer.
 
 A cycle can attempt one recovery. A task can reserve one resident recovery per rolling 24 hours
 across all mandates. Each reservation permits at most 120 minutes of agent slot time, using one

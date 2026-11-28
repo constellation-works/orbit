@@ -189,8 +189,10 @@ requires fresh capacity for the same credential, the exact unchanged publication
 settled review, and no open decision. The resumed run reuses the publication and
 review checkpoints and applies the usual completion and landing checks.
 
-For source repair, an open decision permits recovery only if it came from final recovery, carries no
-human action, and every answer explicitly declares routine or reversible risk.
+For source repair, an open decision permits recovery only if it is a block-triage request raised by
+final recovery, has at least one answer, requires no human action, and both the request and every
+answer have routine or reversible risk. No answer may have an archive, reject or land action, even
+if its risk is reversible.
 The action never answers the request or applies its options. Claim recovery, review
 reset and reconciliation, handoff retry and revocation, decision answers, and general
 source-repair submission and reconciliation retain operator authority. There is one
