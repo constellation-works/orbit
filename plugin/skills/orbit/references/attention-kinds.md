@@ -11,6 +11,7 @@ Contents:
 - [Stalled residents](#stalled-residents)
 - [Tripped routines](#tripped-routines)
 - [Standing-drain keeper](#standing-drain-keeper)
+- [Held ready tasks](#held-ready-tasks)
 - [Stale owner base](#stale-owner-base)
 
 ## Review waits
@@ -128,6 +129,14 @@ The sweep lets one trial fire through after a backoff (15 minutes, doubling per 
 `drain_breaker_open` (high) reports that the keeper stopped submitting because `max_failed_resubmits` of its drains ended failed or interrupted within an hour, and stays open until a hand start however much time passes; `detail` carries `failed_in_last_hour` (the failures inside the hour that tripped it) and `threshold`, and `since` is the newest failure.
 
 Both are default-selected; `next` suggests starting a drain by hand (`orbit run auto --for 24h`), which lifts the pause or closes the breaker, with `orbit run readiness` as the follow-up. Reading them starts nothing.
+
+## Held ready tasks
+
+`held_ready` lists a `backlog` task that carries `no-drain` and would otherwise be ready: every dependency is `done`, it is not on a human crew and its `not_before` has passed. It appears once all of that has held for two hours, and only on the workspace owner. A `proposed` task is never listed. Only the tag is judged, so releasing the hold does not promise a drain starts the task: a footprint conflict, a busy crew or host routing can still make it wait.
+
+With a hold recorded the item is low and stays low however old it is; `reason` is the hold's reason and release condition. With the tag alone it is medium, high after 24 hours, and `reason` is `tagged no-drain with no hold recorded`. `detail` carries `task_hold` (the record, or `null`) and `ready_since`, the latest of the move to `backlog`, the last dependency finishing, `not_before` and the hold's `set_at`.
+
+`next` is `orbit.task.update` with `hold: {}`, which releases the hold and removes the tag. `also` offers `orbit run ship <id>` (runs the task once and keeps the hold) and `orbit.task.show`; with no hold recorded it also offers `orbit.task.update` with a `hold`, whose `needs` are `reason` and `until`. Attention never writes either text. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
 
 ## Stale owner base
 

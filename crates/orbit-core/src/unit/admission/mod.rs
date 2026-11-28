@@ -43,8 +43,9 @@ pub(crate) use auto_admission::{
 };
 pub(crate) use backlog_exclusion::{
     BacklogSnapshot, BacklogTaskExclusion, BacklogTaskExclusionReason, allowlist_from_input,
-    backlog_snapshot, backlog_snapshot_observed, list_backlog_tasks, no_drain_exclusion,
-    sort_tasks_for_automatic_dispatch, workspace_ship_mode,
+    backlog_snapshot, backlog_snapshot_observed, human_crew_exclusion, list_backlog_tasks,
+    no_drain_exclusion, scheduled_exclusion_from_history, sort_tasks_for_automatic_dispatch,
+    workspace_ship_mode,
 };
 pub(crate) use claim_holder::ClaimHolders;
 pub(crate) use cpu_light::{

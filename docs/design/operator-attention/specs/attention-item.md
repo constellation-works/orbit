@@ -1,15 +1,15 @@
 ---
 type: design
 summary: "Spec: attention item kinds with their source of truth, the item and response schema, severity derivation and the next action"
-last_validated: 2026-11-16
+last_validated: 2026-11-28
 title: Spec — Attention item
 owner: claude
 status: Draft
 feature: operator-attention
 tags: [operator-attention, spec]
 related_features: [operator-attention, human-decision-channel, distributed-drain]
-related_artifacts: [ORB-21164]
-last_updated: 2026-11-16
+related_artifacts: [ORB-21164, ORB-29657]
+last_updated: 2026-11-28
 ---
 
 # Spec: Attention item
@@ -53,6 +53,7 @@ review records alone; "runtime" kinds need run, claim, provider or host state.
 | `routine_tripped` | runtime | the host's routine circuit breakers (`routine_breakers` in `~/.orbit/orbit.db`, written by the routine sweep), reported by each checkout for the routines its workspace defines | the routine's breaker is open: its last three fires failed with the same error class, and the sweep stops firing it until a trial fire succeeds or an operator resets it ([routines design](../../routines/2_design.md#41-circuit-breaker)) | `tripped_at` |
 | `drain_paused` | runtime | the workspace's drain intent (`drain_intents`) and its `backlog`/`proposed` tasks, derived only on the owner and only while `workflow.standing_drain.enabled` is set ([standing-drain](../../standing-drain/2_design.md)) | the intent has been `paused` by hand for over 12 hours while work waits | the pause's `updated_at` |
 | `drain_breaker_open` | runtime | the standing-drain keeper's drains (`workspace_auto_pipeline` runs whose trigger routine is `standing-drain-keeper`), derived only on the owner and only while the keeper is enabled | `max_failed_resubmits` keeper drains ended `failed` or `interrupted` (upgrade interruptions excluded) within one hour of each other since the last hand start; the breaker latches and stays open until a hand start | the newest such failure |
+| `held_ready` | task | the predicates automatic admission applies, read in observation mode: `no_drain_exclusion`, `task_dependencies_ready_with_index`, `human_crew_exclusion` and `scheduled_exclusion_from_history` (`unit/admission/backlog_exclusion/exclusions.rs`), so the item and `orbit run readiness` agree on why the task waits ([task-hold](./task-hold.md#the-held_ready-kind)) | status is `backlog`, the task carries `no-drain`, every dependency is ready, no human-crew or scheduled exclusion applies, and all of that has held for two hours (a fixed bound). A `proposed` task is never an item. Only the tag is judged: footprint conflicts, crew capacity and host routing are not checked | the latest of the move to `backlog`, the last dependency becoming `done`, `not_before` and the hold's `set_at` (`detail.ready_since`) |
 
 Notes that bind implementations:
 
@@ -199,6 +200,7 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `routine_tripped` | `orbit routine breaker reset <name>` once the cause is fixed; `also`: `orbit routine show <name>` and `orbit routine breaker bypass <name>` (one fire on the next sweep) |
 | `drain_paused` | `orbit run auto --for 24h` (a hand start lifts the pause); `also`: `orbit run readiness` |
 | `drain_breaker_open` | `orbit run auto --for 24h` once the cause is found (a hand start closes the breaker); `also`: `orbit run readiness` |
+| `held_ready` | `orbit.task.update` with `hold: {}` (release the hold so a drain can admit the task); `also`: `orbit run ship <id>` (runs the task once and leaves the hold) and `orbit.task.show`, and with no hold recorded an `orbit.task.update` whose `needs` are `reason` and `until` |
 
 For `claim_stale`, `input` carries only `claim_id` and `workspace`; the observed phase is
 `detail.phase`. The operator supplies `expected_phase` after inspecting it, a fresh/replayed
@@ -246,6 +248,7 @@ and are not waiting on a single task.
 | `routine_tripped` | high | high | none; fingerprint state is `tripped_at` and `trips`, so a re-opened breaker after a failed trial is a new episode |
 | `drain_paused` | medium | medium | none; fingerprint state is the pause's `since` |
 | `drain_breaker_open` | high | high | none; fingerprint state is the newest failure's `since` |
+| `held_ready` | low with a hold recorded; medium with none | low with a hold recorded; high with none | a recorded hold never rises (no age rule); with none, the age ladder from `since`. `reason` is the hold's `reason` and `until`, or `tagged no-drain with no hold recorded`; `detail` carries `task_hold` (the record or `null`) and `ready_since`; fingerprint state is whether a hold is recorded, its `set_at` and a digest of its `reason` and `until` |
 | `notice_open` | `warn` and `incident` high, `maintenance` medium, `info` low (residents' status lines excluded) | critical | one step higher when the linked task is terminal but not `done`, or when the notice expires within 2 hours. This kind's severity is the notice rule in [notice-delivery](../../fleet-notices/specs/notice-delivery.md#attention-kind), not the age-bump ladder; its fingerprint state is `revision`, effective `status` and severity, with `refs` carrying `notice_id` and the linked `task_id`, `reason` the notice title, and `since` its `opened_at` |
 
 **`plugin_request` precedence.** Core fixes every `plugin_request` at `authority` tier by

@@ -24,8 +24,11 @@ The kinds are `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`,
 `host_unhealthy`, `drain_paused` (with the
 [standing-drain keeper](/reference/config/#settable-keys) enabled, the
 workspace's drain intent has been paused for over 12 hours while work waits)
-and `drain_breaker_open` (with the keeper enabled, its crash breaker is open,
-so it submits no drain until a person starts one). An open decision may be
+`drain_breaker_open` (with the keeper enabled, its crash breaker is open,
+so it submits no drain until a person starts one) and `held_ready` (a backlog
+task that only its `no-drain` tag has kept out of every drain for two hours;
+low when the hold states a reason, medium and rising with age when it does
+not). An open decision may be
 folded into its hold, block or review.
 
 :::caution

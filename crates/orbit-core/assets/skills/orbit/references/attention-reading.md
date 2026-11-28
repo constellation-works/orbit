@@ -5,8 +5,8 @@
 `orbit attention` / `orbit.attention` is a read-only derived view. It lists
 `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`, `run_failed`,
 `run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
-`host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and
-`drain_breaker_open`.
+`host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
+`drain_breaker_open` and `held_ready`.
 
 Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
 

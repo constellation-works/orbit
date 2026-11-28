@@ -44,7 +44,8 @@
               "resident_stalled",
               "routine_tripped",
               "drain_paused",
-              "drain_breaker_open"
+              "drain_breaker_open",
+              "held_ready"
             ]
           },
           "description": "Include kinds."
@@ -70,7 +71,8 @@
               "resident_stalled",
               "routine_tripped",
               "drain_paused",
-              "drain_breaker_open"
+              "drain_breaker_open",
+              "held_ready"
             ]
           },
           "description": "Exclude kinds."
