@@ -2,7 +2,7 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-11-27
+updated_date: 2026-11-28
 last_validated: 2026-11-16
 status: Draft
 feature: distributed-drain
@@ -1736,8 +1736,12 @@ dispatch. It reads and reports:
   not enforced here: an operator's explicit invocation is bounded by its own leaf definition.
 - **Host resource throttle.** While host resource pressure is active, ship discovery without
   task IDs and replay without task IDs are refused with `resource_throttled`. An owner drain
-  (`orbit run auto`) and an explicit task selection proceed past this entry check with a warning;
-  the owner drain holds its own waves while throttled.
+  (`orbit run auto`) and an explicit task selection proceed past this entry check with a warning.
+  The entry check does not decide what starts under a throttle; the owner drain's wave gate does.
+  When CPU alone is held and reserved light slots remain, that gate still starts eligible
+  CPU-light leaves, up to the remaining reserved slots (two live CPU-light leaves in all) and the
+  ordinary drain capacity, and every other leaf waits. Memory, disk, or I/O pressure holds all
+  leaves, CPU-light ones included, and a CPU hold with no reserved slot left starts nothing.
 - **The claim ledger.** A claimed task is never admitted again: `submit_ship_run` and explicit
   overrides in `list_backlog_tasks` consult the ledger. Automatic discovery need not, since a
   claimed task is `in-progress` or `review` (a status lock holder) and the journal refuses ordinary
