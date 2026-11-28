@@ -388,7 +388,7 @@ function startForm(payload) {
     ]),
     el("fieldset", { class: "resident-step" }, [
       el("legend", { text: "3 · When it runs" }),
-      field("Heartbeat minutes", input("heartbeat_minutes", { type: "number", min: "1", value: "60" }), "The longest it goes without a cycle."),
+      field("Heartbeat minutes", input("heartbeat_minutes", { type: "number", min: "1", value: "60" }), "How often it is due for a check; an unchanged heartbeat-only check may skip the model cycle."),
       field("Floor minutes", input("floor_minutes", { type: "number", min: "1" }), "Optional; defaults to the heartbeat. Set it lower only to react to changes sooner."),
       field("Deadline", input("deadline", { type: "datetime-local" }), deadlineHint("Optional.")),
       field("Crew", crew),
