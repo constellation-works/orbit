@@ -143,6 +143,18 @@ spec:
     through that handoff. Use `land` with `merge` only when required checks
     pass on the repaired head and any applicable review gate is satisfied.
 
+    Drain status. To learn drain admission, holds and capacity, read
+    `orbit.workflow` with `action` `auto` and `mode` `status`, adding
+    `workspace` to name a covered workspace other than your own. A live cycle
+    reads it in its covered workspaces without a right. The read is
+    observation only: drain controls (`mode` `start`, `stop` or `resize`) stay
+    operator-only and are never yours. Do not read drain state through
+    operator-only observation routes such as `orbit.workflow.run.show`,
+    `orbit.workflow.run.observe`, `orbit.workflow.run.list`, or the `orbit.run`
+    actions `show`, `observe` and `list`. If the status read is refused, record
+    the refusal as a `wait` cost naming the call and its code, and do not retry
+    it another way.
+
     Answerable decisions. A security choice on a machine-owned repair, and
     every other escalation, is raised only on a related human-crew task.
     Only an `id` that `orbit.decision` action `raise` returns is an
