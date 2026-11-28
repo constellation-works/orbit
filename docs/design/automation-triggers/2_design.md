@@ -393,12 +393,14 @@ holder, and prepare the free tasks; an all-held selection succeeds without
 agent work. A claimed member whose material changed between its claim and
 prepare is set aside as superseded on its own and claimed afresh, while its
 batch siblings are piloted.
-An operator may combine `repilot: true` with a meaningful `orbit.task.update`
-while a pilot run holds the task. The update saves a changed description,
-acceptance criteria or context files without submitting a duplicate run; freshness
-discovery selects the stale task after the current pilot finishes. A no-op or
-metadata-only update still reaches the explicit-pilot refusal, and a direct
-`orbit.task.repilot` request remains unavailable while the run holds the task.
+An operator may combine `repilot: true` with an `orbit.task.update` while a
+pilot run holds the task only when its description or acceptance criteria
+changed. The update saves the requested fields without submitting a duplicate
+run; freshness discovery selects the stale task after the current pilot
+finishes. A `context_files`-only, no-op or metadata-only update keeps the
+`PilotRunning` refusal. Selector edits do not reopen a clean assessment, so
+they cannot use this deferral; a direct `orbit.task.repilot` request likewise
+remains unavailable while the run holds the task.
 At pilot apply, a companion status-neutral fingerprint
 allows one fresh read and retry when only the task's status or a dependency's
 status changed. A dependency-only status change may then apply; a task that
