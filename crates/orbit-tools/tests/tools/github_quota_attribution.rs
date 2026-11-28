@@ -191,6 +191,7 @@ fn an_exhausted_windows_spend_survives_the_reset() {
         ranked(&[("delivery api GET repos/{owner}/{repo}/pulls/{n}", 1)])
     );
     let spent = status.last_exhausted_window.expect("exhausted window kept");
+    assert!(!spent.estimated);
     assert_eq!((spent.calls.delivery, spent.calls.agent), (3, 1));
     assert_eq!(
         spent.consumers,
@@ -214,4 +215,60 @@ fn an_exhausted_windows_spend_survives_the_reset() {
             .map(|window| window.calls.delivery),
         Some(3)
     );
+}
+
+#[test]
+fn locally_depleted_window_keeps_estimated_spend_on_both_rollover_paths() {
+    let records = TempDir::new().unwrap();
+    let store = GithubQuotaStore::new(records.path().to_path_buf());
+    let policy = GithubQuotaPolicy::default();
+    let (account, start) = ("github.com-local-debit", now());
+    let reset = start + 600;
+    store.refresh_if_due(&policy, account, start, &|| known(1, reset));
+    store
+        .for_consumer("delivery final read")
+        .admit(
+            &policy,
+            account,
+            Delivery,
+            RESOURCE_CORE,
+            start + 1,
+            &unknown,
+        )
+        .unwrap();
+
+    let spent = core(&store, account, reset).last_exhausted_window.unwrap();
+    assert!(spent.estimated);
+    assert_eq!(spent.calls.delivery, 1);
+    assert_eq!(spent.consumers, ranked(&[("delivery final read", 1)]));
+    assert_eq!(spent.untracked_calls, None);
+
+    store.refresh_if_due(&policy, account, reset + 1, &|| known(4999, reset + 3600));
+    let persisted = core(&store, account, reset + 2)
+        .last_exhausted_window
+        .unwrap();
+    assert_eq!(persisted, spent);
+}
+
+#[test]
+fn positive_refresh_disproves_local_exhaustion_estimate() {
+    let records = TempDir::new().unwrap();
+    let store = GithubQuotaStore::new(records.path().to_path_buf());
+    let policy = GithubQuotaPolicy::default();
+    let (account, start) = ("github.com-positive-refresh", now());
+    let reset = start + 3600;
+    store.refresh_if_due(&policy, account, start, &|| known(1, reset));
+    store
+        .for_consumer("delivery read")
+        .admit(
+            &policy,
+            account,
+            Delivery,
+            RESOURCE_CORE,
+            start + 1,
+            &unknown,
+        )
+        .unwrap();
+    store.refresh_if_due(&policy, account, start + 1800, &|| known(2, reset));
+    assert!(core(&store, account, reset).last_exhausted_window.is_none());
 }
