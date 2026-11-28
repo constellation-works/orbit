@@ -3,8 +3,10 @@
 //! tool calls a page makes, behind the unchanged origin guard.
 
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -101,17 +103,19 @@ fn write_executable(path: &Path, body: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// A backend that records each run in `<control>/calls`, blocks on the
-/// `<control>/hold` FIFO while it exists until the test releases it, and
-/// echoes its request; with `<control>/big` it returns more than a panel may.
+/// A backend that records each run in `<control>/calls`, blocks on its own
+/// FIFO under `<control>/hold`'s gate directory while held until [`release`],
+/// and echoes its request; with `<control>/big` it returns more than a panel may.
 fn backend(control: &Path) -> String {
     let control = control.display();
     format!(
-        "#!/bin/sh\nrequest=$(cat)\necho run >> '{control}/calls'\nif [ -p '{control}/hold' ]; \
-         then read _ < '{control}/hold'; fi\nif [ -f \
-         '{control}/big' ]; then\n  blob=$(head -c 300000 /dev/zero | tr '\\0' a)\n  printf \
-         '{{\"ok\":true,\"output\":{{\"blob\":\"%s\"}}}}\\n' \"$blob\"\nelse\n  printf \
-         '{{\"ok\":true,\"output\":{{\"request\":%s}}}}\\n' \"$request\"\nfi\n"
+        "#!/bin/sh\nrequest=$(cat)\ngate=$(cat '{control}/hold' 2>/dev/null || true)\nif [ -n \
+         \"$gate\" ]; then\n  fifo=\"$gate/$$\"\n  mkfifo \"$fifo\"\n  echo run >> \
+         '{control}/calls'\n  read _ < \"$fifo\"\n  rm -f \"$fifo\"\nelse\n  echo run >> \
+         '{control}/calls'\nfi\nif [ -f '{control}/big' ]; then\n  blob=$(head -c 300000 \
+         /dev/zero | tr '\\0' a)\n  printf '{{\"ok\":true,\"output\":{{\"blob\":\"%s\"}}}}\\n' \
+         \"$blob\"\nelse\n  printf '{{\"ok\":true,\"output\":{{\"request\":%s}}}}\\n' \
+         \"$request\"\nfi\n"
     )
 }
 
@@ -666,21 +670,33 @@ fn run_count(control: &Path) -> usize {
 
 /// Make every backend that runs from now on wait for [`release`].
 fn hold(control: &Path) {
-    let status = std::process::Command::new("mkfifo")
-        .arg(control.join("hold"))
-        .status()
-        .unwrap();
-    assert!(status.success(), "mkfifo: {status}");
+    static NEXT_GATE: AtomicUsize = AtomicUsize::new(1);
+    let gate = control.join(format!(
+        "gate-{}",
+        NEXT_GATE.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&gate).unwrap();
+    let staging = control.join("hold.tmp");
+    fs::write(&staging, gate.to_str().unwrap()).unwrap();
+    fs::rename(&staging, control.join("hold")).unwrap();
 }
 
-/// Let every held backend finish: each waiting reader meets end of file
-/// when the only writer closes, and a backend that starts later finds no
-/// FIFO to wait on.
+/// Let every held backend finish: each waiting backend created its own FIFO
+/// before logging to `calls`, so opening each FIFO for writing pairs 1:1 with
+/// its reader instead of sharing one FIFO across multiple readers.
 fn release(control: &Path) {
-    let fifo = control.join("hold");
-    let writer = fs::OpenOptions::new().write(true).open(&fifo).unwrap();
-    fs::remove_file(&fifo).unwrap();
-    drop(writer);
+    let hold_path = control.join("hold");
+    let gate = PathBuf::from(fs::read_to_string(&hold_path).unwrap());
+    fs::remove_file(&hold_path).unwrap();
+    let mut fifos: Vec<PathBuf> = fs::read_dir(&gate)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    fifos.sort();
+    for fifo in fifos {
+        let mut writer = fs::OpenOptions::new().write(true).open(&fifo).unwrap();
+        let _ = writer.write_all(b"\n");
+    }
 }
 
 fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
