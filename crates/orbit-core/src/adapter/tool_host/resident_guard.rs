@@ -3,7 +3,8 @@
 //!
 //! The mapping is the rights table of the resident mandate-and-authority
 //! spec: `dispatch` starts or requeues runs and drains, `promote` moves a
-//! task to `backlog`, `merge` lands reviewed work. Filing a `proposed` task,
+//! task to `backlog`, `merge` lands reviewed work, `answer_triage` answers a
+//! qualifying final-recovery triage request. Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
@@ -93,7 +94,7 @@ fn task_update_class(input: &Value) -> ResidentCallClass {
 /// What a resident cycle's grant must hold for this call.
 pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) -> ResidentCallClass {
     use ResidentCallClass::{Gated, Open, Read, Refused};
-    use ResidentRight::{Dispatch, Merge, Promote, Recover, Refresh};
+    use ResidentRight::{AnswerTriage, Dispatch, Merge, Promote, Recover, Refresh};
     match action {
         OrbitBuiltinAction::PipelineInvoke => Gated(Dispatch),
         OrbitBuiltinAction::PipelineWait
@@ -161,10 +162,12 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             DecisionVerb::List | DecisionVerb::Show | DecisionVerb::Digest => Read,
             DecisionVerb::ChannelList => Read,
             DecisionVerb::Raise => Open,
-            // Answers, reversals, channel administration and apply-tool
-            // consent are the human's.
-            DecisionVerb::Answer
-            | DecisionVerb::Reverse
+            // Core admits only a final-recovery triage request whose every
+            // answer is low risk and reversible, with its recommended answer.
+            DecisionVerb::Answer => Gated(AnswerTriage),
+            // Every other answer, reversals, channel administration and
+            // apply-tool consent are the human's.
+            DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
             | DecisionVerb::Consolidate
             | DecisionVerb::Submit

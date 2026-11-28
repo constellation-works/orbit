@@ -109,7 +109,8 @@ friction between workspaces stays with the operator and the curation pass.
 | `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"` |
 | `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done` |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
-| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead |
+| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead
+| `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers, the request or any answer has risk outside routine or reversible, it asks for a human action, an answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
 Held promotion requires a bug, refactor or chore with a current task-pilot
@@ -210,12 +211,15 @@ this route too.
 
 A cycle can attempt delivery recovery once. A task can reserve one resident
 recovery per rolling 24 hours across mandates. The leaf shares a 120-minute
-deadline across its agent activities. An open decision permits source recovery only when it is a block-triage
-request raised by final recovery, has at least one answer, requires no human
-action, and both the request and every answer have routine or reversible risk.
+deadline across its agent activities. An open decision permits source recovery
+only when it is a block-triage request raised by final recovery, has at least one
+answer, requires no human action, and both the request and every answer have
+routine or reversible risk.
 No answer may have an archive, reject or land action, even if its risk is
 reversible. Record a refusal and its decision reference for the operator.
-Decision answers require operator authority.
+Decision answers remain operator authority, except that a resident holding
+`answer_triage` may answer this qualifying final-recovery request with its
+recommended answer.
 
 To land, call `orbit.workflow` action `land` with the mandate's own workspace and the
 `task_id` of a task in `review`. It

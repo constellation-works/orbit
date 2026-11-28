@@ -6,6 +6,8 @@ pub(crate) mod answer_checkpoint;
 mod options;
 mod record;
 
+mod resident;
+
 use crate::application::task::TriageTarget;
 
 use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
@@ -14,6 +16,7 @@ use serde_json::Value;
 use crate::application::task::transitions::DeferredApprovalEffects;
 
 pub(in crate::application::task) use admission::{decision_comment, ensure_request_answerable};
+pub(crate) use resident::resident_triage_refusal;
 
 /// What an answer's comment says when its rewrite discarded the task's
 /// published or kept candidate, which the rewritten specification no longer

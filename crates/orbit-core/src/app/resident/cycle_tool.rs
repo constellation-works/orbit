@@ -13,6 +13,8 @@ const WORKFLOW_TOOL: &str = "orbit.workflow";
 
 const RECOVER_TOOL: &str = "orbit.task.recover";
 
+const ANSWER_TOOL: &str = "orbit.decision.answer";
+
 /// Discover the families reached by this launch's own live cycle.
 /// The provider's input and its task selectors carry no grant authority.
 pub(crate) fn resident_cycle_granted_tools(
@@ -29,7 +31,8 @@ pub(crate) fn resident_cycle_granted_tools(
 }
 
 /// The tool families a right reaches: `dispatch` ships, re-pilots and requeues,
-/// `merge` lands, `refresh` refreshes and `recover` resumes a delivery.
+/// `merge` lands, `refresh` refreshes, `recover` resumes a delivery and
+/// `answer_triage` answers a qualifying final-recovery triage request.
 /// Promotion uses tools every cycle already has; `plugin_upgrade` reaches no
 /// tool, so no cycle installs or upgrades a workspace plugin.
 fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
@@ -37,6 +40,7 @@ fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {
         ResidentRight::Dispatch => &[WORKFLOW_TOOL, RECOVER_TOOL],
         ResidentRight::Merge | ResidentRight::Refresh => &[WORKFLOW_TOOL],
         ResidentRight::Recover => &[RECOVER_TOOL],
+        ResidentRight::AnswerTriage => &[ANSWER_TOOL],
         ResidentRight::Promote | ResidentRight::PromoteHeld | ResidentRight::PluginUpgrade => &[],
     }
 }

@@ -776,6 +776,7 @@ impl<'a> App for TaskApp<'a> {
                     call.caller.session_context,
                     call.caller.agent.as_deref(),
                     call.caller.model.as_deref(),
+                    call.resident_action_key,
                 )
                 .map(|value| Outcome::ToolAnswer(value, None)),
                 Request::Fields(fields) => surface::decision_fields(core, verb, fields),

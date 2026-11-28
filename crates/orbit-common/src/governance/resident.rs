@@ -36,6 +36,7 @@ pub(crate) const RIGHTS: &[EnumValue] = &[
     EnumValue::plain("refresh"),
     EnumValue::plain("recover"),
     EnumValue::plain("promote_held"),
+    EnumValue::plain("answer_triage"),
 ];
 
 const ATTRIBUTION: &[ParamSpec] = &[mcp_only(
@@ -59,7 +60,7 @@ const GRANT_PARAMS: &[ParamSpec] = &[
         ParamType::EnumList(RIGHTS),
         "Rights to add.",
         CliArgKind::flag("add"),
-        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held), repeatable",
+        "Right to add (dispatch, promote, merge, plugin_upgrade, refresh, recover, promote_held, answer_triage), repeatable",
     ),
     both(
         "workspaces",

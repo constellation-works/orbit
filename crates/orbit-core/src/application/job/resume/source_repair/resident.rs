@@ -4,10 +4,7 @@ use std::path::Path;
 
 use chrono::{Duration, Utc};
 use orbit_common::{GithubCoreQuotaHold, OrbitError};
-use orbit_types::task::{
-    DecisionAction, DecisionGate, DecisionRequest, DecisionRequestState, DecisionRiskTier,
-    TaskStatus,
-};
+use orbit_types::task::{DecisionRequest, DecisionRequestState, TaskStatus};
 use orbit_types::workflow::{
     DeliveryRefusal, JobRun, JobRunState, JobV2, PipelineState, RESIDENT_SOURCE_REPAIR_PROVENANCE,
     SOURCE_REPAIR_KEY, TASK_PR_PIPELINE_JOB, pr_completion_has_mutation_provenance,
@@ -18,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::admission::{digest, field, refuse};
 use crate::OrbitRuntime;
+use crate::application::task::resident_triage_refusal;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -241,29 +239,8 @@ impl OrbitRuntime {
     }
 }
 
-fn low_risk(risk: DecisionRiskTier) -> bool {
-    matches!(
-        risk,
-        DecisionRiskTier::Routine | DecisionRiskTier::Reversible
-    )
-}
-
 fn permits_resident_recovery(request: &DecisionRequest) -> bool {
-    request.gate == DecisionGate::BlockTriage
-        && request.raised_by == "final_recovery"
-        && request.human_action.is_none()
-        && !request.answers.is_empty()
-        && low_risk(request.risk_tier)
-        && request.answers.iter().all(|answer| {
-            low_risk(answer.risk_tier)
-                && !matches!(
-                    answer
-                        .option
-                        .as_ref()
-                        .and_then(|option| option.action.as_ref()),
-                    Some(DecisionAction::Archive | DecisionAction::Reject | DecisionAction::Land)
-                )
-        })
+    resident_triage_refusal(request).is_none()
 }
 
 fn is_completion_prefix(job: &JobV2, state: &PipelineState, step_id: &str) -> bool {

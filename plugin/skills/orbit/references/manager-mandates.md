@@ -118,8 +118,11 @@ busy queue makes the floor the interval.
 ## Relay grants verbatim
 
 Authority rights are `dispatch`, `promote`, `merge`, `plugin_upgrade`,
-`refresh`, `recover` and `promote_held`. Grant `promote_held` to let a
-mandate approve eligible `no-auto-approve` proposals with a current clean pilot.
+`refresh`, `recover`, `promote_held` and `answer_triage`. Grant `promote_held`
+to let a mandate approve eligible `no-auto-approve` proposals with a current
+clean pilot. Grant `answer_triage` to let it answer a final-recovery triage
+request with its recommended answer when every answer is low risk and
+reversible and none needs a human action.
 Anything else — releases, tags, publishing, host changes, config edits,
 secrets — is not grantable to a resident.
 

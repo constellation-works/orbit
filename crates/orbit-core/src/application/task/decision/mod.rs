@@ -38,6 +38,7 @@ pub(crate) mod rules;
 
 #[cfg(feature = "test-support")]
 pub(crate) use answering::answer_checkpoint;
+pub(crate) use answering::resident_triage_refusal;
 pub use listing::DecisionListProfile;
 pub(crate) use listing::decision_request_json;
 pub(crate) use plugin_raise::is_plugin_decision_holder;

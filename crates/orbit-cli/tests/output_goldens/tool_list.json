@@ -2267,7 +2267,8 @@
           "plugin_upgrade",
           "refresh",
           "recover",
-          "promote_held"
+          "promote_held",
+          "answer_triage"
         ]
       },
       {
@@ -2288,7 +2289,8 @@
           "plugin_upgrade",
           "refresh",
           "recover",
-          "promote_held"
+          "promote_held",
+          "answer_triage"
         ]
       },
       {
