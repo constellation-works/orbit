@@ -49,9 +49,9 @@ use std::path::Path;
 use orbit_engine::review_gate::{CandidateIdentity, committed_paths, path_text_at};
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{
-    BUBBLEWRAP_DEFERRAL_PREFIX, CommitIdentity, EvidenceHostOs, HostSandboxCommand,
-    REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewEvidenceHold, ReviewEvidenceKind,
-    ReviewEvidenceRequirement, ReviewValidation, ReviewVerdict, ValidationOutcome, ValidationRole,
+    CommitIdentity, EvidenceHostOs, HostSandboxCommand, REVIEW_GATE_ARTIFACT, ReviewCertificate,
+    ReviewEvidenceHold, ReviewEvidenceKind, ReviewEvidenceRequirement, ReviewValidation,
+    ReviewVerdict, ValidationOutcome, ValidationRole, is_bubblewrap_deferral_notice,
     owed_requirements,
 };
 
@@ -155,7 +155,7 @@ impl Judgement {
             record
                 .deferred
                 .iter()
-                .any(|notice| notice.trim().starts_with(BUBBLEWRAP_DEFERRAL_PREFIX))
+                .any(|notice| is_bubblewrap_deferral_notice(notice))
         })
     }
 
@@ -230,7 +230,7 @@ impl Judgement {
                 continue;
             }
             for notice in &record.deferred {
-                if !notice.trim().starts_with(BUBBLEWRAP_DEFERRAL_PREFIX) {
+                if !is_bubblewrap_deferral_notice(notice) {
                     continue;
                 }
                 let Some(test) = deferred_test(notice) else {

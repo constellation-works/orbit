@@ -52,8 +52,15 @@ pub const BUBBLEWRAP_NAMESPACE_REFUSALS: &[&str] = &[
 pub const HOST_TEST_DEFERRED_PREFIX: &str = "DEFERRED:";
 
 /// The deferral a Bubblewrap-gated test prints, followed by the test's name
-/// and the refusal: `DEFERRED: bubblewrap unavailable: <test>: <detail>`.
-pub const BUBBLEWRAP_DEFERRAL_PREFIX: &str = "DEFERRED: bubblewrap unavailable:";
+/// and the lane's refusal: `DEFERRED: agent lane sandbox cannot nest Bubblewrap:
+/// <test>: <detail>`.
+pub const BUBBLEWRAP_DEFERRAL_PREFIX: &str = "DEFERRED: agent lane sandbox cannot nest Bubblewrap:";
+
+/// The prefix older task evidence may use for a Bubblewrap deferral.
+/// New notices use [`BUBBLEWRAP_DEFERRAL_PREFIX`], which identifies the lane
+/// sandbox as the cause rather than implying Bubblewrap is missing from the
+/// host.
+pub const LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX: &str = "DEFERRED: bubblewrap unavailable:";
 
 /// The skip a Seatbelt-gated test prints when `sandbox-exec` refuses to apply
 /// a profile, followed by the test's name and the refusal:
@@ -413,6 +420,15 @@ pub fn is_bubblewrap_namespace_refusal(output: &str) -> bool {
     BUBBLEWRAP_NAMESPACE_REFUSALS
         .iter()
         .any(|refusal| output.contains(refusal))
+}
+
+/// Whether `notice` uses the current or a legacy Bubblewrap deferral prefix.
+/// The legacy spelling remains readable for task evidence recorded before
+/// the lane-specific wording was introduced.
+pub fn is_bubblewrap_deferral_notice(notice: &str) -> bool {
+    let notice = notice.trim_start();
+    notice.starts_with(BUBBLEWRAP_DEFERRAL_PREFIX)
+        || notice.starts_with(LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX)
 }
 
 /// Judge one host run from its full output. Returns the number of tests the

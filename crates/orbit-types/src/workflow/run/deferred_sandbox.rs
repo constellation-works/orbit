@@ -43,8 +43,9 @@ use serde_json::{Map, Value};
 use super::validation_gates::HostValidationGates;
 use crate::workflow::host_evidence::{
     BUBBLEWRAP_DEFERRAL_PREFIX, BUBBLEWRAP_NAMESPACE_REFUSALS, EvidenceHostOs,
-    PS_DENIED_DEFERRAL_PREFIX, PS_EXEC_REFUSAL, SEATBELT_APPLY_REFUSAL,
-    SEATBELT_APPLY_REFUSAL_EXIT, SEATBELT_DEFERRAL_PREFIX, is_bubblewrap_namespace_refusal,
+    LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX, PS_DENIED_DEFERRAL_PREFIX, PS_EXEC_REFUSAL,
+    SEATBELT_APPLY_REFUSAL, SEATBELT_APPLY_REFUSAL_EXIT, SEATBELT_DEFERRAL_PREFIX,
+    is_bubblewrap_deferral_notice, is_bubblewrap_namespace_refusal,
 };
 
 /// The task artifact an owner run keeps an accepted record in.
@@ -157,7 +158,10 @@ impl DeferringSandbox {
     fn of_notice(notice: &str) -> Option<Self> {
         [Self::Bubblewrap, Self::Seatbelt, Self::PsDenied]
             .into_iter()
-            .find(|sandbox| notice.starts_with(sandbox.prefix()))
+            .find(|sandbox| match sandbox {
+                Self::Bubblewrap => is_bubblewrap_deferral_notice(notice),
+                Self::Seatbelt | Self::PsDenied => notice.starts_with(sandbox.prefix()),
+            })
     }
 
     fn prefix(self) -> &'static str {
@@ -360,6 +364,7 @@ impl DeferralHandoff {
                 return Err(format!(
                     "lists `{notice}`, which is not a Bubblewrap, Seatbelt or ps-denied \
                      deferral; only `{BUBBLEWRAP_DEFERRAL_PREFIX}`, \
+                     `{LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX}`, \
                      `{SEATBELT_DEFERRAL_PREFIX}` or `{PS_DENIED_DEFERRAL_PREFIX}` notices are \
                      deferrable"
                 ));

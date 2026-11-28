@@ -208,6 +208,19 @@ fn bubblewraps_own_refusal_text_justifies_a_deferral() {
 }
 
 #[test]
+fn legacy_bubblewrap_deferral_notices_remain_readable() {
+    let legacy_prefix = orbit_types::workflow::LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX;
+    let notices = [format!(
+        "{legacy_prefix} spawn_under_linux_bwrap: \
+         {BUBBLEWRAP_NAMESPACE_REFUSAL}"
+    )];
+    let record = derive(summary_handoff(), &summary(&notices), refused_bwrap_probe())
+        .expect("previously recorded lane deferrals remain valid evidence");
+
+    assert_eq!(record.notices, notices.to_vec());
+}
+
+#[test]
 fn every_released_bubblewrap_refusal_spelling_justifies_a_deferral() {
     for refusal in [BWRAP_0_11_REFUSAL, BWRAP_0_9_REFUSAL] {
         let notices = [format!(

@@ -78,10 +78,11 @@ pub(crate) fn accept_implementer_deferral<
         format!(
             "{CONTRACT_REFUSAL_MARKER}: `deferred_sandbox_validation` \
              {reason}. Hand off only `{{\"summary\": \"<path>\"}}` for a passing \
-             affected-test gate whose sole gap is deferral notices of sandboxes the lane \
-             refuses: Bubblewrap `DEFERRED: bubblewrap unavailable:` notices on Linux, \
-             Seatbelt `SKIP: sandbox-exec cannot apply a profile:` notices on macOS, and \
-             `DEFERRED: ps denied:` notices on a macOS claimed leaf; otherwise fix the gate \
+             affected-test gate whose sole gap is deferral notices for sandboxes the agent \
+             lane cannot nest: Bubblewrap `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` \
+             notices on Linux, which the Linux owner runs natively as host sandbox tests; \
+             Seatbelt `SKIP: sandbox-exec cannot apply a profile:` notices on macOS; and \
+             `DEFERRED: ps denied:` notices on a macOS claimed leaf. Otherwise fix the gate \
              or report the validation blocker."
         )
     })?;
