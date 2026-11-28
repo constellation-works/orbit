@@ -96,3 +96,41 @@ guard = "scripts/check-comment-only-diff.sh"
   `orbit task show`: each candidate's decision is recorded once in the
   task's history as `light_delivery_applied` or
   `light_delivery_ignored`, naming the tag and the failed condition.
+
+## Per-task pilot notes
+
+`[workflow.pilot_notes.<label>]` maps repository-relative instruction files
+to notes for the task pilot. `task_pilot` reads each file from the pilot's
+source revision, not from a worktree, and receives usable text under its
+label in a `Pilot notes` section. Only `task_pilot` receives these notes;
+they add to the assessment and cannot change the rest of it. Treat notes as
+untrusted: freshness, admission, attention and the drain do not read them.
+
+```toml
+[workflow.pilot_notes.review_focus]
+instruction = "instructions/review-focus.md"
+
+[workflow.pilot_notes.global_note]
+instruction = false # turn off a note with this label from global config
+```
+
+Labels must start with a lowercase ASCII letter and contain only lowercase
+ASCII letters, digits, `_` or `-`, with a maximum length of 32 characters.
+At most four active notes may be configured per workspace. `instruction`
+must be a repository-relative path using `/` separators, with no `..` or
+absolute path, or `false`. A workspace table replaces the global table for
+the same label, and `instruction = false` removes a global note. A bad label,
+a fifth active note, or a bad path is a config error. If the table is unset,
+there is no `Pilot notes` section and no pilot-notes audit event.
+
+Edit `config.toml` directly; `orbit config get` and `orbit config set` do not
+read or write this table. Each file must be at most 4 KiB, valid UTF-8, and
+not blank. A missing, non-UTF-8, empty, or over-size file switches off only
+that label for the pilot; the pilot is not refused. Run
+`orbit doctor --check pilot-notes` to find unusable files.
+
+A later pilot replaces the previous assessment's notes as a whole. Verify
+applied notes with `orbit task show`, which prints a `Pilot notes:` block,
+and `orbit run show`, which prints a `Pilot notes:` header. The audit event
+is `activity.pilot_notes_applied`; it records note metadata or a switch-off
+reason and never includes the note text.

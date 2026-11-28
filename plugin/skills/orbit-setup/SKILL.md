@@ -37,7 +37,7 @@ Open a file only when its condition holds; each stands alone.
 | Settings table for host pressure, forecast admission, GitHub quota, `execution.*`, `tasks.id_start`, fixed limits | [configuration-settings-host](references/configuration-settings-host.md) |
 | `review.*` settings, review baseline commands and owed host evidence | [configuration-review](references/configuration-review.md) |
 | PR, commit and branch templates, PR labels and reviewers, the PR screenshot section | [configuration-pull-requests](references/configuration-pull-requests.md) |
-| Per-tag instruction files and review-skip tag mappings | [configuration-tags](references/configuration-tags.md) |
+| Per-tag instruction files, review-skip tag mappings, and per-task pilot notes | [configuration-tags](references/configuration-tags.md) |
 | Completion holds; owner completion policy for distributed-drain handoffs (`review` versus automatic owner landing) | [configuration-completion](references/configuration-completion.md) |
 | Standing-drain keeper (`workflow.standing_drain.*`): what it submits, keys and ranges, enabling or turning it off, verifying with `orbit doctor --check standing-drain` | [configuration-standing-drain](references/configuration-standing-drain.md) |
 | Configure or verify mid-run steering, including rollout timing and limits | [configuration-mid-run-steering](references/configuration-mid-run-steering.md) |
