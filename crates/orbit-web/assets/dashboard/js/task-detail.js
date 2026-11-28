@@ -547,6 +547,18 @@ export function buildTaskDetail(task, context, drain = null) {
     }
   }
 
+  if (Array.isArray(task.tags) && task.tags.includes("no-drain")) {
+    const hold = task.hold;
+    const content = hold
+      ? el("div", {}, [
+        el("p", { text: hold.reason }),
+        el("p", { text: `Release when: ${hold.until}` }),
+        el("p", { class: "muted", text: `Set by ${hold.set_by} · ${hold.set_at}` }),
+      ])
+      : el("p", { text: "No reason recorded." });
+    addField(leftCol, "Hold", content);
+  }
+
   // Criteria the delivery owes until the deployed build is measured; an
   // operator records each with a `post-deploy: met|failed <N>` comment.
   // The folded sections read as one group of disclosure rows.

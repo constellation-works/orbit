@@ -48,6 +48,8 @@ pub(in crate::api) struct CreateTaskBody {
     #[serde(default)]
     pub(super) tags: Vec<String>,
     #[serde(default)]
+    pub(super) hold: Option<Value>,
+    #[serde(default)]
     pub(super) required_tools: Vec<String>,
     #[serde(default)]
     pub(super) plan: String,
@@ -144,6 +146,8 @@ pub(in crate::api) struct UpdateTaskBody {
     pub(super) relations: Option<Vec<TaskRelation>>,
     #[serde(default)]
     pub(super) tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub(super) hold: Option<Value>,
     #[serde(default)]
     pub(super) plan: Option<String>,
     #[serde(default)]
