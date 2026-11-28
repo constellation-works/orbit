@@ -345,10 +345,11 @@ fn update_tool_task(
         .stores()
         .tasks()
         .with_task_write_lock(&id, &mut || {
-            // A meaning edit can land while a pilot holds the task. Its edit
-            // history makes it stale for the next automatic preparation pass
-            // after this run releases the hold, so do not refuse the edit or
-            // submit a duplicate run here.
+            // Requirement edits can land while a pilot holds the task. Their
+            // changed requirements hash makes the assessment stale for the
+            // next automatic preparation pass, so do not submit a duplicate
+            // run here. Selector-only edits are not enough to reopen a clean
+            // assessment and must keep the live-pilot refusal.
             let pilot_check = runtime.check_explicit_task_pilot(&id);
             let defer_to_next_pass = match &pilot_check {
                 Err(TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { .. })) => {
@@ -391,20 +392,7 @@ fn task_pilot_meaning_changed(task: &Task, input: &Value) -> Result<bool, OrbitE
         .is_some_and(|description| description.trim() != task.description.trim());
     let criteria_changed = optional_string_list_alias(input, &["acceptance_criteria"])?
         .is_some_and(|criteria| criteria != task.acceptance_criteria);
-    let context_files_changed = optional_csv_or_string_list_alias(input, &["context_files"])?
-        .is_some_and(|context_files| {
-            let requested: BTreeSet<_> = context_files
-                .into_iter()
-                .map(|selector| selector.trim().to_string())
-                .collect();
-            let current: BTreeSet<_> = task
-                .context_files
-                .iter()
-                .map(|selector| selector.trim().to_string())
-                .collect();
-            requested != current
-        });
-    Ok(description_changed || criteria_changed || context_files_changed)
+    Ok(description_changed || criteria_changed)
 }
 
 fn update_without_repilot(

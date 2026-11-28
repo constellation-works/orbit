@@ -425,6 +425,55 @@ fn meaning_edit_during_a_pilot_is_reassessed_after_the_hold_ends() {
     assert_eq!(reassessment["task_ids"], json!([task.id]), "{reassessment}");
 }
 
+fn selector_only_edit_during_a_pilot_is_refused_without_saving() {
+    let workspace = Workspace::new();
+    let task = workspace.task("selector edit during a pilot");
+    apply_explicit_pilot_assessment(&workspace, &task, false);
+    assert_eq!(
+        workspace.runtime.get_task(&task.id).unwrap().context_files,
+        ["file:README.md"]
+    );
+    let _holder = workspace.hold(&[&task.id]);
+
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let human = orbit_core::test_support::with_runtime_env(
+        runtime_at(
+            &workspace.runtime.global_root(),
+            &workspace.repo.join(".orbit"),
+        ),
+        orbit_common::Env::capture(),
+    )
+    .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+        "human:operator",
+    ));
+    let error = human
+        .run_tool(
+            "orbit.task.update",
+            json!({
+                "id": task.id,
+                "workspace": workspace.repo,
+                "repilot": true,
+                "context_files": ["file:.orbit/config.toml"],
+            }),
+        )
+        .expect_err("a selector-only edit must keep the live-pilot refusal");
+    assert_eq!(error.wire_code(), "task_pilot_already_running");
+    assert_eq!(
+        human.get_task(&task.id).unwrap().context_files,
+        ["file:README.md"],
+        "the refused selector edit must not be saved"
+    );
+    assert_eq!(
+        workspace
+            .jobs
+            .list_job_runs("task_pilot_pipeline")
+            .unwrap()
+            .len(),
+        1,
+        "a refused edit must not submit another pilot"
+    );
+}
+
 fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
     for field in ["description", "acceptance_criteria"] {
         let workspace = Workspace::new();
@@ -981,6 +1030,7 @@ crate::scenario_table!(
     admission_reuses_an_explicit_assessment_off_the_scan_page,
     automatic_discovery_repilots_previously_piloted_tasks_after_a_meaning_edit,
     meaning_edit_during_a_pilot_is_reassessed_after_the_hold_ends,
+    selector_only_edit_during_a_pilot_is_refused_without_saving,
     automatic_discovery_retries_failed_repilot_only_after_new_requirements,
     stale_scoped_no_diff_task_is_excluded_while_eligible_stale_task_is_selected,
     stale_scoped_pr_route_task_without_forge_is_excluded_while_local_route_is_selected
