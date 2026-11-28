@@ -580,3 +580,23 @@ fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_drain_stat
         }
     });
 }
+
+/// The resident prompt names the drain read residents may use. Pinned for
+/// ORB-30002: residents called the operator-only observation route and logged
+/// `auto-drain-observe-denied` every cycle, blind to why a drain sat idle.
+#[test]
+fn resident_cycle_prompt_names_the_drain_status_read_not_an_operator_route() {
+    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
+    assert!(
+        activity.contains("drain admission, holds and capacity"),
+        "resident_cycle.yaml must say which drain facts the status read gives (ORB-30002)"
+    );
+    assert!(
+        activity.contains("`orbit.workflow` with `action` `auto` and `mode` `status`"),
+        "resident_cycle.yaml must name the drain status read as the resident's drain read (ORB-30002)"
+    );
+    assert!(
+        activity.contains("`orbit.workflow.run.observe`") && activity.contains("`orbit.run`"),
+        "resident_cycle.yaml must name the operator-only observation routes residents must not use (ORB-30002)"
+    );
+}
