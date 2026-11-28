@@ -600,3 +600,73 @@ fn resident_cycle_prompt_names_the_drain_status_read_not_an_operator_route() {
         "resident_cycle.yaml must name the operator-only observation routes residents must not use (ORB-30002)"
     );
 }
+
+/// Local `orbit tool run` is the route a resident shell uses: no session
+/// capabilities, family name, authority from the process envelope. A live
+/// cycle bound by the managed-run marker reads drain status there with no
+/// rights. The same route without `mode`, a control, and a bare run id
+/// (audit can name it; the binding cannot) stay operator-denied.
+#[test]
+fn local_cli_route_reads_drain_status_for_a_live_cycle() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::drain_status_read::local_cli_route_reads_drain_status_for_a_live_cycle",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let workspace = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    let run = fx.cycle_run(&mandate, "resident-drain-status-cli");
+    fx.begin_cycle(&run, Utc::now());
+
+    fx.as_cycle_agent(&run, || {
+        let reply = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({"action": "auto", "mode": "status", "workspace": workspace}),
+        )
+        .expect("live cycle reads drain status on the local CLI route");
+        assert_status_payload(&reply, &workspace, false);
+
+        let missing_mode = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({"action": "auto", "workspace": workspace}),
+        )
+        .expect_err("auto without mode is not the resident status read");
+        assert!(
+            missing_mode.contains("capability denied:") && missing_mode.contains("operator"),
+            "{missing_mode}"
+        );
+
+        let control = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({
+                "action": "auto",
+                "mode": "start",
+                "for_seconds": 60,
+                "workspace": workspace
+            }),
+        )
+        .expect_err("a drain control stays operator-only on the local CLI route");
+        assert!(
+            control.contains("capability denied:") && control.contains("operator"),
+            "{control}"
+        );
+    });
+
+    fx.as_run_id_without_marker(&run, || {
+        let unbound = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({"action": "auto", "mode": "status", "workspace": workspace}),
+        )
+        .expect_err("a bare run id is not a resident binding");
+        assert!(
+            unbound.contains("capability denied:") && unbound.contains("operator"),
+            "{unbound}"
+        );
+    });
+}
