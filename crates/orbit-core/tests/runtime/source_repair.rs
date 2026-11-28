@@ -95,6 +95,9 @@ use completion::prerequisite::{
     prerequisite_read_after_mutation_provenance_never_resumes,
     transient_required_check_and_merge_capability_reads_resume_completion,
 };
+use completion::quota::{
+    resident_quota_recovery_respects_operator_decisions, resident_resumes_expired_core_hold_once,
+};
 use completion::{
     changed_base_gets_fresh_native_validation, completion_observation_requires_a_stopped_owner,
     completion_reuse_refuses_drift, concurrent_and_lost_admission_keep_one_completion_budget,
@@ -1090,6 +1093,12 @@ crate::scenario_table!(
 crate::scenario_table!(
     published_completion_scenarios_permanent_prerequisites,
     permanent_required_check_and_merge_capability_answers_do_not_resume
+);
+
+crate::scenario_table!(
+    resident_completion_quota_scenarios,
+    resident_resumes_expired_core_hold_once,
+    resident_quota_recovery_respects_operator_decisions,
 );
 
 crate::scenario_table!(

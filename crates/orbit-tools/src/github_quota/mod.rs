@@ -29,7 +29,8 @@ mod request;
 mod store;
 
 pub use account::{
-    SharedReset, inherited_account_key, request_account_key, shared_exhausted_reset,
+    SharedReset, bind_core_hold_credential, core_capacity_restored, inherited_account_key,
+    request_account_key, shared_exhausted_reset,
 };
 pub use admission::{
     admit_gh_request, admit_gh_request_within_budget, gh_request_deadline,

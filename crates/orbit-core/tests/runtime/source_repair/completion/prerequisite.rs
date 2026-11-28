@@ -6,7 +6,7 @@ use orbit_engine::RunLifecycle;
 /// enabled auto-fix completion to the infrastructure prerequisite reads. The
 /// combined-status read fails once at the TLS handshake; the pull request is
 /// then mergeable on its next observation.
-fn prerequisite_forge(f: &Fixture) -> PathBuf {
+pub(super) fn prerequisite_forge(f: &Fixture) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let root = f._root.path();
     let calls = root.join("prerequisite-calls");

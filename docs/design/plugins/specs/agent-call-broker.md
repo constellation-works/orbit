@@ -187,7 +187,8 @@ operator capability.
 **A resident cycle's re-pilot, requeue and delivery recovery.** `orbit.task.recover` action `repilot`
 submits a pilot run whose worker, like a ship's leaf, must start beside the cycle's read-only
 sandbox; action `requeue` restores a held task and its preserved candidate; and action
-`resume_delivery` starts a recovery leaf for a stopped delivery's preserved candidate. The latter
+`resume_delivery` starts a recovery leaf for a stopped delivery's preserved candidate or continues
+its unchanged completion after a host-authenticated GitHub core quota hold clears. The latter
 two need to write state the read-only sandbox cannot write. The nested `orbit` forwards all three on
 the same terms as the ship, and the broker runs them through the tool host for the run it serves. The
 cycle guard decides the live grant and workspace, requiring `dispatch` for `repilot` and `requeue`

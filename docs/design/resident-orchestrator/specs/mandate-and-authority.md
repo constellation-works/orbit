@@ -116,7 +116,7 @@ grantable to a resident in v1.
 | `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request) |
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
-| `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (requires before-PR or before-landing review policy; starts a recovery leaf that may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review) |
+| `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset) |
 
 A held proposal must be a bug, refactor or chore with a current pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and
@@ -183,7 +183,13 @@ normal gates apply; light-delivery exemptions may make either gate not applicabl
 A changed head must meet its applicable landing gates and branch protection before
 a separate `land` call under `merge`.
 
-An open decision permits recovery only if it came from final recovery, carries no
+A run that already had permission to complete can stop on a host-authenticated GitHub
+core quota hold while the task remains in review. After the reset, `resume_delivery`
+requires fresh capacity for the same credential, the exact unchanged publication and
+settled review, and no open decision. The resumed run reuses the publication and
+review checkpoints and applies the usual completion and landing checks.
+
+For source repair, an open decision permits recovery only if it came from final recovery, carries no
 human action, and every answer explicitly declares routine or reversible risk.
 The action never answers the request or applies its options. Claim recovery, review
 reset and reconciliation, handoff retry and revocation, decision answers, and general

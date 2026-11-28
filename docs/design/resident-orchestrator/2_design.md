@@ -150,8 +150,16 @@ The cycle acts through Orbit tools from a read-only checkout. Landing a changed 
 separate `land` action under `merge`; applicable landing gates and branch protection still
 govern it.
 
+The same `resume_delivery` action can continue a held PR completion whose only
+failure was a host-recorded exhaustion of GitHub's core quota. The task stays in
+review while the run is held. After the recorded reset, the host checks fresh
+core capacity for the same credential, the unchanged PR and head, and the
+original validation and exact-head review. It resumes the original completion
+from its checkpoints. Open decisions still require the operator, and replay
+cannot start another completion of that hold.
+
 The operator retains decision answers, claim recovery, review resets and reconciliation, handoff
-retry and revocation, and general source-repair submission and reconciliation. An open
+retry and revocation, and general source-repair submission and reconciliation. For source repair, an open
 final-recovery request permits recovery only when every offered answer is explicitly routine or
 reversible and the request requires no separate human action. Other open requests, unknown risk
 and irreversible options hold recovery. Starting a leaf never records a decision answer.

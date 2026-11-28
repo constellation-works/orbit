@@ -63,7 +63,7 @@ impl OrbitRuntime {
     }
 
     /// Submit a resume `plan` made under the workspace claim.
-    fn submit_planned_resume(
+    pub(super) fn submit_planned_resume(
         &self,
         plan: &ResumePlan,
         actor: Option<&str>,

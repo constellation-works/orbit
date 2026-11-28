@@ -1,6 +1,9 @@
 use super::guard::active_guard;
 use super::{request, store, *};
-use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle};
+use orbit_common::{
+    GithubCoreQuotaHold, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass,
+    ProviderReadThrottle,
+};
 use orbit_exec::{ExecRequest, NoSandbox, run_process};
 use orbit_types::tool::ExecutionResult;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,16 +21,23 @@ struct DecidedRefusal {
 impl DecidedRefusal {
     /// The typed throttle for `request`, counting the refusal first when
     /// `counted`.
-    fn deliver(self, request: &ExecRequest, counted: bool) -> OrbitError {
-        if counted {
-            self.store.record_refusal(
-                &self.account,
-                self.refusal.caller,
-                &self.refusal.resource,
-                self.now,
-            );
-        }
-        refusal_error(&self.refusal, request)
+    fn deliver(self, request: &ExecRequest) -> OrbitError {
+        let local_core_hold = (self.refusal.caller == GithubCaller::Delivery
+            && self.refusal.reason == QuotaRefusalReason::Exhausted
+            && self.refusal.resource == RESOURCE_CORE
+            && is_core_read(request))
+        .then(|| GithubCoreQuotaHold {
+            account: self.account.clone(),
+            reset_epoch_seconds: self.refusal.resume_epoch_seconds,
+            fallback: None,
+        });
+        self.store.record_refusal(
+            &self.account,
+            self.refusal.caller,
+            &self.refusal.resource,
+            self.now,
+        );
+        refusal_error(&self.refusal, request, local_core_hold)
     }
 }
 
@@ -86,7 +96,7 @@ pub fn admit_gh_request(
                     .to_string(),
             };
         }
-        decided.deliver(request, true)
+        decided.deliver(request)
     })
 }
 
@@ -113,7 +123,7 @@ pub fn admit_gh_request_within_budget(
     // As in `run_gh_request`, a spent budget wins over the refusal it caused,
     // and a refusal is counted only once it is certain to be delivered.
     let bounded = remaining_request_budget(request, deadline).ok_or_else(exhausted)?;
-    admitted.map_err(|decided| decided.deliver(request, true))?;
+    admitted.map_err(|decided| decided.deliver(request))?;
     Ok(bounded)
 }
 
@@ -260,7 +270,7 @@ pub fn run_gh_request(
             .unwrap_or(u64::MAX),
         ));
     };
-    admitted.map_err(|decided| decided.deliver(request, true))?;
+    admitted.map_err(|decided| decided.deliver(request))?;
     let result = run_process(env, &bounded_request, &NoSandbox)?;
     if !result.success {
         observe_gh_failure_by_deadline(env, &bounded_request, &result.stderr, deadline);
@@ -268,9 +278,28 @@ pub fn run_gh_request(
     Ok(result)
 }
 
+/// Only a GET can yield read-only completion recovery evidence.
+fn is_core_read(request: &ExecRequest) -> bool {
+    let args = request.args.iter().map(String::as_str).collect::<Vec<_>>();
+    if args.first() != Some(&"api") {
+        return false;
+    }
+    let mut methods = args
+        .windows(2)
+        .filter(|pair| matches!(pair[0], "--method" | "-X"));
+    if methods.clone().next().is_some() {
+        return methods.all(|pair| pair[1] == "GET");
+    }
+    args.iter().skip(1).all(|arg| !arg.starts_with('-'))
+}
+
 /// The typed throttle a local refusal carries: the shape of GitHub's own
 /// answer, so a caller that waits for a reset keeps working.
-fn refusal_error(refusal: &QuotaRefusal, request: &ExecRequest) -> OrbitError {
+fn refusal_error(
+    refusal: &QuotaRefusal,
+    request: &ExecRequest,
+    local_core_hold: Option<GithubCoreQuotaHold>,
+) -> OrbitError {
     let resume = store::rfc3339(refusal.resume_epoch_seconds)
         .unwrap_or_else(|| refusal.resume_epoch_seconds.to_string());
     let why = match refusal.reason {
@@ -311,6 +340,7 @@ fn refusal_error(refusal: &QuotaRefusal, request: &ExecRequest) -> OrbitError {
             resource: Some(refusal.resource.clone()),
             principal: None,
             request_id: None,
+            local_core_hold,
         }),
     }))
 }

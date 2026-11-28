@@ -218,6 +218,17 @@ pub trait Recovery: Send + Sync {
         _step_id: &str,
     ) -> Result<bool, OrbitError>;
 
+    /// Record a typed local quota refusal from the failed completion step in
+    /// host-only storage. Only an admitted publication can become resumable.
+    fn record_completion_core_quota_hold(
+        &self,
+        _run_id: &str,
+        _step_id: &str,
+        _hold: &orbit_common::GithubCoreQuotaHold,
+    ) -> Result<bool, OrbitError> {
+        Ok(false)
+    }
+
     /// [ORB-13907] Act on an admitted final recovery's decision: record it,
     /// and apply every decision but `resume` to the task through the
     /// deterministic applier — or, for a claimed leaf, hand it to the claim

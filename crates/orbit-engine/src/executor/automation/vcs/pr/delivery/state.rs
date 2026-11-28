@@ -167,10 +167,12 @@ impl CheckWaitRefusal {
             _ => None,
         });
         if let Some(refusal) = refusal {
-            return match wrapper {
-                OrbitError::Execution(message) => OrbitError::DeliveryRefused { refusal, message },
-                other => other,
-            };
+            let throttle = self
+                .cause
+                .as_deref()
+                .and_then(OrbitError::private_vcs_failure)
+                .and_then(|failure| failure.read_throttle.as_ref());
+            return operations::process::carry_read_hold(throttle, wrapper, refusal);
         }
         match &self.cause {
             Some(cause) => operations::carry_class(cause, wrapper),

@@ -1,6 +1,7 @@
 use super::admission::now_epoch_seconds;
 use super::guard::active_guard;
 use super::{request, *};
+use orbit_common::GithubCoreQuotaHold;
 use orbit_exec::ExecRequest;
 use std::time::Instant;
 
@@ -24,6 +25,51 @@ pub fn inherited_account_key(env: &orbit_common::Env) -> String {
         env,
         &crate::gh_request::gh_exec_request(Vec::new(), None, 0),
     )
+}
+
+/// Resolve the effective delivery credential that the local quota guard
+/// refused. The original guard key also has to match the host request.
+pub fn bind_core_hold_credential(
+    env: &orbit_common::Env,
+    request: &ExecRequest,
+    hold: &GithubCoreQuotaHold,
+) -> Option<GithubCoreQuotaHold> {
+    if request::request_account(env, request) != hold.account {
+        return None;
+    }
+    let deadline = gh_request_deadline(request, Instant::now());
+    let (account, _) = request::authenticated_core_request(env, request, deadline)?;
+    Some(GithubCoreQuotaHold {
+        account,
+        reset_epoch_seconds: hold.reset_epoch_seconds,
+        fallback: None,
+    })
+}
+
+/// Read fresh authenticated core capacity for the exact credential whose
+/// guarded delivery read was refused. The free probe is never read from the
+/// shared cache, and unknown evidence or a different credential fails closed.
+pub fn core_capacity_restored(
+    env: &orbit_common::Env,
+    request: &ExecRequest,
+    hold: &GithubCoreQuotaHold,
+) -> bool {
+    if now_epoch_seconds() < hold.reset_epoch_seconds {
+        return false;
+    }
+    let deadline = gh_request_deadline(request, Instant::now());
+    let Some((account, pinned)) = request::authenticated_core_request(env, request, deadline)
+    else {
+        return false;
+    };
+    account == hold.account
+        && matches!(
+            request::read_rate_limit(env, &pinned, deadline),
+            RateLimitAnswer::Known(resources) if resources.get(RESOURCE_CORE).is_some_and(|quota|
+                quota.remaining > 0
+                    && quota.remaining <= quota.limit
+                    && quota.reset_epoch_seconds > now_epoch_seconds())
+        )
 }
 
 /// The latest exhausted reset of `resources` for the account `request` uses,

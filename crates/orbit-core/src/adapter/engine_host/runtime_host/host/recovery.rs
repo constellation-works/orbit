@@ -204,6 +204,16 @@ impl Recovery for EngineHost<'_> {
         recovery::authenticate_completion_tail(self.runtime, run_id, task_id, step_id)
     }
 
+    fn record_completion_core_quota_hold(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        hold: &orbit_common::GithubCoreQuotaHold,
+    ) -> Result<bool, OrbitError> {
+        self.runtime
+            .record_completion_core_quota_hold(run_id, step_id, hold)
+    }
+
     fn apply_final_recovery(
         &self,
         run_id: &str,

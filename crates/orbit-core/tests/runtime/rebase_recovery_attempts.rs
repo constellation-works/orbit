@@ -523,7 +523,7 @@ fn pre_change_authority_database_opens_and_verifies_certificates_scenario() {
         assert_eq!(baseline_name, "recovery_authority_baseline");
     }
 
-    // 2. Pre-change ledgered v1: opens without rewriting `schema_meta` and
+    // 2. Pre-change ledgered v1: keeps the baseline ledger entry and
     //    verifies its persisted attempt certificate.
     {
         let global = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();

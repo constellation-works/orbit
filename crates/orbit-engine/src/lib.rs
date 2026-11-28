@@ -104,6 +104,7 @@ pub use executor::automation::vcs::{
 };
 pub use executor::automation::vcs::{MergedBaseRefresh, verify_merged_base_refresh};
 pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_MERGE};
+pub use executor::automation::vcs::{bind_completion_core_hold, completion_core_capacity_restored};
 pub use orbit_agent::provider_supports_continuity;
 
 pub use executor::automation::vcs::completion_hold::{

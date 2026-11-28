@@ -54,6 +54,21 @@ impl RecoveryAuthority {
         Ok(Self { store })
     }
 
+    /// Persist the exact host observation that parked a PR completion on quota.
+    pub fn record_completion_core_quota_hold(
+        &self,
+        run_id: &str,
+        evidence_json: &str,
+    ) -> Result<bool, OrbitError> {
+        self.store
+            .record_completion_core_quota_hold(run_id, evidence_json)
+    }
+
+    /// Read the immutable host observation for a completion run.
+    pub fn completion_core_quota_hold(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
+        self.store.completion_core_quota_hold(run_id)
+    }
+
     /// Reserve the next recovery attempt of `step_id` in `run_id`.
     ///
     /// The host calls this once per admitted conflict recovery, before the

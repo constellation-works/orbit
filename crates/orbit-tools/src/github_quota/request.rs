@@ -145,6 +145,58 @@ pub(crate) fn request_account(env: &orbit_common::Env, request: &ExecRequest) ->
     format!("{host}-{fingerprint}")
 }
 
+/// Pin an authenticated GitHub.com request to the credential the host uses.
+/// A quota-store key based on a config directory alone cannot detect a change
+/// of login in that directory.
+pub(super) fn authenticated_core_request(
+    env: &orbit_common::Env,
+    request: &ExecRequest,
+    deadline: Option<Instant>,
+) -> Option<(String, ExecRequest)> {
+    let EnvironmentMode::ClearAndSet(environment) = &request.environment_mode else {
+        return None;
+    };
+    let value = |name: &str| {
+        environment
+            .iter()
+            .find(|(key, value)| key == name && !value.trim().is_empty())
+            .map(|(_, value)| value.as_str())
+    };
+    if value(env_vars::GH_HOST).is_some_and(|host| !host.eq_ignore_ascii_case("github.com")) {
+        return None;
+    }
+    let mut pinned = request.clone();
+    let EnvironmentMode::ClearAndSet(pinned_environment) = &mut pinned.environment_mode else {
+        return None;
+    };
+    if value(env_vars::GH_TOKEN)
+        .or_else(|| value(env_vars::GITHUB_TOKEN))
+        .is_none()
+    {
+        let timeout = deadline.map_or(REFRESH_TIMEOUT_MS, super::remaining_millis);
+        if timeout == 0 {
+            return None;
+        }
+        let token_request = ExecRequest {
+            args: ["auth", "token", "--hostname", "github.com"]
+                .map(str::to_string)
+                .to_vec(),
+            timeout_ms: Some(timeout.min(REFRESH_TIMEOUT_MS)),
+            ..request.clone()
+        };
+        let result = run_process(env, &token_request, &NoSandbox).ok()?;
+        let token = result.stdout.trim();
+        if !result.success || token.is_empty() || token.chars().any(char::is_whitespace) {
+            return None;
+        }
+        pinned_environment.retain(|(key, _)| key != env_vars::GH_TOKEN);
+        pinned_environment.push((env_vars::GH_TOKEN.into(), token.into()));
+    }
+    pinned_environment.retain(|(key, _)| key != env_vars::GH_HOST);
+    pinned_environment.push((env_vars::GH_HOST.into(), "github.com".into()));
+    Some((request_account(env, &pinned), pinned))
+}
+
 /// Build the `gh api rate_limit` probe request for `request`, bounded by
 /// `request.timeout_ms` (and at most [`REFRESH_TIMEOUT_MS`]). Returns `None`
 /// when `request`'s finite timeout budget is already zero. A probe that the
