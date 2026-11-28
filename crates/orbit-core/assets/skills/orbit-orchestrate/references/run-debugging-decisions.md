@@ -61,7 +61,10 @@ A superseded or expired request is refused and nothing changes.
 
 An agent session may read a request: seeing it never answers it. It may not
 answer one. `orbit.decision.answer` is registered inactive, so only the operator
-CLI and the dashboard answer. It may not submit one either: `orbit.decision.submit`
+CLI and the dashboard answer. The one exception is a resident cycle granted
+`answer_triage`: it may answer a final-recovery triage request with its
+recommended answer when every answer is low risk and reversible and none needs
+a human action; its answer names the resident. It may not submit one either: `orbit.decision.submit`
 is governed and never callable from an agent session. Submissions come from a
 registered decision channel's plugin, which presents a per-request token;
 `orbit decision submit` is the CLI form of that operation.

@@ -107,7 +107,8 @@ crew's, the call is refused with the reason and nothing is written; answering a
 request frees its slot.
 
 Answering stays the operator's (`orbit decision answer`, the dashboard or a
-registered channel), except when the request's `topic` names a `file/rule`, or a
+registered channel), except for a resident cycle granted `answer_triage` on a
+low-risk, reversible final-recovery triage request, and except when the request's `topic` names a `file/rule`, or a
 rule id that appears in exactly one decision file, and that rule is a current
 corpus rule the operator marked `auto` with an option you offered. That match
 answers immediately.

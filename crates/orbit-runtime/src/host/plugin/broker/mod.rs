@@ -86,6 +86,12 @@ pub const BROKERED_RESIDENT_REQUEUE_TOOL: &str = crate::base::policy::TASK_REQUE
 pub const BROKERED_RESIDENT_RESUME_DELIVERY_TOOL: &str =
     crate::base::policy::TASK_RESUME_DELIVERY_OPERATION_ID;
 
+/// The built-in a resident cycle answers a qualifying final-recovery triage
+/// request through. The broker runs it on the host, where the answer's task
+/// lock and its effects are written; the tool stays inactive for every other
+/// agent.
+pub const BROKERED_RESIDENT_ANSWER_TOOL: &str = crate::base::policy::DECISION_ANSWER_OPERATION_ID;
+
 /// Executes one authenticated request for the run a broker serves.
 ///
 /// The implementation holds the run's dispatch record, so everything that
@@ -219,6 +225,7 @@ pub fn is_brokered_resident_tool(tool: &str) -> bool {
         || tool == BROKERED_RESIDENT_REPILOT_TOOL
         || tool == BROKERED_RESIDENT_REQUEUE_TOOL
         || tool == BROKERED_RESIDENT_RESUME_DELIVERY_TOOL
+        || tool == BROKERED_RESIDENT_ANSWER_TOOL
 }
 
 /// Whether this call is a resident cycle's move of a task to `done`.

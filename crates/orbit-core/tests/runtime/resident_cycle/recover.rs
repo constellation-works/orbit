@@ -400,8 +400,9 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
                 json!({"id": request.id, "answer": "reject"}),
             )
             .unwrap_err();
+        // A cycle reaches the answer only through `answer_triage`.
         assert!(
-            error.contains("inactive on the agent tool surface"),
+            error.contains("resident_right_refused") && error.contains("answer_triage"),
             "{error}"
         );
         let error = request_call(&workspace).unwrap_err();

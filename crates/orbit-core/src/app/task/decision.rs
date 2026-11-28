@@ -18,6 +18,7 @@ pub(super) fn dispatch(
     session_context: &ToolSessionContext,
     agent: Option<&str>,
     model: Option<&str>,
+    resident_action_key: Option<&str>,
 ) -> Result<Value, OrbitError> {
     let input = verb.spec().parse_input(input)?;
     match verb {
@@ -101,11 +102,33 @@ pub(super) fn dispatch(
             })?;
             Ok(decision_request_json(&request))
         }
-        // The tool entry refuses these verbs before dispatch and registers
-        // them inactive; refusing here too keeps the invariant in core.
-        DecisionVerb::Answer => Err(OrbitError::PolicyDenied(
-            "answering a decision request is the operator's: use `orbit decision answer` or the dashboard".into(),
-        )),
+        // Only an authenticated resident cycle's `answer_triage` call gets
+        // here with a ledger key; core then admits only a qualifying
+        // final-recovery triage request and its recommended answer. The tool
+        // entry refuses every other agent call before dispatch.
+        DecisionVerb::Answer => {
+            let key = resident_action_key.ok_or_else(|| {
+                OrbitError::PolicyDenied(
+                    "answering a decision request is the operator's: \
+                     use `orbit decision answer` or the dashboard"
+                        .into(),
+                )
+            })?;
+            let actor = orbit_types::identity::require_canonical_agent_family(agent, model)?
+                .ok_or_else(|| {
+                    OrbitError::CapabilityDenied(
+                        "a resident triage answer needs the cycle run's agent identity".into(),
+                    )
+                })?;
+            let request = runtime.answer_final_recovery_triage_as_resident(
+                &input.required_string("id")?,
+                &input.required_string("answer")?,
+                input.optional_string("note")?,
+                &actor,
+                key,
+            )?;
+            Ok(decision_request_json(&request))
+        }
         DecisionVerb::Reverse => Err(OrbitError::PolicyDenied(
             "reversing a precedent or model answer is the operator's: use `orbit decision reverse`".into(),
         )),

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 #[cfg(feature = "test-support")]
 use super::answer_checkpoint;
+use super::resident::resident_triage_refusal;
 use super::{
     CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, PluginApplyCall, decision_comment,
     ensure_request_answerable,
@@ -93,6 +94,73 @@ impl OrbitRuntime {
                 ),
             ));
         }
+        self.answer_decision_request_admitted(
+            request_id,
+            answer_id,
+            note,
+            actor_label,
+            provenance,
+            |_| Ok(()),
+        )
+    }
+
+    /// Answer `request_id` with `answer_id` as the resident cycle whose run
+    /// identity is `actor_label` and whose ledger key is `action_key`. The
+    /// cycle guard has already checked the live grant holds `answer_triage`.
+    pub(crate) fn answer_final_recovery_triage_as_resident(
+        &self,
+        request_id: &str,
+        answer_id: &str,
+        note: Option<String>,
+        actor_label: &str,
+        action_key: &str,
+    ) -> Result<DecisionRequest, OrbitError> {
+        self.ensure_coordination_task_write_permitted()?;
+        self.answer_decision_request_admitted(
+            request_id,
+            answer_id,
+            note,
+            actor_label.to_string(),
+            Some(format!("resident {action_key}")),
+            |request| {
+                if let Some(reason) = resident_triage_refusal(request) {
+                    return Err(OrbitError::decision_refused(
+                        DecisionRefusalCode::CallerNotAllowed,
+                        format!(
+                            "resident_answer_refused: decision request `{}` {reason}, so it requires the operator; nothing was applied",
+                            request.id
+                        ),
+                    ));
+                }
+                if request.recommended.as_deref() != Some(answer_id) {
+                    return Err(OrbitError::decision_refused(
+                        DecisionRefusalCode::AnswerNotAllowed,
+                        format!(
+                            "resident_answer_refused: a resident answers decision request `{}` only with its recommended answer `{}`; nothing was applied",
+                            request.id,
+                            request.recommended.as_deref().unwrap_or("(none)")
+                        ),
+                    ));
+                }
+                Ok(())
+            },
+        )
+    }
+
+    /// The one apply step behind every answer entry. `admit` judges the
+    /// request again on the fresh read under the task's write lock, after
+    /// the request is known answerable with `answer_id` and before anything
+    /// applies; the caller has already refused any writer label its entry
+    /// does not accept.
+    pub(super) fn answer_decision_request_admitted(
+        &self,
+        request_id: &str,
+        answer_id: &str,
+        note: Option<String>,
+        actor_label: String,
+        provenance: Option<String>,
+        admit: impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
+    ) -> Result<DecisionRequest, OrbitError> {
         let not_found = || {
             OrbitError::decision_refused(
                 DecisionRefusalCode::RequestNotFound,
@@ -125,6 +193,7 @@ impl OrbitRuntime {
                     .find(|candidate| candidate.id == request_id)
                     .ok_or_else(not_found)?;
                 ensure_request_answerable(&request, answer_id)?;
+                admit(&request)?;
                 let chosen_option = request
                     .answers
                     .iter()

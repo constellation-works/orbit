@@ -1,7 +1,9 @@
 //! Decision requests: listing and showing are plain reads. Answering is
 //! refused at the tool entry — the operation is registered inactive, and
 //! this preempt keeps that refusal explicit if it is ever reached: an
-//! agent may see that a human is being asked; it may not answer.
+//! agent may see that a human is being asked; it may not answer. A resident
+//! cycle granted `answer_triage` reaches the host's answer only through its
+//! broker, which never passes this entry.
 //! Submitting through a registered channel and the digest that raises
 //! approval requests pass to the host, where core binds the caller to
 //! the registration and verifies the token; the channel-administration

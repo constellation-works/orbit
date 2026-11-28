@@ -33,8 +33,8 @@ use crate::OrbitRuntime;
 use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
 use crate::runtime::authorization::is_resident_drain_status_call;
 use crate::runtime::plugin::broker::{
-    BROKERED_RESIDENT_LAND_TOOL, BROKERED_RESIDENT_RAISE_TOOL, BROKERED_RESIDENT_REFRESH_TOOL,
-    BROKERED_RESIDENT_REPILOT_TOOL, BROKERED_RESIDENT_REQUEUE_TOOL,
+    BROKERED_RESIDENT_ANSWER_TOOL, BROKERED_RESIDENT_LAND_TOOL, BROKERED_RESIDENT_RAISE_TOOL,
+    BROKERED_RESIDENT_REFRESH_TOOL, BROKERED_RESIDENT_REPILOT_TOOL, BROKERED_RESIDENT_REQUEUE_TOOL,
     BROKERED_RESIDENT_RESUME_DELIVERY_TOOL, BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch,
     BrokerRequest, EntryPoint, is_brokered_resident_completion, is_host_credentialed_read,
 };
@@ -321,7 +321,11 @@ impl BrokerDispatch for RunDispatch {
                     // the request names. The filer is the run's identity too.
                     if let Some(action) = brokered_resident_action(&tool, &input) {
                         self.runtime.check_tool_enabled(&tool)?;
-                        self.runtime.ensure_tool_agent_facing(&tool)?;
+                        // The answer stays inactive on the agent surface; a
+                        // cycle reaches it only here, under its guard.
+                        if tool != BROKERED_RESIDENT_ANSWER_TOOL {
+                            self.runtime.ensure_tool_agent_facing(&tool)?;
+                        }
                         self.refuse_outside_activity_policy(&tool)?;
                         if let Some(policy) = &run.tool_deny_policy
                             && policy.denies(&tool)
@@ -426,6 +430,7 @@ fn brokered_resident_action(tool: &str, input: &Value) -> Option<OrbitBuiltinAct
     match tool {
         BROKERED_RESIDENT_SHIP_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Ship)),
         BROKERED_RESIDENT_RAISE_TOOL => Some(OrbitBuiltinAction::Decision(DecisionVerb::Raise)),
+        BROKERED_RESIDENT_ANSWER_TOOL => Some(OrbitBuiltinAction::Decision(DecisionVerb::Answer)),
         BROKERED_RESIDENT_LAND_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Land)),
         BROKERED_RESIDENT_REFRESH_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Refresh)),
         BROKERED_RESIDENT_REPILOT_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Repilot)),

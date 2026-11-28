@@ -17,6 +17,10 @@ pub(crate) const DECISION_SUBMIT_OPERATION_ID: &str = "orbit.decision.submit";
 /// which holds a callback session rather than a capability.
 pub(crate) const DECISION_DIGEST_OPERATION_ID: &str = "orbit.decision.digest";
 
+/// Canonical tool name of a decision answer. Agents reach it only as a
+/// resident cycle's brokered `answer_triage` call.
+pub(crate) const DECISION_ANSWER_OPERATION_ID: &str = "orbit.decision.answer";
+
 /// Canonical tool name of the explicit ship submission, named once for its admission.
 pub(crate) const WORKFLOW_SHIP_OPERATION_ID: &str = "orbit.workflow.ship";
 
@@ -37,15 +41,18 @@ pub(crate) const TASK_RESUME_DELIVERY_OPERATION_ID: &str = "orbit.task.resume_de
 
 /// The operator-row tools a resident cycle reaches through its mandate's
 /// rights instead: ship, re-pilot and requeue under `dispatch`, land under
-/// `merge`, refresh under `refresh`, and delivery recovery under `recover`. Every other operator row, the other
-/// recover actions included, holds a cycle to the operator capability.
-const RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS: [&str; 6] = [
+/// `merge`, refresh under `refresh`, delivery recovery under `recover`, and a
+/// qualifying final-recovery triage answer under `answer_triage`. Every other
+/// operator row, the other recover actions included, holds a cycle to the
+/// operator capability.
+const RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS: [&str; 7] = [
     WORKFLOW_SHIP_OPERATION_ID,
     WORKFLOW_LAND_OPERATION_ID,
     WORKFLOW_REFRESH_OPERATION_ID,
     TASK_REPILOT_OPERATION_ID,
     TASK_REQUEUE_OPERATION_ID,
     TASK_RESUME_DELIVERY_OPERATION_ID,
+    DECISION_ANSWER_OPERATION_ID,
 ];
 
 /// Policy engine and child-execution policies held by [`crate::base::Base`].

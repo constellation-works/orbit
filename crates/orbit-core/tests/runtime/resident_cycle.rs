@@ -6,6 +6,8 @@
 //! synthesized `incomplete` checkpoint and its recovery never repeats an
 //! action the dead cycle completed.
 
+mod answer_triage;
+
 mod assignment_lifecycle;
 mod attention_read;
 mod checkpoint_history;
@@ -204,6 +206,7 @@ pub(super) fn resident_test_broker(
             "orbit.task.recover:repilot",
             "orbit.task.recover:requeue",
             "orbit.task.recover:resume_delivery",
+            "orbit.decision.answer",
         ]
         .map(String::from)
         .into(),
