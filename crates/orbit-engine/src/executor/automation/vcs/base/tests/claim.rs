@@ -529,6 +529,7 @@ fn a_base_replay_cut_by_a_shortened_deadline_is_inconclusive_and_not_cached() {
 #[cfg(unix)]
 fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() {
     lint_base_replays_confirm_only_the_same_selection_and_diagnostics();
+    lint_base_replays_confirm_only_the_same_warning();
     for (case, candidate_output, base_output, verdict) in [
         (
             "base-passes",
@@ -921,6 +922,140 @@ fn lint_base_replays_confirm_only_the_same_selection_and_diagnostics() {
             let delivery = cached_base_check(&Host, &repo, base.trim(), command, run.selection());
             assert!(
                 delivery.is_none_or(|baseline| !baseline.reproduces(&run)),
+                "{case}: delivery never reads it as a red base"
+            );
+        }
+    }
+}
+
+// A lint gate that fails on warnings alone prints no located error, so Orbit
+// compares the complete output. The same selection and warning on the base is
+// a red base, never known-red tests; a changed warning or an incomparable or
+// stopped replay confirms nothing.
+#[cfg(unix)]
+fn lint_base_replays_confirm_only_the_same_warning() {
+    const SELECTION: &str = r#"{"crates":["orbit-core"]}"#;
+    const BANNER: &str = "ci-lint-affected: crates=orbit-core\n\
+        ci-lint-affected: orbit-core (production)";
+    const WARNING: &str = "warning: unused import: `std::fmt`\n  \
+        --> crates/orbit-core/src/lib.rs:3:5";
+    const OTHER: &str = "warning: unused variable: `gone`\n  \
+        --> crates/orbit-core/src/lib.rs:12:5";
+    let honours = "selection=\"$ORBIT_VALIDATION_SELECTION\"";
+    let summary = |selection: &str, passes: &str| {
+        format!(
+            "printf '{{\"schema_version\":1,\"selection\":%s,\"tests_run\":{passes}}}' \
+             \"{selection}\" > \"$ORBIT_VALIDATION_SUMMARY\""
+        )
+    };
+    let fails = |output: &str| format!("printf '%s\\n' '{BANNER}\n{output}'; exit 1");
+    for (case, base_script, reproduced) in [
+        (
+            "same-warning",
+            format!(
+                "{honours}\n{}\n{}",
+                summary("$selection", "1"),
+                fails(WARNING)
+            ),
+            true,
+        ),
+        (
+            "changed-warning",
+            format!(
+                "{honours}\n{}\n{}",
+                summary("$selection", "1"),
+                fails(OTHER)
+            ),
+            false,
+        ),
+        (
+            "different-selection",
+            format!(
+                "{}\n{}",
+                summary(r#"{\"crates\":[\"orbit-web\"]}"#, "1"),
+                fails(WARNING)
+            ),
+            false,
+        ),
+        (
+            "stopped",
+            format!(
+                "{honours}\n{}\nkill -TERM $$",
+                summary("$selection", "null")
+            ),
+            false,
+        ),
+    ] {
+        let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git_ok(&repo, &["init", "-q", "-b", "main"]);
+        let candidate = format!(
+            "{}\n{}",
+            summary(&SELECTION.replace('"', "\\\""), "1"),
+            fails(WARNING)
+        );
+        fs::write(
+            repo.join("lint.sh"),
+            format!("#!/bin/sh\nif [ -f candidate.txt ]; then\n{candidate}\nfi\n{base_script}\n"),
+        )
+        .unwrap();
+        git_ok(&repo, &["add", "lint.sh"]);
+        git_ok(&repo, &["commit", "-q", "-m", "base"]);
+        let base = String::from_utf8(
+            crate::git_test_support::command()
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        fs::write(repo.join("candidate.txt"), "after\n").unwrap();
+        git_ok(&repo, &["add", "candidate.txt"]);
+        git_ok(&repo, &["commit", "-q", "-m", "candidate"]);
+        let command = "exec sh lint.sh";
+
+        let run = run_required_command(&Host, &repo, command, None, VALIDATION_TIMEOUT_MS).unwrap();
+        assert!(
+            run.failures.is_empty(),
+            "{case}: a warning has no located identity: {:?}",
+            run.failures
+        );
+        let check = verify_base_failure(
+            &Host,
+            &repo,
+            base.trim(),
+            command,
+            &[],
+            "jrun-fixture",
+            ReplayBudget::new(COMPARISON_WINDOW),
+        )
+        .unwrap();
+        let baseline = cached_base_check(&Host, &repo, base.trim(), command, run.selection());
+        if reproduced {
+            assert!(
+                matches!(check.verdict, BaseFailureVerdict::Reproduced { .. }),
+                "{case}: {:?}",
+                check.verdict
+            );
+            let baseline = baseline.unwrap();
+            assert!(
+                baseline.reproduces(&run),
+                "{case}: delivery confirms it too"
+            );
+            assert!(
+                !known_red(&run, &baseline.result.as_ref().unwrap().failures),
+                "{case}: a warning is a red base, never a known-red test"
+            );
+        } else {
+            assert!(
+                !matches!(check.verdict, BaseFailureVerdict::Reproduced { .. }),
+                "{case}: {:?}",
+                check.verdict
+            );
+            assert!(
+                baseline.is_none_or(|baseline| !baseline.reproduces(&run)),
                 "{case}: delivery never reads it as a red base"
             );
         }
