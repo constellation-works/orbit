@@ -1434,8 +1434,12 @@ Decision requests are task history, so they live on the host that owns the task'
 workspace. Answering is a coordination write, which replicas and claimed workers refuse.
 A replica refuses every answer with `host_not_owner`, for any gate and any request id,
 known or unknown, because it cannot read the authoritative request to tell them apart.
-A claimed worker refuses a plugin request with `host_not_owner` and any other answer
-with the ordinary write refusal (`PolicyDenied`). The apply tool must run where the
+A claimed worker first looks up the request through its owner route, and refuses with
+`host_not_owner` only when that lookup identifies a plugin request. When the lookup fails
+or finds no plugin request (an unknown id included), it refuses with the ordinary write
+refusal (`PolicyDenied`) instead. So a plugin request whose lookup fails gets
+`PolicyDenied`, not `host_not_owner`. Every other answer on a claimed worker gets
+`PolicyDenied` too. Neither refusal applies an effect. The apply tool must run where the
 plugin and its workspace data live.
 
 **Rule: a plugin request is raised only on a task its plugin can apply on the same host,
@@ -1446,10 +1450,11 @@ Enforcement:
 - *Raise* (§12.3 step 5): the task, named or holder, is owned by this host, and the
   plugin is installed and enabled here for that workspace. Otherwise the raise is refused
   `host_not_owner` or `plugin_unavailable` and nothing is written.
-- *Answer* (§12.4 phase 1): an answer arriving through a runtime that does not own the
-  task is refused `host_not_owner`. A plugin that has since become unavailable on the
-  owner host refuses `plugin_unavailable`. Neither writes anything, and the request stays
-  open.
+- *Answer* (§12.4 phase 1): an answer to a plugin request arriving through a runtime that
+  does not own the task is refused `host_not_owner`. A replica refuses every answer that
+  way. A claimed worker does so only when its owner lookup identifies the request as a
+  plugin request (§12.9). A plugin that has since become unavailable on the owner host
+  refuses `plugin_unavailable`. Neither writes anything, and the request stays open.
 
 **Fit with distributions.** A distribution's workspace, installed plugins, secrets,
 `apply-tools.json` consent and optional `decision-mail` channel all live on that
@@ -1502,7 +1507,8 @@ All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kinds.rs`) expose
 | Stale task | Holder or named task closed, a newer revision for the subject was raised, the plugin withdrew it, or the manifest digest changed | `request_superseded` | Nothing (token rules as §5) | Superseded |
 | Plugin disabled | Plugin removed, disabled on the host or in the workspace, or apply tool revoked or suspended (§12.5) | `plugin_unavailable` | Nothing; token not consumed | Open until expiry |
 | Apply failure | The tool errors, times out, or its outcome is unknown | outcome `failed` / `unknown` | `decision_answered` + `decision_applied` (a timeout records outcome `unknown`) | Answered; never retried; operator inspects |
-| Host mismatch | Raise on a runtime that does not own the task, or a claimed worker. Answer on a replica, for any gate and any id. Answer on a claimed worker, for a plugin request | `host_not_owner`. A claimed worker's answer for any other gate gets `PolicyDenied` | Nothing | Unchanged |
+| Host mismatch | Raise on a runtime that does not own the task, or a claimed worker. Answer on a replica, for any gate and any id. Answer on a claimed worker whose owner lookup identifies a plugin request | `host_not_owner` | Nothing | Unchanged |
+| Claimed-worker lookup not a plugin | Answer on a claimed worker when the owner lookup finds no plugin request: another gate, an unknown id, or a lookup that fails | `PolicyDenied` (the ordinary write refusal) | Nothing | Unchanged |
 | Not a plugin's tool | `apply.tool` outside the caller's namespace, `agent_callable: true`, read-only, `mcp_scope != none`, or not allowlisted | `caller_not_allowed` / `answer_not_applicable` at raise | Nothing | Not raised |
 | Agent or automation answer | Any non-human answerer, including `precedent` | `caller_not_allowed` | Nothing | Open |
 
