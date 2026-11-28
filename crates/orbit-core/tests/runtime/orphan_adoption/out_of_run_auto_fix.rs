@@ -442,6 +442,103 @@ fn a_review_delivery_whose_pull_request_later_conflicts_is_adopted_by_an_auto_fi
     fx.assert_resumed(&leaf, 1);
 }
 
+/// Records one successful `pr_refresh` edge from `published` to `refreshed`
+/// on `leaf`'s pull request, the audit a drain pass follows back to the head
+/// the leaf published.
+fn record_audited_refresh(fx: &Fixture, leaf: &Leaf, published: &str, refreshed: &str) {
+    orbit_core::app::audit::record_audit_event(
+        &fx.runtime,
+        &orbit_store::contract::AuditEventInsertParams {
+            execution_id: format!("audit-pr-refresh-{}", leaf.number),
+            command: "pr_refresh".to_string(),
+            subcommand: Some("updated".to_string()),
+            tool_name: None,
+            target_type: Some("pull_request".to_string()),
+            target_id: Some(leaf.number.to_string()),
+            role: "system".to_string(),
+            status: orbit_types::telemetry::AuditEventStatus::Success,
+            exit_code: 0,
+            duration_ms: 0,
+            working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
+            arguments_json: Some(
+                json!({
+                    "step": "pr_refresh",
+                    "task_id": leaf.task,
+                    "actor": "resident",
+                    "pull_request": leaf.number,
+                    "head_branch": leaf.head,
+                    "base_branch": "main",
+                    "head_sha": published,
+                    "new_head_sha": refreshed,
+                })
+                .to_string(),
+            ),
+            stdout_truncated: None,
+            stderr_truncated: None,
+            error_message: None,
+            host: None,
+            pid: std::process::id(),
+            session_id: None,
+            workspace_id: Some(fx.runtime.workspace_id().unwrap()),
+            caller_machine_id: None,
+            caller_machine_name: None,
+            process_machine_id: None,
+            process_machine_name: None,
+            transport: None,
+            effective_capabilities: Default::default(),
+            origin_session_id: None,
+            mcp_call_id: None,
+            lease_id: None,
+            task_id: Some(leaf.task.clone()),
+            job_run_id: None,
+            activity_id: None,
+            step_index: None,
+        },
+    )
+    .unwrap();
+}
+
+/// A delivery that succeeded at review stays repairable after an Orbit-audited
+/// clean refresh of the head it published. A later conflict on that refreshed
+/// head is handed back. A head moved without that audit is still refused.
+fn a_review_delivery_on_an_audited_refresh_is_repaired_when_it_later_conflicts() {
+    let fx = fixture();
+    let leaf = fx.review_leaf(142);
+    let drain = fx.drain();
+
+    fx.blocked(&leaf, "pushed-by-someone-else", BOT, true, &[]);
+    let moved = fx.pass(&drain, "review", true);
+    assert_not_started(&moved, &leaf.task);
+    assert_skip_with(
+        &moved,
+        &leaf.task,
+        "publication_identity_changed",
+        &["#142", "published head"],
+    );
+    fx.assert_not_resumed(&leaf);
+
+    let refreshed = "audited-refresh-head";
+    record_audited_refresh(&fx, &leaf, PUBLISHED, refreshed);
+    fx.blocked(&leaf, refreshed, BOT, true, &[]);
+    let pass = fx.pass(&drain, "review", true);
+    let entry = started_of(&pass, &leaf.task);
+    assert_eq!(entry["blocker"], "conflict", "{pass}");
+    assert_eq!(entry["head_sha"], refreshed, "{pass}");
+    let retries = fx.retries(&leaf.run);
+    assert_eq!(retries.len(), 1, "the review leaf is resumed once");
+    let input = retries[0].input.as_ref().unwrap();
+    assert_eq!(input["auto_fix"], true);
+    assert_eq!(
+        input["completion"], "review",
+        "a repair never gains merge authority the leaf lacked"
+    );
+    assert_eq!(input["out_of_run_auto_fix"]["source_run_id"], leaf.run);
+    let seeded = fx.state(&retries[0].run_id);
+    assert_reused(&seeded, 0..4);
+    assert_eq!(seeded.next_step_index, 4, "completion reruns");
+    assert_eq!(fx.status(&leaf.task), TaskStatus::Review);
+}
+
 /// A requeued task keeps its closed earlier pull request and appends the
 /// fresh one: the repair pass observes and hands back the latest recorded
 /// pull request, not the closed first one.
@@ -1372,6 +1469,7 @@ crate::scenario_table!(
     fix_pr_resumes_a_finished_delivery_with_its_compacted_outputs,
     a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fix,
     a_review_delivery_whose_pull_request_later_conflicts_is_adopted_by_an_auto_fix_drain,
+    a_review_delivery_on_an_audited_refresh_is_repaired_when_it_later_conflicts,
     a_requeued_tasks_repair_observes_its_latest_recorded_pull_request,
     a_repair_reruns_the_completion_round_that_published_the_pull_requests_head,
     a_repair_reruns_the_second_round_when_it_is_the_one_that_failed,

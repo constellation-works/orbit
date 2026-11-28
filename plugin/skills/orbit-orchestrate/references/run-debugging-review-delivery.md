@@ -31,7 +31,10 @@ To repair a red or conflicting pull
 request, use the dashboard's **Fix PR** or an `--auto-fix` drain under
 [auto-fix authorization](orchestration-auto-fix.md#auto-fix-authorization). Fix PR
 resumes the succeeded leaf at its completion step under the leaf's own
-`completion`. An `--auto-fix` drain pass resumes it the same way while the pull request still carries the head the leaf published.
+`completion`. An `--auto-fix` drain pass resumes it the same way while the pull
+request still carries the head the leaf published, or an Orbit-audited clean
+refresh of that head. A head that moved some other way is listed as
+`publication_identity_changed` and left alone.
 
 A watch that
 ended without an entry (the task left review, or the pull request merged or

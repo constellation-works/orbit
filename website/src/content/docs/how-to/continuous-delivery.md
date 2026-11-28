@@ -242,6 +242,12 @@ A submitted run is not a delivered task; check the task itself.
 check fails or the branch conflicts with its base. It is off by default and
 never merges; add `--complete` to also merge and finish tasks.
 
+A later `--auto-fix` window can also repair a pull request from an earlier
+delivery that ended in `review`, once no run is watching that task. It does so
+when a required check fails or the branch conflicts, and only while the pull
+request still carries the commit that delivery published, or an Orbit-audited
+clean refresh of that commit. A commit moved some other way is left alone.
+
 ```bash
 orbit run auto --for 4h --auto-fix
 orbit run auto --for 4h --auto-fix --complete
