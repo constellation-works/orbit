@@ -96,14 +96,18 @@ binary, which serves an older build. Its nav rail has no Notices item, and its
 Tasks dock tabs are Drain, Notices, Residents and Log. The `--fixture-core`
 fixture answers `/api/tasks?group=status` with one section per status, as the
 Tasks board reads it, and gives the in-progress job the demo host's
-`machine_id`. The run writes this image and then stops at the Approve and Ship
-shot: its `#tasks-panel > .controls` selector no longer exists, so that run did
+`machine_id`. It also supplies three Backlog rows so the Approve and Ship shot
+can frame the list through its third row. The published Tasks image came from
+an earlier capture run, which stopped at the Approve and Ship shot because
+the old `#tasks-panel > .controls` selector no longer existed; that run did
 not regenerate the other images.
 
 The Fleet image was checked against the current dashboard on 2026-11-15 with
-synthetic workspace and host data. The Tasks, approval, Drain and Automation
-images were regenerated with `--fixture-core`, which intercepts dashboard API
-reads and uses synthetic workspace and host data. The run-detail image is a
+synthetic workspace and host data. Only the Tasks image was regenerated in
+`website/src/assets/dashboard/` on 2026-11-28. The published approval, Drain
+and Automation images were not regenerated for that update. The `--fixture-core`
+option intercepts dashboard API reads and uses synthetic workspace and host
+data. The run-detail image is a
 synthetic successful `task_pr_pipeline` sample with demo task and host labels;
 its dates and timing are illustrative. For live run-detail captures, the script
 replaces identifier-shaped task, friction and run labels in the capture DOM. Inspect

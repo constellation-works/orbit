@@ -124,6 +124,7 @@ if (selection === "--fixture-core") {
           },
           { id: "DEMO-001", title: "Refresh the dashboard guide", status: "backlog", priority: "medium", crew: "demo" },
           { id: "DEMO-002", title: "Document delivery capacity", status: "backlog", priority: "low", crew: "demo" },
+          { id: "DEMO-005", title: "Add a workspace health guide", status: "backlog", priority: "low", crew: "demo" },
         ];
         // The Tasks board reads `group=status`: one section per status, with its
         // true total and the rows it read. Empty statuses still get a section.
@@ -338,7 +339,7 @@ await tall(1600, async () => {
     const b = rows.at(-1).getBoundingClientRect();
     return { x: b.x, y: b.y, width: b.width, height: b.height };
   });
-  await shot("dashboard-approve-ship", [page.locator("#tasks-panel > .controls"), end]);
+  await shot("dashboard-approve-ship", [page.locator("main.tasks-layout > .controls"), end]);
 });
 
 // The Tasks dock: auto-drain status, its throttle note and Start a window.
