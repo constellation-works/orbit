@@ -615,6 +615,7 @@ a.back-action { display: inline-flex; align-items: center; box-sizing: border-bo
 .run-detail-actions .run-replay {
   margin-left: auto;
 }
+.run-events-pagination > span { font-size: var(--text-sm); }
 
 /* Run Detail — Gantt timeline */
 .gantt-panel {

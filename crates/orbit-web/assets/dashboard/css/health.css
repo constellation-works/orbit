@@ -130,6 +130,7 @@ td .rel-rate { font-size: var(--text-sm); }
 .incident-list-title { margin: 0; color: var(--fg); font: 600 var(--text-base) var(--font-sans); }
 .incident-list-count { color: var(--fg-mute); font: 400 var(--text-sm) var(--font-mono); }
 .incident-search-wrap { flex: 1 1 200px; min-width: 0; }
+.incident-search-wrap > .visually-hidden { font-size: var(--text-sm); }
 .incident-search {
   width: 100%; min-height: 40px; padding: 0 var(--space-12); border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--bg-elev); color: var(--fg); font: var(--text-md) var(--font-sans);
@@ -512,7 +513,7 @@ td .rel-rate { font-size: var(--text-sm); }
 }
 .doctor-copy:hover { text-decoration: underline; }
 .doctor-copy:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: var(--radius-2xs); }
-.doctor-passing > summary { cursor: pointer; padding: var(--space-12) var(--space-14); color: var(--fg-dim); }
+.doctor-passing > summary { cursor: pointer; padding: var(--space-12) var(--space-14); color: var(--fg-dim); font-size: var(--text-sm); }
 .doctor-passing .doctor-check,
 .doctor-passing .doctor-preview { color: var(--fg-dim); }
 /* No room for a pane: the fix opens under its row, which reads as a disclosure. */

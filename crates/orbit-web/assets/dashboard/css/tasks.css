@@ -18,6 +18,8 @@
 /* The Tasks column is frameless: its status chips sit on the canvas, and
    each status group below is its own card. */
 #tasks-panel { background: transparent; border: 0; border-radius: 0; overflow: visible; }
+#tasks-count,
+#task-filter-summary { font-size: var(--text-sm); }
 /* A task opened by ID that the current filter or page would hide: it shows
    in the pane under a note saying it is outside the list. */
 .pinned-external {

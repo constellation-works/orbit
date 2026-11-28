@@ -166,6 +166,7 @@ tr.audit-detail-row td {
   color: var(--fg-mute);
 }
 .codebase-search[hidden] { display: none; }
+.codebase-search .visually-hidden { font-size: var(--text-sm); }
 .codebase-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font-family: var(--font-mono); font-size: var(--text-md); }
 .codebase-search:focus-within { border-color: var(--accent); }
 
