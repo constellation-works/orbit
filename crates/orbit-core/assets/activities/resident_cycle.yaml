@@ -126,6 +126,13 @@ spec:
 
     Delivery recovery. With `recover`, use `orbit.task.recover` action
     `resume_delivery` for a blocked task's exact stopped failed or held run.
+    An open decision on that task stops recovery, except a `block_triage`
+    request that final recovery raised when it has no human action, its risk
+    tier and every answer's risk tier are `routine` or `reversible`, and no
+    answer archives, rejects or lands the task. Such a request permits
+    `resume_delivery`. Recovery does not answer it, so the ban on answering,
+    reversing or setting `auto` on a decision still holds. Any other open
+    decision is the operator's: do not call recovery past it.
     Give the observed failure and remaining task work in `diagnosis`. One
     attempt per cycle. The recovery leaf resumes the preserved candidate on
     the current base and may make the source changes needed to finish it. It

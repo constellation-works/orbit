@@ -854,3 +854,36 @@ fn resident_cycle_activity_aligns_with_single_accepted_checkpoint_retry_rule() {
         "resident_cycle.yaml must distinguish write-free validation refusals from stale or already-accepted refusals"
     );
 }
+
+#[test]
+fn resident_cycle_activity_names_the_final_recovery_triage_case_that_permits_recovery() {
+    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
+    // Wrapped YAML lines read as one sentence, so match on joined words.
+    let prompt = activity.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        prompt.contains("`block_triage` request that final recovery raised"),
+        "resident_cycle.yaml must name the gate and raiser that permit recovery"
+    );
+    assert!(
+        prompt.contains("its risk tier and every answer's risk tier are `routine` or `reversible`"),
+        "resident_cycle.yaml must bound the permitted request and its answers by risk tier"
+    );
+    assert!(
+        prompt.contains("no answer archives, rejects or lands the task"),
+        "resident_cycle.yaml must exclude answers that archive, reject or land"
+    );
+    assert!(
+        prompt.contains("Such a request permits `resume_delivery`"),
+        "resident_cycle.yaml must state that the permitted request allows resume_delivery"
+    );
+    assert!(
+        prompt.contains(
+            "the ban on answering, reversing or setting `auto` on a decision still holds"
+        ),
+        "resident_cycle.yaml must keep the ban on answering the permitted decision"
+    );
+    assert!(
+        prompt.contains("never answer, reverse, or set `auto` on a decision"),
+        "resident_cycle.yaml must keep the hard rule against answering decisions"
+    );
+}
