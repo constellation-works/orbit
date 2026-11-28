@@ -767,17 +767,24 @@ through the request-owner index (§2.3) and a live recheck. A task id is not a
 decision-member key, so it is not observable. Absence from one observation
 page does not settle a request the host still reports as open.
 
-**Already notified state from a task key.** Persisted member state may still
+**Migrating state from a task key.** Persisted member state may still
 hold a pending or assessed record under the task id, which is what the trigger
 emitted before this rule. The observed-key set also keeps every `task_ids`
 entry, so that leftover is not dropped merely because the new members name the
 task. Before the fold, a decision-specific preparation on the member host
-rewrites those records. `absorb` itself does not change. If the leftover
-fingerprint equals an open request id on that task, that request is assessed
-at that fingerprint and is not notified again, and the task-id record is
-removed. Every other open request on the task is a new member and notifies
-once. A task-id record whose fingerprint matches no open request is removed
-and suppresses nothing.
+rewrites those records according to their state. `absorb` itself does not
+change. If a legacy pending member's fingerprint equals an open request id on
+that task, preparation rekeys it to that request id using the newly observed
+member's current task, evidence and fingerprint, while preserving the legacy
+member's `first_seen` and unchanged-fingerprint `changed_at`. It remains
+pending and eligible for notification; migration does not count as a send or
+assessment, and the normal debounce clock decides when it can fire. If a legacy
+assessment's `resulting_fingerprint` equals an open request id, preparation
+rekeys that assessment to the request id and preserves its assessment, so the
+request does not notify again. Both matching cases remove the task-id record.
+Every other open request on the task is a new member and notifies once. A
+task-id record whose pending fingerprint or assessed resulting fingerprint
+matches no open request is removed and suppresses nothing.
 
 **Raising.** Requests are raised by the mechanisms that create the hold, in the
 same write: final recovery's `decide`/`escalate` decisions (formerly `record_block_triage`); pilot
@@ -1583,7 +1590,8 @@ request-identity notification, `decision-mail` support and first downstream adop
    open request, plus a `someday` holder tagged `plugin-request:<ns>`, plus any
    other open task that has an open `plugin_request`. Non-plugin requests
    outside those four statuses stay unobserved. A legacy task-id pending or
-   assessed record is migrated as §7.1 describes, then removed. Depends on: 1.
+   assessed record is migrated by state as §7.1 describes, then removed.
+   Depends on: 1.
    Acceptance: one deterministic fixture in
    `crates/orbit-core/tests/runtime/decision_requested.rs`, on one holder and
    two open subjects, using the routine's debounce clock and store transitions
@@ -1594,10 +1602,17 @@ request-identity notification, `decision-mail` support and first downstream adop
    withdrawing only the second releases the second without assessing it, and
    does not re-queue the first. A new revision of the second becomes pending
    once under the new request id. A deduped re-raise of the still-open first
-   does not enter pending. The existing single-request cases still hold, with
-   the member key equal to the request id: fire once, no refire at the same
-   fingerprint, release on answer, and release on supersession both before
-   fire and while active.
+   does not enter pending. Add deterministic upgrade fixtures seeded separately
+   with a legacy task-id pending member and a legacy task-id assessment, each
+   matching an open request id. With a fixed routine clock, the pending case
+   rekeys to pending under the request id, keeps its debounce timestamps,
+   remains eligible, and fires only when due; it is not assessed by migration.
+   The assessed case rekeys the assessment under the request id and starts no
+   duplicate attempt. Both cases remove the task-id entry. A stale task-id
+   record with no matching open request suppresses no new member. The existing
+   single-request cases still hold, with the member key equal to the request
+   id: fire once, no refire at the same fingerprint, release on answer, and
+   release on supersession both before fire and while active.
 5. **Remaining — channel and mail (`orbit-decision-mail`).** `orbit.decision.submit` returns the
    derived apply outcome, and `orbit-decision-mail` renders `plugin_request` items
    (summary and answers, both single and digest) and reports the actual apply outcome in
@@ -1610,11 +1625,14 @@ request-identity notification, `decision-mail` support and first downstream adop
 ### 12.12 Compatibility
 
 - **Decision member keys.** `DecisionRequested` members persisted before §7.1
-  are keyed by task id. §12.11 slice 4 migrates an assessed fingerprint that
-  still matches an open request id onto that request id, then drops the
-  task-id record. A sibling that was never that fingerprint notifies once.
-  Until a host runs that slice, two open subjects on one task still collapse
-  to one member. The slice's release note says so.
+  are keyed by task id. §12.11 slice 4 preserves the state when rekeying a
+  matching legacy record: pending stays pending with its debounce timestamps,
+  so an unsent request remains eligible; an assessment whose resulting
+  fingerprint matches an open request id moves to that request id and still
+  suppresses a duplicate. Both remove the task-id entry. A record matching no
+  open request suppresses nothing, and a sibling that was never that
+  fingerprint notifies once. Until a host runs that slice, two open subjects
+  on one task still collapse to one member. The slice's release note says so.
 - **Persisted enums.** `DecisionGate::PluginRequest` and
   `DecisionBinding::PluginObject` are new variants of closed, persisted serde enums, so
   they follow retain-don't-remove from their first release, like `ExecutionFailed` in
