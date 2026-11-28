@@ -95,12 +95,13 @@ function pilotDisabledReason(task, mutable, running) {
 export function appendPilotControls(actions, task, detail, context, mutable) {
   const running = pilotRunsByTask.get(taskShared.taskDispatchIdentity(task));
   const reason = pilotDisabledReason(task, mutable, running);
+  const preparing = Boolean(taskReadiness.readinessOf(task)?.preparing);
   const help = task.status === "backlog"
     ? "Re-check this task's selectors and complexity with a task-pilot run; it never dispatches the task"
     : "Assess this task with a task-pilot run: it re-checks selectors and complexity and never approves or dispatches the task";
   const btn = el("button", {
     class: "action pilot",
-    text: running ? "piloting…" : "run pilot",
+    text: running ? "piloting…" : preparing ? "pilot running…" : "run pilot",
     "aria-description": reason || help,
   });
   btn.disabled = Boolean(reason);
