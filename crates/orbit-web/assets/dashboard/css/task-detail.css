@@ -515,16 +515,19 @@
   flex: 0 0 auto;
   width: 100%;
 }
-/* Each state is selected only after the preceding natural width overflows. */
+/* Each data-fit state applies its own stage and every earlier one, in the order
+   fitTaskLevers tries them: hide-risk, hide-host, short, dot. The first state
+   whose row fits is kept, so a removed pill returns as soon as the pane widens. */
 .task-levers-help { display: none; flex: 0 0 auto; }
 .task-levers-controls:not([data-fit="full"]) .task-levers-help { display: inline-flex; }
-.task-levers-controls:not([data-fit="full"]) .task-crew-select {
+.task-levers-controls:is([data-fit="short"], [data-fit="dot"]) .task-crew-select {
   max-width: 75px;
   text-overflow: ellipsis;
 }
 /* The read-only crew is a span, not a select: cap the chip and let its name
-   shrink so the row and its hint stay inside the pane. */
-.task-levers-controls:not([data-fit="full"]) .task-chip-crew:not(.task-crew-control) {
+   shrink so the row and its hint stay inside the pane. The editable crew's
+   wrapper is not a chip; it keeps its width, and its select is capped inside. */
+.task-levers-controls:is([data-fit="short"], [data-fit="dot"]) .task-chip.task-chip-crew {
   flex: 0 1 auto;
   max-width: 110px;
 }
@@ -533,34 +536,24 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.task-levers-controls:not([data-fit="full"]) .task-os-readout,
-.task-levers-controls:not([data-fit="full"]) .risk-label,
-.task-levers-controls:not([data-fit="full"]) .risk-value { display: none; }
-.task-levers-controls:is([data-fit="dot"], [data-fit="hide-risk"], [data-fit="hide-host"]) .task-complexity-select {
+/* The Risk pill goes whole at the first stage; its value is in the row hint. */
+.task-levers-controls:is([data-fit="hide-risk"], [data-fit="hide-host"], [data-fit="short"], [data-fit="dot"]) .task-risk-hint,
+.task-levers-controls:is([data-fit="hide-host"], [data-fit="short"], [data-fit="dot"]) .task-chip-host { display: none; }
+.task-levers-controls[data-fit="dot"] .task-complexity-select {
   width: 28px;
   padding: 0;
   color: transparent;
   background-image: none;
 }
-.task-levers-controls:is([data-fit="dot"], [data-fit="hide-risk"], [data-fit="hide-host"]) .task-chip-risk {
-  width: 28px;
-  padding: 0;
-  justify-content: center;
-}
-.task-levers-controls:is([data-fit="dot"], [data-fit="hide-risk"], [data-fit="hide-host"]) .task-chip-risk::before,
-.task-levers-controls:is([data-fit="dot"], [data-fit="hide-risk"], [data-fit="hide-host"]) .complexity-cell::before {
+.task-levers-controls[data-fit="dot"] .complexity-cell::before {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   mask: none;
   -webkit-mask: none;
-}
-.task-levers-controls:is([data-fit="dot"], [data-fit="hide-risk"], [data-fit="hide-host"]) .complexity-cell::before {
   top: 10.5px;
   left: 10.5px;
 }
-.task-levers-controls:is([data-fit="hide-risk"], [data-fit="hide-host"]) .task-risk-hint,
-.task-levers-controls[data-fit="hide-host"] .task-chip-host { display: none; }
 
 .task-chip {
   display: inline-flex;

@@ -93,12 +93,15 @@ export function buildTaskMeta(task, context, { editor, showsEditor, drain }) {
 
 // Fit against the pane, not the viewport. Reconsider every stage from the
 // natural row when the pane or its contents change, so widening restores it.
+// The Risk and host pills go first, whole: the host repeats the task's os tag
+// and risk is informational, and the row hint keeps both values. Only then
+// does crew shorten and complexity compact to a dot.
 function fitTaskLevers(controls) {
   const help = infoHint("");
   help.classList.add("task-levers-help");
   help.setAttribute("role", "img");
   controls.appendChild(help);
-  const stages = ["short", "dot", "hide-risk", "hide-host"];
+  const stages = ["hide-risk", "hide-host", "short", "dot"];
   let frame = 0;
   const fit = () => {
     frame = 0;
