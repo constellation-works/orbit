@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "Spec for task holds: an optional reason and release condition for `no-drain`, with planned enforcement and a `held_ready` attention item"
+summary: "Spec for optional task holds: a reason and release condition for `no-drain`, with a `held_ready` attention item"
 last_validated: 2026-11-28
 title: Spec — Task hold
 owner: claude
@@ -16,9 +16,9 @@ last_updated: 2026-11-28
 
 A **hold** records a short reason and release condition for a task tagged `no-drain`,
 along with who set it and when. The first phase accepts and reads holds alongside tag-only
-writes. Later phases make the tag require a hold and give a backlog task that only the tag
-keeps out of a drain one `held_ready` attention item. The operator approved the staged design
-on 2026-11-28 ([ORB-29623]). The [phasing](#phasing) below tracks enforcement, attention and
+writes. Later phases give a backlog task that only the tag keeps out of a drain one
+`held_ready` attention item and add the dashboard surface. The operator approved the staged
+design on 2026-11-28 ([ORB-29623]). The [phasing](#phasing) below tracks attention and
 dashboard work separately.
 
 ## Why This Exists
@@ -72,13 +72,11 @@ A task has at most one hold:
 The human CLI carries the same three as `--hold-reason` with `--hold-until`, and
 `--release-hold`.
 
-**Refusals.** Each is one line that names the `hold` input and changes nothing:
+**Validation errors.** Each is one line that names the `hold` input and changes nothing:
 
 - A `hold` with a missing, empty, multi-line or over-long `reason` or `until`.
 - A write that sets a `hold` and sends `tags` without `no-drain`.
 - A write that releases a `hold` and sends `tags` with `no-drain`.
-- In the enforcement phase only, a write whose `tags` adds `no-drain` to a task that has no
-  hold and supplies no `hold`. This applies to every writer, including the CLI and dashboard.
 
 **Recorded.** Task history gains `hold_set`, carrying the reason and the release condition
 in the existing event note, and `hold_released`. Each records its actor and time. The v1 task
@@ -171,24 +169,18 @@ reader who wants only the unexplained holds asks for `--kind held_ready --severi
   item shows the setter and the date, and the reader judges whether the reason still holds.
 - **A workspace with many deliberate holds gets that many `low` items,** up to the
   per-workspace cap. They stay until each hold is released.
-- **The refusal breaks every writer of the tag.** A call that adds `no-drain` and worked
-  before is refused after. The shipped skill text, the [configuration reference](../../../config/workflow-tags.md#the-no-drain-task-tag) and the dashboard's tag
-  control change in earlier phases, so they pass a hold before the refusal exists. An
-  adopter's own skills, briefs and scripts that add the tag have from phase 1 until the
-  refusal to do the same, and fail after it if they have not.
-- **Between the first phase and the refusal a hold is optional.** A tag added in that window
-  without one reads as held with no reason recorded, like a tag from before the change.
+- **A hold remains optional.** A tagged task without a record stays excluded and reads as
+  held with no reason recorded.
 - **A required reason can be a useless one.** Orbit checks that the two texts are present,
   not that they say anything.
-- **Configured writers need an audit before enforcement.** Auto-task templates can pass
-  configured tags through to the created task. Agent review and QA sweeps can also supply
-  tags on their task filings.
+- **Configured writers can supply holds.** Auto-task templates can pass configured tags
+  through to the created task. Agent review and QA sweeps can also supply tags on their task
+  filings.
 
 ## Phasing
 
-The refusal ships last, on its own. An Orbit that predates the `hold` input rejects it as an
-unknown field, and an Orbit with the refusal rejects the tag without it. Shipped together they
-would leave a caller no write that works on both versions.
+The hold record, attention item and dashboard are separate phases. A tag-only write remains
+valid throughout; a writer can add a hold when it has a reason and release condition.
 
 1. **The record, with an optional input** ([ORB-29656]). The `hold` field, the `hold` input on
    add and update, the CLI flags, the history events, the readouts in `orbit.task.show`,
@@ -199,14 +191,13 @@ would leave a caller no write that works on both versions.
    `next`, and the skill's attention reference.
 3. **The dashboard** ([ORB-29658]). The hold on a task's detail, and the two texts in the tag
    control.
-4. **The refusal** ([ORB-29662]). Turned on once every host runs an Orbit that accepts the
-   input and the known writers of the tag pass a hold: the shipped skills from phase 1, the
-   dashboard from phase 3, and the adopter's own skills. This is the breaking change.
+4. **Dropped planned phase — refusal of `no-drain` without a hold** ([ORB-29662]). Daniel rejected it:
+   “I don't think we need this feature ORB-29662”.
 
 ## Acceptance
 
-- Given a write that adds `no-drain` with no `hold`, phase 1 accepts it as an unrecorded
-  hold. Phase 4 refuses it in one line naming `hold` and leaves the task unchanged.
+- Given a write that adds `no-drain` with no `hold`, it succeeds and leaves the task with no
+  recorded hold.
 - Given `hold: {reason, until}` on a task without the tag, the task gains the tag and the
   record, and history shows `hold_set` with the writer.
 - Given `hold: {}`, or `tags` without `no-drain`, the task has neither the tag nor the record,
@@ -225,10 +216,10 @@ would leave a caller no write that works on both versions.
 
 ## Task References
 
-- [ORB-29623] — designed the hold record, the refusal and the `held_ready` kind.
+- [ORB-29623] — designed the optional hold record and the `held_ready` kind.
 - [ORB-29656] — builds the hold record and the optional `hold` input.
 - [ORB-29657] — builds the `held_ready` kind.
 - [ORB-29658] — shows a hold on the dashboard and asks for it in the tag control.
-- [ORB-29662] — turns on the refusal of `no-drain` without a hold.
+- [ORB-29662] — rejected. Daniel: “I don't think we need this feature ORB-29662”.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
