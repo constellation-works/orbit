@@ -44,6 +44,7 @@ define_task_show_projection_fields!(
     "dependencies",
     "resolved_dependencies",
     "tags",
+    "hold",
     "required_tools",
     "granted_tools",
     "requires_labels",
@@ -270,6 +271,7 @@ pub fn task_show_record_field_json(task: &Task, field: &str) -> Option<Value> {
         "acceptance_criteria" => Some(json!(task.acceptance_criteria)),
         "dependencies" => Some(json!(task.dependencies())),
         "tags" => Some(json!(task.tags)),
+        "hold" => Some(json!(task.hold)),
         "required_tools" => Some(json!(task.required_tools)),
         "granted_tools" => Some(json!(task.granted_tools)),
         "requires_labels" => Some(json!(task.requires_labels)),
@@ -339,10 +341,10 @@ fn reference_field_json(
 /// (`orbit.task.show`, `orbit.task.list`, write responses) and the dashboard.
 ///
 /// It carries [`TASK_SHOW_PUBLIC_DTO_FIELDS`] in that order, each with the
-/// value its `--fields` projection answers, then `granted_tools`,
-/// `requires_labels`, `not_before`, `os_requirement` and `readiness` when the
-/// task has them. A surface adds its own sidecars and extras to the returned object; a
-/// host specializes `os_requirement` with the stored crew executor constraint.
+/// value its `--fields` projection answers, plus optional fields such as
+/// `hold`, `granted_tools`, `not_before`, `os_requirement` and `readiness`.
+/// A surface adds its own sidecars and extras to the returned object. A host
+/// specializes `os_requirement` with the stored crew executor constraint.
 pub fn task_base_json(
     task: &Task,
     status_by_id: &BTreeMap<String, TaskStatus>,
@@ -364,6 +366,9 @@ pub fn task_base_json(
     }
     if !task.granted_tools.is_empty() {
         object.insert("granted_tools".to_string(), json!(task.granted_tools));
+    }
+    if let Some(hold) = &task.hold {
+        object.insert("hold".to_string(), json!(hold));
     }
     if !task.requires_labels.is_empty() {
         object.insert("requires_labels".to_string(), json!(task.requires_labels));

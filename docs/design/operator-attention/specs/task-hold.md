@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "Spec, approved and not built: a hold record that states why a task is tagged `no-drain` and what releases it, the refusal of the tag without one, and the `held_ready` attention kind for a backlog task only the tag holds"
+summary: "Spec for task holds: an optional reason and release condition for `no-drain`, with planned enforcement and a `held_ready` attention item"
 last_validated: 2026-11-28
 title: Spec — Task hold
 owner: claude
@@ -14,12 +14,12 @@ last_updated: 2026-11-28
 
 # Spec: Task hold
 
-A task tagged `no-drain` carries a **hold**: a short reason, a short release condition, who
-set it and when. The tag cannot be added without one. A backlog task that the tag alone keeps
-out of a drain becomes one attention item of kind `held_ready`, which shows the hold or says
-that none was recorded. The operator approved this design on 2026-11-28 ([ORB-29623]). Nothing
-in this spec is built, and the kind is not in the
-[item spec](./attention-item.md#kinds-and-sources-of-truth) until its build task adds it.
+A **hold** records a short reason and release condition for a task tagged `no-drain`,
+along with who set it and when. The first phase accepts and reads holds alongside tag-only
+writes. Later phases make the tag require a hold and give a backlog task that only the tag
+keeps out of a drain one `held_ready` attention item. The operator approved the staged design
+on 2026-11-28 ([ORB-29623]). The [phasing](#phasing) below tracks enforcement, attention and
+dashboard work separately.
 
 ## Why This Exists
 
@@ -46,9 +46,8 @@ A task has at most one hold:
 | `set_by` | string, required | The writer, from the write's provenance, as task history records an actor |
 | `set_at` | RFC 3339 string, required | When the hold was set or last replaced |
 
-- **The record and the tag move together.** Setting a hold adds `no-drain`. Removing
-  `no-drain` clears the hold. For a task written after this ships, the tag is present exactly
-  when the record is.
+- **The record follows the tag.** Setting a hold adds `no-drain`. Removing
+  `no-drain` clears the hold. The first phase also accepts the tag alone.
 - **The tag stays the switch.** Admission, drain-window approval, scheduled pilots, the
   resident guard and follower admission keep reading the tag, and none of them reads the
   record. A hold changes nothing about what `no-drain` excludes.
@@ -75,13 +74,17 @@ The human CLI carries the same three as `--hold-reason` with `--hold-until`, and
 
 **Refusals.** Each is one line that names the `hold` input and changes nothing:
 
-- A write whose `tags` adds `no-drain` to a task that has no hold, with no `hold` in the same
-  write. This applies to every writer, the operator's CLI and the dashboard included.
 - A `hold` with a missing, empty, multi-line or over-long `reason` or `until`.
 - A write that sets a `hold` and sends `tags` without `no-drain`.
+- A write that releases a `hold` and sends `tags` with `no-drain`.
+- In the enforcement phase only, a write whose `tags` adds `no-drain` to a task that has no
+  hold and supplies no `hold`. This applies to every writer, including the CLI and dashboard.
 
-**Recorded.** Task history gains `hold_set`, carrying the reason and the release condition,
-and `hold_released`. Each names its actor like any other entry.
+**Recorded.** Task history gains `hold_set`, carrying the reason and the release condition
+in the existing event note, and `hold_released`. Each records its actor and time. The v1 task
+envelope and event schema stay unchanged. Older readers still see the tag and can read the
+events. A legacy writer's tag removal also ends the hold, so re-adding the bare tag does
+not resurrect it.
 
 **Who may write.** Whoever may edit the task's tags today. A hold adds no authority and
 protects nothing: any such writer can release a hold another writer set, and history shows
@@ -177,10 +180,9 @@ reader who wants only the unexplained holds asks for `--kind held_ready --severi
   without one reads as held with no reason recorded, like a tag from before the change.
 - **A required reason can be a useless one.** Orbit checks that the two texts are present,
   not that they say anything.
-- **Not yet read from the code:** whether any configuration surface files tasks with
-  configured tags that could include `no-drain` (auto-tasks, sweep filing), and how a host on
-  an older Orbit reads a task that carries the new field. The first build task settles the
-  second before the field is added, and the refusal's task settles the first.
+- **Configured writers need an audit before enforcement.** Auto-task templates can pass
+  configured tags through to the created task. Agent review and QA sweeps can also supply
+  tags on their task filings.
 
 ## Phasing
 
@@ -203,8 +205,8 @@ would leave a caller no write that works on both versions.
 
 ## Acceptance
 
-- Given a write that adds `no-drain` with no `hold`, the write is refused in one line naming
-  `hold`, and the task is unchanged.
+- Given a write that adds `no-drain` with no `hold`, phase 1 accepts it as an unrecorded
+  hold. Phase 4 refuses it in one line naming `hold` and leaves the task unchanged.
 - Given `hold: {reason, until}` on a task without the tag, the task gains the tag and the
   record, and history shows `hold_set` with the writer.
 - Given `hold: {}`, or `tags` without `no-drain`, the task has neither the tag nor the record,

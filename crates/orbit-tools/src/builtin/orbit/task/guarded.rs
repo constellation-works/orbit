@@ -357,6 +357,7 @@ pub(super) fn write(
 /// Relation types and `regression_from` attribution are not repeated on the
 /// wire schema; they live in the installed Orbit skill `references/task-fields-*.md` references.
 pub(super) fn extend_create_schema(value: &mut Value) {
+    add_hold_schema(value, false);
     value["allOf"] = json!([{
         "if":{"required":["request_id"]},
         "then":{"required":["workspace","description","acceptance_criteria"],"propertyNames":{"enum":["workspace","request_id","title","description","acceptance_criteria","priority","crew"]},"properties":{"acceptance_criteria":{"type":"array","items":{"type":"string"}},"crew":{"type":["string","null"]}}},
@@ -372,6 +373,7 @@ pub(super) fn extend_create_schema(value: &mut Value) {
 /// in the installed Orbit skill `references/task-fields-*.md` references; the host still
 /// validates the object.
 pub(super) fn extend_update_schema(value: &mut Value) {
+    add_hold_schema(value, true);
     value["properties"]["verdict"] = json!({
         "type": "object",
         "description": "Review verdict."
@@ -384,4 +386,22 @@ pub(super) fn extend_update_schema(value: &mut Value) {
             {"propertyNames":{"enum":["workspace","request_id","id","expected_revision","status","title","description","acceptance_criteria","priority","crew"]},"properties":{"acceptance_criteria":{"type":"array","items":{"type":"string"}}}}
         ]}
     }]);
+}
+
+fn add_hold_schema(value: &mut Value, allow_release: bool) {
+    let hold = &mut value["properties"]["hold"];
+    let description = hold["description"].take();
+    let text = json!({"type":"string","minLength":1,"maxLength":240});
+    *hold = json!({
+        "type": "object",
+        "description": description,
+        "properties": {"reason": text, "until": text},
+        "additionalProperties": false
+    });
+    let set = json!({"required":["reason","until"]});
+    if allow_release {
+        hold["oneOf"] = json!([set, {"maxProperties":0}]);
+    } else {
+        hold["required"] = set["required"].clone();
+    }
 }

@@ -2,8 +2,8 @@ use chrono::{DateTime, Utc};
 use orbit_types::identity::OrbitId;
 use orbit_types::task::{
     CrewSource, ExternalRef, OrchestratorModelSource, TaskArtifact, TaskComment, TaskComplexity,
-    TaskDecision, TaskHistoryEntry, TaskOrigin, TaskPriority, TaskRelation, TaskStatus, TaskType,
-    TaskWriteProvenance,
+    TaskDecision, TaskHistoryEntry, TaskHoldText, TaskOrigin, TaskPriority, TaskRelation,
+    TaskStatus, TaskType, TaskWriteProvenance,
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,8 @@ pub struct TaskCreateParams {
     pub dependencies: Vec<OrbitId>,
     pub relations: Vec<TaskRelation>,
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<TaskHoldText>,
     pub required_tools: Vec<String>,
     /// Operator-granted tools. A non-empty grant is recorded as a
     /// `granted_tools_changed` history event in the creating bundle commit;
@@ -96,6 +98,8 @@ pub struct TaskDocumentUpdateParams {
     pub dependencies: Option<Vec<OrbitId>>,
     pub relations: Option<Vec<TaskRelation>>,
     pub tags: Option<Vec<String>>,
+    /// Set or replace the hold. Removing its tag releases it in the same write.
+    pub hold: Option<TaskHoldText>,
     /// Replacement operator-granted tools; an empty list clears the grant.
     /// The caller authorizes the change and records its history entry.
     pub granted_tools: Option<Vec<String>>,

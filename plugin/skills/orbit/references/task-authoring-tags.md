@@ -9,16 +9,21 @@ Contents:
 
 ## `no-drain` tag for orchestrator-owned work
 
-Tag a task `no-drain` when you file it for your own session to implement, so a
-live drain does not race you for it. No `orbit run auto` drain, pull-drain
+When you file a task for your own session to implement, pass
+`hold: {"reason":"My session is implementing this","until":"My session closes"}`
+to `orbit.task.add` or `orbit.task.update`. Each field takes 1 to 240 characters
+of single-line text. Orbit adds `no-drain` and records the writer and time. If
+you also pass `tags`, include `no-drain` in that list. Tag-only writes still work.
+
+No `orbit run auto` drain, pull-drain
 follower or automatic admission pass admits it (readiness reports
 `no_drain_tag`), and drain-window auto-approval never approves it — it implies
 `no-auto-approve`, though task-pilot may still assess it.
 
-An explicit
-`orbit run ship <id>` and an interactive claim still work. Remove the tag with
-`orbit.task.update` (full tag list without `no-drain`) to make it drain-eligible
-again.
+An explicit `orbit run ship <id>` and an interactive claim still work. Release
+with `orbit.task.update` and `hold: {}`, or send the full tag list without
+`no-drain`. Both clear the hold and remove the tag. A release condition is
+read by people. Use `not_before` for a date and a dependency for another task.
 
 ## UI tag
 

@@ -88,6 +88,20 @@ pub(super) const WRITE_PROJECTION_PARAMS: &[ParamSpec] = &[
     mcp_only("field", ParamType::String, "Single response field."),
 ];
 
+const HOLD_REASON_FLAG: ParamSpec = preserve_empty(cli_only(
+    "hold_reason",
+    ParamType::String,
+    flag_named("hold-reason", "REASON"),
+    "Reason to keep the task out of automatic drains. Use with --hold-until",
+));
+
+const HOLD_UNTIL_FLAG: ParamSpec = preserve_empty(cli_only(
+    "hold_until",
+    ParamType::String,
+    flag_named("hold-until", "CONDITION"),
+    "Condition for releasing the hold. Use with --hold-reason",
+));
+
 /// The CLI-only options, carried as one object.
 const CLI_OPTIONS_PARAM: ParamSpec = ParamSpec {
     name: TASK_CLI_OPTIONS_PARAM,
@@ -136,6 +150,8 @@ pub(super) const ADD: TaskOperation = TaskOperation {
             "acceptance_criteria",
             "dependencies",
             "tags",
+            "hold_reason",
+            "hold_until",
             "required_tools",
             "granted_tools",
             "requires_labels",
@@ -209,6 +225,9 @@ pub(super) const ADD: TaskOperation = TaskOperation {
                 flag_with_delimiter("tag", &[], None),
                 "Task tags. Repeat or comma-separate for multiple tags. `os:linux`, `os:macos` or `os:windows` limits which host OS may run the task; any other `os:` value is rejected",
             ),
+            mcp_only("hold", ParamType::Object, "Set a hold and add no-drain."),
+            HOLD_REASON_FLAG,
+            HOLD_UNTIL_FLAG,
             both(
                 "required_tools",
                 ParamType::StringList,
@@ -398,6 +417,9 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
             "acceptance_criteria",
             "dependencies",
             "tags",
+            "hold_reason",
+            "hold_until",
+            "release_hold",
             "granted_tools",
             "requires_labels",
             "not_before",
@@ -481,6 +503,19 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 "New tags.",
                 flag_with_delimiter("tag", &[], None),
                 "Replacement task tags; repeat or comma-separate. `os:linux|macos|windows` limits the host OS",
+            ),
+            mcp_only(
+                "hold",
+                ParamType::Object,
+                "Set a hold or release it with {}.",
+            ),
+            HOLD_REASON_FLAG,
+            HOLD_UNTIL_FLAG,
+            cli_only(
+                "release_hold",
+                ParamType::Switch,
+                CliArgKind::flag("release-hold"),
+                "Release the hold and remove the no-drain tag",
             ),
             preserve_empty(both(
                 "granted_tools",

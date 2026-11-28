@@ -48,6 +48,7 @@ fn task(status: TaskStatus, with_pr: bool) -> Task {
         created_at: Utc::now(),
         updated_at: Utc::now(),
         context_creation_sealed_at: None,
+        hold: None,
         not_before: None,
     }
 }

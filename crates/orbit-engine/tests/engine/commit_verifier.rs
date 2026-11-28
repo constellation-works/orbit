@@ -86,6 +86,7 @@ fn fixture_task() -> Task {
         created_at: now,
         updated_at: now,
         context_creation_sealed_at: None,
+        hold: None,
         not_before: None,
     }
 }

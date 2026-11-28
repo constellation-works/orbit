@@ -25,6 +25,15 @@ Options:
       --tag <TAGS>
           Replacement task tags; repeat or comma-separate. `os:linux|macos|windows` limits the host OS
 
+      --hold-reason <REASON>
+          Reason to keep the task out of automatic drains. Use with --hold-until
+
+      --hold-until <CONDITION>
+          Condition for releasing the hold. Use with --hold-reason
+
+      --release-hold
+          Release the hold and remove the no-drain tag
+
       --granted-tools <GRANTED_TOOLS>
           Replacement operator-granted tool names (operator only; empty string clears)
 

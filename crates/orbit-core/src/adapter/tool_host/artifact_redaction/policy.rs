@@ -59,12 +59,21 @@ const DECISION_REQUEST_CHOICES: &[NestedArrayPolicy] = &[
     },
 ];
 
-/// The free text among `orbit task add`'s CLI options.
-const TASK_ADD_CLI_OPTIONS: &[NestedObjectPolicy] = &[NestedObjectPolicy {
-    object_key: TASK_CLI_OPTIONS_PARAM,
-    free_text_fields: &["plan"],
+const TASK_HOLD: NestedObjectPolicy = NestedObjectPolicy {
+    object_key: "hold",
+    free_text_fields: &["reason", "until"],
     free_text_arrays: &[],
-}];
+};
+
+/// The free text among `orbit task add`'s nested objects.
+const TASK_ADD_OBJECTS: &[NestedObjectPolicy] = &[
+    TASK_HOLD,
+    NestedObjectPolicy {
+        object_key: TASK_CLI_OPTIONS_PARAM,
+        free_text_fields: &["plan"],
+        free_text_arrays: &[],
+    },
+];
 
 /// A template replacement and a field-scoped template edit carry the same
 /// free-text fields.
@@ -175,7 +184,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             // text too.
             TaskVerb::Add => ActionPolicy {
                 declared: verb.spec().params,
-                nested_objects: TASK_ADD_CLI_OPTIONS,
+                nested_objects: TASK_ADD_OBJECTS,
                 ..NO_REDACTION
             },
             // Each parameter redacts per its declared class; the task reads
@@ -183,8 +192,12 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             // reconciliation's `command` selects an already-authorized stored
             // command, so it is declared plain and kept byte-for-byte; its
             // serialized reports are redacted at the response boundary.
-            TaskVerb::Update
-            | TaskVerb::List
+            TaskVerb::Update => ActionPolicy {
+                declared: verb.spec().params,
+                nested_objects: &[TASK_HOLD],
+                ..NO_REDACTION
+            },
+            TaskVerb::List
             | TaskVerb::Eligible
             | TaskVerb::Show
             | TaskVerb::Lint

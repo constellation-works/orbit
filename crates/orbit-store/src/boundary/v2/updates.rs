@@ -3,8 +3,9 @@ use crate::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams};
 use crate::driver::file::task_bundle::PendingWriteGuard;
 use orbit_types::task::{
     ACCEPTANCE_CRITERIA_DOCUMENT, CrewSource, DESCRIPTION_DOCUMENT, EXECUTION_SUMMARY_DOCUMENT,
-    PLAN_DOCUMENT, TAGS_CHANGED_EVENT, TASK_FIELDS_UPDATED_EVENT, TagsChanged, TaskDecision,
-    named_friction_targets, pending_resolves_entries, task_fields_updated_note,
+    HOLD_RELEASED_EVENT, HOLD_SET_EVENT, NO_DRAIN_TAG, PLAN_DOCUMENT, TAGS_CHANGED_EVENT,
+    TASK_FIELDS_UPDATED_EVENT, TagsChanged, TaskDecision, named_friction_targets,
+    pending_resolves_entries, task_fields_updated_note,
 };
 
 impl TaskV2Store {
@@ -246,10 +247,12 @@ impl TaskV2Store {
                 fields,
                 &originals,
                 edits.previous_title,
+                updated_at,
                 &mut pending_events,
             );
 
             let publishes_envelope = edits.changed
+                || fields.hold.is_some()
                 || fields.description.is_some()
                 || fields.acceptance_criteria.is_some()
                 || fields.plan.is_some()
@@ -729,7 +732,7 @@ fn append_status_event(
 
 /// A history row with no status transition, receipt, decision or write
 /// surface; callers set the few fields their event carries.
-fn event_row(
+pub(super) fn event_row(
     event_id: String,
     at: chrono::DateTime<Utc>,
     by: &str,
@@ -793,6 +796,10 @@ fn apply_envelope_fields(
         bundle.envelope.tags = tags;
         edits.changed = true;
     }
+    if let Some(hold) = &fields.hold {
+        hold.validate()?;
+        require_hold_tag(&bundle.envelope.tags)?;
+    }
     if let Some(value) = &fields.granted_tools {
         bundle.envelope.granted_tools = orbit_types::task::normalize_required_tools(value.clone());
         edits.changed = true;
@@ -829,6 +836,16 @@ fn apply_envelope_fields(
     edits.changed |= apply_job_run_binding(&mut bundle.envelope, fields)?;
     edits.changed |= apply_assignment_fields(&mut bundle.envelope, fields);
     Ok(edits)
+}
+
+pub(super) fn require_hold_tag(tags: &[String]) -> Result<(), OrbitError> {
+    if tags.iter().any(|tag| tag == NO_DRAIN_TAG) {
+        Ok(())
+    } else {
+        Err(OrbitError::InvalidInput(
+            "hold requires the no-drain tag".into(),
+        ))
+    }
 }
 
 /// Authorship, ranking and PR fields; returns whether any was addressed.
@@ -977,13 +994,13 @@ fn apply_assignment_fields(
     changed
 }
 
-/// Append the `renamed`, `tags_changed` and `task_fields_updated` rows the
-/// update owes, in that order.
+/// Record document edits, with any hold event after its tag change.
 fn record_document_events(
     bundle: &mut TaskBundleV2,
     fields: &TaskDocumentUpdateParams,
     originals: &DocumentOriginals,
     previous_title: Option<String>,
+    updated_at: chrono::DateTime<Utc>,
     pending_events: &mut Vec<TaskEventRowV2>,
 ) {
     if let Some(previous) = previous_title {
@@ -992,7 +1009,7 @@ fn record_document_events(
         let note = format!("\"{previous}\" → \"{}\"", bundle.envelope.title);
         let event = event_row(
             next_event_id(&bundle.events),
-            Utc::now(),
+            updated_at,
             &fields.actor,
             "renamed",
             Some(note),
@@ -1004,9 +1021,33 @@ fn record_document_events(
         let event = tags_changed_event(
             bundle,
             &fields.actor,
-            Utc::now(),
+            updated_at,
             originals.envelope.tags.clone(),
             bundle.envelope.tags.clone(),
+        );
+        record_event(bundle, pending_events, event);
+    }
+
+    let hold_event = if let Some(hold) = &fields.hold {
+        Some((HOLD_SET_EVENT, Some(hold.event_note())))
+    } else if originals
+        .envelope
+        .tags
+        .iter()
+        .any(|tag| tag == NO_DRAIN_TAG)
+        && !bundle.envelope.tags.iter().any(|tag| tag == NO_DRAIN_TAG)
+    {
+        Some((HOLD_RELEASED_EVENT, None))
+    } else {
+        None
+    };
+    if let Some((event, note)) = hold_event {
+        let event = event_row(
+            next_event_id(&bundle.events),
+            updated_at,
+            &fields.actor,
+            event,
+            note,
         );
         record_event(bundle, pending_events, event);
     }

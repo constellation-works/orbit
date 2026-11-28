@@ -360,6 +360,27 @@
           },
           "description": "Tags."
         },
+        "hold": {
+          "type": "object",
+          "description": "Set a hold and add no-drain.",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "until": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "reason",
+            "until"
+          ]
+        },
         "required_tools": {
           "type": "array",
           "items": {
@@ -878,6 +899,34 @@
             "type": "string"
           },
           "description": "New tags."
+        },
+        "hold": {
+          "type": "object",
+          "description": "Set a hold or release it with {}.",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            },
+            "until": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 240
+            }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": [
+                "reason",
+                "until"
+              ]
+            },
+            {
+              "maxProperties": 0
+            }
+          ]
         },
         "granted_tools": {
           "type": "array",

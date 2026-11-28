@@ -150,19 +150,26 @@ impl TaskV2Store {
 }
 
 pub(crate) fn task_from_bundle(bundle: TaskBundleV2) -> Task {
+    task_and_events_from_bundle(bundle).0
+}
+
+fn task_and_events_from_bundle(bundle: TaskBundleV2) -> (Task, Vec<TaskEventRowV2>) {
     let _span = orbit_common::tracing::trace_span!(
         target: "orbit.store.task_query",
         "task_bundle_materialization",
         task_id = %bundle.envelope.id,
     )
     .entered();
-    Task::from_envelope_parts(
+    let hold = orbit_types::task::TaskHold::from_events(&bundle.envelope.tags, &bundle.events);
+    let mut task = Task::from_envelope_parts(
         bundle.envelope,
         bundle.description,
         parse_acceptance(&bundle.acceptance),
         bundle.plan,
         bundle.execution_summary,
-    )
+    );
+    task.hold = hold;
+    (task, bundle.events)
 }
 
 pub(super) fn stamp_pending_events(

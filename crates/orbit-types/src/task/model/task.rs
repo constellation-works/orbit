@@ -139,6 +139,9 @@ pub struct Task {
     /// context creation grant; see [`TaskEnvelopeV2::context_creation_sealed_at`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_creation_sealed_at: Option<DateTime<Utc>>,
+    /// Recorded reason for the no-drain tag, replayed from task history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<crate::task::TaskHold>,
 }
 
 impl Display for Task {
@@ -236,6 +239,7 @@ impl Task {
             created_at: envelope.created_at,
             updated_at: envelope.updated_at,
             context_creation_sealed_at: envelope.context_creation_sealed_at,
+            hold: None,
         }
     }
 

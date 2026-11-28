@@ -240,7 +240,11 @@ pub(super) fn backlog_snapshot_in_mode(
     // removing the tag makes it eligible on the next pass. Explicit ship
     // (`listing.rs` with named task_ids) does not use this snapshot filter.
     backlog.retain(|task| {
-        let Some(exclusion) = no_drain_exclusion(task) else {
+        let hold = pass_rows
+            .get(&task.id)
+            .and_then(Option::as_ref)
+            .map_or(task.hold.as_ref(), |row| row.task.hold.as_ref());
+        let Some(exclusion) = no_drain_exclusion(task, hold) else {
             return true;
         };
         excluded.push(exclusion);
