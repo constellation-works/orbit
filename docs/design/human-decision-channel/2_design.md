@@ -23,11 +23,12 @@ human's answer without becoming the human, reply authentication, the stale guard
 the reply grammar, triggers, the digest, noise control, and compatibility. §10
 lists the ordered implementation slices, all done. §11 records the request
 fields, model-answer provenance and veto path for precedent-answered decisions,
-with their own slices (the first two implemented). §12 ([ORB-22824], designed, not
-implemented) adds plugin-raised requests whose effect is the plugin's own apply tool,
-with its own concerns, slices and compatibility notes. Code anchors were re-checked at `b32997c50`
-(2026-11-01); symbols are the anchor, and line numbers that no longer sit on the
-symbol were dropped. §9 (Concerns &
+with their own slices (the first two implemented). §12 ([ORB-22824]) specifies
+plugin-raised requests whose effect is the plugin's own apply tool: request raising,
+operator allowlisting and two-phase apply are implemented; request notifications,
+`decision-mail` rendering and first downstream adoption remain in §12.11. §12 code
+anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
+numbers that no longer sit on the symbol were dropped. §9 (Concerns &
 Honest Limitations) precedes §10 only because the slice list must close the doc;
 CONVENTIONS.md §3 otherwise puts Concerns last.
 
@@ -1095,30 +1096,27 @@ The channel-side ones are:
 ## 12. Plugin-raised decision requests with an apply callback
 
 Initially drafted in [ORB-22824] and re-anchored on [distributions](../distributions/1_overview.md)
-and Orbit-plane plugins; nothing in this section is implemented yet. It lets any
-distribution or Orbit-plane plugin put a closed question on a workspace task (or a
-core-managed per-plugin holder task), route it automatically through `orbit attention`,
-the dashboard, CLI and `decision-mail`, and run an operator-allowlisted apply tool once a
-human answers. Orbit code anchors were re-verified at `1d5d716ead` (2026-11-28).
+and Orbit-plane plugins, this section specifies the generic `plugin_request` gate. Its
+raise, attention, operator-allowlist and one-time apply path are implemented (§12.11
+slices 1–3). Per-request notification identity, `decision-mail` support and a first
+downstream adopter remain (§12.11 slices 4–6). A plugin can put a closed question on a
+workspace task (or a core-managed per-plugin holder task); after a human answers, core
+runs the plugin's operator-allowlisted apply tool once.
 
 ### 12.1 What is missing today
 
-Every gate's effect is a hard-coded arm of the one apply step
-(`OrbitRuntime::apply_decision_answer`, `crates/orbit-core/src/application/task/decision/answering/record.rs`):
-an option rewrite, a pilot verdict, `approve_task_guarded_deferring_effects`, a resident
-grant, a script grant. `DecisionGate` (`crates/orbit-types/src/task/decision/request/gates.rs`)
-is a closed, persisted enum, so each new effect has so far meant a new core gate
-(`resident_authority`, `script_grant`). That does not scale to domain effects core must
-not understand.
+Core now has a generic `plugin_request` branch in the apply step
+(`OrbitRuntime::apply_decision_answer`, `crates/orbit-core/src/application/task/decision/answering/record.rs`).
+A plugin can raise a closed request, core records and surfaces it, and a human answer
+invokes the plugin's operator-allowlisted apply tool once. Core still does not interpret
+the domain effect.
 
-[Distributions](../distributions/1_overview.md) make this gap concrete. Today a
-distribution built on Orbit can supply its own plugins, workflows, routines, sandboxed UI
-(`spec.web.pages`) and a TOML workspace preset that turns off Orbit's developer-focused
-defaults — **except** for human-in-the-loop domain decisions. Without a generic
-`plugin_request` gate, any distribution or Orbit-plane plugin (for example,
-`orbit-research` waiting on human acceptance of a delivered investigation result via
-`research.accept`) must either leak domain logic into Orbit core or build a parallel
-approval, attention, notification and authority stack outside Orbit.
+The remaining gap is delivery around that core path: the request-identity notification
+trigger is not implemented, `decision-mail` does not yet render `plugin_request` items or
+their apply outcomes, and no distribution or Orbit-plane plugin has adopted the contract
+as an end-to-end example. Until those slices land, requests are available through
+`orbit attention`, the dashboard and CLI but do not receive per-request mail. These are
+§12.11 slices 4–6.
 
 **Plane boundary.** This gate serves Orbit-plane plugins and distributions whose objects
 live in an Orbit workspace. Interactive, live-session memory tools (such as Scribe, which
@@ -1135,8 +1133,8 @@ plugin's object and knows nothing about what the answer does.
 | Step | Owner | What happens |
 |---|---|---|
 | Raise | Plugin, through a callback | `orbit.decision.plugin_raise` puts a request on a task (its own, or a core-filed holder) with plugin-declared answers, an apply tool and an opaque revision (§12.3) |
-| Route | Core | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions`, the dashboard and `decision-mail` stay the §2.4 and §7 surfaces. `DecisionRequested` is one member per open request (§7.1), not one per task. The digest stays the approval and near-expiry reminder; it is not how a second open subject is first seen |
-| Answer | Human | Dashboard (operator-authorized; §12.4), `orbit decision answer`, or a channel submission (§3.3). Never precedent or automation (§12.6) |
+| Route | Core, then transport | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions` and the dashboard surface requests now. The request-identity `DecisionRequested` trigger remains slice 4; `decision-mail` rendering, including digest items, remains slice 5. The digest is not how a second open subject is first seen |
+| Answer | Human | The dashboard (operator-authorized; §12.4) and `orbit decision answer` work now. Channel and `decision-mail` support for this gate remain slice 5. Never precedent or automation (§12.6) |
 | Apply | Core calls the plugin | The operator-allowlisted apply tool runs once with the pinned input and the answer; the plugin re-checks its revision (§12.4) |
 | Record | Core | The human's answer and the apply outcome, both on the task history (§12.4) |
 
@@ -1535,12 +1533,12 @@ closed investigation task.
 
 ### 12.11 Implementation slices
 
-The first slice records and displays requests. Executing an answer depends on
-apply-tool consent and apply execution in slices 2 and 3. Notifying each open
-subject is slice 4. It depends only on slice 1: the trigger does not wait for
-apply.
+Slices 1–3 are implemented: plugins can raise and surface requests, operators can
+allowlist apply tools, and a human answer runs the apply tool once. Remaining work is
+request-identity notification, `decision-mail` support and first downstream adoption
+(slices 4–6).
 
-1. **Record, binding, raise and attention folding.** `orbit-types`:
+1. **Implemented — record, binding, raise and attention folding.** `orbit-types`:
    `DecisionGate::PluginRequest`, `DecisionBinding::PluginObject`, `PluginApply`, the
    `authority` tier arm. `orbit-common`: the governed row and `plugin_request` operation
    spec. `orbit-tools`: stamp the spawning caller's writer label into the callback
@@ -1560,11 +1558,11 @@ apply.
    `expires_at` within 6 hours `medium`; age 24 hours with expiry within 6 hours `high`; and, as the
    contrast, a fresh `resident_authority` request with distant expiry `high`. Extend the existing decision-channel and raise
    fixtures to cover these cases and the post-closure holder lifecycle.
-2. **Apply-tool allowlist.** `orbit-core` and `orbit-cli`: the host-local store
+2. **Implemented — apply-tool allowlist.** `orbit-core` and `orbit-cli`: the host-local store
    (`apply-tools.json`), `orbit decision apply-tool allow|revoke|list`, sandbox mask
    beside the channel store, manifest-digest suspension on upgrade, and verification that
    workspace presets reject any apply-tool consent keys (§12.5). Depends on: 1.
-3. **Two-phase apply and dashboard authorization.** `orbit-core`: the `plugin_request`
+3. **Implemented — two-phase apply and dashboard authorization.** `orbit-core`: the `plugin_request`
    arm of `apply_decision_answer`, `decision_applied`, derived apply state, operator
    ceiling callback session with `decision` provenance, precedent exclusion, and
    `plugin_unavailable` / `host_not_owner` refusal codes. `orbit-web`: add the
@@ -1575,7 +1573,7 @@ apply.
    operator dashboard session is refused; plugin refusal and timeout record `failed` and
    `unknown`; a revoked or digest-suspended tool refuses `plugin_unavailable` and writes
    nothing; precedent and automation actors are refused.
-4. **Notification identity.** Owner: `orbit-core`, preparing `DecisionRequested`
+4. **Remaining — notification identity.** Owner: `orbit-core`, preparing `DecisionRequested`
    member state before the fold. The fold in `orbit-automation` stays one entry
    per key. Emission follows §7.1: the member key and the fingerprint are the
    request id, `task_ids` is the single task, and evidence keeps `task_id`,
@@ -1600,12 +1598,12 @@ apply.
    the member key equal to the request id: fire once, no refire at the same
    fingerprint, release on answer, and release on supersession both before
    fire and while active.
-5. **Channel and mail (`orbit-decision-mail`).** `orbit.decision.submit` returns the
+5. **Remaining — channel and mail (`orbit-decision-mail`).** `orbit.decision.submit` returns the
    derived apply outcome, and `orbit-decision-mail` renders `plugin_request` items
    (summary and answers, both single and digest) and reports the actual apply outcome in
    confirmation and refusal mail (never saying "done" on `failed` or `unknown`). Depends
    on: 3, 4. Distinct subjects are already distinct members before mail renders them.
-6. **First distribution / plugin adoption (downstream repo, e.g. `orbit-research`).**
+6. **Remaining — first distribution / plugin adoption (downstream repo, e.g. `orbit-research`).**
    Adopt §12.10 in an Orbit-plane plugin (`mcp_scope: none` apply tool, revision check,
    raise/withdraw, provenance) as end-to-end proof outside core. Depends on: 3.
 
