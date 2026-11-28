@@ -16,7 +16,7 @@ use orbit_core::app::task::{TaskAddParams, TaskUpdateAuthority, TaskUpdateParams
 use orbit_types::identity::{
     agent_family_from_cli, all_agent_families, infer_agent_family_from_model,
 };
-use orbit_types::task::TaskComplexity;
+use orbit_types::task::{TaskComplexity, TaskHoldInput, TaskHoldText};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -171,6 +171,14 @@ pub(in crate::api) async fn create_task_action(
     };
     let model = body.model.as_deref().and_then(non_empty_string);
     let allow_missing_context = body.allow_missing_context;
+    let hold = match parse_web_hold(body.hold) {
+        Ok(Some(TaskHoldInput::Set(text))) => Some(text),
+        Ok(None) => None,
+        Ok(Some(TaskHoldInput::Release)) => {
+            return bad_request("hold release is only valid on update".to_string());
+        }
+        Err(error) => return bad_request(error),
+    };
     let params = TaskAddParams {
         parent_id: body.parent_id,
         title: body.title,
@@ -179,7 +187,7 @@ pub(in crate::api) async fn create_task_action(
         dependencies: body.dependencies,
         relations: body.relations,
         tags: body.tags,
-        hold: None,
+        hold,
         required_tools: body.required_tools,
         // The dashboard has no operator grant path; `orbit.task.add` and
         // `orbit.task.update` under operator authority are the only writers.
@@ -293,6 +301,10 @@ pub(in crate::api) async fn update_task_action(
         Ok(value) => value,
         Err(error) => return map_runtime_error(error.into()),
     };
+    let hold = match parse_web_hold(body.hold) {
+        Ok(hold) => hold,
+        Err(error) => return bad_request(error),
+    };
     let params = TaskUpdateParams {
         title: body.title,
         description: body.description,
@@ -300,7 +312,7 @@ pub(in crate::api) async fn update_task_action(
         dependencies: body.dependencies,
         relations: body.relations,
         tags: body.tags,
-        hold: None,
+        hold,
         // No dashboard grant path; see the create handler.
         granted_tools: None,
         requires_labels: None,
@@ -421,4 +433,15 @@ pub(in crate::api) fn human_comment_author(requested: Option<&str>) -> String {
     } else {
         label
     }
+}
+
+fn parse_web_hold(value: Option<Value>) -> Result<Option<TaskHoldInput>, String> {
+    let Some(value) = value else { return Ok(None) };
+    if value.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Ok(Some(TaskHoldInput::Release));
+    }
+    let text: TaskHoldText = serde_json::from_value(value)
+        .map_err(|_| "hold requires reason and until, or an empty object to release".to_string())?;
+    text.validate().map_err(|error| error.to_string())?;
+    Ok(Some(TaskHoldInput::Set(text)))
 }
