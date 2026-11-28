@@ -258,8 +258,8 @@ pub enum DecisionApplyState {
     Applied,
     /// The apply tool failed or refused; `code` is the plugin's own.
     Failed,
-    /// Still pending past the tool's timeout plus a grace, or its writer
-    /// process is gone. Never retried.
+    /// The call timed out, is still pending past the tool's timeout plus a
+    /// grace, or its writer process is gone. Never retried.
     Unknown,
 }
 
@@ -280,6 +280,7 @@ impl From<DecisionApplyOutcome> for DecisionApplyState {
         match outcome {
             DecisionApplyOutcome::Applied => Self::Applied,
             DecisionApplyOutcome::Failed => Self::Failed,
+            DecisionApplyOutcome::Unknown => Self::Unknown,
         }
     }
 }
@@ -292,6 +293,8 @@ pub enum DecisionApplyOutcome {
     Applied,
     /// The apply tool returned an error.
     Failed,
+    /// The call timed out, so it cannot say whether its effect happened.
+    Unknown,
 }
 
 /// The `apply` block of a plugin request's `decision_answered` entry.

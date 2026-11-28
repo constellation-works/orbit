@@ -935,8 +935,8 @@ esac
     assert_eq!(shown["apply_code"], "stale_revision", "{shown}");
     assert_eq!(applied_calls().len(), 2);
 
-    // A timed-out call records no outcome: it reads `unknown`, and stays so
-    // once the answering process is gone. Nothing retries it.
+    // A timed-out call records an `unknown` outcome: it reads `unknown` in
+    // the answer and in every later read, and nothing retries it.
     let third = raise("result-3");
     std::fs::write(state.join("slow"), "").expect("slow flag");
     let timed_out = answer(&third);
@@ -951,5 +951,5 @@ esac
         serde_json::from_slice(&host.ok(&["decision", "show", &third, "--json"]).stdout)
             .expect("show JSON");
     assert_eq!(shown["apply_state"], "unknown", "{shown}");
-    assert!(shown.get("apply_code").is_none(), "{shown}");
+    assert_eq!(applied_calls().len(), 3, "a timed-out apply never retries");
 }
