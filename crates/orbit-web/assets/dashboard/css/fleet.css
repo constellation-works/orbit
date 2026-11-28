@@ -37,7 +37,7 @@
 .fleet-work-row > *, .fleet-primary { min-width: 0; overflow-wrap: anywhere; }
 .fleet-primary { display: grid; gap: var(--space-4); }
 .fleet-work-detail { grid-column: 1 / -1; color: var(--fg-dim); }
-.fleet-work-list > p, .fleet-remote-list > p { margin: 0; padding: var(--space-14); }
+.fleet-work-list > p, .fleet-remote-list > p { margin: 0; padding: var(--space-14); font-size: var(--text-sm); }
 .fleet-section-summary { margin-left: auto; font: 400 var(--text-sm) var(--font-sans); white-space: nowrap; }
 .fleet-remote-card { display: grid; gap: var(--space-12); min-width: 0; }
 .fleet-remote-card > p { margin: 0; font: 400 var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere; }

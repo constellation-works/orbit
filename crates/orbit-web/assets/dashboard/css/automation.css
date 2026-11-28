@@ -116,7 +116,7 @@ body.operations-active .rail {
 .operation-button:disabled, .operation-cadence:disabled { opacity: .5; cursor: not-allowed; }
 .operation-button.disable { color: var(--state-failed); }
 .operation-button.enable { color: var(--state-success); }
-.operation-clock-summary { justify-content: flex-start; flex-wrap: wrap; margin-bottom: var(--space-14); overflow-wrap: anywhere; }
+.operation-clock-summary { justify-content: flex-start; flex-wrap: wrap; margin-bottom: var(--space-14); overflow-wrap: anywhere; font-size: var(--text-sm); }
 .operation-cadence { min-width: 0; max-width: 100%; }
 .operation-clock-actions { justify-content: flex-start; flex-wrap: wrap; margin-top: var(--space-14); }
 /* Side by side, the cadence select matches the 30px buttons beside it (its
