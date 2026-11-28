@@ -109,7 +109,7 @@ friction between workspaces stays with the operator and the curation pass.
 | `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"` |
 | `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done` |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
-| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review |
+| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
 Held promotion requires a bug, refactor or chore with a current task-pilot
@@ -195,6 +195,18 @@ submits the candidate to the normal PR pipeline with review as the completion
 target and stops at review. Fresh validation and review run where their normal
 gates apply; light-delivery exemptions may make either gate not applicable.
 Landing remains a separate `merge` action.
+
+A task already in `review` whose delivery run is held on a GitHub core quota
+needs no source repair. Call the same `resume_delivery` with `id`, the exact
+held `run_id`, `workspace` and `diagnosis`, once the quota has verifiably reset
+and the original account has fresh capacity. Orbit continues that run with the
+reviewed publication unchanged and completes it at `done`; no `land` call
+follows. It requires an ordinary (non-security) task with no open decision,
+including a `block_triage` request, so the source-repair decision exception
+does not apply. Orbit refuses it while the quota stays exhausted or cannot be
+verified, after the run's checkpoints changed, or when the run already has a
+resumed run. Record a refusal as `refused`. The once-per-cycle limit covers
+this route too.
 
 A cycle can attempt delivery recovery once. A task can reserve one resident
 recovery per rolling 24 hours across mandates. The leaf shares a 120-minute

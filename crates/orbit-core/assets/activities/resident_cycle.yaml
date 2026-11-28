@@ -143,6 +143,20 @@ spec:
     through that handoff. Use `land` with `merge` only when required checks
     pass on the repaired head and any applicable review gate is satisfied.
 
+    Quota-held continuation. A task already in `review` whose delivery run
+    stopped held on a GitHub core quota is not a source repair: it has no
+    source change to make. With `recover`, call the same `resume_delivery`
+    with the exact held `run_id`, once the quota has verifiably reset and the
+    original account has fresh capacity. Orbit continues that run with the
+    reviewed publication unchanged and ends the completion at `done`; the
+    cycle makes no `land` call. Use it only with no open decision on the
+    task, not even a `block_triage` request, and never a security task. Orbit
+    refuses it while the quota is still exhausted or cannot be verified, when
+    the run's checkpoints changed, or when that run already has a resumed
+    run. A refusal is `refused`: record it and do not retry it another way.
+    The one-attempt-per-cycle limit applies, and the source-repair exception
+    above does not extend to this route.
+
     Drain status. To learn drain admission, holds and capacity, read
     `orbit.workflow` with `action` `auto` and `mode` `status`, adding
     `workspace` to name a covered workspace other than your own. A live cycle
