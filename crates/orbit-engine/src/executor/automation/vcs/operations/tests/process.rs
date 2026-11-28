@@ -72,6 +72,9 @@ fn held_core_refuses_a_delivery_read_before_gh_runs() {
     let throttle = throttle_of(&error).expect("typed throttle");
     assert_eq!(throttle.resource.as_deref(), Some("core"));
     assert_eq!(throttle.reset_epoch_seconds, Some(reset));
+    let hold = throttle.local_core_hold.expect("typed local hold");
+    assert_eq!(hold.account, account);
+    assert_eq!(hold.reset_epoch_seconds, reset);
     // Only the free rate-limit endpoint may be read; the refused read never runs.
     assert_eq!(gh.calls(), vec!["api rate_limit".to_string()]);
 }
@@ -93,5 +96,6 @@ fn rate_limited_private_vcs_read_carries_the_typed_throttle() {
     .expect_err("a throttled read fails");
     let throttle = throttle_of(&error).expect("typed throttle");
     assert_eq!(throttle.principal.as_deref(), Some("user ID 42"));
+    assert_eq!(throttle.local_core_hold, None);
     assert_eq!(gh.calls(), vec![CHECK_RUNS.join(" ")]);
 }

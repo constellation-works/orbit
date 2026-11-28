@@ -112,6 +112,7 @@ pub use light_delivery::{
     judge_light_delivery, judge_light_delivery_with_key, review_skip_decision,
     run_review_skip_guard,
 };
+pub use operations::process::{bind_completion_core_hold, completion_core_capacity_restored};
 pub(crate) use owed_criteria::accept_implementer_owed_criteria;
 pub(crate) use pr::forge_observation_hold_message;
 pub(crate) use pr::{

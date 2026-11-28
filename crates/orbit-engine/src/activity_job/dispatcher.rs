@@ -287,54 +287,79 @@ fn run_deterministic(
                 input,
                 Some(&state_context),
             )
-            .map_err(|error| match error {
-                OrbitError::DeliveryRefused { refusal, message } => {
-                    DispatchError::DeliveryRefused {
-                        action: spec.action.clone(),
-                        refusal,
-                        message,
+            .map_err(|error| {
+                if let Some(failure) = error.private_vcs_failure()
+                    && let Some(hold) = failure
+                        .read_throttle
+                        .as_ref()
+                        .and_then(|throttle| throttle.local_core_hold.as_ref())
+                {
+                    if action == orbit_types::workflow::EngineDeterministicAction::PrComplete
+                        && input["completion"] == "done"
+                    {
+                        return DispatchError::CompletionCoreQuota {
+                            hold: hold.clone(),
+                            message: failure.message.clone(),
+                        };
+                    }
+                    if let Some(refusal) = hold.fallback {
+                        return DispatchError::DeliveryRefused {
+                            action: spec.action.clone(),
+                            refusal,
+                            message: failure.message.clone(),
+                        };
                     }
                 }
-                OrbitError::RecoverableVcsConflict(conflict) => {
-                    DispatchError::RecoverableVcsConflict(conflict)
-                }
-                OrbitError::CandidateAbsorbed(candidate) => DispatchError::CandidateAbsorbed {
-                    message: format!(
-                        "deterministic action `{}` failed: execution failed: {candidate}",
-                        spec.action
-                    ),
-                    candidate,
-                },
-                OrbitError::TaskCompletionLiveRun { task_id, run_id } => {
-                    DispatchError::TaskCompletionLiveRun { task_id, run_id }
-                }
-                OrbitError::ForgeUnavailable(failure) => {
-                    DispatchError::ForgeUnavailableHold(Box::new(failure.hold))
-                }
-                error
-                    if error.private_vcs_failure().is_some_and(|failure| {
-                        failure.class == PrivateVcsFailureClass::CompletionObservationUnavailable
-                    }) =>
-                {
-                    DispatchError::CompletionObservationUnavailable {
+                match error {
+                    OrbitError::DeliveryRefused { refusal, message } => {
+                        DispatchError::DeliveryRefused {
+                            action: spec.action.clone(),
+                            refusal,
+                            message,
+                        }
+                    }
+                    OrbitError::RecoverableVcsConflict(conflict) => {
+                        DispatchError::RecoverableVcsConflict(conflict)
+                    }
+                    OrbitError::CandidateAbsorbed(candidate) => DispatchError::CandidateAbsorbed {
+                        message: format!(
+                            "deterministic action `{}` failed: execution failed: {candidate}",
+                            spec.action
+                        ),
+                        candidate,
+                    },
+                    OrbitError::TaskCompletionLiveRun { task_id, run_id } => {
+                        DispatchError::TaskCompletionLiveRun { task_id, run_id }
+                    }
+                    OrbitError::ForgeUnavailable(failure) => {
+                        DispatchError::ForgeUnavailableHold(Box::new(failure.hold))
+                    }
+                    error
+                        if error.private_vcs_failure().is_some_and(|failure| {
+                            failure.class
+                                == PrivateVcsFailureClass::CompletionObservationUnavailable
+                        }) =>
+                    {
+                        DispatchError::CompletionObservationUnavailable {
+                            action: spec.action.clone(),
+                            message: error.to_string(),
+                        }
+                    }
+                    error
+                        if error
+                            .step_failure_code()
+                            .is_some_and(|code| code.is_owner_route_unavailable()) =>
+                    {
+                        DispatchError::OwnerRouteUnavailable {
+                            action: spec.action.clone(),
+                            message: error.to_string(),
+                        }
+                    }
+                    error => DispatchError::DeterministicActionFailed {
                         action: spec.action.clone(),
                         message: error.to_string(),
-                    }
+                    },
                 }
-                error
-                    if error
-                        .step_failure_code()
-                        .is_some_and(|code| code.is_owner_route_unavailable()) =>
-                {
-                    DispatchError::OwnerRouteUnavailable {
-                        action: spec.action.clone(),
-                        message: error.to_string(),
-                    }
-                }
-                error => DispatchError::DeterministicActionFailed {
-                    action: spec.action.clone(),
-                    message: error.to_string(),
-                },
             })?
         }
         Some(DeterministicAction::Core(_)) | None => host.run_deterministic(

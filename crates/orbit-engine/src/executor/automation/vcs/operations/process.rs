@@ -92,6 +92,29 @@ pub(in crate::executor::automation::vcs) fn carry_class(
     }
 }
 
+/// Keep local quota evidence through an inconclusive read's ordinary hold.
+pub(in crate::executor::automation::vcs) fn carry_read_hold(
+    throttle: Option<&orbit_common::ProviderReadThrottle>,
+    error: OrbitError,
+    refusal: orbit_types::workflow::DeliveryRefusal,
+) -> OrbitError {
+    let OrbitError::Execution(message) = error else {
+        return error;
+    };
+    if let Some(mut throttle) = throttle.cloned()
+        && let Some(hold) = throttle.local_core_hold.as_mut()
+    {
+        hold.fallback = Some(refusal);
+        return OrbitError::PrivateVcs(Box::new(PrivateVcsFailure {
+            operation: "gh api".into(),
+            class: PrivateVcsFailureClass::Other,
+            message,
+            read_throttle: Some(throttle),
+        }));
+    }
+    OrbitError::DeliveryRefused { refusal, message }
+}
+
 /// The class of one failed private automation VCS process, read from the
 /// diagnostic `succeeded` renders for it.
 ///
@@ -217,6 +240,26 @@ fn build_vcs_request(
             debug: false,
         })
     }
+}
+
+/// Bind a held completion to the credential used by the guarded delivery read.
+pub fn bind_completion_core_hold(
+    env: &orbit_common::Env,
+    checkout: &Path,
+    hold: &orbit_common::GithubCoreQuotaHold,
+) -> Option<orbit_common::GithubCoreQuotaHold> {
+    let request = build_vcs_request(env, "gh", Vec::new(), Some(checkout), 15_000).ok()?;
+    orbit_tools::github_quota::bind_core_hold_credential(env, &request, hold)
+}
+
+/// Observe fresh quota using the same process environment as delivery.
+pub fn completion_core_capacity_restored(
+    env: &orbit_common::Env,
+    checkout: &Path,
+    hold: &orbit_common::GithubCoreQuotaHold,
+) -> bool {
+    build_vcs_request(env, "gh", Vec::new(), Some(checkout), 15_000)
+        .is_ok_and(|request| orbit_tools::github_quota::core_capacity_restored(env, &request, hold))
 }
 
 /// Run one VCS process and return its outcome, failed or not.

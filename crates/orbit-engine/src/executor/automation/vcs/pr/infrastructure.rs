@@ -112,14 +112,15 @@ fn exact_remote(
 /// did not fail). The stop is deliberate, so it is held rather than recorded
 /// as a run failure; other read failures keep their class. A throttled read
 /// whose reset did not fit the completion deadline is held the same way, with
-/// the provider's diagnostic [ORB-25918]: `hold_auto_fix_stop` holds only an
-/// `Execution` stop, and `stopped_by` would keep the throttled `PrivateVcs`.
+/// the provider's diagnostic. Local core quota evidence survives that hold
+/// so the job host can authenticate the interrupted completion.
 fn unreadable_prerequisite_evidence_stop(pr: &str, error: &OrbitError) -> OrbitError {
-    let throttled = error
+    let throttle = error
         .private_vcs_failure()
-        .is_some_and(|failure| failure.read_throttle.is_some());
-    if throttled {
-        return hold_auto_fix_stop(
+        .and_then(|failure| failure.read_throttle.as_ref());
+    if throttle.is_some() {
+        return operations::process::carry_read_hold(
+            throttle,
             stopped(pr, &error.to_string()),
             DeliveryRefusal::CheckEvidenceInconclusive,
         );

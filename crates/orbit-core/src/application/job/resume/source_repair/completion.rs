@@ -14,6 +14,12 @@ use orbit_types::workflow::{
 };
 use serde::{Deserialize, Serialize};
 
+enum CompletionAdmission<'a> {
+    InWorker,
+    Observation,
+    QuotaHold(&'a PipelineState),
+}
+
 /// Keep the original strict hash for old receipts. New receipts also bind
 /// every non-review input independently, so review-only config drift can be
 /// judged against the captured candidate's actual obligations.
@@ -107,6 +113,39 @@ impl OrbitRuntime {
         step_id: &str,
         observation: bool,
     ) -> Result<CompletionObservationAdmission, OrbitError> {
+        let admission = if observation {
+            CompletionAdmission::Observation
+        } else {
+            CompletionAdmission::InWorker
+        };
+        self.classify_completion(run_id, task_id, step_id, admission)
+    }
+
+    pub(super) fn authenticate_quota_completion(
+        &self,
+        run_id: &str,
+        task_id: &str,
+        step_id: &str,
+        state: &PipelineState,
+    ) -> Result<bool, OrbitError> {
+        self.classify_completion(
+            run_id,
+            task_id,
+            step_id,
+            CompletionAdmission::QuotaHold(state),
+        )
+        .map(|admission| matches!(admission, CompletionObservationAdmission::Stopped { .. }))
+    }
+
+    fn classify_completion(
+        &self,
+        run_id: &str,
+        task_id: &str,
+        step_id: &str,
+        admission: CompletionAdmission<'_>,
+    ) -> Result<CompletionObservationAdmission, OrbitError> {
+        let observation = matches!(admission, CompletionAdmission::Observation);
+        let stopped_quota = matches!(admission, CompletionAdmission::QuotaHold(_));
         let source = self
             .get_job_run_backend(run_id)?
             .ok_or_else(|| refuse("completion run missing"))?;
@@ -131,15 +170,25 @@ impl OrbitRuntime {
         let stopped = source.state.is_terminal()
             && source.finished_at.is_some()
             && run_owner_liveness(&source) == RunOwnerLiveness::Stopped;
-        let foreign_live = !process_owns && !stopped;
-        if (!observation && (unbound || !process_owns || source.retry_source_run_id.is_some()))
-            || (observation && (unbound || foreign_live))
-        {
+        let owns_completion = match admission {
+            CompletionAdmission::QuotaHold(_) => {
+                stopped && source.state == JobRunState::Held && source.retry_source_run_id.is_none()
+            }
+            CompletionAdmission::Observation => process_owns || stopped,
+            CompletionAdmission::InWorker => process_owns && source.retry_source_run_id.is_none(),
+        };
+        if unbound || !owns_completion {
             return Err(refuse("completion no longer belongs to this active owner"));
         }
-        let state = self
-            .read_run_state(run_id)?
-            .ok_or_else(|| refuse("completion state missing"))?;
+        let loaded;
+        let state = if let CompletionAdmission::QuotaHold(state) = admission {
+            state
+        } else {
+            loaded = self
+                .read_run_state(run_id)?
+                .ok_or_else(|| refuse("completion state missing"))?;
+            &loaded
+        };
         if orbit_types::workflow::pr_completion_has_mutation_provenance(
             &self.get_task_history(task_id)?,
         ) {
@@ -202,10 +251,10 @@ impl OrbitRuntime {
                     .is_some_and(|index| job.steps[..index].iter().any(|step| step.id == *step_id))
             {
                 let sync =
-                    observation::authenticated_checkpoint(&job, &state, "sync_base", "git_rebase")?;
+                    observation::authenticated_checkpoint(&job, state, "sync_base", "git_rebase")?;
                 let worktree = observation::authenticated_checkpoint(
                     &job,
-                    &state,
+                    state,
                     "worktree",
                     "worktree_setup",
                 )?;
@@ -245,29 +294,19 @@ impl OrbitRuntime {
                 )));
             }
         }
-        let index = job
-            .steps
-            .iter()
-            .position(|s| s.id == step_id)
-            .ok_or_else(|| refuse("completion step missing"))?;
-        if !matches!(&job.steps[index].body, JobV2StepBody::Target(t)
-            if t.activity_name.as_deref() == Some("pr_complete")
-            && matches!(&t.spec, ActivityV2Spec::Deterministic(s) if s.action == "pr_complete"))
-            || job.steps[..index].iter().enumerate().any(|(i, _)| {
-                !matches!(
-                    state.step_states.get(&(i as u32)),
-                    Some(JobRunState::Success | JobRunState::Skipped)
-                )
-            })
-            || state.final_recovery.as_ref().is_none_or(|r| {
-                r.task_id != task_id || r.failed_step_id != step_id || r.decision.is_some()
-            })
+        if completion_prefix_end(&job, state, step_id).is_none()
+            || if stopped_quota {
+                state.final_recovery.is_some()
+            } else {
+                state.final_recovery.as_ref().is_none_or(|r| {
+                    r.task_id != task_id || r.failed_step_id != step_id || r.decision.is_some()
+                })
+            }
         {
             return Err(refuse("completion prefix or recovery admission incomplete"));
         }
-        let checkpoint = |id: &str, action: &str| {
-            observation::authenticated_checkpoint(&job, &state, id, action)
-        };
+        let checkpoint =
+            |id: &str, action: &str| observation::authenticated_checkpoint(&job, state, id, action);
         // Reviewer repairs deliberately retain the existing fresh-candidate route.
         if ["review_gate_settle", "landing_review_gate_settle"]
             .iter()
@@ -370,6 +409,14 @@ impl OrbitRuntime {
         }
         let admission = self.captured_review_admission(run_id)?;
         let timing = admission.as_ref().map(|a| a.timing);
+        if stopped_quota
+            && !matches!(
+                timing,
+                Some(ReviewTiming::BeforePr | ReviewTiming::BeforeLanding)
+            )
+        {
+            return Err(refuse("quota recovery requires settled exact-head review"));
+        }
         let policy_change = if timing.is_none() {
             (self.operation_policy().review_before_pr.value
                 || self.operation_policy().review_before_landing.value)
@@ -462,4 +509,28 @@ impl OrbitRuntime {
         })
         .map_err(|message| refuse(message.to_string()))
     }
+}
+
+/// The index of a deterministic completion step with a settled prefix.
+pub(super) fn completion_prefix_end(
+    job: &JobV2,
+    state: &PipelineState,
+    step_id: &str,
+) -> Option<u32> {
+    let index = job.steps.iter().position(|step| {
+        step.id == step_id
+            && matches!(&step.body, JobV2StepBody::Target(target)
+                if target.activity_name.as_deref() == Some("pr_complete")
+                    && matches!(&target.spec, ActivityV2Spec::Deterministic(spec)
+                        if spec.action == "pr_complete"))
+    })?;
+    let index = u32::try_from(index).ok()?;
+    (0..index)
+        .all(|index| {
+            matches!(
+                state.step_states.get(&index),
+                Some(JobRunState::Success | JobRunState::Skipped)
+            )
+        })
+        .then_some(index)
 }

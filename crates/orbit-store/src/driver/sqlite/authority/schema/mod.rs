@@ -24,14 +24,33 @@ const DATABASE: LedgeredDatabase = LedgeredDatabase {
 
 /// Stable ordered registry of recovery-authority migrations. Append-only:
 /// never renumber or edit a shipped entry.
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "recovery_authority_baseline",
-    compat: MigrationCompatibility::Additive,
-    apply: baseline::apply_baseline_v1,
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "recovery_authority_baseline",
+        compat: MigrationCompatibility::Additive,
+        apply: baseline::apply_baseline_v1,
+    },
+    Migration {
+        version: 2,
+        name: "completion_core_quota_holds",
+        compat: MigrationCompatibility::Additive,
+        apply: completion_core_quota_holds,
+    },
+];
 
 const SUPPORTED_VERSION: u32 = MIGRATIONS[MIGRATIONS.len() - 1].version;
+
+fn completion_core_quota_holds(connection: &Connection) -> Result<(), OrbitError> {
+    connection
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS completion_core_quota_hold (
+                 run_id TEXT PRIMARY KEY,
+                 evidence_json TEXT NOT NULL
+             ) WITHOUT ROWID;",
+        )
+        .map_err(|error| super::authority_error("create completion quota holds", error))
+}
 
 pub(super) fn migrate(
     connection: &Connection,

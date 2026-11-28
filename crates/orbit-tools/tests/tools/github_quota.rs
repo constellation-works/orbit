@@ -160,6 +160,7 @@ impl QuotaFixture {
             resource: Some(RESOURCE_CORE.to_string()),
             principal: None,
             request_id: None,
+            local_core_hold: None,
         };
         self.store()
             .record_throttle(&self.policy, acct, RESOURCE_CORE, &throttle, at);

@@ -596,6 +596,23 @@ pub struct ProviderReadThrottle {
     /// The provider's request identifier for the throttled answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// Set in memory only when the host's quota guard refuses a delivery read.
+    #[serde(skip)]
+    pub local_core_hold: Option<GithubCoreQuotaHold>,
+}
+
+/// The credential binding and reset of a delivery read refused by the local
+/// GitHub core quota guard. Provider diagnostics cannot construct this evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubCoreQuotaHold {
+    /// Opaque account binding, resolved to the effective credential before
+    /// the host records recovery evidence.
+    pub account: String,
+    /// Unix seconds at which the exhausted window ends.
+    pub reset_epoch_seconds: u64,
+    /// The hold to preserve when the current delivery cannot reuse its prefix.
+    #[serde(skip)]
+    pub fallback: Option<orbit_types::workflow::DeliveryRefusal>,
 }
 
 /// Stable decision-request and channel refusal codes shared by all transports.

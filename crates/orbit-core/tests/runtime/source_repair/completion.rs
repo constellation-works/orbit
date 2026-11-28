@@ -6,6 +6,9 @@ pub(super) mod policy;
 #[path = "completion/prerequisite.rs"]
 pub(super) mod prerequisite;
 
+#[path = "completion/quota.rs"]
+pub(super) mod quota;
+
 use super::*;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::{FinalRecoveryAdmissionRequest, V2AuditWriter, execute_job_with_resume};
@@ -192,6 +195,16 @@ fn run_tail(
     Result<orbit_engine::JobOutcome, orbit_engine::DispatchError>,
     Vec<String>,
 ) {
+    run_tail_expect(f, 2)
+}
+
+fn run_tail_expect(
+    f: &Fixture,
+    attempts: usize,
+) -> (
+    Result<orbit_engine::JobOutcome, orbit_engine::DispatchError>,
+    Vec<String>,
+) {
     let path = f
         ._root
         .path()
@@ -250,14 +263,14 @@ fn run_tail(
         })
         .collect::<Vec<_>>();
     assert!(
-        started.len() <= 2 && started.iter().all(|step_id| step_id == "complete_pr"),
-        "a resumed completion tail may start at most two completion attempts, including on error; it must never restart earlier steps: {started:?}"
+        started.len() <= attempts && started.iter().all(|step_id| step_id == "complete_pr"),
+        "completion must not restart earlier steps: {started:?}"
     );
     if matches!(&outcome, Ok(outcome) if outcome.success) {
         assert_eq!(
-            started,
-            ["complete_pr", "complete_pr"],
-            "only completion runs twice; implementation, commit, native validation and push never restart, including no-op attempts"
+            started.len(),
+            attempts,
+            "a successful completion uses the expected number of attempts"
         );
     }
     (outcome, started)

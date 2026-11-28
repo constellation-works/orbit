@@ -161,6 +161,13 @@ pub enum DispatchError {
     #[error("deterministic action `{action}` failed: {message}")]
     DeterministicActionFailed { action: String, message: String },
 
+    /// A completion read the host refused locally on exhausted GitHub core quota.
+    #[error("deterministic action `pr_complete` failed: execution failed: {message}")]
+    CompletionCoreQuota {
+        hold: orbit_common::GithubCoreQuotaHold,
+        message: String,
+    },
+
     /// A deterministic action failed because it could not reach the
     /// claimed task's owner. Displays exactly as
     /// [`DispatchError::DeterministicActionFailed`]; the variant carries
@@ -447,6 +454,7 @@ impl DispatchError {
                 | DispatchError::HostRequired(_)
                 | DispatchError::CliInvocationPermanent(_)
                 | DispatchError::FootprintUnavailable(_)
+                | DispatchError::CompletionCoreQuota { .. }
                 | DispatchError::InspectionToolsUnavailable { .. }
                 | DispatchError::ImageInputUnavailable { .. }
                 | DispatchError::GitTimeout { .. }

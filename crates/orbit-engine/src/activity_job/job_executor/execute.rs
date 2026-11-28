@@ -256,6 +256,7 @@ pub fn execute_job_with_resume(
                 ))
             }
             Err(error) => {
+                let error = completion_quota_refusal(&ctx, step, error);
                 let failure_code = error.step_failure_code();
                 Err((error, None, failure_code))
             }
@@ -423,6 +424,53 @@ pub fn execute_job_with_resume(
         degraded_telemetry: audit.degraded_telemetry(),
         parked,
     })
+}
+
+fn completion_quota_refusal(
+    ctx: &ExecCtx<'_>,
+    step: &JobV2Step,
+    error: DispatchError,
+) -> DispatchError {
+    let DispatchError::CompletionCoreQuota { hold, message } = error else {
+        return error;
+    };
+    if ctx.input["completion"] != "done" {
+        return unadmitted_completion_quota(hold, message);
+    }
+    match ctx
+        .host
+        .record_completion_core_quota_hold(&ctx.run_id, &step.id, &hold)
+    {
+        Ok(true) => {
+            return DispatchError::DeliveryRefused {
+                action: "pr_complete".into(),
+                refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                message,
+            };
+        }
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            run_id = ctx.run_id,
+            step_id = step.id,
+            %error,
+            "completion quota hold could not be authenticated",
+        ),
+    }
+    unadmitted_completion_quota(hold, message)
+}
+
+fn unadmitted_completion_quota(
+    hold: orbit_common::GithubCoreQuotaHold,
+    message: String,
+) -> DispatchError {
+    match hold.fallback {
+        Some(refusal) => DispatchError::DeliveryRefused {
+            action: "pr_complete".into(),
+            refusal,
+            message,
+        },
+        None => DispatchError::action_failed("pr_complete", format!("execution failed: {message}")),
+    }
 }
 
 /// [ORB-14617] Name the step that held, and keep the lineage's first hold

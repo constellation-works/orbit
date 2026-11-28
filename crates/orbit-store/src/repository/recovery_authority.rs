@@ -82,6 +82,38 @@ impl RecoveryAuthorityStore {
         })
     }
 
+    /// Record one immutable completion quota hold per stopped-run candidate.
+    pub fn record_completion_core_quota_hold(
+        &self,
+        run_id: &str,
+        evidence_json: &str,
+    ) -> Result<bool, OrbitError> {
+        let inserted = self
+            .db
+            .connection()
+            .execute(
+                "INSERT INTO completion_core_quota_hold(run_id, evidence_json)
+             VALUES (?1, ?2) ON CONFLICT(run_id) DO NOTHING",
+                params![run_id, evidence_json],
+            )
+            .map_err(|error| authority_error("record completion quota hold", error))?;
+        Ok(inserted == 1
+            || self.completion_core_quota_hold(run_id)?.as_deref() == Some(evidence_json))
+    }
+
+    /// Read the host-issued completion quota hold, if present.
+    pub fn completion_core_quota_hold(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
+        self.db
+            .connection()
+            .query_row(
+                "SELECT evidence_json FROM completion_core_quota_hold WHERE run_id = ?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| authority_error("read completion quota hold", error))
+    }
+
     /// Highest certified attempt number for `run_id` / `step_id`, if any.
     pub fn latest_certified_attempt(
         &self,

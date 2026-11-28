@@ -26,6 +26,7 @@ use orbit_types::workflow::{DeliveryRefusal, PrAutoFixReadDeferral, PrAutoFixRea
 
 use crate::context::RunLifecycle;
 use crate::executor::automation::read_throttle::read_not_before;
+use crate::executor::automation::vcs::operations::process::carry_read_hold;
 
 use super::super::super::checks::DeferredLogRead;
 use super::super::super::completion_deadline::now_ms;
@@ -48,7 +49,8 @@ pub(in crate::executor::automation::vcs::pr) fn defer_throttled_read<H: RunLifec
     mutated: bool,
 ) -> Result<u64, OrbitError> {
     let held = |why: &str| {
-        verdict::hold_auto_fix_stop(
+        carry_read_hold(
+            Some(&deferred.throttle),
             verdict::stopped(pr_number, &format!("{}; {why}", deferred.reason)),
             DeliveryRefusal::CheckEvidenceInconclusive,
         )

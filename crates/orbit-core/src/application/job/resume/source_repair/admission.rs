@@ -67,6 +67,12 @@ impl OrbitRuntime {
         self.stores()
             .tasks()
             .with_task_write_lock(task_id, &mut || {
+                if let Some(resumed) =
+                    self.submit_resident_quota_completion(task_id, source_id, actor)?
+                {
+                    response = Some(resumed);
+                    return Ok(());
+                }
                 self.check_resident_delivery_recovery(task_id, action_key)?;
                 let (source, _, binding) =
                     self.observe_source_repair(source_id, task_id, false, false)?;
