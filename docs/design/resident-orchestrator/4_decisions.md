@@ -542,6 +542,31 @@ source-repair and review budgets also apply.
 - Cost: stopped owner-local published candidates only. Cases requiring more time or
   authority remain visible to the operator with the preserved candidate intact.
 
+## Recover also repairs a review delivery whose pull request conflicts
+
+**Recorded:** 2026-11-28 · [ORB-29981]
+
+### Context
+
+A completion that finds its pull request in conflict with its base stops held and
+leaves the task in `review`. `resume_delivery` admitted only blocked tasks, so a
+resident with `recover` was refused, `refresh` refuses any conflict, and the
+delivery waited for an operator although waiting never clears a conflict.
+
+### Decision
+
+`resume_delivery` also admits a task in `review` when the forge reports the stopped
+run's published pull request conflicting with its base on exactly the authenticated
+published head. Everything else in the decision above still applies: the same
+leaf, fresh validation and review where their gates apply, before-PR or
+before-landing review policy, and the rolling 24-hour resident reservation. A
+review task whose pull request does not conflict, whose head moved, that is tagged
+`security` or `security-review`, or that already holds a resident reservation is
+refused with nothing written.
+
+- Cost: one more review-state stop leaves the operator queue. Review-state stops
+  for any other reason still need the operator.
+
 ## Task References
 
 - [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
@@ -552,6 +577,7 @@ source-repair and review budgets also apply.
 - [ORB-26833] — let resident cycles update friction records in covered workspaces without a right and without re-homing
 - [ORB-26834] — add the `refresh` right to merge base into a held or review delivery pull request head and re-run required checks without re-review
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery
+- [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
 - [ORB-27598] — add the `promote_held` right for eligible `no-auto-approve` proposals with a clean pilot
 - [ORB-25951] — on-call whose chief ruling delegated and conditioned that change
 - [ORB-12488] — removed the epic pipeline and the earlier resident-orchestrator folder
