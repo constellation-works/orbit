@@ -42,6 +42,17 @@ pub(crate) struct Host<'a> {
     /// The clock resident observation judged cadence at, so admission in
     /// the same evaluation judges it the same way.
     resident_now: std::cell::Cell<Option<chrono::DateTime<chrono::Utc>>>,
+    /// The clock this evaluation uses for `notice_after`. Set before
+    /// reconcile so admission and observation share it.
+    notice_now: std::cell::Cell<Option<chrono::DateTime<chrono::Utc>>>,
+    /// Effective notices for `notice_now`, shared by observation, admission,
+    /// outcome and the observable check.
+    notice_scan: RefCell<
+        Option<(
+            chrono::DateTime<chrono::Utc>,
+            Vec<orbit_types::record::Notice>,
+        )>,
+    >,
     /// The routine's `when:` guard, evaluated once per evaluation at the
     /// first due member.
     guard: Option<String>,

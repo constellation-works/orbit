@@ -35,6 +35,9 @@ impl Host<'_> {
         if self.trigger.kind == StateTriggerKind::ResidentDue {
             return self.observe_resident_page(now);
         }
+        if self.trigger.kind == StateTriggerKind::NoticeStanding {
+            return self.observe_notice_page(after, now);
+        }
         let scan_before = after
             .map(serde_json::from_str)
             .transpose()
@@ -98,6 +101,7 @@ impl Host<'_> {
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::BlockEscalated
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => BTreeMap::new(),
         };
         // One scan for the page. Admission of a member retained from an
@@ -170,6 +174,8 @@ impl Host<'_> {
                 | StateTriggerKind::PilotWarningsHeld => continue,
                 // Observed by `observe_resident_page`, never per task here.
                 StateTriggerKind::ResidentDue => continue,
+                // Observed by `observe_notice_page`, never per task here.
+                StateTriggerKind::NoticeStanding => continue,
                 StateTriggerKind::DecisionRequested => {
                     // One member per open request, keyed by the task and
                     // fingerprinted by the request id: the id is raised

@@ -357,6 +357,9 @@ pub(crate) fn build_context_from_roots(
                     .clone(),
                 completion_hold: runtime_config.snapshot.completion_hold.clone(),
                 decision_channel_enabled: runtime_config.snapshot.decision_channel_enabled,
+                decision_channel_notice_after: runtime_config
+                    .snapshot
+                    .decision_channel_notice_after,
                 experiments: runtime_config.snapshot.experiments(),
             },
             PathPolicySettings {

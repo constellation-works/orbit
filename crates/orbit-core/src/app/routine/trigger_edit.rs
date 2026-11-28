@@ -20,10 +20,11 @@ use crate::OrbitRuntime;
 use orbit_automation::routines::due::parse_cron;
 
 /// Every state-trigger kind; [`trigger_options`] filters it per definition.
-const STATE_TRIGGER_KINDS: [StateTriggerKind; 4] = [
+const STATE_TRIGGER_KINDS: [StateTriggerKind; 5] = [
     StateTriggerKind::PreparationEligible,
     StateTriggerKind::ExecutionFailed,
     StateTriggerKind::DecisionRequested,
+    StateTriggerKind::NoticeStanding,
     StateTriggerKind::ResidentDue,
 ];
 

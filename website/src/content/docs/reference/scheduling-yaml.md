@@ -359,6 +359,7 @@ A state trigger watches tasks, waits out a debounce and starts its job. Only `ow
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` must be 1. |
 | `decision_requested` | `job:decision_request_pipeline` | Tasks with an open decision request that has not been notified. |
+| `notice_standing` | `job:notice_standing_pipeline` | Warn notices that an operator did not post and that have stood for `notice_after`. One member per notice. |
 | `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
 
 A routine that targets a removed job is also skipped as retired. `orbit workspace sync` removes an unedited seeded copy; delete a file you wrote yourself. Do not add a second routine of the same kind: each enabled routine fires.
