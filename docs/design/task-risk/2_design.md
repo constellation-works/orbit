@@ -3,7 +3,7 @@ title: Task Risk — Design
 owner: codex
 created_date: 2026-10-29
 updated_date: 2026-11-28
-last_validated: 2026-11-07
+last_validated: 2026-11-28
 status: Draft
 feature: task-risk
 doc_role: design
@@ -396,7 +396,7 @@ backlog dispatch. Core contracts remain generic and provider names remain data.
 
 - [ORB-20107] — adds the exploratory backtest, within-tier curves and evidence report.
 - [ORB-20095] — requests this model-relative task-risk Draft and generated index.
-- [ORB-20094] — authorized the authoring-session backtest and owns its receipts.
+- [ORB-20094] — authorized the authoring-session backtest and records its analysis; its receipts are attached to [ORB-20095].
 - [ORB-22806] — fixed the riskiness model's window and support semantics at 30 days and 5.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

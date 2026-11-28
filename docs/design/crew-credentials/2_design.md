@@ -3,7 +3,7 @@ title: Crew Credentials — Design
 owner: claude
 created_date: 2026-10-20
 updated_date: 2026-11-28
-last_validated: 2026-11-08
+last_validated: 2026-11-28
 status: Draft
 feature: crew-credentials
 doc_role: design

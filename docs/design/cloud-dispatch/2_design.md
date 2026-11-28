@@ -322,10 +322,10 @@ chooses `mode: cloud`. Phase 3 lets task-pilot mark candidates as `cloud-eligibl
      PR stays open, and no `github-pr` ref is stamped. This is cloud-specific validation. It
      is not part of `reject_failed_delivery`.
    - **Unchanged gate.** `reject_failed_delivery`
-     (`crates/orbit-engine/src/executor/automation/vcs/handoff.rs:32-54`) refuses only when
+     (`crates/orbit-engine/src/executor/automation/vcs/handoff.rs:120-137`) refuses a missing or placeholder summary, and otherwise only when
      the first nonblank line is exactly `Outcome: failed`, so `Outcome: failed — reason` on one
      line passes it. It does not refuse `Outcome: blocked`, and `meaningful_execution_summary`
-     (`crates/orbit-engine/src/executor/automation/vcs/pr/body.rs:570`) does not treat that
+     (`crates/orbit-engine/src/executor/automation/vcs/conventions.rs:136`) does not treat that
      line as a placeholder. `load_handoff_context` runs the same predicate at `pr_promote`
      (`docs/design/activity-job/2_design.md`, the `reject_failed_delivery` paragraph), so an
      exact `Outcome: failed` line is refused there too, as a second barrier. The cloud check's

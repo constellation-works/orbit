@@ -3,7 +3,7 @@ title: Task Risk — Overview
 owner: codex
 created_date: 2026-10-29
 updated_date: 2026-11-28
-last_validated: 2026-11-07
+last_validated: 2026-11-28
 status: Draft
 stage: designing
 next: "Review estimands and evidence prerequisites before authorizing implementation."
@@ -38,7 +38,7 @@ line count suggests. Luna and Astra may have different responses; neither equal
 capability nor accelerating error growth follows from that example alone.
 
 At base `fe97e5d54dd3cda67f426d106e95b121b77a493f`,
-[`riskiness.rs`](../../../crates/orbit-core/src/app/codebase/risk.rs)
+[`risk.rs`](../../../crates/orbit-core/src/app/codebase/risk.rs)
 is estimator v3: `p = 1 - exp(-exp(a + b * ln(1 + size)))`, separately fitted to
 declared paths and available review/landed diff lines. Its outcome is a done task
 named by any recorded `regression_from` link. It does not measure unsuccessful
@@ -66,7 +66,7 @@ provenance limits. These are descriptive seven-day observations and exploratory
 temporal comparisons, not the proposed primary 30-day validation or a causal
 capability study. A separate display-only panel ([ORB-20380]) plots the same
 kind of seven-day escaped-regression rate against landed size on Analytics ›
-Agents › Implementers (`application::agents::roles::implementers::size_curves`).
+Agents › Implementers (`app::agent::role::implementer::size_curves`).
 It does not install the proposed `task_risk` payload, change `riskiness`, or
 authorize scoring, routing or admission.
 
@@ -148,7 +148,7 @@ The estimands, protocol, evidence and open questions are in [2_design.md](./2_de
 - [ORB-20380] — shows display-only escaped-regression size curves on the Implementers panel; it does not install the proposed estimator.
 - [ORB-20107] — adds the exploratory backtest, within-tier curves and evidence report.
 - [ORB-20095] — requests this model-relative task-risk Draft and generated index.
-- [ORB-20094] — authorized the authoring-session backtest and owns its receipts.
+- [ORB-20094] — authorized the authoring-session backtest and records its analysis; its receipts are attached to [ORB-20095].
 - [ORB-19361] — introduced the size-only riskiness estimator and recorded prior evidence.
 - [ORB-19358] — scoped the symbol-risk index and summarized the historical backtests.
 
