@@ -590,9 +590,9 @@ fn settle_deferred_bubblewrap_candidate(
     let mut validation = vec![
         json!({"id": "V1", "command": "fixture check", "outcome": "passed", "role": "required"}),
         json!({"id": "V2", "command": broad, "outcome": "passed", "role": "required",
-        "deferred": [format!(
-            "DEFERRED: bubblewrap unavailable: {UNREACHED_TEST}: \
-            bwrap: No permissions to create a new namespace"
+        "deferred": [orbit_exec::bwrap_deferral_notice(
+            UNREACHED_TEST,
+            "bwrap: No permissions to create a new namespace",
         )]}),
     ];
     let mut external = Vec::new();
@@ -622,7 +622,7 @@ fn settle_deferred_bubblewrap_candidate(
 }
 
 /// [ORB-25096] An accepted review whose only open evidence is a Bubblewrap
-/// test that self-deferred on a host refusing user namespaces, for a
+/// test that self-deferred because the agent lane cannot nest Bubblewrap, for a
 /// candidate that changes only test sources neither naming that test nor
 /// touching a sandbox, settles passed instead of holding for host evidence
 /// the host can never produce. Whether or not the reviewer named the narrow

@@ -322,8 +322,8 @@ spec:
     Unavailable evidence
 
     - Classify the cause before treating a nonzero test-runner exit as a defect.
-      A check stopped because a nested sandbox cannot apply
-      (`sandbox_apply: Operation not permitted`, no Bubblewrap namespaces) or a
+      A check stopped because the agent lane sandbox refuses to nest a sandbox
+      (`sandbox_apply: Operation not permitted`, `bwrap: No permissions to create a new namespace`) or a
       required child-process spawn was refused is unavailable, even if the runner
       then exits nonzero. Record it `required` and `denied` (`not_run` for a
       self-skip), with the exact denial, command, affected tests and the sandbox
@@ -362,21 +362,22 @@ spec:
       real test paths from the notices). Suppose `cargo test -p orbit-exec
       --test sandbox` passed and printed two `DEFERRED:` notices. Keep one broad
       record with each exact notice in `deferred`:
-        validation: {"id":"V1","command":"cargo test -p orbit-exec --test sandbox","outcome":"passed","role":"required","deferred":["DEFERRED: bubblewrap unavailable: bwrap_child_gets_only_the_supplied_environment: No permissions to create new namespace","DEFERRED: bubblewrap unavailable: bwrap_child_cannot_read_host_secrets: No permissions to create new namespace"]}
+        validation: {"id":"V1","command":"cargo test -p orbit-exec --test sandbox","outcome":"passed","role":"required","deferred":["DEFERRED: agent lane sandbox cannot nest Bubblewrap: bwrap_child_gets_only_the_supplied_environment: No permissions to create new namespace","DEFERRED: agent lane sandbox cannot nest Bubblewrap: bwrap_child_cannot_read_host_secrets: No permissions to create new namespace"]}
       Give each deferred test its own focused requirement and its own record,
       with the same command text in both:
-        validation: {"id":"V2","command":"cargo test -p orbit-exec --test sandbox bwrap_child_gets_only_the_supplied_environment","outcome":"not_run","role":"required","note":"Confined path deferred by V1; the Linux host runs it at the candidate tree."}
-        validation: {"id":"V3","command":"cargo test -p orbit-exec --test sandbox bwrap_child_cannot_read_host_secrets","outcome":"not_run","role":"required","note":"Confined path deferred by V1; the Linux host runs it at the candidate tree."}
+        validation: {"id":"V2","command":"cargo test -p orbit-exec --test sandbox bwrap_child_gets_only_the_supplied_environment","outcome":"not_run","role":"required","note":"Confined path deferred by V1; the Linux owner runs it natively at the candidate tree."}
+        validation: {"id":"V3","command":"cargo test -p orbit-exec --test sandbox bwrap_child_cannot_read_host_secrets","outcome":"not_run","role":"required","note":"Confined path deferred by V1; the Linux owner runs it natively at the candidate tree."}
         external_evidence: {"kind":"host_sandbox_test","name":"bwrap_child_gets_only_the_supplied_environment","command":"cargo test -p orbit-exec --test sandbox bwrap_child_gets_only_the_supplied_environment","artifact":"host-checks/bwrap-child-environment.json","os":"linux"}
         external_evidence: {"kind":"host_sandbox_test","name":"bwrap_child_cannot_read_host_secrets","command":"cargo test -p orbit-exec --test sandbox bwrap_child_cannot_read_host_secrets","artifact":"host-checks/bwrap-child-secrets.json","os":"linux"}
       Report `incomplete` with no open finding and an `escalation` that names
-      the two checks for a host run at this tree.
+      the two checks for the Linux owner to run natively at the candidate tree.
     - Artifacts and logs. Each `artifact` is its own `.json` path: never a
       `review-*` name, never shared. When two requirements share an artifact or
       a derived `<stem>.log.json` path, the whole requirement set is refused as
       evidence: no hold forms and no host run starts. The host writes the
       structured result at `artifact` after it runs the command natively at the
-      candidate tree. You never write it, and nothing you attach counts as it.
+      candidate tree, outside the agent lane sandbox. You never write it, and
+      nothing you attach counts as it.
       macOS notices (`SKIP: sandbox-exec cannot apply a profile:`,
       `DEFERRED: ps denied:`) use `os: macos` the same way.
     - Captured reviewer log versus host result. A log of your own sandbox run,

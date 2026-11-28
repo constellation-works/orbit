@@ -499,11 +499,14 @@ spec:
        - The task is wrong, contradictory, or should not be done as written:
          `reject` with the evidence.
        - The task is obsolete or superseded by other landed work: `archive`.
-       - Environmental failure (missing sandbox such as Bubblewrap, GitHub or
-         provider permission, rate limit, policy denial): `requeue` only with
+       - Environmental failure (for example, the agent lane sandbox refuses
+         nested Bubblewrap, or GitHub/provider access, rate limits or policy
+         prevent a required check): `requeue` only with
          evidence the environment changed since the failure (for example the
          missing tool now resolves). Otherwise `escalate` naming the exact
          environmental fix.
+         When Bubblewrap host tests were deferred for this reason, the Linux
+         owner runs each test natively at the candidate tree.
        - The only unmet criterion is a post-deploy one: see Post-deploy
          criteria.
        - A mechanical fix is enough, and you have verified it applies:

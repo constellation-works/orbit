@@ -2513,6 +2513,11 @@ fn a_deferred_bwrap_test_reports_its_deferral_past_output_capture() {
         String::from_utf8_lossy(&output.stderr)
     );
     let notice = orbit_exec::bwrap_deferral_notice("deferral_fixture", DETAIL);
+    assert_eq!(
+        notice,
+        "DEFERRED: agent lane sandbox cannot nest Bubblewrap: deferral_fixture: \
+         fixture host without namespaces"
+    );
     assert!(
         text.lines().any(|line| line == notice),
         "a passing test's deferral must reach captured output on one line: {text}"

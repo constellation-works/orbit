@@ -70,8 +70,8 @@ pub fn probe_bwrap() -> BwrapProbeOutcome {
 }
 
 /// The line a test prints when it returns without exercising its
-/// Bubblewrap-confined path because this host cannot create the namespaces,
-/// as inside an agent lane whose own sandbox refuses a nested one
+/// Bubblewrap-confined path because the agent lane's own sandbox refuses the
+/// nested namespace
 /// [ORB-14334]. Host evidence judges a run that printed it as skipped, and a
 /// reviewer lists it in the validation record's `deferred`, so a run that
 /// deferred never counts as executing the path.

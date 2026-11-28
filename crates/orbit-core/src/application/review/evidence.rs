@@ -14,12 +14,13 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
-    BUBBLEWRAP_DEFERRAL_PREFIX, FindingDisposition, HostSandboxCommand, PS_DENIED_DEFERRAL_PREFIX,
-    REVIEW_EVIDENCE_FINDINGS_EVENT, REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_EVIDENCE_RECEIVED_EVENT,
-    REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewEvidenceCarried, ReviewEvidenceHold,
-    ReviewEvidenceKind, ReviewEvidenceRequirement, ReviewEvidenceRerequestReason,
-    ReviewExternalEvidence, ReviewGateHistoryEvent, ReviewGateHistoryNote, ReviewValidation,
-    SEATBELT_DEFERRAL_PREFIX, ValidationOutcome, ValidationRole, is_reserved_review_artifact,
+    BUBBLEWRAP_DEFERRAL_PREFIX, FindingDisposition, HostSandboxCommand,
+    LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX, PS_DENIED_DEFERRAL_PREFIX, REVIEW_EVIDENCE_FINDINGS_EVENT,
+    REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_EVIDENCE_RECEIVED_EVENT, REVIEW_GATE_ARTIFACT,
+    ReviewCertificate, ReviewEvidenceCarried, ReviewEvidenceHold, ReviewEvidenceKind,
+    ReviewEvidenceRequirement, ReviewEvidenceRerequestReason, ReviewExternalEvidence,
+    ReviewGateHistoryEvent, ReviewGateHistoryNote, ReviewValidation, SEATBELT_DEFERRAL_PREFIX,
+    ValidationOutcome, ValidationRole, is_reserved_review_artifact,
 };
 use serde_json::{Value, json};
 
@@ -257,6 +258,7 @@ pub(super) fn deferred_test(notice: &str) -> Option<&str> {
     let notice = notice.trim();
     let rest = [
         BUBBLEWRAP_DEFERRAL_PREFIX,
+        LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX,
         SEATBELT_DEFERRAL_PREFIX,
         PS_DENIED_DEFERRAL_PREFIX,
     ]

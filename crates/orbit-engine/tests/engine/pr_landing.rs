@@ -5326,6 +5326,11 @@ fn a_deferral_that_is_not_the_sanctioned_case_fails_the_implement_step(sandbox: 
             "{case}: {refusal}"
         );
         assert!(
+            refusal.contains("DEFERRED: agent lane sandbox cannot nest Bubblewrap:")
+                && refusal.contains("the Linux owner runs natively as host sandbox tests"),
+            "{case}: deferral guidance names the lane and owner route: {refusal}"
+        );
+        assert!(
             !host.has_artifact(TASK_ID, &format!("validation/{RUN_ID}/0.json")),
             "{case}"
         );
