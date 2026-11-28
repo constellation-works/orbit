@@ -188,7 +188,7 @@ Confirm the selected workspace before you act.
 
 | Rail | Shows |
 |---|---|
-| **[Tasks](#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, a live **Log**, **[Notices](#notices)**, and **[Residents](#residents)**. |
+| **[Tasks](#tasks)** | Tasks, with the ones waiting on you first. The right dock holds **Drain**, **[Notices](#notices)**, **[Residents](#residents)**, and a live **Log**. |
 | **Drain** | Only in windows 1315px wide or narrower, where it opens the dock's Drain tab in place of the task list. |
 | **[Jobs](#runs-and-errors)** | **History** (runs, opening on the ones pending or running now, with run detail) and **Catalogue** (jobs you can run by hand). |
 | **Leases** | Active and queued path leases by path: who holds each one, who waits, and recent landings that changed a leased path. Read-only. The rail hides it for a workspace where path leases are off. |
@@ -211,7 +211,7 @@ that holds crews back.
 
 ## Notices
 
-**Notices** is a tab on the Tasks dock, after **Log**. It lists the open
+**Notices** is the second tab on the Tasks dock, after **Drain**. It lists the open
 fleet notices in the selected workspaces, then those closed or expired in
 the last 24 hours. The tab shows how many are open when that number is above
 zero. `#notices` opens Tasks with this tab selected. A banner shows open

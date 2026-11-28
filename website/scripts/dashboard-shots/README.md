@@ -83,12 +83,22 @@ pixels even when the capture script sanitizes text.
 
 | File | Size (px) | Shows | Used on |
 |---|---|---|---|
-| `dashboard-tasks.png` | 2880 × 1732 | The Tasks view with status filters, task cards, the Drain dock, and host readings and clock in the rail foot | Quickstart, Use the Dashboard |
+| `dashboard-tasks.png` | 2880 × 1732 | The Tasks view with status filters, task cards, the Tasks dock's Drain, Notices, Residents and Log tabs, and host readings and clock in the rail foot | Quickstart, Use the Dashboard |
 | `dashboard-approve-ship.png` | 1744 × 988 | Task cards with **Approve**, **View run**, and **Ship** actions | First Task |
 | `dashboard-run-detail.png` | 2396 × 1892 | A synthetic successful `task_pr_pipeline` run, its Jobs › History back link, and 21-step timeline | First Task |
 | `dashboard-drain-card.png` | 720 × 1854 | The Tasks dock with its throttle status and 1–24 hour Start a window controls | Delivery Workflows, Use the Dashboard |
 | `dashboard-automation.png` | 2880 × 2092 | Automation → Routines with the sweep clock, filter, Next hour, Active group and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
 | `dashboard-hosts.png` | 2384 × 772 | Fleet heading and host cards with local health and an unreachable remote | Use the Dashboard |
+
+The Tasks image was regenerated on 2026-11-28 from this checkout's dashboard
+assets (`crates/orbit-web/assets/dashboard`), not from the installed `orbit`
+binary, which serves an older build. Its nav rail has no Notices item, and its
+Tasks dock tabs are Drain, Notices, Residents and Log. The `--fixture-core`
+fixture answers `/api/tasks?group=status` with one section per status, as the
+Tasks board reads it, and gives the in-progress job the demo host's
+`machine_id`. The run writes this image and then stops at the Approve and Ship
+shot: its `#tasks-panel > .controls` selector no longer exists, so that run did
+not regenerate the other images.
 
 The Fleet image was checked against the current dashboard on 2026-11-15 with
 synthetic workspace and host data. The Tasks, approval, Drain and Automation
