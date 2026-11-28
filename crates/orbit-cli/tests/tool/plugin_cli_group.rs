@@ -1977,6 +1977,38 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
     assert_eq!(failed_row["exit_code"], 1, "{failed_row}");
     let failure = failed_row["error_message"].as_str().unwrap_or_default();
     assert!(failure.contains("status_reports_ready"), "{failed_row}");
+    assert_eq!(
+        orbit_types::telemetry::incident::classify_failure(
+            "plugin test",
+            orbit_types::telemetry::AuditEventStatus::Failure,
+            Some(failure),
+        ),
+        orbit_types::telemetry::incident::FailureClass::Unexpected
+    );
+
+    let broken = std::fs::read_to_string(&golden).expect("read broken golden");
+    let marker_name = "missing input returns not found";
+    std::fs::write(&golden, broken.replace("status_reports_ready", marker_name))
+        .expect("rename failing case");
+    let marker_run = fixture
+        .command(["plugin", "test", &root_arg])
+        .assert()
+        .failure();
+    assert_eq!(marker_run.get_output().status.code(), Some(1));
+    let marker_row = latest_plugin_test_row(&fixture);
+    assert_eq!(marker_row["status"], "failure", "{marker_row}");
+    assert_eq!(marker_row["exit_code"], 1, "{marker_row}");
+    let marker_failure = marker_row["error_message"].as_str().unwrap_or_default();
+    assert!(marker_failure.contains(marker_name), "{marker_row}");
+    assert_eq!(
+        orbit_types::telemetry::incident::classify_failure(
+            "plugin test",
+            orbit_types::telemetry::AuditEventStatus::Failure,
+            Some(marker_failure),
+        ),
+        orbit_types::telemetry::incident::FailureClass::Unexpected
+    );
+    std::fs::write(&golden, broken).expect("restore failing case name");
 
     fixture
         .success([

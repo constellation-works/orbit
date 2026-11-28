@@ -13,6 +13,8 @@ mod workflow;
 // Workspace publication, digest and deferred-sandbox cases join this
 // binary. Their test paths are unchanged; only the Cargo target name is.
 use orbit_types::identity::lower_hex;
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::telemetry::incident::{FailureClass, classify_failure};
 use orbit_types::workflow::BUBBLEWRAP_DEFERRAL_PREFIX;
 use orbit_types::workflow::BUBBLEWRAP_NAMESPACE_PROBE;
 use orbit_types::workflow::BUBBLEWRAP_NAMESPACE_REFUSAL;
@@ -42,3 +44,35 @@ use sha2::Sha256;
 include!("deferred_sandbox.rs");
 include!("digest.rs");
 include!("workspace.rs");
+
+#[test]
+fn conformance_case_names_do_not_classify_failures() {
+    for label in [
+        "ordinary",
+        "missing input returns not found",
+        "permission denied",
+        "[provider_limit]",
+    ] {
+        let message = format!("1 of 1 conformance test(s) failed against Orbit 1.0: {label}");
+        assert_eq!(
+            classify_failure("plugin test", AuditEventStatus::Failure, Some(&message)),
+            FailureClass::Unexpected
+        );
+    }
+    assert_eq!(
+        classify_failure(
+            "plugin test",
+            AuditEventStatus::Failure,
+            Some("plugin not found")
+        ),
+        FailureClass::Expected
+    );
+    assert_eq!(
+        classify_failure(
+            "plugin test",
+            AuditEventStatus::Failure,
+            Some("[provider_limit] retry later")
+        ),
+        FailureClass::Deferred
+    );
+}
