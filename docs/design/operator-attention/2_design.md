@@ -176,12 +176,12 @@ References below; all four implementation tasks are done.
    before slices 2 and 3 land. It consumes the shared §5 fixed fan-out value.
 
 5. **Approved, not built — held tasks: the hold record and `held_ready`** ([ORB-29623]; build
-   tasks [ORB-29656], [ORB-29657], [ORB-29658], [ORB-29662]). A
-   task tagged `no-drain` gains a hold record that states its reason and its release
-   condition, adding the tag without one is refused once its writers pass a hold, and a backlog task that only the tag
-   keeps out of a drain becomes a `held_ready` item. The contract, its phasing and its
-   acceptance are in [task-hold](./specs/task-hold.md); the reasoning is in the
-   [decisions](./4_decisions.md#a-hold-states-its-reason-and-the-tag-cannot-be-added-without-one).
+   tasks [ORB-29656], [ORB-29657], [ORB-29658]; [ORB-29662] was rejected). A
+   task tagged `no-drain` may have an optional hold record that states its reason and its
+   release condition, and a backlog task that only the tag keeps out of a
+   drain becomes a `held_ready` item. The contract, its phasing and its acceptance are in
+   [task-hold](./specs/task-hold.md); the reasoning is in the
+   [decisions](./4_decisions.md#a-hold-can-state-its-reason-and-no-drain-remains-optional).
    The kind first needed a source, as §1 requires of any new kind: the hold record is that
    source. Its two-hour bound is a fixed constant under §5. Depends on slice 1.
 
@@ -271,6 +271,6 @@ Slice 1 also measures per-source cost on the real workspace so explicit polling 
 - [ORB-29656] — slice 5, phase 1: the hold record and the optional `hold` input
 - [ORB-29657] — slice 5, phase 2: the `held_ready` kind
 - [ORB-29658] — slice 5, phase 3: the hold on the dashboard
-- [ORB-29662] — slice 5, phase 4: the refusal of `no-drain` without a hold
+- [ORB-29662] — slice 5, phase 4: rejected; Daniel said, “I don't think we need this feature ORB-29662”
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -346,7 +346,7 @@ Rejected:
   read and that first read is not reported.
 - Cost: each poll recomputes the derivation (15 seconds apart by default, 5 at the minimum).
 
-## A hold states its reason, and the tag cannot be added without one
+## A hold can state its reason, and no-drain remains optional
 
 **Recorded:** 2026-11 · [ORB-29623]
 
@@ -360,18 +360,16 @@ tag stays, and a reader cannot tell a hold that still matters from one nobody re
 
 ### Decision
 
-A task tagged `no-drain` carries a hold record: a reason, a release condition in words, the
-writer and the time ([task-hold](./specs/task-hold.md)). A write that adds the tag without
-one is refused, for every writer. The tag stays the switch that admission reads; the record
-only explains it. Tasks tagged before the change keep the tag and read as held with no
-reason recorded.
+A task tagged `no-drain` may carry an optional hold record: a reason, a release condition in
+words, the writer and the time ([task-hold](./specs/task-hold.md)). A tag-only write remains
+valid. The tag stays the switch that admission reads; the record only explains it. Tasks
+without a record remain held with no reason recorded. Daniel rejected the proposed refusal
+of `no-drain` without a hold: “I don't think we need this feature ORB-29662”.
 
 Rejected:
 
 - **A comment convention.** It needs no build, and it is what failed: nothing asks for the
   comment, a feed cannot find it among other comments, and an agent in a hurry skips it.
-- **An optional reason.** The writers who caused the problem are the ones who would leave it
-  out. An unexplained hold would stay the common case.
 - **A hold field or status in place of the tag.** Every admission path, drain-window
   approval, the resident guard and follower admission read the tag, and stored tasks carry
   it. Replacing it migrates all of them to gain nothing the record does not already give.
@@ -384,12 +382,11 @@ Rejected:
 - A leftover tag is visible as one: it has no reason, or a reason whose writer and date show
   it is stale.
 - Admission is unchanged, so nothing about dispatch can regress with the record.
-- Cost: this breaks every writer of the tag. A call that worked is refused until it passes a
-  `hold`, in the shipped skills, in the dashboard and in each adopter's own skills and
-  scripts.
-- Cost: the tag and the record are two things kept in step by the write path, and a task
-  tagged before the change breaks the pairing until someone states its hold or releases it.
-- Cost: Orbit checks that a reason is present, never that it is true or still current.
+- Cost: tasks without a recorded reason remain on the feed as unexplained holds, and a reader
+  must judge whether the tag still applies.
+- Cost: when a writer supplies a hold, the tag and record are kept in step by the write path.
+- Cost: when a hold is supplied, Orbit checks that a reason is present, never that it is true
+  or still current.
 
 ## A deliberate hold is an attention item too
 
@@ -436,6 +433,6 @@ Rejected:
 - [ORB-21164] — recorded the attention design decisions
 - [ORB-21165] — archived session-hook proposal
 - [ORB-25277] — shell wait on an attention delta through a session-minted grant
-- [ORB-29623] — a required hold reason for `no-drain`, and deliberate holds as attention items
+- [ORB-29623] — an optional hold reason for `no-drain`, and deliberate holds as attention items
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
