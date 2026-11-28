@@ -7,6 +7,16 @@ unstaged, deleted, and non-ignored untracked paths to workspace crates, then
 runs the three `scripts/with-test-build-lint.sh --check` passes sequentially
 under `scripts/build-budget.py` for each changed crate. Exits 0 without
 compiling when no workspace crate changed.
+
+Orbit's validation runner sets two environment variables, the contract
+`scripts/ci-test-affected.py` follows. When ORBIT_VALIDATION_SUMMARY names a
+file, the run writes a JSON summary there: `schema_version` 1, the crate
+`selection` (`{"crates": [...]}`) and `tests_run`, the number of lint passes
+it completed. When ORBIT_VALIDATION_SELECTION holds such a selection (from a
+candidate run), the run lints exactly those crates instead of selecting from
+a diff, so a rerun on the base commit lints what the candidate linted rather
+than the base's own, empty, diff. A selection naming a crate this checkout
+lacks fails before any summary is written.
 """
 
 import argparse
@@ -20,6 +30,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
+SUMMARY_ENV = "ORBIT_VALIDATION_SUMMARY"
+SELECTION_ENV = "ORBIT_VALIDATION_SELECTION"
 
 
 class GateError(Exception):
@@ -98,6 +110,30 @@ def changed_crates(packages, paths):
     return sorted(selected)
 
 
+def given_selection(packages, text):
+    """The crates a candidate's summary selection names, all of them current members."""
+    try:
+        selection = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise GateError(f"{SELECTION_ENV} is not JSON: {error}") from error
+    crates = selection.get("crates") if isinstance(selection, dict) else None
+    if not isinstance(crates, list) or not all(isinstance(name, str) for name in crates):
+        raise GateError(f"{SELECTION_ENV} must be a JSON object with a list of crate names")
+    missing = sorted(set(crates) - set(packages))
+    if missing:
+        raise GateError(f"{SELECTION_ENV} names crates this checkout lacks: {', '.join(missing)}")
+    return sorted(set(crates))
+
+
+def write_summary(path, crates, passes_run, base=None, exit_code=None):
+    """Record the selection and completed lint passes where Orbit asked for them."""
+    if path:
+        Path(path).write_text(json.dumps(dict(
+            schema_version=1, selection=dict(crates=crates), tests_run=passes_run,
+            base=base, exit_code=exit_code,
+        )))
+
+
 def production_target_flags(package):
     """Target flags for the production Clippy pass (`--bins` for bin-only crates)."""
     kinds = {kind for target in package.get("targets", []) for kind in target.get("kind", [])}
@@ -157,7 +193,9 @@ def main():
     budget = command_from_env("BUILD_BUDGET", [str(ROOT / "scripts/build-budget.py")])
     lint_wrapper = ROOT / "scripts/with-test-build-lint.sh"
 
-    base = resolve_base(arguments.base)
+    given = os.environ.get(SELECTION_ENV, "").strip()
+    summary = None if arguments.list else os.environ.get(SUMMARY_ENV)
+    base = None if given else resolve_base(arguments.base)
     metadata = json.loads(
         subprocess.check_output(
             [*cargo, "metadata", "--format-version", "1", "--no-deps", "--manifest-path", str(ROOT / "Cargo.toml")],
@@ -165,7 +203,11 @@ def main():
         )
     )
     packages = workspace_packages(metadata)
-    crates = changed_crates(packages, changed_paths(base))
+    if given:
+        crates = given_selection(packages, given)
+        print(f"ci-lint-affected: linting the selection {SELECTION_ENV} names", file=sys.stderr, flush=True)
+    else:
+        crates = changed_crates(packages, changed_paths(base))
 
     if arguments.list:
         if crates:
@@ -173,10 +215,16 @@ def main():
         return 0
 
     if not crates:
-        print(f"ci-lint-affected: no changed workspace crates against {base[:12]}; nothing to lint", file=sys.stderr)
+        against = f"against {base[:12]}" if base else f"in {SELECTION_ENV}"
+        print(f"ci-lint-affected: no changed workspace crates {against}; nothing to lint", file=sys.stderr)
+        write_summary(summary, crates, 0, base, 0)
         return 0
 
-    print(f"ci-lint-affected: base={base[:12]} crates={', '.join(crates)}", file=sys.stderr, flush=True)
+    label_base = base[:12] if base else "selection"
+    print(f"ci-lint-affected: base={label_base} crates={', '.join(crates)}", file=sys.stderr, flush=True)
+    # A run stopped before the passes finish still reports what it selected.
+    write_summary(summary, crates, None, base)
+    passes_run = 0
     for crate in crates:
         for label, cargo_command, extra_env in crate_checks(crate, packages[crate], cargo):
             print(f"ci-lint-affected: {crate} ({label})", file=sys.stderr, flush=True)
@@ -186,13 +234,16 @@ def main():
                 cwd=ROOT,
                 env=env,
             ).returncode
+            passes_run += 1
             if status != 0:
                 print(
                     f"ci-lint-affected: FAILED {crate} ({label}, exit {status})",
                     file=sys.stderr,
                     flush=True,
                 )
+                write_summary(summary, crates, passes_run, base, status)
                 return status
+    write_summary(summary, crates, passes_run, base, 0)
     return 0
 
 

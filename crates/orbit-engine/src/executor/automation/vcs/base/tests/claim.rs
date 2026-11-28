@@ -523,10 +523,12 @@ fn a_base_replay_cut_by_a_shortened_deadline_is_inconclusive_and_not_cached() {
 }
 
 // Fault injection: reviewer comparisons preserve candidate-only identities,
-// including against failed and unidentified bases and cached full results.
+// including against failed and unidentified bases and cached full results,
+// and for a diff-selecting lint gate's located diagnostics.
 #[test]
 #[cfg(unix)]
 fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() {
+    lint_base_replays_confirm_only_the_same_selection_and_diagnostics();
     for (case, candidate_output, base_output, verdict) in [
         (
             "base-passes",
@@ -733,6 +735,194 @@ fn a_candidate_only_failure_yields_base_passes_and_completed_result_is_cached() 
             ));
             assert_eq!(legacy.base_log["cached"], true);
             assert!(legacy.base_log["diagnostic_fingerprint"].is_null());
+        }
+    }
+}
+
+// A diff-selecting lint gate (`make ci-lint-affected`) reports its crate
+// selection and lint passes in its summary. Its base replay confirms a
+// compiler diagnostic only when it linted the candidate's same, non-empty
+// selection and failed with the same located diagnostics. Every other base
+// outcome refuses the claim or leaves the failure the candidate's.
+#[cfg(unix)]
+fn lint_base_replays_confirm_only_the_same_selection_and_diagnostics() {
+    const SELECTION: &str = r#"{"crates":["orbit-core"]}"#;
+    const DIAGNOSTIC: &str = "error[E0599]: no method named `note` found\n  \
+        --> crates/orbit-core/tests/runtime/pilot_note.rs:448:10";
+    const OTHER: &str = "error[E0425]: cannot find value `gone`\n  \
+        --> crates/orbit-core/src/lib.rs:12:5";
+    let honours = "selection=\"$ORBIT_VALIDATION_SELECTION\"";
+    let summary = |selection: &str, passes: &str| {
+        format!(
+            "printf '{{\"schema_version\":1,\"selection\":%s,\"tests_run\":{passes}}}' \
+             \"{selection}\" > \"$ORBIT_VALIDATION_SUMMARY\""
+        )
+    };
+    let fails = |output: &str| format!("printf '%s\\n' '{output}'; exit 101");
+    for (case, base_script, verdict) in [
+        (
+            "confirmed",
+            format!(
+                "{honours}\n{}\n{}",
+                summary("$selection", "1"),
+                fails(DIAGNOSTIC)
+            ),
+            "reproduced",
+        ),
+        (
+            // The old gate: the base diff selects nothing and lints nothing.
+            "empty-selection",
+            format!("{}\nexit 0", summary(r#"{\"crates\":[]}"#, "0")),
+            "not_comparable",
+        ),
+        (
+            "different-selection",
+            format!(
+                "{}\n{}",
+                summary(r#"{\"crates\":[\"orbit-web\"]}"#, "1"),
+                fails(DIAGNOSTIC)
+            ),
+            "not_comparable",
+        ),
+        ("no-summary", fails(DIAGNOSTIC), "not_comparable"),
+        (
+            "base-passes",
+            format!("{honours}\n{}\nexit 0", summary("$selection", "3")),
+            "base_passes",
+        ),
+        (
+            "base-missing-diagnostic",
+            format!(
+                "{honours}\n{}\n{}",
+                summary("$selection", "1"),
+                fails(OTHER)
+            ),
+            "candidate_adds",
+        ),
+        (
+            "stopped",
+            format!(
+                "{honours}\n{}\nkill -TERM $$",
+                summary("$selection", "null")
+            ),
+            "inconclusive",
+        ),
+    ] {
+        let root = tempfile::tempdir_in(canonical_temp_dir()).unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        git_ok(&repo, &["init", "-q", "-b", "main"]);
+        let candidate = format!(
+            "{}\n{}",
+            summary(&SELECTION.replace('"', "\\\""), "1"),
+            fails(DIAGNOSTIC)
+        );
+        fs::write(
+            repo.join("lint.sh"),
+            format!("#!/bin/sh\nif [ -f candidate.txt ]; then\n{candidate}\nfi\n{base_script}\n"),
+        )
+        .unwrap();
+        git_ok(&repo, &["add", "lint.sh"]);
+        git_ok(&repo, &["commit", "-q", "-m", "base"]);
+        let base = String::from_utf8(
+            crate::git_test_support::command()
+                .args(["rev-parse", "HEAD"])
+                .current_dir(&repo)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        fs::write(repo.join("candidate.txt"), "after\n").unwrap();
+        git_ok(&repo, &["add", "candidate.txt"]);
+        git_ok(&repo, &["commit", "-q", "-m", "candidate"]);
+        let command = "exec sh lint.sh";
+
+        let run = run_required_command(&Host, &repo, command, None, VALIDATION_TIMEOUT_MS).unwrap();
+        let diagnostic = "crates/orbit-core/tests/runtime/pilot_note.rs:448:10: \
+            error[E0599]: no method named `note` found";
+        assert_eq!(
+            run.failures.iter().map(String::as_str).collect::<Vec<_>>(),
+            [diagnostic],
+            "{case}: the candidate names its located diagnostic"
+        );
+        assert_eq!(
+            run.selection(),
+            Some(&serde_json::from_str::<serde_json::Value>(SELECTION).unwrap())
+        );
+
+        let check = verify_base_failure(
+            &Host,
+            &repo,
+            base.trim(),
+            command,
+            &[],
+            "jrun-fixture",
+            ReplayBudget::new(COMPARISON_WINDOW),
+        )
+        .unwrap();
+        assert_eq!(
+            check.base_replay,
+            Some(BaseReplay::FullSelection),
+            "{case}: diagnostics are replayed with the whole selection"
+        );
+        match verdict {
+            "reproduced" => {
+                assert_eq!(
+                    check.verdict,
+                    BaseFailureVerdict::Reproduced {
+                        failures: vec![diagnostic.to_string()]
+                    },
+                    "{case}"
+                );
+                assert_eq!(
+                    check.base_log["summary"]["selection"]["crates"],
+                    json!(["orbit-core"])
+                );
+                // Delivery validation reads the same cached base run.
+                let baseline =
+                    cached_base_check(&Host, &repo, base.trim(), command, run.selection()).unwrap();
+                assert!(
+                    baseline.reproduces(&run),
+                    "{case}: delivery confirms it too"
+                );
+                assert!(
+                    !known_red(&run, &baseline.result.as_ref().unwrap().failures),
+                    "{case}: a diagnostic is a red base, never a known-red test"
+                );
+            }
+            "not_comparable" => assert!(
+                matches!(&check.verdict, BaseFailureVerdict::NotComparable(_)),
+                "{case}: {:?}",
+                check.verdict
+            ),
+            "base_passes" => assert!(
+                matches!(check.verdict, BaseFailureVerdict::BasePasses(_)),
+                "{case}: {:?}",
+                check.verdict
+            ),
+            "candidate_adds" => assert_eq!(
+                check.verdict,
+                BaseFailureVerdict::CandidateAdds {
+                    failures: vec![diagnostic.to_string()]
+                },
+                "{case}"
+            ),
+            "inconclusive" => assert!(
+                matches!(&check.verdict, BaseFailureVerdict::Inconclusive(reason)
+                    if reason.contains("was stopped")),
+                "{case}: {:?}",
+                check.verdict
+            ),
+            _ => unreachable!(),
+        }
+        if verdict != "reproduced" {
+            // No other outcome confirms the candidate's failure as the base's.
+            let delivery = cached_base_check(&Host, &repo, base.trim(), command, run.selection());
+            assert!(
+                delivery.is_none_or(|baseline| !baseline.reproduces(&run)),
+                "{case}: delivery never reads it as a red base"
+            );
         }
     }
 }

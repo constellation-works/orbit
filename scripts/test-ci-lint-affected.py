@@ -277,6 +277,88 @@ class LintAffectedSelectionTests(unittest.TestCase):
         self.assertIn("FAILED orbit-core (all-targets, exit 23)", result.stderr)
 
 
+    def lint_calls(self):
+        return [
+            entry["cargo"]
+            for entry in self.logged()
+            if "cargo" in entry and entry["cargo"][0] != "metadata"
+        ]
+
+    def test_summary_records_schema_version_and_crate_selection(self):
+        summary = self.root / "summary.json"
+        (self.root / "crates/orbit-core/src/lib.rs").write_text("// changed\n")
+        result = self.run_gate(ORBIT_VALIDATION_SUMMARY=str(summary))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        recorded = json.loads(summary.read_text())
+        self.assertEqual(recorded["schema_version"], 1)
+        self.assertEqual(recorded["selection"], {"crates": ["orbit-core"]})
+        self.assertEqual(recorded["tests_run"], 3)
+        self.assertEqual(recorded["exit_code"], 0)
+
+        # A failed pass still reports the selection, with the passes it completed.
+        failed = self.run_gate(
+            ORBIT_VALIDATION_SUMMARY=str(summary),
+            GUARD_TEST_FAIL_SUBCMD="--all-targets",
+            GUARD_TEST_FAIL_EXIT="23",
+        )
+        self.assertEqual(failed.returncode, 23, failed.stderr)
+        recorded = json.loads(summary.read_text())
+        self.assertEqual(recorded["selection"], {"crates": ["orbit-core"]})
+        self.assertEqual((recorded["tests_run"], recorded["exit_code"]), (2, 23))
+
+        # A docs-only diff reports the empty selection and no completed pass.
+        (self.root / "crates/orbit-core/src/lib.rs").write_text("// baseline\n")
+        empty = self.run_gate(ORBIT_VALIDATION_SUMMARY=str(summary))
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        recorded = json.loads(summary.read_text())
+        self.assertEqual((recorded["selection"], recorded["tests_run"]), ({"crates": []}, 0))
+
+    def test_given_selection_lints_exactly_those_crates_on_an_unchanged_checkout(self):
+        summary = self.root / "summary.json"
+        selection = json.dumps({"crates": ["orbit-tools"]})
+        # Without the selection this clean checkout lints nothing.
+        self.assertEqual(self.run_gate("--list").stdout, "")
+        result = self.run_gate(
+            ORBIT_VALIDATION_SELECTION=selection, ORBIT_VALIDATION_SUMMARY=str(summary)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.lint_calls(),
+            [
+                ["check", "-p", "orbit-tools", "--lib", "--bins", "--message-format=json"],
+                ["check", "-p", "orbit-tools", "--all-targets", "--message-format=json"],
+                ["doc", "--no-deps", "-p", "orbit-tools", "--message-format=json"],
+            ],
+        )
+        recorded = json.loads(summary.read_text())
+        self.assertEqual(recorded["selection"], {"crates": ["orbit-tools"]})
+        self.assertEqual(recorded["tests_run"], 3)
+
+        # The selection overrides the diff: a changed crate outside it is not linted.
+        self.log.unlink()
+        (self.root / "crates/orbit-core/src/lib.rs").write_text("// changed\n")
+        result = self.run_gate(ORBIT_VALIDATION_SELECTION=selection)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({call[call.index("-p") + 1] for call in self.lint_calls()}, {"orbit-tools"})
+
+    def test_selection_naming_a_missing_crate_fails_without_a_summary(self):
+        summary = self.root / "summary.json"
+        for selection in (
+            json.dumps({"crates": ["orbit-tools", "orbit-gone"]}),
+            json.dumps({"packages": ["orbit-tools"]}),
+            "not json",
+        ):
+            result = self.run_gate(
+                ORBIT_VALIDATION_SELECTION=selection, ORBIT_VALIDATION_SUMMARY=str(summary)
+            )
+            self.assertEqual(result.returncode, 1, (selection, result.stderr))
+            self.assertFalse(summary.exists(), selection)
+            self.assertEqual(self.lint_calls(), [], selection)
+        self.assertIn("orbit-gone", self.run_gate(
+            ORBIT_VALIDATION_SELECTION=json.dumps({"crates": ["orbit-gone"]})
+        ).stderr)
+
+
 class LintAffectedRealCargoTests(unittest.TestCase):
     """Run real `make ci-lint-affected` with real Cargo, Clippy, and rustdoc."""
 
