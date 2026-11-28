@@ -25,7 +25,7 @@ use crate::application::task::lifecycle::is_application_consent_actor;
 use crate::application::task::params::TaskUpdateParams;
 use crate::application::task::{
     ApplyToolAllowlist, PilotAdmissionHold, TaskCorpusPort, TaskJobPort, TaskPluginApplyPort,
-    TaskRecords, TaskResidentPort, TriageTarget,
+    TaskRecords, TaskResidentPort, TaskReviewPort, TriageTarget,
 };
 
 /// Longest one-line apply outcome summary a `decision_applied` entry keeps.
@@ -209,6 +209,12 @@ impl OrbitRuntime {
                             },
                         )?;
                     }
+                }
+                // The answer is in history, so the block-triage request now
+                // reads as answered. Requeue only then: the receipt has to be
+                // the latest status decision for the held candidate.
+                if effects.resume_owner_evidence {
+                    self.resume_review_evidence(&task_id)?;
                 }
                 if effects.requirements_rewritten {
                     self.request_pilot_after_decision_rewrite(&task_id, &actor_label);

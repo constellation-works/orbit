@@ -894,6 +894,23 @@ When immediate replay cannot establish the checks, the owner landing review
 keeps the PR open and follows the recorded-decision route below; it does not
 create an `in-progress` hold or approve the candidate through fulfilment.
 
+An incomplete review that also asks the owner to decide something else names
+that ask with the prefix `Owner decision:` in `escalation`. The question keeps
+the review from being evidence-only, so settlement does not run the host tests,
+does not accept the candidate, and does not move the task to
+`review_awaiting_evidence`. It still records each admitted Linux
+`host_sandbox_test` that has its own required `not_run` or `denied` record and
+whose filter is not a scenario row, on `review-evidence-hold.json`. A failed
+required check or an open finding records nothing. The step blocks. A Linux
+owner fulfils that hold while the task stays `blocked` and the block-triage
+decision for this block episode is still open. The task returns to the backlog
+only after a non-dismiss answer of that episode is recorded and every held
+result has arrived. Either may finish first: evidence that arrives while the
+decision is open leaves the task blocked, and an answer that arrives while the
+evidence is missing does too. A dismiss leaves the task blocked. A sandbox-gap
+sentence without the `Owner decision:` prefix stays an evidence-only hold and
+requeues when the evidence arrives, with no decision required.
+
 A workspace `[[review.host_evidence]]` rule makes this deterministic for a
 claimed leaf. A Rust change on a macOS leaf owes the Linux CodeQL run (before
 landing, the owner and the pull request's hosted CI owe it instead; see

@@ -12,6 +12,8 @@
 //! `tests/host/<target>.sh`, so what a run proves is whatever that probe does.
 #![cfg(target_os = "linux")]
 
+mod owner_question;
+
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -129,7 +131,7 @@ echo "codeql-rust-local: run directory: $run_dir" >&2
     )
 }
 
-fn git(fixture: &Fixture, args: &[&str]) -> String {
+pub(super) fn git(fixture: &Fixture, args: &[&str]) -> String {
     let mut command = crate::git_test_support::command();
     let output = command
         .args(args)
@@ -185,7 +187,7 @@ fn held(stub: Stub, command: &str) -> (Fixture, ReviewEvidenceHold) {
 
 /// A dispatched run's substitute worker stays alive until the test has run
 /// the step in process, so the supervisor never interrupts it as pending.
-fn install_substitute_worker(fixture: &Fixture) {
+pub(super) fn install_substitute_worker(fixture: &Fixture) {
     crate::worker_fixture::install(
         fixture._root.path().join("ran-{run_id}").as_path(),
         "created",
@@ -193,7 +195,7 @@ fn install_substitute_worker(fixture: &Fixture) {
 }
 
 /// The shipped job, with the free space its tick and step require replaced.
-fn configure_job(fixture: &Fixture, tick_mib: u64, step_mib: Option<u64>) {
+pub(super) fn configure_job(fixture: &Fixture, tick_mib: u64, step_mib: Option<u64>) {
     let mut job: serde_yaml::Value = serde_yaml::from_str(SHIPPED_JOB).unwrap();
     job["spec"]["default_input"]["min_free_mib"] = serde_yaml::Value::Number(tick_mib.into());
     if let Some(step_mib) = step_mib {
@@ -225,14 +227,14 @@ fn configure_job(fixture: &Fixture, tick_mib: u64, step_mib: Option<u64>) {
 }
 
 /// Run a dispatched run's worker in process, then release its substitute.
-fn execute(fixture: &Fixture, run_id: &str) {
+pub(super) fn execute(fixture: &Fixture, run_id: &str) {
     let executed = fixture.runtime.execute_pipeline_run_worker(run_id);
     std::fs::write(fixture._root.path().join(format!("ran-{run_id}")), "").unwrap();
     executed.unwrap();
 }
 
 /// Dispatch through the tick, then run the dispatched worker in process.
-fn fulfil_once(fixture: &Fixture) -> (String, Value) {
+pub(super) fn fulfil_once(fixture: &Fixture) -> (String, Value) {
     let tick = fixture
         .runtime
         .run_review_evidence_fulfilment_tick(Utc::now())
@@ -259,7 +261,7 @@ fn stub_runs(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
-fn artifact(fixture: &Fixture, path: &str) -> Option<Value> {
+pub(super) fn artifact(fixture: &Fixture, path: &str) -> Option<Value> {
     fixture
         .runtime
         .get_task_artifact(&fixture.task_id, path)
@@ -289,7 +291,7 @@ fn audit_rows(fixture: &Fixture) -> Vec<(AuditEventStatus, Value)> {
 
 /// The event of the task's latest delivery decision: a status change, or a
 /// review decision that keeps the status.
-fn latest_decision(fixture: &Fixture) -> String {
+pub(super) fn latest_decision(fixture: &Fixture) -> String {
     fixture
         .runtime
         .get_task_history(&fixture.task_id)
@@ -801,14 +803,16 @@ fn fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_time
     );
 }
 
-const HOST_TEST: &str = "cargo test -p orbit-exec --test probe -- probe";
-const HOST_EVIDENCE: &str = "evidence/host-sandbox-probe.json";
-const HOST_EVIDENCE_LOG: &str = "evidence/host-sandbox-probe.log.json";
+pub(super) const HOST_TEST: &str = "cargo test -p orbit-exec --test probe -- probe";
+
+pub(super) const HOST_EVIDENCE: &str = "evidence/host-sandbox-probe.json";
+
+pub(super) const HOST_EVIDENCE_LOG: &str = "evidence/host-sandbox-probe.log.json";
 /// What a sandbox-gated test prints inside an agent lane.
-const LANE_DEFERRAL: &str =
+pub(super) const LANE_DEFERRAL: &str =
     "DEFERRED: bubblewrap unavailable: probe: bwrap: No permissions to create new namespace";
 /// A probe that executes and reports libtest's summary, naming its `HEAD`.
-const PASSING_PROBE: &str = "set -e\n\
+pub(super) const PASSING_PROBE: &str = "set -e\n\
     echo \"ORBIT_HOST_PROBE_RAN $(git rev-parse HEAD)\"\n\
     echo 'test probe ... ok'\n\
     echo 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'\n";

@@ -16,6 +16,18 @@ use serde_json::Value;
 
 use super::HandoffPullRequest;
 
+/// Whether a blocked task's owner-question hold still owes Linux host
+/// evidence [ORB-29978].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnerQuestionEvidence {
+    /// No current owner-question hold.
+    Absent,
+    /// The hold is current and a Linux host result is still missing.
+    Pending,
+    /// The hold is current and every held result is recorded.
+    Ready,
+}
+
 /// The review-evidence operations task code calls, implemented by `review`.
 pub(crate) trait TaskReviewPort {
     /// The authenticated, accepted and complete review's final candidate, if any.
@@ -53,6 +65,10 @@ pub(crate) trait TaskReviewPort {
     /// Resume the review evidence hold of in-progress task `task_id` once
     /// the evidence it waited for is attached.
     fn resume_review_evidence(&self, task_id: &str) -> Result<(), OrbitError>;
+
+    /// The owner-question host hold on blocked `task_id`, if that hold is
+    /// still the certificate's question for this attempt and candidate.
+    fn owner_question_evidence(&self, task_id: &str) -> Result<OwnerQuestionEvidence, OrbitError>;
 
     /// Why the merged head of `pull_request`, which differs from the
     /// handed-off candidate, cannot complete `task`; `None` when an accepted

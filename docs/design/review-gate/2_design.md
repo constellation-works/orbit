@@ -1494,7 +1494,13 @@ candidate's own script or tests. Details are in the
 A claimed leaf fulfils its own `host_sandbox_test` requirements before it
 holds. An owner before-landing settlement also attempts this replay for an
 otherwise evidence-only `incomplete`; its task is already in `review`, outside
-the in-progress fulfilment tick's selection. An explicit owner `reject` never
+the in-progress fulfilment tick's selection. An incomplete report that also
+contains `Owner decision:` is not evidence-only: settlement does not run or
+accept it, and it blocks, but it still records each admitted Linux
+`host_sandbox_test` with a required unavailable record. A Linux owner fulfils
+that hold while the task is blocked and the decision is open, and the task
+returns to the backlog only once that decision is answered and the evidence is
+recorded ([runbook](../../runbooks/review-gate.md)). An explicit owner `reject` never
 enters replay. Every agent lane runs inside Orbit's sandbox, where a nested one cannot
 apply: macOS `sandbox_apply` fails with `EPERM`, and Bubblewrap cannot create
 its namespaces. So the reviewer cannot run Orbit's sandbox tests, nor an
@@ -2082,7 +2088,10 @@ so for a `codeql` or `linux` `host_sandbox_test` hold on its next tick.
 - An owner before-landing evidence-only gap is not held for its evidence: the
   PR is already published, so it leaves the PR open in review like any other
   `incomplete`. A claimed leaf instead releases its claim with the evidence
-  hold while its owner's task is still in progress.
+  hold while its owner's task is still in progress. An incomplete review whose
+  escalation contains `Owner decision:` still records its admitted Linux
+  `host_sandbox_test` requirements and blocks; the owner fulfils them while
+  that decision is open.
 - The resolved-policy version is 5 with before-landing review, and the
   distributed pull request schema changed with the ship contract's
   `before_landing`: owner and followers must run matching builds.

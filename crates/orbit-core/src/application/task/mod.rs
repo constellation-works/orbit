@@ -194,7 +194,7 @@ pub(crate) use record_json::task_record_json;
 pub use record_json::task_show_json;
 pub(crate) use records::TaskRecords;
 pub(crate) use resident_port::{DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort};
-pub(crate) use review_port::TaskReviewPort;
+pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
 pub use screened::{ScreenedTaskWrite, TaskUpdateAuthority, TaskUpdateIdentity, TaskWriteScreen};
 pub(crate) use selector_match::task_selectors_contain_path;
 pub(crate) use sweep_filing_port::TaskSweepFilingPort;

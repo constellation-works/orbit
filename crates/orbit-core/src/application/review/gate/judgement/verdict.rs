@@ -150,6 +150,11 @@ impl Judgement {
         scope: &[String],
         owners: &CargoOwners,
     ) -> bool {
+        // [ORB-29978] An owner question is still open. Counting the host
+        // checks as passed must not accept the review or clear the question.
+        if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref()) {
+            return false;
+        }
         crate::application::review::evidence::with_external_checks_passed(
             &self.validation,
             requirements,
@@ -163,6 +168,9 @@ impl Judgement {
     /// Settle as a pass with nothing left to escalate: `accept_with_fixes`
     /// over the reviewer's `repair`, `accept` without one.
     pub(in crate::application::review::gate) fn accept(&mut self, repair: Option<&CommitIdentity>) {
+        if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref()) {
+            return;
+        }
         self.verdict = if repair.is_some() {
             ReviewVerdict::AcceptWithFixes
         } else {

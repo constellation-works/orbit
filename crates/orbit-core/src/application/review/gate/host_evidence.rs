@@ -12,7 +12,10 @@
 //! before the verdict is reconciled:
 //!
 //! - only when the report is otherwise evidence-only, so a review that would
-//!   block anyway runs nothing. A broader required run that passed only by
+//!   block anyway runs nothing. An escalation that asks an owner question
+//!   (`Owner decision:`) also runs nothing: settlement records the Linux
+//!   requirements and blocks, and the owner fulfils them while that decision
+//!   is open [ORB-29978]. A broader required run that passed only by
 //!   deferring tests counts as evidence-only when each deferred test is one
 //!   requirement's exact filter: the same package and `--test` target
 //!   [ORB-17043], or a single-package library (`--lib`) or package-wide run
@@ -97,7 +100,11 @@ impl Judgement {
             return Ok(satisfied);
         };
         let owners = CargoOwners::at(&context.workspace_path, &candidate.tree);
-        if !self.evidence_would_complete(&requirements, scope, &owners) {
+        // [ORB-29978] An open owner question blocks instead of being answered
+        // by a host run. Settlement still records the Linux requirements.
+        if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref())
+            || !self.evidence_would_complete(&requirements, scope, &owners)
+        {
             return Ok(satisfied);
         }
         let arrived = satisfied_external_evidence(runtime, task_id, candidate)?;

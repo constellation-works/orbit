@@ -6,9 +6,13 @@ use orbit_types::workflow::ReviewAdmission;
 use orbit_types::workflow::handoff::AcceptedHandoff;
 use serde_json::Value;
 
+use orbit_automation::review::{combined_task_meaning_digest, task_meaning_digest};
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
+
 use super::{evidence, reconciliation, task_review_projection};
 use crate::OrbitRuntime;
-use crate::application::task::{HandoffPullRequest, TaskReviewPort};
+use crate::application::task::{HandoffPullRequest, OwnerQuestionEvidence, TaskReviewPort};
 
 impl TaskReviewPort for OrbitRuntime {
     fn forecast_review_admission(&self) -> Result<ReviewAdmission, OrbitError> {
@@ -57,6 +61,49 @@ impl TaskReviewPort for OrbitRuntime {
 
     fn resume_review_evidence(&self, task_id: &str) -> Result<(), OrbitError> {
         evidence::resume_evidence_hold(self, task_id)
+    }
+
+    fn owner_question_evidence(&self, task_id: &str) -> Result<OwnerQuestionEvidence, OrbitError> {
+        let task = self.get_task(task_id)?;
+        let Some(hold) = evidence::evidence_hold(self, task_id)? else {
+            return Ok(OwnerQuestionEvidence::Absent);
+        };
+        if task.status != TaskStatus::Blocked
+            || hold.schema_version != 1
+            || hold.requirements.is_empty()
+            || combined_task_meaning_digest(&[(
+                task.id.to_string(),
+                task_meaning_digest(&task).map_err(super::automation_error)?,
+            )])
+            .map_err(super::automation_error)?
+                != hold.task_meaning_digest
+        {
+            return Ok(OwnerQuestionEvidence::Absent);
+        }
+        if let Some(owner) = task.job_run_id.as_deref()
+            && owner != hold.run_id
+            && (!self.task_run_is_local(&task) || !super::resumes_owner(self, &hold.run_id, owner)?)
+        {
+            return Ok(OwnerQuestionEvidence::Absent);
+        }
+        let Some(artifact) = self.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)? else {
+            return Ok(OwnerQuestionEvidence::Absent);
+        };
+        let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
+            return Ok(OwnerQuestionEvidence::Absent);
+        };
+        if certificate.attempt_id != hold.attempt_id
+            || certificate.final_candidate != hold.candidate
+            || certificate.task_meaning_digest != hold.task_meaning_digest
+            || !evidence::asks_owner_question(certificate.escalation.as_deref())
+        {
+            return Ok(OwnerQuestionEvidence::Absent);
+        }
+        if evidence::evidence_ready(self, task_id, &hold)? {
+            Ok(OwnerQuestionEvidence::Ready)
+        } else {
+            Ok(OwnerQuestionEvidence::Pending)
+        }
     }
 
     fn merged_head_reconciliation_refusal(

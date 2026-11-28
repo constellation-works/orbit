@@ -371,6 +371,14 @@ spec:
         external_evidence: {"kind":"host_sandbox_test","name":"bwrap_child_cannot_read_host_secrets","command":"cargo test -p orbit-exec --test sandbox bwrap_child_cannot_read_host_secrets","artifact":"host-checks/bwrap-child-secrets.json","os":"linux"}
       Report `incomplete` with no open finding and an `escalation` that names
       the two checks for the Linux owner to run natively at the candidate tree.
+    - Owner question. When that incomplete report also needs the owner to decide
+      something other than running the host checks, put the ask in `escalation`
+      in a sentence that contains the prefix `Owner decision:`. Settlement still
+      records each admitted Linux `host_sandbox_test` and a Linux owner runs it
+      while that decision stays open; the task resumes only after the decision
+      is answered and the evidence is recorded. Do not use that prefix for a
+      sandbox gap alone. A sandbox-gap sentence without it is an evidence-only
+      hold and requeues when the host evidence arrives.
     - Artifacts and logs. Each `artifact` is its own `.json` path: never a
       `review-*` name, never shared. When two requirements share an artifact or
       a derived `<stem>.log.json` path, the whole requirement set is refused as
