@@ -22,6 +22,8 @@
 
 mod account;
 mod admission;
+
+mod consumer;
 #[cfg(any(test, feature = "test-support"))]
 mod fixture;
 mod guard;
@@ -44,10 +46,10 @@ pub use guard::{configure_host_policy, enable_host_guard, host_quota_status};
 #[cfg(any(test, feature = "test-support"))]
 pub use request::with_simulated_clipped_probe;
 pub use store::{
-    CallCounts, DEFAULT_AGENT_RESERVE_PERCENT, DEFAULT_BACKGROUND_RESERVE_PERCENT,
+    CallCounts, ConsumerCalls, DEFAULT_AGENT_RESERVE_PERCENT, DEFAULT_BACKGROUND_RESERVE_PERCENT,
     DEFAULT_REFRESH_INTERVAL, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus, GithubQuotaStore,
-    GithubResourceStatus, ObservedQuota, QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE,
-    RESOURCE_GRAPHQL, RateLimitAnswer,
+    GithubResourceStatus, GithubSpendWindow, ObservedQuota, QuotaRefusal, QuotaRefusalReason,
+    RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use store::{

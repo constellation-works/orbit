@@ -114,6 +114,13 @@ pub struct CallCounts {
 }
 
 impl CallCounts {
+    /// Calls across every class.
+    pub fn total(&self) -> u64 {
+        self.delivery
+            .saturating_add(self.background)
+            .saturating_add(self.agent)
+    }
+
     pub(super) fn bump(&mut self, caller: GithubCaller) {
         let slot = match caller {
             GithubCaller::Delivery => &mut self.delivery,
@@ -180,4 +187,50 @@ pub struct GithubResourceStatus {
     pub calls: CallCounts,
     /// Reads refused locally in the current window.
     pub refused: CallCounts,
+    /// Calls per consumer in the current window, most first.
+    pub consumers: Vec<ConsumerCalls>,
+    /// Calls GitHub counted in the current window that no guarded call on
+    /// this host made (other hosts or processes on the account, or `gh` run
+    /// outside the guard); `None` until an observation names the window.
+    pub untracked_calls: Option<u64>,
+    /// The latest window that ran the bucket out, kept until another does.
+    pub last_exhausted_window: Option<GithubSpendWindow>,
+}
+
+/// The calls one consumer made in a window: its caller class and request
+/// shape, such as `delivery api GET repos/{owner}/{repo}/pulls/{n}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConsumerCalls {
+    pub consumer: String,
+    pub calls: u64,
+}
+
+/// What one ended window spent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GithubSpendWindow {
+    pub ended_at: Option<String>,
+    pub calls: CallCounts,
+    pub refused: CallCounts,
+    /// As [`GithubResourceStatus::untracked_calls`], when the window closed.
+    pub untracked_calls: Option<u64>,
+    /// Calls per consumer, most first.
+    pub consumers: Vec<ConsumerCalls>,
+}
+
+/// `consumers` as a list, most calls first and then by label.
+pub(super) fn ranked_consumers(consumers: &BTreeMap<String, u64>) -> Vec<ConsumerCalls> {
+    let mut ranked = consumers
+        .iter()
+        .map(|(consumer, calls)| ConsumerCalls {
+            consumer: consumer.clone(),
+            calls: *calls,
+        })
+        .collect::<Vec<_>>();
+    ranked.sort_by(|left, right| {
+        right
+            .calls
+            .cmp(&left.calls)
+            .then_with(|| left.consumer.cmp(&right.consumer))
+    });
+    ranked
 }

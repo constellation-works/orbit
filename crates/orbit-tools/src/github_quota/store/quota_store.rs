@@ -16,6 +16,9 @@ pub struct GithubQuotaStore {
     /// The monotonic instant a finite request's budget runs out. Every record
     /// lock wait is cut off there; `None` keeps the shared lock helper's default.
     deadline: Option<Instant>,
+    /// The consumer an admitted read is counted under; `None` counts it only
+    /// against its caller class.
+    consumer: Option<String>,
 }
 
 impl GithubQuotaStore {
@@ -23,6 +26,17 @@ impl GithubQuotaStore {
         Self {
             directory,
             deadline: None,
+            consumer: None,
+        }
+    }
+
+    /// This store counting each admitted read under `consumer` as well as its
+    /// caller class, so the record shows which call site spent the window.
+    #[must_use]
+    pub fn for_consumer(&self, consumer: impl Into<String>) -> Self {
+        Self {
+            consumer: Some(consumer.into()),
+            ..self.clone()
         }
     }
 
@@ -32,8 +46,8 @@ impl GithubQuotaStore {
     #[must_use]
     pub fn bounded_by(&self, deadline: Option<Instant>) -> Self {
         Self {
-            directory: self.directory.clone(),
             deadline,
+            ..self.clone()
         }
     }
 
@@ -303,7 +317,7 @@ impl GithubQuotaStore {
             if !charge_expired && self.deadline.is_some_and(budget_spent) {
                 return Ok(());
             }
-            entry.calls.bump(caller);
+            entry.count_call(caller, self.consumer.as_deref());
             if refresh_in_flight {
                 entry.in_flight_debits = entry.in_flight_debits.saturating_add(1);
             }
@@ -473,13 +487,14 @@ impl GithubQuotaStore {
     ) {
         if let Err(error) = self.update(account, |record| {
             let entry = record.resources.entry(resource.to_string()).or_default();
+            entry.roll_window(now);
             let until = throttle
                 .reset_epoch_seconds
                 .filter(|reset| *reset > now)
                 .or_else(|| throttle.retry_after_seconds.map(|wait| now + wait))
                 .or_else(|| entry.reset_epoch_seconds.filter(|reset| *reset > now))
                 .unwrap_or(now + policy.refresh_seconds());
-            entry.held_until = Some(entry.held_until.map_or(until, |held| held.max(until)));
+            entry.hold_until(until);
             if entry.limit.is_some() {
                 entry.remaining = Some(0);
             }
@@ -502,9 +517,8 @@ impl GithubQuotaStore {
             .iter()
             .map(|name| {
                 let mut entry = record.resources.get(*name).cloned().unwrap_or_default();
-                if entry.window_ends_at.is_some_and(|end| now >= end) {
-                    entry.calls = CallCounts::default();
-                    entry.refused = CallCounts::default();
+                if entry.window_ended(now) {
+                    entry.close_window(now);
                 }
                 let current = entry.current(now);
                 let refused = |caller| entry.refusal(policy, caller, name, now).is_some();
@@ -525,6 +539,17 @@ impl GithubQuotaStore {
                     delivery_reads_refused: refused(GithubCaller::Delivery),
                     calls: entry.calls,
                     refused: entry.refused,
+                    consumers: ranked_consumers(&entry.consumers),
+                    untracked_calls: current.and_then(|_| entry.untracked_calls()),
+                    last_exhausted_window: entry.last_exhausted_window.as_ref().map(|window| {
+                        GithubSpendWindow {
+                            ended_at: rfc3339(window.ended_at),
+                            calls: window.calls,
+                            refused: window.refused,
+                            untracked_calls: window.untracked_calls,
+                            consumers: ranked_consumers(&window.consumers),
+                        }
+                    }),
                 }
             })
             .collect();
