@@ -1670,7 +1670,7 @@ done
 # Runtime is the lowest core layer. It must not name higher layers or call
 # their inherent runtime methods.
 if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|composition|unit' crate-root ||
-  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc' named-path ||
+  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc|crate::app::review::gate' named-path ||
   ! inherent_calls_into "$core_src/runtime" "" 'application|adapter' '' '' "$core_src"; then
   echo "orbit-core runtime must not name higher layers or call application or adapter inherent OrbitRuntime methods"
   fail=1
@@ -1678,7 +1678,7 @@ fi
 
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
-for moved_subject in app/gc unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed; do
+for moved_subject in app/gc app/review/gate unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed; do
   if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
     ! inherent_calls_into "$core_src" "$moved_subject" 'adapter|bootstrap|composition' '' '' "$core_src"; then
     echo "orbit-core ${moved_subject/\//::} must reach adapters, bootstrap and composition through application-owned ports"
@@ -1813,6 +1813,15 @@ if dependency_matches -n "crate::application::(${job_upper_modules})\\b" \
   fail=1
 fi
 
+# Lower application modules still reach review through their ports now that
+# the deterministic gate flows live in app::review.
+for lower_module in contracts task job automation; do
+  if ! super_chains_into "$app_src" "$lower_module" 'crate::app::review::gate' named-path; then
+    echo "orbit-core ${lower_module} must not name app::review::gate; use lower-owned ports"
+    fail=1
+  fi
+done
+
 # [ORB-17939] Above `job`, each module names only the modules below it in
 # `automation < review < distributed < unit::pull_drain < unit::admission <
 # unit::workspace_auto < unit::backlog_forecast < unit::sweep_filing`. The cut
@@ -1834,22 +1843,23 @@ fi
 # of the `|`-separated inherent methods and functions `$3` (empty for none).
 # The higher-unit path guard below checks `unit::distributed`.
 guard_upper_layer() {
-  local module="$1" higher="$2" calls="$3"
+  local module="$1" higher="$2" calls="$3" source_root="${4:-$app_src}"
   if { [[ -n "$higher" ]] && dependency_matches -n "crate::application::(${higher})\\b" \
-    "$app_src/$module" -g '*.rs' -g '!**/tests/**'; } ||
+    "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
     { [[ -n "$higher" ]] && dependency_matches -n -U "crate::application::\\{[^}]*\\b(${higher})\\b" \
-      "$app_src/$module" -g '*.rs' -g '!**/tests/**'; } ||
+      "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
     { [[ -n "$calls" ]] && dependency_matches -n "\\b(${calls})\\s*(::<[^>]*>)?\\s*\\(" \
-      "$app_src/$module" -g '*.rs' -g '!**/tests/**'; } ||
-    { [[ -n "$higher" ]] && ! super_chains_into "$app_src" "$module" "$higher"; }; then
+      "$source_root/$module" -g '*.rs' -g '!**/tests/**'; } ||
+    { [[ -n "$higher" ]] && ! super_chains_into "$source_root" "$module" "$higher"; }; then
     echo "orbit-core ${module} must reach ${higher:+${higher//|/, }, }unit::distributed only through ports the lower module owns"
     fail=1
   fi
 }
 guard_upper_layer automation 'review' \
   'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_boundary'
-guard_upper_layer review '' \
-  'admission_boundary|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id'
+review_upper_calls='admission_boundary|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id'
+guard_upper_layer review '' "$review_upper_calls"
+guard_upper_layer app/review/gate '' "$review_upper_calls" "$core_src"
 
 # The moved pull drain still reaches the adapter through PullTransportPort and
 # takes its runtime from its caller.
@@ -1874,6 +1884,11 @@ for lower_module in contracts task job automation review; do
     fail=1
   fi
 done
+
+if ! super_chains_into "$core_src" app/review/gate 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
+  echo "orbit-core app::review::gate must reach higher units through ports the lower module owns"
+  fail=1
+fi
 
 if ! super_chains_into "$core_src" unit/pull_drain 'crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast' named-path; then
   echo "orbit-core unit::pull_drain must reach higher units through ports the lower module owns"
@@ -1954,8 +1969,8 @@ fi
 # [ORB-22708] Landing sits above distributed. Task owns the pure
 # handoff-to-claim read. Review reaches dispatch through its own
 # ReviewLandingDispatchPort, bound in app::port.
-for lower_module in task job review; do
-  if ! super_chains_into "$app_src" "$lower_module" 'crate::unit::landing' named-path; then
+for lower_module in application/task application/job application/review app/review/gate; do
+  if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::landing' named-path; then
     echo "orbit-core ${lower_module} must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
     fail=1
   fi
@@ -1998,7 +2013,8 @@ fi
 # `app::codebase` exception, and reads candidate size only through
 # `ReviewCandidateSizePort`, which `app::codebase` implements on `ReviewPort`
 # and binds in `app::port`.
-if ! super_chains_into "$app_src" review 'crate::app::codebase' named-path; then
+if ! super_chains_into "$app_src" review 'crate::app::codebase' named-path ||
+  ! super_chains_into "$core_src" app/review/gate 'crate::app::codebase' named-path; then
   echo "orbit-core review must not name app::codebase; read candidate size through review::ReviewCandidateSizePort bound in app::port"
   fail=1
 fi
@@ -2093,6 +2109,7 @@ done
 
 for retired_path in \
   "$repo_root/crates/orbit-core/src/command" \
+  "$core_src/application/review/gate" \
   "$repo_root/crates/orbit-runtime/src/orbit_tool_host" \
   "$repo_root/crates/orbit-runtime/src/engine/runtime_host.rs"; do
   if [[ -e "$retired_path" ]]; then
@@ -2117,7 +2134,7 @@ fi
 # module. Core's review module must not grow its own digest, validator,
 # checkpoint, or evaluator.
 if dependency_matches -n 'automation_commit\(|Sha256|fn evaluate\b|fn exclusion\b|fn certificate_acceptable\b|fn task_meaning_digest\b|definition_epoch' \
-  "$repo_root/crates/orbit-core/src/application/review" \
+  "$app_src/review" "$core_src/app/review/gate" \
   --glob '*.rs' --glob '!**/tests/**'; then
   echo "Core review must use orbit-automation's shared coverage rules and Store persistence"
   fail=1

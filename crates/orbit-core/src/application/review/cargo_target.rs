@@ -12,7 +12,7 @@ use super::scenario_row::ScenarioRows;
 /// Package targets proven from the candidate's workspace manifests and tree,
 /// and the scenario rows its integration targets declare [ORB-29076].
 #[derive(Default)]
-pub(super) struct CargoOwners {
+pub(crate) struct CargoOwners {
     targets: BTreeMap<String, BTreeSet<String>>,
     /// Integration-target trees `(package, target, tree)` that hold a
     /// `main.rs`. Their rows are read only when a deferral asks for them.
@@ -23,7 +23,7 @@ pub(super) struct CargoOwners {
 
 impl CargoOwners {
     /// Unreadable or unsupported workspace layouts prove no ownership.
-    pub(super) fn at(root: &Path, tree_id: &str) -> Self {
+    pub(crate) fn at(root: &Path, tree_id: &str) -> Self {
         Self::read(root, tree_id).unwrap_or_default()
     }
 
@@ -116,11 +116,11 @@ impl CargoOwners {
     /// The scenario rows the candidate's integration targets run. The first
     /// call reads the target sources from the candidate's trees, so a review
     /// whose records carry no deferral never pays for that read.
-    pub(super) fn scenarios(&self) -> &ScenarioRows {
+    pub(crate) fn scenarios(&self) -> &ScenarioRows {
         self.scenarios.get_or_init(|| self.scan_scenarios())
     }
 
-    pub(super) fn unique_owner(&self, packages: &[&str], target: &str, expected: &str) -> bool {
+    pub(crate) fn unique_owner(&self, packages: &[&str], target: &str, expected: &str) -> bool {
         let mut seen = BTreeSet::new();
         let mut owners = Vec::new();
         for package in packages {

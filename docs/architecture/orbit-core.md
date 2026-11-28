@@ -106,7 +106,7 @@ Completed moves include `gc` to `app::gc` (above task), `landing` to `unit::land
 | `job` | `app::run`; its `crew_pools` module goes to `unit::crew_pool` (between task and run) | 2 |
 | `operator_input.rs` | `app::review` | 4 |
 | `pilot_note.rs` | `unit::tag_instructions` | above task |
-| `review` | `app::review` | 4 |
+| `review` | `app::review` (the before-PR gate has moved to `app/review/gate/`) | 4 |
 | `seeding_policy.rs` | `unit::seeding_policy` | above task |
 | `statistics.rs` | `unit::statistics` | leaf |
 | `store_opener.rs` | `unit::store_opener` | leaf |

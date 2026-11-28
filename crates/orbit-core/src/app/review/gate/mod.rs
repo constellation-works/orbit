@@ -14,7 +14,9 @@ mod settle;
 
 pub(crate) use admit::review_gate_admit;
 pub(crate) use correction::{review_report_correction, review_report_evidence_hold};
-pub(crate) use release::{record_reviewer_invocation, release_review_attempt};
+pub(crate) use release::{
+    best_effort_release_run_review_attempts, record_reviewer_invocation, release_review_attempt,
+};
 pub(crate) use settle::review_gate_settle;
 
 #[cfg(test)]

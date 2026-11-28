@@ -317,10 +317,10 @@ pub(crate) fn run_deterministic(
         // settle the reviewer's report into an honest verdict, reviewer-
         // attributed repair commits, and a certificate the PR steps recheck.
         CoreDeterministicAction::ReviewGateAdmit => {
-            crate::application::review::review_gate_admit(runtime, action, input)
+            crate::app::review::gate::review_gate_admit(runtime, action, input)
         }
         CoreDeterministicAction::ReviewGateSettle => {
-            crate::application::review::review_gate_settle(runtime, action, input)
+            crate::app::review::gate::review_gate_settle(runtime, action, input)
         }
         // Operator-admitted review reconciliation of an already-merged
         // foreign delivery head: re-observe and pin the head, run required

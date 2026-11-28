@@ -192,7 +192,7 @@ pub(super) fn held_reviewer(reviewer: &ReviewerIdentity) -> ReviewGateReviewer {
     }
 }
 
-pub(in crate::application::review::gate) fn reviewer_identity(
+pub(in crate::app::review::gate) fn reviewer_identity(
     runtime: &OrbitRuntime,
     context: &GateContext,
     reviewer: &ReviewGateReviewer,

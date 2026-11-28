@@ -12,10 +12,6 @@ use orbit_types::workflow::{
     ReviewManifest, ReviewReservation,
 };
 
-use super::super::super::evidence::{
-    EvidenceCarry, carried_external_evidence, evidence_carry,
-    satisfied_external_evidence as satisfied_external_evidence_on,
-};
 use super::super::context::GateContext;
 use super::super::host_gates::recorded_host_gates;
 use super::super::judgement::write_artifact;
@@ -26,6 +22,10 @@ use super::super::release::release_abandoned;
 use super::holds::CompletionRebase;
 use super::reviewer;
 use crate::OrbitRuntime;
+use crate::application::review::evidence::{
+    EvidenceCarry, carried_external_evidence, evidence_carry,
+    satisfied_external_evidence as satisfied_external_evidence_on,
+};
 
 pub(super) fn admit(
     runtime: &OrbitRuntime,

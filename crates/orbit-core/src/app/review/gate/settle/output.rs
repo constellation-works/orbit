@@ -11,9 +11,9 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::review::gate::context::GateContext;
+use crate::app::review::gate::judgement::review_fixes_section;
 use crate::application::contracts::EngineHostPort;
-use crate::application::review::gate::context::GateContext;
-use crate::application::review::gate::judgement::review_fixes_section;
 
 use super::model::Settled;
 
@@ -86,7 +86,7 @@ pub(super) fn settled_outcome(
                     && crate::application::review::evidence::evidence_only(
                         &certificate,
                         &hold.requirements,
-                        &crate::application::review::cargo_target::CargoOwners::at(
+                        &crate::application::review::CargoOwners::at(
                             &context.workspace_path,
                             &certificate.final_candidate.tree,
                         ),

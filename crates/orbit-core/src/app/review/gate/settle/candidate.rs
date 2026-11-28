@@ -3,9 +3,9 @@ use orbit_engine::review_gate::committed_paths;
 use orbit_types::workflow::{CommitIdentity, ReviewCertificate};
 
 use crate::OrbitRuntime;
+use crate::app::review::gate::baseline;
+use crate::app::review::gate::context::GateContext;
 use crate::application::contracts::EngineHostPort;
-use crate::application::review::gate::baseline;
-use crate::application::review::gate::context::GateContext;
 
 use super::model::Settled;
 use super::{output, publication};
@@ -80,7 +80,7 @@ pub(super) fn carry_evidence_candidate(
 /// every path the implementation and repair commits changed. `pending` adds
 /// reviewer edits settlement has not committed yet, which it would commit
 /// as the repair.
-pub(in crate::application::review::gate) fn validation_scope(
+pub(in crate::app::review::gate) fn validation_scope(
     context: &GateContext,
     implementation: &[CommitIdentity],
     repair: Option<&CommitIdentity>,

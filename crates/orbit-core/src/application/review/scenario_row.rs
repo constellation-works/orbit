@@ -29,7 +29,7 @@ pub(super) struct ScenarioHome {
 /// several libtests run it or when a `#[path]` module runs it, which makes the
 /// row ambiguous.
 #[derive(Default)]
-pub(super) struct ScenarioRows {
+pub(crate) struct ScenarioRows {
     homes: BTreeMap<String, BTreeSet<ScenarioHome>>,
     ambiguous: BTreeSet<String>,
 }
@@ -37,7 +37,7 @@ pub(super) struct ScenarioRows {
 impl ScenarioRows {
     /// Whether `row` is a row some `scenario_table!` in the candidate runs.
     /// Such a deferral never names a runnable Cargo filter.
-    pub(super) fn is_row(&self, row: &str) -> bool {
+    pub(crate) fn is_row(&self, row: &str) -> bool {
         self.homes.contains_key(row) || self.ambiguous.contains(row)
     }
 
@@ -114,7 +114,7 @@ enum Tok<'a> {
 /// scenario row. A row with one home gets the native check for that libtest
 /// and its marker; any other row names the uncovered command and the
 /// fresh-review route. Neither offers the row as a Cargo filter.
-pub(super) fn unreconciled_scenario_deferrals(
+pub(crate) fn unreconciled_scenario_deferrals(
     records: &[ReviewValidation],
     owners: &CargoOwners,
 ) -> Vec<String> {

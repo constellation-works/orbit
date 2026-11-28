@@ -539,9 +539,7 @@ fn log_artifact_path(artifact: &str) -> String {
     }
 }
 
-pub(in crate::application::review) fn fulfilment_artifact_paths(
-    artifact: &str,
-) -> Result<(String, String), OrbitError> {
+pub(crate) fn fulfilment_artifact_paths(artifact: &str) -> Result<(String, String), OrbitError> {
     let refused = || {
         OrbitError::InvalidInput(
             "external evidence and log artifacts must have valid, non-reserved review paths"

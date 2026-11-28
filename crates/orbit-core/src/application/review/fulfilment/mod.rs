@@ -70,7 +70,7 @@ pub(crate) mod test_support;
 mod tick;
 
 pub(crate) use fulfil::fulfil_review_evidence;
-pub(super) use fulfil::fulfilment_artifact_paths;
+pub(crate) use fulfil::fulfilment_artifact_paths;
 pub(crate) use refusal::FulfilmentRefusal;
 pub use tick::EvidenceFulfilmentTick;
 
