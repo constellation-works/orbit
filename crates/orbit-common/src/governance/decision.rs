@@ -53,6 +53,7 @@ const GATES: &[EnumValue] = &[
     EnumValue::plain("block_triage"),
     EnumValue::plain("model_answer_review"),
     EnumValue::plain("pilot_admission"),
+    EnumValue::plain("plugin_request"),
     EnumValue::plain("proposed_approval"),
     EnumValue::plain("resident_authority"),
     EnumValue::plain("review_approval"),
