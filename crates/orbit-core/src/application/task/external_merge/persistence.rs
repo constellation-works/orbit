@@ -316,7 +316,7 @@ fn landing_note(landing: &MergedPullRequest, refreshed_from: Option<&str>) -> (S
     let refresh = refreshed_from
         .map(|published| {
             format!(
-                " (published head {published}; delivered head {} adds only base merges)",
+                " (verified head {published}; delivered head {} adds only base merges)",
                 landing.head_sha
             )
         })

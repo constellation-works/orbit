@@ -12,7 +12,14 @@ use orbit_core::runtime::task_pr_forge::{
     PullRequestBlockers, PullRequestMergeOutcome, TaskPrForge,
 };
 use orbit_engine::RunLifecycle;
+use orbit_store::contract::TaskArtifactUpdateParams;
+use orbit_types::task::{ArtifactWriter, TaskArtifact};
 use orbit_types::task::{DecisionRequest, DecisionRequestState};
+use orbit_types::workflow::automation::SourceRevision;
+use orbit_types::workflow::{
+    REVIEW_CONTRACT_VERSION, REVIEW_GATE_ARTIFACT, ReviewBudget, ReviewCertificate,
+    ReviewConsumption, ReviewVerdict, ReviewerIdentity,
+};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -893,8 +900,147 @@ fn a_merged_delivery_whose_landing_push_was_when_skipped_settles() {
     );
 }
 
+fn record_passing_review_certificate(
+    fx: &Fixture,
+    task_id: &str,
+    base_commit: &str,
+    reviewed_head: &str,
+) {
+    let task = fx.runtime.get_task(task_id).unwrap();
+    let digest = orbit_automation::review::combined_task_meaning_digest(&[(
+        task_id.to_string(),
+        orbit_automation::review::task_meaning_digest(&task).unwrap(),
+    )])
+    .unwrap();
+    let base_tree = git(&fx.repo, &["rev-parse", &format!("{base_commit}^{{tree}}")]);
+    let head_tree = git(
+        &fx.repo,
+        &["rev-parse", &format!("{reviewed_head}^{{tree}}")],
+    );
+    let cert = ReviewCertificate {
+        schema_version: REVIEW_CONTRACT_VERSION,
+        attempt_id: format!("rev-attempt-{task_id}-{reviewed_head}"),
+        lineage_key: format!("lineage-{task_id}"),
+        task_ids: vec![task_id.to_string()],
+        task_meaning_digest: digest,
+        repository: "owner/repo".to_string(),
+        base: SourceRevision {
+            commit: base_commit.to_string(),
+            tree: base_tree,
+        },
+        reviewed_candidate: SourceRevision {
+            commit: reviewed_head.to_string(),
+            tree: head_tree.clone(),
+        },
+        final_candidate: SourceRevision {
+            commit: reviewed_head.to_string(),
+            tree: head_tree,
+        },
+        implementation_commits: Vec::new(),
+        repair_commits: Vec::new(),
+        verdict: ReviewVerdict::Accept,
+        assurance: None,
+        findings: Vec::new(),
+        validation: Vec::new(),
+        required_validation_commands: None,
+        baseline_commands: Vec::new(),
+        validation_complete: true,
+        retained_obligations: Vec::new(),
+        retired_validation: Vec::new(),
+        validation_scope: Vec::new(),
+        reviewer: ReviewerIdentity {
+            crew: "sol".to_string(),
+            provider: "codex".to_string(),
+            model: "test".to_string(),
+            reasoning_effort: None,
+            implementer_model: None,
+            same_model_as_implementer: false,
+        },
+        consumed: ReviewConsumption { seconds: 1 },
+        budget: ReviewBudget { minutes: 10 },
+        escalation: None,
+        selectors_widened: Vec::new(),
+        evidence_carried: None,
+        baseline_red: Vec::new(),
+        host_overrides: Vec::new(),
+        known_red: Vec::new(),
+        host_evidence: Vec::new(),
+        owed_evidence: Vec::new(),
+        owner_owed_evidence: Vec::new(),
+        host_validation: Vec::new(),
+        resumed_hold_attempt: None,
+        issued_at: Utc::now(),
+    };
+    let ws = fx.runtime.workspace_id().unwrap();
+    fx.runtime
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| orbit_core::test_support::review_ledger::record_certificate(tx, &ws, &cert))
+        .unwrap();
+    let artifact =
+        TaskArtifact::from_text(REVIEW_GATE_ARTIFACT, serde_json::to_string(&cert).unwrap());
+    fx.runtime
+        .stores()
+        .task_artifacts()
+        .upsert_task_artifacts(
+            task_id,
+            TaskArtifactUpdateParams {
+                actor: "system".into(),
+                writer: Some(ArtifactWriter::System),
+                upsert_artifacts: vec![artifact],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn accepted_review_candidate_settles_exact_and_base_refreshed_heads() {
+    for refresh in [false, true] {
+        let (mut f, checkout, _) = escalated_completion_fixture();
+        std::fs::write(checkout.join("review-fix.txt"), "review fix\n").unwrap();
+        git(&checkout, &["add", "review-fix.txt"]);
+        git(&checkout, &["commit", "-qm", "Reviewer fix"]);
+        let reviewed = git(&checkout, &["rev-parse", "HEAD"]);
+        record_passing_review_certificate(&f, &f.task, &f.head, &reviewed);
+        let head = if refresh {
+            refresh_from_advanced_base(&f, &checkout)
+        } else {
+            reviewed
+        };
+        squash_merged_at(&mut f, &checkout, &head);
+        f.runtime
+            .settle_externally_merged_task(&f.task)
+            .expect("accepted review covers the merged head");
+        assert_eq!(
+            f.runtime.get_task(&f.task).unwrap().status,
+            TaskStatus::Done
+        );
+    }
+}
+
+fn accepted_review_does_not_cover_a_later_unreviewed_commit() {
+    let (mut f, checkout, _) = escalated_completion_fixture();
+    std::fs::write(checkout.join("review-fix.txt"), "review fix\n").unwrap();
+    git(&checkout, &["add", "review-fix.txt"]);
+    git(&checkout, &["commit", "-qm", "Reviewer fix"]);
+    let reviewed = git(&checkout, &["rev-parse", "HEAD"]);
+    record_passing_review_certificate(&f, &f.task, &f.head, &reviewed);
+    std::fs::write(checkout.join("unreviewed.txt"), "unreviewed\n").unwrap();
+    git(&checkout, &["add", "unreviewed.txt"]);
+    git(&checkout, &["commit", "-qm", "Unreviewed change"]);
+    let head = git(&checkout, &["rev-parse", "HEAD"]);
+    squash_merged_at(&mut f, &checkout, &head);
+    assert!(f.runtime.settle_externally_merged_task(&f.task).is_err());
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+}
+
 crate::scenario_table!(
     handoff_landing_regressions,
+    accepted_review_candidate_settles_exact_and_base_refreshed_heads,
+    accepted_review_does_not_cover_a_later_unreviewed_commit,
     owner_lands_green_handoff_and_refusals_change_nothing,
     requeued_failure_handoff_settles_after_external_merge,
     required_review_hides_land_for_an_unreviewed_handoff,

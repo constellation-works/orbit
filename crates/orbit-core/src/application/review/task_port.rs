@@ -21,7 +21,7 @@ impl TaskReviewPort for OrbitRuntime {
         head: Option<&str>,
         manifest: Option<&[ArtifactManifestFileV2]>,
     ) -> Result<bool, OrbitError> {
-        self.handoff_landing_review_ready_with(task, head, manifest, false)
+        self.handoff_landing_review_ready_with(task, head, manifest, false, false)
     }
 
     fn observe_handoff_landing_review_ready(
@@ -30,7 +30,21 @@ impl TaskReviewPort for OrbitRuntime {
         head: Option<&str>,
         manifest: Option<&[ArtifactManifestFileV2]>,
     ) -> Result<bool, OrbitError> {
-        self.handoff_landing_review_ready_with(task, head, manifest, true)
+        self.handoff_landing_review_ready_with(task, head, manifest, true, false)
+    }
+
+    fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError> {
+        use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
+        let Some(artifact) = self.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)? else {
+            return Ok(None);
+        };
+        let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
+            return Ok(None);
+        };
+        let head = certificate.final_candidate.commit;
+        Ok(self
+            .handoff_landing_review_ready_with(task, Some(&head), None, false, true)?
+            .then_some(head))
     }
 
     fn task_review_evidence(

@@ -18,6 +18,9 @@ use super::HandoffPullRequest;
 
 /// The review-evidence operations task code calls, implemented by `review`.
 pub(crate) trait TaskReviewPort {
+    /// The authenticated, accepted and complete review's final candidate, if any.
+    fn accepted_review_candidate(&self, task: &Task) -> Result<Option<String>, OrbitError>;
+
     /// The current effective review admission, before any per-run request.
     fn forecast_review_admission(&self) -> Result<ReviewAdmission, OrbitError>;
 

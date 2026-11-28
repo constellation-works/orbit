@@ -2504,10 +2504,11 @@ A task settles only when all of these hold:
   the task's delivery run, else the workspace base branch. A local delivery held
   after it published its pull request is pinned to that publication's number,
   branch and head. For a task outside backlog, the pull request may also have
-  merged after it was brought up to its base (such as with `gh pr update-branch`),
-  when every commit added after the published head is a clean merge of commits
-  already on the target branch before this merge. The landing note then names
-  the published head and the merged head.
+  merged at the authenticated final candidate of an accepted, complete review.
+  It may also merge after either that candidate or the published head was brought
+  up to its base (such as with `gh pr update-branch`), when every added commit is
+  a clean merge of commits already on the target branch before this merge. The
+  landing note then names the verified starting head and the merged head.
   A merged head carrying any other commit does not settle the task;
 - it owes no post-deploy acceptance criterion still awaiting an operator's met
   record. Merging the pull request does not discharge that measurement.
