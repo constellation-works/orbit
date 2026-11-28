@@ -129,8 +129,35 @@ and to any future generic extension gate whose effects core does not interpret.
   controlled at the producer (caps, deduplication, digest batching), not by automated
   delegation.
 
+## The channel's notice is the fleet notice
+
+**Recorded:** 2026-11-28 · [ORB-29992]
+
+### Context
+
+Two things need the channel to send a message that owes no answer: a `warn` notice that has
+stood unread, and condition triggers' `notify` action. The condition-triggers design asked
+for a no-answer record in the decision store. Fleet notices already are such a record, with
+a dedupe key, an expiry, a close, a dashboard view and an attention kind.
+
+### Decision
+
+Anything the channel sends that owes no answer is a fleet notice, selected by a state
+trigger over the notice store. The decision store holds only requests a human can answer. A
+new producer of such messages posts a notice; it does not add a record type or a transport.
+
+### Consequences
+
+- A notice shows once in `orbit attention` (`notice_open`) and never as an unanswerable
+  entry among open decision requests.
+- Condition triggers' `notify` needs a poster and no store of its own.
+- Cost: `StateTriggerKind` gains a second permanent variant, `NoticeStanding`, beside
+  `DecisionRequested`; a producer that is neither an agent nor an operator needs a system
+  author in notice authority; and no single listing shows everything the channel has sent.
+
 ## Task References
 
+- [ORB-29992] — proposed sending standing notices through the channel as fleet notices.
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback and proposed these rules.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

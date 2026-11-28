@@ -145,6 +145,7 @@ because a leaf agent has no use for them. A resident cycle's own grant includes
 |---|---|---|
 | Progress, decisions, costs | `resident.checkpoint` on the assignment | — |
 | An escalation | decision request on a human-crew task, plus a `resident.request` index comment | `decision_open` |
+| An ask for an act the resident lacks a right for | a `warn` notice, one per blocker ([notice-authority](../../fleet-notices/specs/notice-authority.md#resident-mandates)). Proposed in [ORB-29992]: the decision channel sends it once it has stood `notice_after` ([human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer)) | `notice_open` |
 | Handoff | assignment in `review` with execution summary | `review_waiting` |
 | Stalled | an `active` mandate with no checkpoint for 2 × heartbeat (since creation when it never checkpointed), or three `incomplete` outcomes in a row, or its workspace's cycle routine disabled — no cycle can fire at all then, however recently it checkpointed | `resident_stalled` |
 | Something broken | friction, or an `incident` notice (agent class) | `friction_untriaged` |
@@ -155,6 +156,7 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21242] and [
 
 ## Task References
 
+- [ORB-29992] — proposes sending a resident's standing `warn` notice through the decision channel
 - [ORB-21229] — designed the manager channel
 - [ORB-21242] — implements `orbit.resident.grant`, `show` and `list`
 - [ORB-21245] — implements `relay`, `control`, the `resident` toolset and `resident_stalled`
