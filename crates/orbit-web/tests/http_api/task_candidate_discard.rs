@@ -1,9 +1,10 @@
+use chrono::Utc;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::PipelineState;
-use orbit_types::workflow::{JobRunState, JobTargetType};
+use orbit_types::workflow::{JobRun, JobRunState, JobTargetType};
 use serde_json::{Value, json};
 
 use super::support::{Fixture, error_code, isolated, run_step, save_record_step};
@@ -21,9 +22,22 @@ fn task(fixture: &Fixture, status: TaskStatus, title: &str) -> String {
         .id
 }
 
+/// Gives a `Running` run a verified owner: this test process's pid and its start
+/// identity token. `started_at` is backdated past the startup grace, so the run
+/// stays live because its owner is verified, not because the test is fast.
+fn own_running_run(run: &mut JobRun) {
+    run.pid = Some(std::process::id());
+    run.pid_start_time =
+        orbit_common::process::identity::process_start_identity_token(std::process::id());
+    run.started_at = Some(Utc::now() - chrono::Duration::seconds(60));
+}
+
 fn seed_candidate(fixture: &Fixture, id: &str, name: &str, state: JobRunState) {
     let mut run = fixture.seed_run(name, "task_pr_pipeline", state);
     run.input = Some(json!({"task_id": id, "task_ids": [id]}));
+    if state == JobRunState::Running {
+        own_running_run(&mut run);
+    }
     fixture.save_run(&run);
     let mut pipeline = PipelineState::new(
         run.run_id.clone(),
@@ -98,6 +112,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 JobRunState::Running,
             );
             parent.input = Some(json!({"task_ids": [parent_running]}));
+            own_running_run(&mut parent);
             fixture.save_run(&parent);
             let running = task(&fixture, TaskStatus::InProgress, "live candidate");
             seed_candidate(&fixture, &running, "jrun-live", JobRunState::Running);
@@ -216,6 +231,25 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
             assert_eq!(
                 fixture.runtime.show_job_run("jrun-live").unwrap().state,
                 JobRunState::Running
+            );
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn running_run_without_owner_after_grace_reconciles_to_interrupted() {
+    isolated(
+        "task_candidate_discard::running_run_without_owner_after_grace_reconciles_to_interrupted",
+        || {
+            let fixture = Fixture::new();
+            let mut run =
+                fixture.seed_run("jrun-unowned", "task_pr_pipeline", JobRunState::Running);
+            run.started_at = Some(Utc::now() - chrono::Duration::seconds(60));
+            fixture.save_run(&run);
+            assert_eq!(
+                fixture.runtime.show_job_run("jrun-unowned").unwrap().state,
+                JobRunState::Interrupted
             );
         },
     );
