@@ -36,10 +36,9 @@ use super::{NO_DIFF_EXPECTED_TAG, Task, TaskComplexity, TaskStatus};
 /// automatic drain selection admits it like ordinary ready work.
 pub const READINESS_WAIVED_TAG: &str = "readiness-waived";
 
-const CONTEXT_FILES_FIX: &str =
-    "add context files, run the task pilot, or tag no-diff-expected if no diff is expected";
+const CONTEXT_FILES_FIX: &str = "add context files, run the task pilot, or tag no-diff-expected";
 
-const COMPLEXITY_FIX: &str = "set --complexity, or let the task pilot assess it";
+const COMPLEXITY_FIX: &str = "set --complexity, or run the task pilot";
 
 /// The lifecycle stage readiness is judged against. Only `proposed` and
 /// `backlog` tasks wait on preparation.
@@ -231,25 +230,24 @@ pub fn readiness_gaps(
             (ReadinessStage::Proposed, _) => ReadinessGap {
                 code: ReadinessGapCode::MissingContextFiles,
                 severity: ReadinessSeverity::Blocking,
-                message: "No context files are declared, so a drain will not auto-approve it.",
+                message: "No context files, so a drain won't auto-approve it.",
                 fix: CONTEXT_FILES_FIX,
                 waived: false,
             },
             (ReadinessStage::Backlog, false) => ReadinessGap {
                 code: ReadinessGapCode::MissingContextFiles,
                 severity: ReadinessSeverity::Advisory,
-                message: "No context files are declared, so it holds no file lock and can \
-                          conflict with concurrent work; a multi-slot drain waits for the task \
-                          pilot to prepare it, then runs it only alone.",
+                message: "No context files, so no file lock: it can conflict with concurrent \
+                          work. A multi-slot drain holds it for the task pilot, then runs it \
+                          alone.",
                 fix: CONTEXT_FILES_FIX,
                 waived: false,
             },
             (ReadinessStage::Backlog, true) => ReadinessGap {
                 code: ReadinessGapCode::MissingContextFiles,
                 severity: ReadinessSeverity::Advisory,
-                message: "No context files are declared and an operator waived the footprint \
-                          rule, so it holds no file lock and a drain may run it beside \
-                          concurrent work it can conflict with.",
+                message: "No context files and a waived footprint rule: it holds no file lock, \
+                          so a drain may run it beside work it can conflict with.",
                 fix: CONTEXT_FILES_FIX,
                 waived: true,
             },
@@ -265,14 +263,14 @@ pub fn readiness_gaps(
             },
             message: match (stage, waived) {
                 (ReadinessStage::Proposed, _) => {
-                    "Complexity is unassessed, so a drain will not auto-approve it."
+                    "Complexity unassessed, so a drain won't auto-approve it."
                 }
                 (ReadinessStage::Backlog, false) => {
-                    "Complexity is unassessed, so automation will not admit it."
+                    "Complexity unassessed, so automation won't admit it."
                 }
                 (ReadinessStage::Backlog, true) => {
-                    "Complexity is unassessed and an operator waived the gate, so automation \
-                     admits it with its configured or default crew."
+                    "Complexity unassessed and waived: automation admits it with its \
+                     configured or default crew."
                 }
             },
             fix: COMPLEXITY_FIX,

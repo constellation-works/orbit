@@ -835,12 +835,14 @@ export function buildReadinessBlock(readiness, drain, workspace, task = null, co
   wrap.appendChild(el("span", { class: "readiness-gap-count", text: `${gaps.length} ${gaps.length === 1 ? "gap" : "gaps"}` }));
   for (const gap of gaps) {
     const severity = gap.waived === true ? "waived" : gap.severity === "blocking" ? "blocking" : "advisory";
+    // The severity badge opens the message inline, so the message and Fix lines
+    // run across the full width of the value column.
     wrap.appendChild(el("div", { class: "readiness-gap" }, [
-      el("span", { class: "badge", "data-tone": severity === "blocking" ? "warning" : "muted", text: severity }),
-      el("div", { class: "readiness-gap-body" }, [
-        el("div", { class: "readiness-message", text: gap.message || gap.code }),
-        ...(gap.fix ? [el("div", { class: "readiness-fix", text: `Fix: ${gap.fix}` })] : []),
+      el("div", { class: "readiness-message" }, [
+        el("span", { class: "badge", "data-tone": severity === "blocking" ? "warning" : "muted", text: severity }),
+        gap.message || gap.code,
       ]),
+      ...(gap.fix ? [el("div", { class: "readiness-fix", text: `Fix: ${gap.fix}` })] : []),
     ]));
   }
   if (waiver) wrap.appendChild(waiver);
