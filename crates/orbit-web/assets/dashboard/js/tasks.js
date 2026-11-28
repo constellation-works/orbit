@@ -117,6 +117,25 @@ function buildOsBadges(task) {
   ];
 }
 
+// The tags that decide who delivers a task or whether a drain starts it. They
+// read beside the title as the detail pane's tags do: mono, no tone.
+const POLICY_TAG_TITLES = new Map([
+  ["no-auto-approve", "A person decides this task's delivery; automation does not approve it"],
+  ["no-drain", "No drain starts this task; an operator or session starts it by hand"],
+]);
+
+function buildPolicyTagBadges(task) {
+  const tags = Array.isArray(task.tags) ? task.tags : [];
+  return tags
+    .filter((tag) => POLICY_TAG_TITLES.has(tag))
+    .map((tag) => el("span", { class: "badge mono", text: tag, title: POLICY_TAG_TITLES.get(tag) }));
+}
+
+// The tags a row renders, so a change to one of them repaints the row.
+function rowTagSignature(task) {
+  return (task.tags || []).filter((tag) => isOsTag(tag) || POLICY_TAG_TITLES.has(tag)).join(",");
+}
+
 // Readiness: what a proposed or backlog task still lacks before automation
 // approves or admits it. The server attaches it to those statuses only, with
 // `preparing` set while a task-pilot run holds the task.
@@ -741,7 +760,7 @@ export function renderTasks(tasks, context) {
       const run = RUN_GROUPS.has(t.status);
       // Basic hash based on row presentation parameters (selection is painted
       // apart, by syncRowSelection)
-      const rowHash = `${small}-${JSON.stringify(t.pilot_warnings || [])}-${JSON.stringify(t.active_triage || [])}-${JSON.stringify(t.delivery_attention || null)}-${t.id}-${t.title}-${t.status}-${JSON.stringify(t.os_requirement || null)}-${(t.tags || []).filter(isOsTag).join(",")}-${t.not_before || ""}-${t.scheduled_hold}-${Boolean(t.not_before && Date.parse(t.not_before) > Date.now())}-${taskReadiness.readinessSignature(t)}-${t.status === "backlog" ? drainWaitSignature(t) : ""}-${run ? runCellSignature(t) : ""}-${t.crew || ""}-${t.resolved_crew || ""}-${t.workspace_id || ""}-${t.workspace_name || ""}-${aggregate ? workspaceColor(t.workspace_id) : ""}-${aggregate}-${JSON.stringify(t.human_crew || null)}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskDispatchIdentity(t))}-${quickActionSignature(t)}-${foldedStatusSignature(t)}-${riskinessSignature(t)}-${hostWriteRefusal()}`;
+      const rowHash = `${small}-${JSON.stringify(t.pilot_warnings || [])}-${JSON.stringify(t.active_triage || [])}-${JSON.stringify(t.delivery_attention || null)}-${t.id}-${t.title}-${t.status}-${JSON.stringify(t.os_requirement || null)}-${rowTagSignature(t)}-${t.not_before || ""}-${t.scheduled_hold}-${Boolean(t.not_before && Date.parse(t.not_before) > Date.now())}-${taskReadiness.readinessSignature(t)}-${t.status === "backlog" ? drainWaitSignature(t) : ""}-${run ? runCellSignature(t) : ""}-${t.crew || ""}-${t.resolved_crew || ""}-${t.workspace_id || ""}-${t.workspace_name || ""}-${aggregate ? workspaceColor(t.workspace_id) : ""}-${aggregate}-${JSON.stringify(t.human_crew || null)}-${crewOptionsSignature()}-${feedbackSignature(taskState.crewFeedback, taskDispatchIdentity(t))}-${quickActionSignature(t)}-${foldedStatusSignature(t)}-${riskinessSignature(t)}-${hostWriteRefusal()}`;
       const existingRow = existingRowNodes.get(rowKey);
       let row = existingRow && existingRow.dataset.hash === rowHash ? existingRow : null;
       if (!row) {
@@ -765,6 +784,7 @@ export function renderTasks(tasks, context) {
             ? buildWorkspaceBadge(t)
             : null,
           ...buildOsBadges(t),
+          ...buildPolicyTagBadges(t),
           buildHumanCrewBadge(t),
           buildScheduledChip(t),
           ...taskReadiness.buildReadinessBadge(t),
