@@ -1,7 +1,6 @@
 // Observe › Fleet presentation. Registry mutation and probe state stay in hosts.js.
 import { el, formatDateTime, pinnedInfoHint, relativeTime } from './common.js';
 import { describeResource, hostVerdict } from './host-resources.js';
-import { describeProviderReading } from './provider-usage.js';
 
 export function fleetButton(label, help, click, cls = '') {
   const attrs = { type: 'button', class: `settings-btn ${cls}`.trim(), text: label };
@@ -114,60 +113,6 @@ export function fleetDrainSection(hosts, health, selectScope) {
   }
   if (!list.childElementCount) list.append(el('p', { class: 'muted', text: pending ? 'Checking drains…' : 'No live drains.' }));
   return section('Drains', list);
-}
-
-// Account labels are host-local crew names, not globally unique identities.
-// Only shares_default_login proves that two crew accounts share a login.
-// Never sum percentages or deduplicate identical names across machines.
-export function fleetProviderSection(hosts, health) {
-  const list = el('div', { class: 'card card-flush fleet-account-list' });
-  for (const host of hosts) {
-    const payload = health.get(host.machine_id)?.resources;
-    const pressures = payload?.provider_pressures || [];
-    const sharing = new Set(pressures.filter(p => p.shares_default_login).map(p => `${p.provider}/${p.account}`));
-    const groups = new Map();
-    const groupFor = item => {
-      const shared = sharing.has(`${item.provider}/${item.account}`);
-      const account = shared ? null : item.account;
-      const key = JSON.stringify([item.provider, account || null]);
-      if (!groups.has(key)) groups.set(key, { provider: item.provider, account, shared, readings: new Map(), gated: false });
-      const group = groups.get(key);
-      group.shared ||= shared;
-      group.gated ||= item.gated === true;
-      return group;
-    };
-    for (const pressure of pressures) groupFor(pressure);
-    for (const reading of payload?.provider_limits || []) {
-      const group = groupFor(reading);
-      const key = JSON.stringify([reading.scope, reading.window]);
-      const previous = group.readings.get(key);
-      if (!previous || Date.parse(reading.observed_at) > Date.parse(previous.observed_at)) group.readings.set(key, reading);
-    }
-    if (!groups.size) {
-      list.append(el('div', { class: 'fleet-account fleet-account-unavailable' }, [el('span', { text: host.name }), el('span', { class: 'muted', text: 'Provider usage and account scope unknown' })]));
-    }
-    for (const group of groups.values()) {
-      const readings = [...group.readings.values()].map(reading => describeProviderReading(reading));
-      const unknown = !readings.length || readings.some(r => r.used == null || r.stale || r.partial);
-      const state = group.gated ? 'Held' : unknown ? 'Unknown' : readings.some(r => r.severity === 'critical') ? 'At limit' : readings.some(r => r.severity === 'elevated') ? 'Near limit' : 'Available';
-      const windows = el('div', { class: 'fleet-account-windows' });
-      for (const reading of readings) {
-        const flags = [reading.stale ? 'stale' : null, reading.partial ? 'partial' : null].filter(Boolean);
-        const reset = reading.resetsAt ? `Resets ${formatDateTime(reading.resetsAt)}` : 'Reset unknown';
-        windows.append(el('div', { class: 'fleet-quota' }, [
-          el('span', {}, [reading.label, el('span', { class: 'mono', text: reading.value })]),
-          el('span', { class: `fleet-track ${reading.severity}${reading.used == null ? ' unknown' : ''}` }, [el('span', { style: { width: `${reading.fill}%` } })]),
-          el('span', { class: 'muted', text: [reset, ...flags].join(' · ') }),
-        ]));
-      }
-      if (!readings.length) windows.append(el('span', { class: 'muted', text: 'No usage windows reported' }));
-      list.append(el('div', { class: 'fleet-account' }, [
-        el('span', { class: 'fleet-primary' }, [el('span', { text: group.provider }), el('span', { class: 'muted', text: `${host.name} · ${group.account || (group.shared ? 'shared login' : 'default login')}` })]),
-        windows, el('span', { class: `fleet-state ${state === 'Available' ? 'ok' : state === 'Held' || state === 'Near limit' || state === 'At limit' ? 'held' : 'unknown'}`, text: state }),
-      ]));
-    }
-  }
-  return section('Provider capacity', list, 'Usage windows are per account, not per machine capacity. Explicitly shared logins count once within a host. Cross-host account identity is unknown; matching crew names do not prove a shared account. Availability reflects reported windows only.');
 }
 
 const SETTINGS_LINK = '#config/machine?key=machine.web.trusted_hosts';
