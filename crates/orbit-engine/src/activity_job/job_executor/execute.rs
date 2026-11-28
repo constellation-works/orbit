@@ -444,7 +444,12 @@ fn completion_quota_refusal(
         Ok(true) => {
             return DispatchError::DeliveryRefused {
                 action: "pr_complete".into(),
-                refusal: orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                refusal: match hold.fallback {
+                    Some(orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent) => {
+                        orbit_types::workflow::DeliveryRefusal::MergeQuotaUnsent
+                    }
+                    _ => orbit_types::workflow::DeliveryRefusal::ForgeObservationUnavailable,
+                },
                 message,
             };
         }

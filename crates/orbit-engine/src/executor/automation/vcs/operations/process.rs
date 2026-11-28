@@ -242,7 +242,7 @@ fn build_vcs_request(
     }
 }
 
-/// Bind a held completion to the credential used by the guarded delivery read.
+/// Bind a held completion to the credential used by the guarded request.
 pub fn bind_completion_core_hold(
     env: &orbit_common::Env,
     checkout: &Path,

@@ -364,6 +364,8 @@ fn private_vcs_diagnostic_kind(failure: &orbit_common::PrivateVcsFailure) -> CiR
         PrivateVcsFailureClass::CompletionObservationUnavailable => {
             CiRerunDiagnosticKind::CompletionObservationUnavailable
         }
-        PrivateVcsFailureClass::Other => CiRerunDiagnosticKind::ProviderRefusal,
+        PrivateVcsFailureClass::Other | PrivateVcsFailureClass::LocalMergeQuotaRefused => {
+            CiRerunDiagnosticKind::ProviderRefusal
+        }
     }
 }

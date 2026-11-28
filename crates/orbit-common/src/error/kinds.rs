@@ -548,6 +548,8 @@ pub enum PrivateVcsFailureClass {
     /// failure before any completion mutation. The host may resume the
     /// unchanged completion only after authenticating its prefix.
     CompletionObservationUnavailable,
+    /// The local GitHub quota guard refused a merge before dispatch.
+    LocalMergeQuotaRefused,
     /// Any other failure.
     Other,
 }
@@ -556,7 +558,7 @@ impl PrivateVcsFailureClass {
     /// Whether the provider failure was transient, whatever completion then
     /// decided about it.
     pub fn is_transient(self) -> bool {
-        !matches!(self, Self::Other)
+        !matches!(self, Self::Other | Self::LocalMergeQuotaRefused)
     }
 }
 
@@ -569,10 +571,8 @@ pub struct PrivateVcsFailure {
     pub class: PrivateVcsFailureClass,
     /// The rendered message, without the `execution failed: ` prefix.
     pub message: String,
-    /// Set only when a provider adapter recognized an authenticated
-    /// throttling answer to a read. The class stays as read, so no transient
-    /// retry ever repeats it; whether and when the read may repeat is the
-    /// caller's policy.
+    /// Throttling evidence from a provider read or the host's quota guard.
+    /// The class decides whether the call is eligible for a transient retry.
     pub read_throttle: Option<ProviderReadThrottle>,
 }
 
@@ -596,12 +596,13 @@ pub struct ProviderReadThrottle {
     /// The provider's request identifier for the throttled answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
-    /// Set in memory only when the host's quota guard refuses a delivery read.
+    /// Set in memory only when the host's core quota guard refuses an eligible
+    /// delivery read or merge before dispatch.
     #[serde(skip)]
     pub local_core_hold: Option<GithubCoreQuotaHold>,
 }
 
-/// The credential binding and reset of a delivery read refused by the local
+/// The credential binding and reset of a delivery request refused by the local
 /// GitHub core quota guard. Provider diagnostics cannot construct this evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubCoreQuotaHold {

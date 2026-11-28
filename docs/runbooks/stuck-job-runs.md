@@ -568,8 +568,10 @@ The v2 executor checkpoints every completed top-level step into
 `~/.orbit/orbit.db`; there is no separate checkpoint file. Resume accepts runs in `interrupted`, `failed`, or `timeout`, a `held` run whose push the
 forge refused ([A delivery held for the forge](#a-delivery-held-for-the-forge)),
 a `held` run whose completion could not read the forge
-(`delivery_forge_observation_unavailable`), and a `held` run the host manager
-stopped (`operator_stopped`). A `held` run an implementer's blocker stopped is
+(`delivery_forge_observation_unavailable`), a `held` run whose merge request
+the local GitHub quota guard refused before sending it
+(`delivery_merge_quota_unsent`), and a `held` run the host manager stopped
+(`operator_stopped`). A `held` run an implementer's blocker stopped is
 refused too, with its salvage steps ([a task blocked by an implementer's
 blocker](#a-task-blocked-by-an-implementers-blocker)). Any other state errors
 with `resume requires an interrupted, failed, or timed-out run`.
@@ -577,6 +579,11 @@ with `resume requires an interrupted, failed, or timed-out run`.
 ```sh
 orbit job resume <run_id>
 ```
+
+For `delivery_merge_quota_unsent`, wait for the recorded reset and available
+quota. Resume re-observes the same pull request, reviewed head and current
+gates before sending a merge. An early retry or continued exhaustion holds
+again.
 
 The command submits a detached worker and returns the new run ID. The worker
 continues after the CLI exits. Use `orbit run show <new_run_id>` to inspect it,
