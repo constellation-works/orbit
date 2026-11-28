@@ -187,6 +187,7 @@ fn pull_request_is(state: &str, head: &str, base: &str, merge_commit: Option<&st
             "baseRefName": base,
             "mergeCommit": merge_commit.map(|oid| json!({"oid": oid})),
             "url": PR_URL,
+            "statusCheckRollup": [],
         })
         .to_string(),
     )

@@ -95,7 +95,7 @@ case "$1 ${2:-}" in
         dir="$forge/prs/$number"
         head=$(cat "$dir/head")
         oid=$(git --git-dir="$remote" rev-parse --verify --quiet "refs/heads/$head" || true)
-        printf '{"number":%s,"title":"Delivery","body":"","state":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","files":[],"commits":[],"url":"%s"}\n' \
+        printf '{"number":%s,"title":"Delivery","body":"","state":"%s","headRefName":"%s","headRefOid":"%s","baseRefName":"%s","files":[],"commits":[],"statusCheckRollup":[],"url":"%s"}\n' \
             "$number" "$(cat "$dir/state")" "$head" "$oid" "$(cat "$dir/base")" "$(url "$number")" ;;
     "pr close")
         flag --comment "$@" > "$forge/prs/$3/comment"
