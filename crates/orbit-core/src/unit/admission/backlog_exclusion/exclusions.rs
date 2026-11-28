@@ -136,8 +136,9 @@ pub(crate) fn no_drain_exclusion(
 
 /// The exclusion for a task assigned to a human crew: operator work no drain
 /// or ship admits. Shared by automatic selection and the explicit ship
-/// override, like [`scheduled_exclusion`].
-pub(super) fn human_crew_exclusion(
+/// override, like [`scheduled_exclusion`], and read by the `held_ready`
+/// attention kind.
+pub(crate) fn human_crew_exclusion(
     runtime: &OrbitRuntime,
     task: &Task,
 ) -> Option<BacklogTaskExclusion> {
@@ -172,8 +173,9 @@ pub(super) fn scheduled_exclusion(
     }
 }
 
-/// [`scheduled_exclusion`] from history the caller already read.
-pub(super) fn scheduled_exclusion_from_history(
+/// [`scheduled_exclusion`] from history the caller already read. The
+/// `held_ready` attention kind reads it too.
+pub(crate) fn scheduled_exclusion_from_history(
     task: &Task,
     history: &[TaskHistoryEntry],
 ) -> Option<BacklogTaskExclusion> {

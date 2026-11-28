@@ -23,8 +23,8 @@ The task-level feed, local scopes, filters, cursor and shared configuration are 
 [attention-filters](./specs/attention-filters.md),
 [attention-cursor](./specs/attention-cursor.md) and
 [attention-federation](./specs/attention-federation.md). Later sources added
-`notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused` and
-`drain_breaker_open`; §3 maps their modules. Acknowledge and snooze now have an
+`notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
+`drain_breaker_open` and `held_ready`; §3 maps their modules. Acknowledge and snooze now have an
 accepted follow-up scope in [signal-acknowledgement](../signal-acknowledgement/1_overview.md),
 but its implementation is parked in `someday`; the dashboard reading the same
 feed, notifications and plugin-contributed kinds remain in [3_vision.md](./3_vision.md).
@@ -85,7 +85,7 @@ needed, which the slice verifies before it merges.
 |---|---|
 | `AttentionItem`, `AttentionKind`, `AttentionSeverity`, `AttentionNext`, `AttentionEnvelope`, `AttentionCursorStatus` types | `crates/orbit-types/src/tool/attention.rs`, re-exported by the existing `tool` domain |
 | The operation spec: tool `orbit.attention`, CLI `orbit attention`, filter params, description | `crates/orbit-common/src/governance/attention/registry.rs` (operations-as-data; no clap or runtime types) |
-| Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/app/attention/` (`source/` for task and shared item/subject reads; `runtime_source.rs` for runs and claims; `provider_source.rs` for CI; `notice_source.rs` for notices, friction and residents; `routine_source.rs` for breakers; `drain_keeper_source.rs` for standing drain; `host.rs` for host health) |
+| Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/app/attention/` (`source/` for task and shared item/subject reads, with `source/held_ready.rs` for `held_ready`; `runtime_source.rs` for runs and claims; `provider_source.rs` for CI; `notice_source.rs` for notices, friction and residents; `routine_source.rs` for breakers; `drain_keeper_source.rs` for standing drain; `host.rs` for host health) |
 | Filters, cursor codec and fingerprint, and the public page (ordering, delta, limit, cursor minting) | `crates/orbit-common/src/governance/attention/` (`filter.rs`, `cursor.rs`, `page.rs`), beside the operation spec, so the local derivation and the federated aggregator apply one implementation |
 | Default `orbit doctor` workspace checks for `host_unhealthy` | `WorkspaceCatalog::attention_doctor_checks` in `orbit-cmd` calls Core's `app::doctor::kernel_workspace_doctor`. The registry catalog supplies the `DoctorHost` adapter and the environment. |
 | Tool registration, MCP read-only annotation, scope | the operation spec's `mcp_scope: WorkspaceRequired` for a bound session; `crates/orbit-tools/src/mcp/annotations.rs` lists `orbit.attention` as `READ_ONLY` |
@@ -175,13 +175,14 @@ References below; all four implementation tasks are done.
    destination's candidate set. Depends on slice 1; its unreachable-host item is useful
    before slices 2 and 3 land. It consumes the shared §5 fixed fan-out value.
 
-5. **Approved, not built — held tasks: the hold record and `held_ready`** ([ORB-29623]; build
-   tasks [ORB-29656], [ORB-29657], [ORB-29658]; [ORB-29662] was rejected). A
-   task tagged `no-drain` may have an optional hold record that states its reason and its
-   release condition, and a backlog task that only the tag keeps out of a
-   drain becomes a `held_ready` item. The contract, its phasing and its acceptance are in
-   [task-hold](./specs/task-hold.md); the reasoning is in the
-   [decisions](./4_decisions.md#a-hold-can-state-its-reason-and-no-drain-remains-optional).
+5. **Partly built — held tasks: the hold record and `held_ready`** ([ORB-29623]; build
+   tasks [ORB-29656], [ORB-29657], [ORB-29658]; [ORB-29662] was rejected). The record
+   (phase 1) and `held_ready` kind (phase 2) are built; the dashboard is not. A task tagged
+   `no-drain` may have an optional hold record that states its reason and release condition,
+   and a backlog task that only the tag keeps out of a drain becomes a `held_ready` item.
+   The contract, its phasing and its acceptance are in [task-hold](./specs/task-hold.md);
+   the reasoning is in
+   [the decision that keeps the hold optional](./4_decisions.md#a-hold-can-state-its-reason-and-no-drain-remains-optional).
    The kind first needed a source, as §1 requires of any new kind: the hold record is that
    source. Its two-hour bound is a fixed constant under §5. Depends on slice 1.
 

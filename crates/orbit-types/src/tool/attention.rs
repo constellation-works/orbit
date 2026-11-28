@@ -61,6 +61,9 @@ pub enum AttentionKind {
     /// keeper enabled, its crash breaker is open and it submits no drain until
     /// a person starts one.
     DrainBreakerOpen,
+    /// The `held_ready` source condition: a `backlog` task that only its
+    /// `no-drain` tag has kept out of every drain for two hours.
+    HeldReady,
 }
 impl AttentionKind {
     /// Stable wire names, including kinds implemented by later source slices.
@@ -82,6 +85,7 @@ impl AttentionKind {
         "routine_tripped",
         "drain_paused",
         "drain_breaker_open",
+        "held_ready",
     ];
     /// Kinds read when a call names none: the kinds this build derives.
     /// The others are accepted by name and report `degraded` until their
@@ -104,6 +108,7 @@ impl AttentionKind {
         "routine_tripped",
         "drain_paused",
         "drain_breaker_open",
+        "held_ready",
     ];
     /// Kinds derived from one workspace's task, decision and review records,
     /// which only the workspace's owner host reports.
@@ -113,6 +118,7 @@ impl AttentionKind {
         "blocked",
         "decision_open",
         "review_waiting",
+        "held_ready",
     ];
     /// Stable wire name.
     pub fn as_str(self) -> &'static str {
@@ -134,6 +140,7 @@ impl AttentionKind {
             Self::RoutineTripped => "routine_tripped",
             Self::DrainPaused => "drain_paused",
             Self::DrainBreakerOpen => "drain_breaker_open",
+            Self::HeldReady => "held_ready",
         }
     }
 }

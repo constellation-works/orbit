@@ -16,10 +16,11 @@ last_updated: 2026-11-28
 
 A **hold** records a short reason and release condition for a task tagged `no-drain`,
 along with who set it and when. The first phase accepts and reads holds alongside tag-only
-writes. Later phases give a backlog task that only the tag keeps out of a drain one
-`held_ready` attention item and add the dashboard surface. The operator approved the staged
-design on 2026-11-28 ([ORB-29623]). The [phasing](#phasing) below tracks attention and
-dashboard work separately.
+writes, and the second gives a backlog task that only the tag keeps out of a drain one
+`held_ready` attention item. Both are built; the dashboard remains a later phase. A proposed
+refusal to add `no-drain` without a hold was rejected ([ORB-29662]). The operator approved
+the staged design on 2026-11-28 ([ORB-29623]). The [phasing](#phasing) below tracks attention
+and dashboard work separately.
 
 ## Why This Exists
 
@@ -115,7 +116,7 @@ Nothing rewrites stored tasks, and nothing invents a reason for one.
 | | |
 |---|---|
 | Level | task |
-| Source of truth | The predicates automatic admission already applies, read in observation mode: `no_drain_exclusion`, `task_dependencies_ready_with_index`, `human_crew_exclusion` and `scheduled_exclusion`. The adapter calls them and re-implements none, so the item and `orbit run readiness` cannot disagree about why the task waits |
+| Source of truth | The predicates automatic admission already applies, read in observation mode: `no_drain_exclusion`, `task_dependencies_ready_with_index`, `human_crew_exclusion` and `scheduled_exclusion` (as `scheduled_exclusion_from_history`, its form over history already read). The adapter calls them and re-implements none, so the item and `orbit run readiness` cannot disagree about why the task waits |
 | Item exists while | Status is `backlog`; the task carries `no-drain`; every dependency is ready; no human-crew or scheduled exclusion applies; and all of that has held for two hours |
 | `since` | When the task became ready but for the tag: the latest of its move to `backlog`, its last dependency becoming ready, its `not_before`, and the hold's `set_at` |
 | Derived on | The workspace's owner only, as for every task-level kind |

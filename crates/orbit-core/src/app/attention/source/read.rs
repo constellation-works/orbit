@@ -6,11 +6,12 @@ use std::{
 use chrono::{DateTime, Utc};
 use orbit_common::{NotFoundKind, OrbitError, governance::attention::filter::AttentionFilter};
 use orbit_types::{
-    task::{DecisionGate, DecisionRequestState, Task, TaskStatus},
+    task::{DecisionGate, DecisionRequestState, NO_DRAIN_TAG, Task, TaskStatus},
     tool::{AttentionHost, AttentionKind, AttentionWorkspace},
 };
 use serde_json::json;
 
+use super::held_ready::{DependencyReadiness, held_ready_item};
 use super::subject::{self, Subject};
 use super::{AttentionCandidates, SharedOpenTasks, item};
 use crate::OrbitRuntime;
@@ -276,13 +277,35 @@ pub(in super::super) fn read_attention_sources(
         .timings
         .insert("task_index".into(), started.elapsed().as_micros());
     let wants_decisions = filter.selected(K::DecisionOpen);
+    // `held_ready` reads the dependency projection admission reads, once.
+    let dependencies = if filter.selected(K::HeldReady) {
+        match runtime
+            .observe_dependency_status_index(tasks)
+            .map(DependencyReadiness::new)
+        {
+            Ok(dependencies) => Some(dependencies),
+            Err(error) => {
+                result.degraded.push(item::workspace_degraded(
+                    workspace,
+                    K::HeldReady.as_str(),
+                    "source_unavailable",
+                    error.to_string(),
+                ));
+                None
+            }
+        }
+    } else {
+        None
+    };
     let mut elapsed = BTreeMap::<String, Duration>::new();
     for metadata in tasks {
         if metadata.status.is_terminal() {
             continue;
         }
+        let held = dependencies.is_some() && metadata.tags.iter().any(|tag| tag == NO_DRAIN_TAG);
         let candidate_kind = match metadata.status {
             TaskStatus::Proposed => vec![K::PilotWarning, K::PilotHold],
+            TaskStatus::Backlog if held => vec![K::PilotHold, K::HeldReady],
             TaskStatus::Backlog => vec![K::PilotHold],
             TaskStatus::Blocked => vec![K::Blocked],
             TaskStatus::Review => vec![K::ReviewWaiting],
@@ -293,10 +316,15 @@ pub(in super::super) fn read_attention_sources(
         }
         let selected = candidate_kind
             .into_iter()
-            .filter(|kind| filter.selected(*kind) || (wants_decisions && *kind != K::PilotWarning))
+            .filter(|kind| {
+                filter.selected(*kind)
+                    || (wants_decisions && !matches!(kind, K::PilotWarning | K::HeldReady))
+            })
             .collect::<Vec<_>>();
-        let needs_decisions =
-            wants_decisions || selected.iter().any(|kind| *kind != K::PilotWarning);
+        let needs_decisions = wants_decisions
+            || selected
+                .iter()
+                .any(|kind| !matches!(kind, K::PilotWarning | K::HeldReady));
         let hydrated = (|| {
             // Revision-bound decisions hash description and acceptance criteria;
             // bodyless index metadata cannot establish an effective request.
@@ -315,15 +343,19 @@ pub(in super::super) fn read_attention_sources(
                 ..
             } = row;
             let comments = runtime.observe_task_pilot_comments(&metadata.id, &raw_comments)?;
-            let (history, requests) = if needs_decisions {
-                let requests = runtime
+            let requests = if needs_decisions {
+                runtime
                     .task_decision_requests_in(&task, &row_history, &comments, now)?
                     .into_iter()
                     .filter(|request| request.state == DecisionRequestState::Open)
-                    .collect::<Vec<_>>();
-                (row_history, requests)
+                    .collect::<Vec<_>>()
             } else {
-                (Vec::new(), Vec::new())
+                Vec::new()
+            };
+            let history = if needs_decisions || selected.contains(&K::HeldReady) {
+                row_history
+            } else {
+                Vec::new()
             };
             Ok::<_, OrbitError>((task, comments, history, requests))
         })();
@@ -391,8 +423,19 @@ pub(in super::super) fn read_attention_sources(
                 continue;
             }
             let started = Instant::now();
-            match subject::derive_subject_kind(&subject, kind, &comments, &history, request, tasks)
-            {
+            let derived = match (kind, &dependencies) {
+                (K::HeldReady, Some(dependencies)) => {
+                    Ok(
+                        held_ready_item(&subject, &history, dependencies).map(|(item, state)| {
+                            item::finalize_attention_item(item, state, None, &subject, false)
+                        }),
+                    )
+                }
+                _ => subject::derive_subject_kind(
+                    &subject, kind, &comments, &history, request, tasks,
+                ),
+            };
+            match derived {
                 Ok(Some(item)) => {
                     if let Some(request) = request {
                         folded.push(request.id.clone());

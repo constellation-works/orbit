@@ -430,7 +430,8 @@
           "resident_stalled",
           "routine_tripped",
           "drain_paused",
-          "drain_breaker_open"
+          "drain_breaker_open",
+          "held_ready"
         ]
       },
       {
@@ -455,7 +456,8 @@
           "resident_stalled",
           "routine_tripped",
           "drain_paused",
-          "drain_breaker_open"
+          "drain_breaker_open",
+          "held_ready"
         ]
       },
       {

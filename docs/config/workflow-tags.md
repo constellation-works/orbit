@@ -176,5 +176,6 @@ a date and dependencies to wait for other tasks.
 - **Excluded from scheduled backlog pilots.** A task-pilot routine skips a `no-drain` backlog task so it is available for manual start. An operator can still request an explicit pilot.
 - **Implies `no-auto-approve`.** Drain-window auto-approval (`select_proposed_approvals`) never approves a proposed `no-drain` task, even with a clean pilot assessment (held as `no-drain`). Task-pilot may still assess it.
 - **Outside resident held promotion.** The `promote_held` right applies to eligible `no-auto-approve` proposals. A `no-drain` proposal stays outside that right.
+- **Listed by attention.** A backlog task that is ready but for the tag (dependencies done, no human crew, `not_before` passed) for two hours is a `held_ready` item in `orbit attention`: low when a hold is recorded, medium and high after 24 hours when the tag has none. Read `--kind held_ready --severity medium` for the unexplained holds.
 - **Explicit dispatch still works.** `orbit run ship <id>` runs it, and an agent or human can claim it to `in-progress` and deliver it by hand.
 - **Removable.** Send `hold: {}` on update, use `orbit task update --release-hold`, or send the full tag list without `no-drain`. All three clear the record and remove the exclusion on the next admission pass.

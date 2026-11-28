@@ -65,6 +65,8 @@ pub(in super::super) fn finalize_attention_item(
         }
         _ => S::Medium,
     };
+    // A stated hold never rises: `held_ready` with a record stays low.
+    let stated_hold = item.kind == AttentionKind::HeldReady && !item.detail["task_hold"].is_null();
     let bumps = super::super::ATTENTION_AGE_BUMP_HOURS
         .iter()
         .filter(|hours| {
@@ -72,7 +74,9 @@ pub(in super::super) fn finalize_attention_item(
                 .is_some_and(|age| age >= u64::from(**hours) * 3600)
         })
         .count();
-    item.severity = if high || base == S::High || bumps >= 2 || (base == S::Medium && bumps >= 1) {
+    item.severity = if stated_hold {
+        S::Low
+    } else if high || base == S::High || bumps >= 2 || (base == S::Medium && bumps >= 1) {
         S::High
     } else if base == S::Low && bumps == 1 {
         S::Medium
