@@ -143,7 +143,7 @@ flag.
 | `merge` | Land a reviewed pull request. |
 | `plugin_upgrade` | Nothing yet. The right is recognized, but no resident cycle tool installs or upgrades a workspace plugin. |
 | `refresh` | Merge the base branch tip into a held or review delivery pull request head (conflict-free) and re-run its required checks. |
-| `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or resume a quota-held review task’s original run. |
+| `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or for a review task whose failed or held delivery run left a published pull request that conflicts with its base. It also resumes a quota-held review task’s original run. |
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
 
 The effective authority is what the resident can act on now: the granted
@@ -165,11 +165,12 @@ stays `merge`). A refreshed head keeps its prior review when every commit after
 the reviewed head is a conflict-free refresh merge of the base branch, while
 `land` still requires the required checks to pass on the refreshed head.
 
-Use `orbit.task.recover` with action `resume_delivery`, the task ID, the failed
-or held run ID, and a diagnosis. Orbit verifies the preserved PR and starts a
-leaf in the covered workspace. The leaf continues the candidate on the
-current base and submits it through the normal PR pipeline with review as its
-completion target, so the task hands off at review. Fresh validation and
+For a blocked task, use `orbit.task.recover` with action `resume_delivery`, the
+task ID, the failed or held run ID, and a diagnosis. Orbit verifies the
+preserved PR and starts a leaf in the covered workspace. The leaf continues the
+candidate on the current base and submits it through the normal PR pipeline
+with review as its completion target, so the task hands off at review. Fresh
+validation and
 review run where their gates apply. Light delivery can make either one not
 applicable: `skip-validation` skips validation and `skip-review` skips review,
 each only while every task the candidate delivers carries the tag and every
@@ -189,6 +190,26 @@ request, so the source-repair decision exception does not apply. Orbit refuses
 the call while the quota stays exhausted or cannot be verified, after the run's
 checkpoints changed, or when the run already has a resumed run. The
 once-per-cycle limit covers this route too.
+
+A task in `review` whose failed or held delivery run left a published pull
+request conflicting with its base can also be repaired, with the same
+`resume_delivery` call, the failed or held run ID and a diagnosis. Orbit admits
+it only when every condition below holds, and a refusal writes nothing.
+
+- The review policy holds the pull request before it lands: `review.timing` is
+  `before_pr` or `before_landing`. Without either, the call is refused.
+- The task is not tagged `security` or `security-review`.
+- The pull request is still the one Orbit published: open, not merged, with
+  automatic merge off, on the same head and base branches.
+- The forge reports the conflict at exactly the head Orbit recorded for the
+  delivery. A different head is refused.
+- The pull request conflicts with its base. A pull request that does not
+  conflict is refused, because waiting or an ordinary resume still owns it.
+
+Every other review-state stop stays with the operator. The recovery leaf
+resolves the conflict on the current base, and its result goes through fresh
+validation and review, so the task hands off at review. Landing is still a
+separate step.
 
 A cycle can attempt recovery once. A task can reserve one resident recovery
 in 24 hours, with up to 120 minutes for the leaf's agent activities. An open
