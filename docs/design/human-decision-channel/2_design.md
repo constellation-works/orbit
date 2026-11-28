@@ -1708,17 +1708,26 @@ The channel delivers a notice when all of these hold:
 - it is effective-open and its kind is `warn`;
 - its author class is not `operator`, since the channel's human is the operator and wrote
   those;
-- it has been open for `notice_after` (default 60 minutes), counted from `opened_at`. A
-  re-post or a corroboration does not restart the count.
+- it has been open for `notice_after` (proposed default 60 minutes), counted from
+  `opened_at`. A re-post or a corroboration does not restart the count.
+
+The proposed 60-minute `notice_after` default is elapsed wall-clock time, not a resident
+cycle. The dashboard's resident form currently prefills `heartbeat_minutes` with 60; that
+form default is separate from the `heartbeat_minutes` each saved mandate configures. The
+mandate's value sets the maximum time without a cycle. If `notice_after` elapses before the
+next cycle is due, the notice can be delivered before that cycle; the threshold promises no
+extra resident cycle.
 
 `incident`, `maintenance` and `info` notices inform agents and ask nothing of the human, so
 they are not delivered. A resident's status line is an `info` notice and is never delivered.
 Only the owner of the notice's home workspace derives the set, as for the `notice_open`
 attention kind, and a `global` notice is one member whichever workspace reads it.
 
-The wait is what "standing" means. A resident's default heartbeat is 60 minutes, so the
-default is one cycle: the resident has had one more chance to clear the blocker itself, and
-a notice whose linked task finishes meanwhile is never sent.
+The wait is what "standing" means. The effective-open read excludes a notice whose linked
+task is done when `close_on_linked_done` is true (the default for a linked task). When it is
+false, task completion alone does not close the notice, so it remains eligible by age until
+it is explicitly closed or expires. The linked-task rule is the notice store's effective
+state ([notice record](../fleet-notices/specs/notice-record.md#effective-state)).
 
 ### 13.3 The trigger
 
@@ -1772,7 +1781,7 @@ Orbit has not verified it.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[decision_channel] notice_after` | `"60m"` | How long a `warn` notice stands before the channel sends it. `"off"` sends no notice and lists none in the digest |
+| `[decision_channel] notice_after` | `"60m"` | Proposed elapsed time from `opened_at` before a `warn` notice stands; independent of resident cadence. `"off"` sends no notice and lists none in the digest |
 
 With no channel registered nothing is sent, as for decision requests.
 
