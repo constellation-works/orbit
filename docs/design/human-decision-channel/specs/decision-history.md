@@ -17,18 +17,22 @@ last_updated: 2026-11-28
 Status: proposal ([ORB-30021]). Nothing here is built, and no build task is filed until the
 operator approves this spec.
 
-A closed decision request stays readable after its task card stops showing it. The
-dashboard lists closed requests under **Knowledge › Decisions**, `orbit.search` finds them
-with kind `decision`, and one bounded read contract serves both. Every surface here is
-read-only: it shows what was asked and what was answered, and gives that answer no
-authority over a later request.
+A closed decision request is readable today by its id and in the closed listing, but no
+dashboard view browses closed requests across tasks, and no surface searches or pages them.
+The dashboard would list closed requests under **Knowledge › Decisions**, `orbit.search` would
+find them with kind `decision`, and one bounded read contract would serve both. Every
+surface here is read-only: it shows what was asked and what was answered, and gives that
+answer no authority over a later request.
 
 ## Why This Exists
 
-A request is visible only while it is open. The dashboard draws the open card on its task
-(`crates/orbit-web/assets/dashboard/js/task-decision.js`) and `orbit attention` counts it.
-Once it is answered, the question, the options and the chosen answer are readable only as
-`decision_requested` and `decision_answered` entries in that one task's history
+An open request is drawn as a card on its task
+(`crates/orbit-web/assets/dashboard/js/task-decision.js`), and `orbit attention` counts it.
+Once it is answered, the task card shows a block of that task's answered requests, read from
+`GET /api/decisions?task_id=<id>&include_closed=true`. The request also stays readable by
+id: `orbit.decision` action `show` (CLI `orbit decision show <id>`) returns the whole record,
+with its options, binding, effective state and resolution. The task history records it too,
+as `decision_requested` and `decision_answered` entries
 ([2_design.md §2.3](../2_design.md#23-storage)).
 
 Measured on ws_orbit on 2026-11-28, from `orbit.decision` action `list` with
@@ -48,8 +52,18 @@ Measured on ws_orbit on 2026-11-28, from `orbit.decision` action `list` with
 - That listing is 531 KB, of which block triage is 465 KB. It is larger than an MCP result
   may be, so an agent that asks for closed requests receives a file path, not the list.
 - `orbit.search` accepts the kinds `task` and `friction`
-  (`crates/orbit-common/src/governance/search.rs`). An agent can filter the list by an
-  exact `topic`, and by nothing else.
+  (`crates/orbit-common/src/governance/search.rs`), so it has no decision kind.
+- `orbit.decision` action `list` (CLI `orbit decision list`) takes `gate`, one gate name;
+  `task_id`; an exact `topic`; and `include_closed` (CLI `--all`). Without `include_closed`
+  it lists open requests only. With it, it adds answered, superseded and expired requests
+  together, so no listing isolates answered requests. It returns each whole record, oldest
+  first, with no limit, offset or text match.
+- `GET /api/decisions`, the dashboard's route, takes `gate`, `task_id` and `include_closed`,
+  and no `topic`. No HTTP route reads one request.
+- The proposal adds what these routes lack: a text match (`q`), a `state` filter that picks
+  answered, superseded or expired requests, a `summary` projection in place of the whole
+  record, and `limit` and `offset` on any listing with a closed state, so that listing is
+  bounded (§2). §4 adds the `decision` kind to `orbit.search`.
 - The reviewed decision corpus does not fill the gap. `docs/agents/corpus/decisions/orbit-requests.md`
   has held no entry since it was seeded on 2026-11-01
   ([workspace-agent-corpus §4](../../workspace-agent-corpus/2_design.md#4-deterministic-writes-and-reviewed-batches)).
@@ -129,10 +143,10 @@ holds no text the record's own read does not return.
 
 ### 2.3 Reading one request
 
-`GET /api/decisions/{id}` serves what `orbit.decision` action `show` serves: the whole
-record, its effective state and its resolution. It resolves the id through the
-request-owner index and falls back to discovery. An unknown id is `not_found`. The route is
-read-only and takes no operator session.
+`GET /api/decisions/{id}` is new. It serves what `orbit.decision` action `show` already
+serves on the CLI and MCP: the whole record, its effective state and its resolution. It
+resolves the id through the request-owner index and falls back to discovery. An unknown id
+is `not_found`. The route is read-only and takes no operator session.
 
 ## 3. Knowledge › Decisions
 
