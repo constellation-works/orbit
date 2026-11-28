@@ -57,17 +57,20 @@ impl OrbitRuntime {
         provenance: Option<String>,
     ) -> Result<DecisionRequest, OrbitError> {
         if let Err(error) = self.ensure_coordination_task_write_permitted() {
-            // A plugin request's effect runs only where its task lives (§12.7).
-            let plugin_request = self
-                .get_decision_request(request_id)
-                .ok()
-                .flatten()
-                .is_some_and(|request| request.gate == DecisionGate::PluginRequest);
+            // Replicas cannot inspect authoritative requests, so direct every answer
+            // to the owner. A claimed worker can still identify plugin requests
+            // through its owner route. No replica task read is attempted.
+            let plugin_request = self.role().is_replica()
+                || self
+                    .get_decision_request(request_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|request| request.gate == DecisionGate::PluginRequest);
             return Err(if plugin_request {
                 OrbitError::decision_refused(
                     DecisionRefusalCode::HostNotOwner,
                     format!(
-                        "decision request `{request_id}` is applied only on the host that owns its task: {error}"
+                        "decision request `{request_id}` can be answered only on the host that owns its task: {error}"
                     ),
                 )
             } else {

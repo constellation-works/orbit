@@ -808,8 +808,92 @@ fn raising_is_refused_for_bad_input_agent_crews_and_past_the_caps() {
         .unwrap();
 }
 
+fn replica_answer_refuses_at_public_surface_without_reading_or_applying() {
+    use orbit_common::DecisionRefusalCode;
+    use orbit_common::governance::decision::DecisionVerb;
+    use orbit_core::app::task::{self, Command, Input};
+    use orbit_core::composition::core_for_command;
+    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+    use orbit_engine::RunLifecycle;
+    use orbit_types::task::{
+        DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply,
+    };
+
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+    let task_id = fx.task("Replica plugin decision", "dk");
+    let request = DecisionRequest::new(
+        task_id.clone(),
+        DecisionGate::PluginRequest,
+        vec![DecisionAnswer::plain("accept", "Accept", "Apply it")],
+        DecisionBinding::PluginObject {
+            plugin: "fixture".into(),
+            subject: "item".into(),
+            revision: "rev".into(),
+            manifest_digest: "digest".into(),
+        },
+        "plugin:fixture".into(),
+        chrono::Utc::now(),
+    )
+    .with_plugin_apply(PluginApply {
+        plugin: "fixture".into(),
+        subject: "item".into(),
+        tool: "fixture.apply".into(),
+        manifest_digest: "digest".into(),
+        input: json!({}),
+        revision: "rev".into(),
+        requested_by: None,
+    });
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task_id,
+            TaskAutomationUpdate {
+                append_history: vec![request.history_entry("plugin:fixture")],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let before = fx.runtime.get_task_history(&task_id).unwrap();
+    let replica = fx
+        .operator()
+        .with_coordination_write_owner(Some("owner-machine".into()));
+    assert!(
+        replica
+            .list_decision_requests(None, None, false)
+            .unwrap()
+            .is_empty()
+    );
+    let fields = json!({"id": request.id, "answer": "accept"})
+        .as_object()
+        .unwrap()
+        .clone();
+    let error = match task::exec(
+        &core_for_command(replica),
+        Command::Decision(DecisionVerb::Answer, Input::new(fields)),
+    ) {
+        Ok(_) => panic!("replica must refuse the answer"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(
+            error,
+            OrbitError::DecisionRefused {
+                code: DecisionRefusalCode::HostNotOwner,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(fx.runtime.get_task_history(&task_id).unwrap(), before);
+    assert_eq!(
+        fx.runtime.get_task_decision_requests(&task_id).unwrap()[0].state,
+        DecisionRequestState::Open
+    );
+}
+
 crate::scenario_table!(
     mutable_scenarios,
+    replica_answer_refuses_at_public_surface_without_reading_or_applying,
     raised_decision_risk_and_category_are_stored_and_exposed,
     equivalent_questions_are_deduplicated_only_within_their_task,
     an_agent_raises_a_decision_and_only_the_operator_answers_it,
