@@ -859,6 +859,7 @@
           "block_triage",
           "model_answer_review",
           "pilot_admission",
+          "plugin_request",
           "proposed_approval",
           "resident_authority",
           "review_approval",
