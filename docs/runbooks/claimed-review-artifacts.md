@@ -310,7 +310,7 @@ session moved out of the group. It also exercises an outer fixture overrun:
 cargo test --locked -p orbit-cli --test tool claimed_review_bridge_sandbox::cleanup -- --nocapture
 ```
 
-The sandbox tests print `DEFERRED: bubblewrap unavailable:` on Linux or
+The sandbox tests print `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` on Linux or
 `SKIP: sandbox-exec cannot apply a profile:` on macOS when the nested sandbox
 cannot start. A skip is not evidence. Record it as `NOT_RUN` with its reason,
 and run on a host that can start the sandbox. Native macOS coverage sets

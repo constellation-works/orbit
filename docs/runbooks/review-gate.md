@@ -762,12 +762,12 @@ single home. Otherwise the escalation names the uncovered command and the
 fresh-review route.
 
 One exception: when the reviewer accepted with no open findings, settlement
-itself reads a `DEFERRED: bubblewrap unavailable:` notice in a required
+itself reads a `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` notice in a required
 record and synthesizes the Linux `host_sandbox_test` requirement for the
 test it names (from the record's cargo scope, or a reviewer-named Linux
 requirement for that test in the same package and target), so the review
 holds for the host run instead of blocking as `validation_incomplete`
-[ORB-24656]. Reviewers should still name
+[ORB-24656]. The legacy `DEFERRED: bubblewrap unavailable:` spelling is recognized only in older recorded evidence. Reviewers should still name
 each deferred test as above; settlement's synthesis is the backstop, and a
 Bubblewrap notice it cannot name a command for still blocks.
 
@@ -828,7 +828,7 @@ Follow the [Sanctioned sandbox deferral contract](../../crates/orbit-core/assets
 
 | Host | Notices | Probe Orbit runs | Probe result |
 |---|---|---|---|
-| Linux | `DEFERRED: bubblewrap unavailable:` | `bwrap --unshare-user --ro-bind / / -- /bin/true` | nonzero, `No permissions to create a new namespace` (0.11) or `No permissions to create new namespace` (0.9) |
+| Linux | `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` | `bwrap --unshare-user --ro-bind / / -- /bin/true` | nonzero, `No permissions to create a new namespace` (0.11) or `No permissions to create new namespace` (0.9) |
 | macOS [ORB-15409] | `SKIP: sandbox-exec cannot apply a profile:` | `/usr/bin/sandbox-exec -p '(version 1) (allow default)' /usr/bin/true` | exit 71, `sandbox_apply: Operation not permitted` |
 | macOS, claimed leaf only [ORB-15587] | `DEFERRED: ps denied:` | `/bin/ps -o pid= -p 1` | nonzero, `Operation not permitted` (not `sandbox_apply`) |
 
