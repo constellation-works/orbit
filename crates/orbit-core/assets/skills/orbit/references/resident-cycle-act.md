@@ -198,11 +198,12 @@ Landing remains a separate `merge` action.
 
 A cycle can attempt delivery recovery once. A task can reserve one resident
 recovery per rolling 24 hours across mandates. The leaf shares a 120-minute
-deadline across its agent activities. An open final-recovery request permits
-the attempt only when every option is explicitly routine or reversible and
-the request requires no separate human action. Record a refusal and its
-decision reference for the operator. Decision answers and irreversible
-options require operator authority.
+deadline across its agent activities. An open decision permits source recovery only when it is a block-triage
+request raised by final recovery, has at least one answer, requires no human
+action, and both the request and every answer have routine or reversible risk.
+No answer may have an archive, reject or land action, even if its risk is
+reversible. Record a refusal and its decision reference for the operator.
+Decision answers require operator authority.
 
 To land, call `orbit.workflow` action `land` with the mandate's own workspace and the
 `task_id` of a task in `review`. It

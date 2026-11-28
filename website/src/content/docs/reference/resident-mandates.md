@@ -180,9 +180,11 @@ repaired head's required checks pass.
 
 A cycle can attempt recovery once. A task can reserve one resident recovery
 in 24 hours, with up to 120 minutes for the leaf's agent activities. An open
-final-recovery decision allows the leaf only when every option is explicitly
-routine or reversible and there is no separate human action. Decision
-answers and irreversible options stay with the operator.
+decision allows source recovery only when it is a block-triage request raised
+by final recovery, has at least one answer, requires no human action, and both
+the request and every answer have routine or reversible risk. No answer may
+have an archive, reject or land action, even if its risk is reversible.
+Decision answers stay with the operator.
 
 Updating friction records (`orbit.friction` action `update`) in covered
 workspaces requires no granted right — observe-only cycles may record landing
