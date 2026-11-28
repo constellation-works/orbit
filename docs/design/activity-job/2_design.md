@@ -2040,10 +2040,14 @@ conditions the merge on the refreshed head and records delivery evidence for it,
 with no `delivery_evidence_stale`. A head that moved any other way is not adopted
 and still refuses. The review recorded for the pre-refresh head still covers it,
 per [ORB-26834]'s decision that base-only merge commits need no re-review, so no
-`reconcile_review` is owed. After a merge, `orbit task settle-merged` accepts the
-landing through `verify_merged_base_refresh`: the merged head reaches the published
-candidate through clean base merges, and the merge commit's tree is that head
-merged onto the landing tip.
+`reconcile_review` is owed. After a merge, `orbit task settle-merged` accepts an
+eligible non-backlog native landing at the exact published head, at the
+authenticated final candidate of an accepted complete review, or at a verified
+clean base refresh of either starting point. `verify_merged_base_refresh` accepts
+that refresh when the merged head reaches the starting head through clean base
+merges and the merge commit's tree is that head merged onto the landing tip. A
+preserved backlog owner publication settles only at its exact published head. A
+merged head carrying any other commit does not settle.
 
 A held delivery can also resume after `orbit.workflow` refreshes its PR.
 The owner drain recognizes successful `pr_refresh` rows for the task, PR and

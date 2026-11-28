@@ -96,8 +96,9 @@ impl RevokedHandoff {
 pub(super) struct DeliveryLanding {
     pub(super) merged: MergedPullRequest,
     pub(super) owner_revision: Option<OwnerPublicationRevision>,
-    /// The stopped publication's head, when the pull request merged at a
-    /// verified base refresh of it rather than at that head.
+    /// The verified starting head (the published head, or the authenticated
+    /// final candidate of an accepted complete review) when the pull request
+    /// merged at a clean base refresh of that head rather than at the head.
     pub(super) refreshed_from: Option<String>,
 }
 
@@ -546,9 +547,14 @@ impl OrbitRuntime {
         }
     }
 
-    /// A stopped native run's publication, merged at its published head or
-    /// at that head plus clean target-branch merges, or the newest recorded
-    /// delivery that proves itself through the existing claim/author checks.
+    /// A stopped native publication, or else the newest recorded delivery
+    /// that proves itself through the existing claim and author checks.
+    ///
+    /// Eligible non-backlog settlement accepts the exact published head, the
+    /// authenticated final candidate of an accepted complete review, or a
+    /// verified clean base refresh of either starting point. A preserved
+    /// backlog owner publication accepts only its exact published head. Any
+    /// other commit on these pinned publications does not settle.
     pub(super) fn delivery_merge(
         &self,
         candidate: &Candidate,
@@ -608,9 +614,11 @@ impl OrbitRuntime {
             if reviewed.as_deref() == Some(&merged.head_sha) {
                 return Ok(Some(DeliveryLanding::exact(merged.clone())));
             }
-            // A base refresh (such as the forge's branch update) moves the
-            // head off the published one. It settles only when every commit
-            // it adds is a clean merge of target-branch commits.
+            // A base refresh (such as the forge's branch update) is measured
+            // from the review's authenticated final candidate when one exists,
+            // else from the published head. It settles only when every added
+            // commit is a clean merge of target-branch commits. When that
+            // candidate does not verify, the published head is tried alone.
             let refresh_from = reviewed.as_deref().unwrap_or(&proof.head);
             let verify = |head: &str| {
                 orbit_engine::verify_merged_base_refresh(
@@ -679,9 +687,11 @@ impl OrbitRuntime {
     /// What differs between a stopped native run's authenticated publication
     /// and the open pull request the owner is about to merge, or `None` when
     /// they are the same revision or the task has no such publication. The
-    /// owner merges only the exact published head; settlement after a merge
-    /// done elsewhere ([`Self::delivery_merge`]) also accepts a verified base
-    /// refresh of it.
+    /// owner merges the exact published head or a verified clean base refresh
+    /// of that head. Settlement after a merge done elsewhere
+    /// ([`Self::delivery_merge`]) also accepts the authenticated final
+    /// candidate of an accepted complete review, or a verified clean base
+    /// refresh of either that candidate or the published head.
     pub(super) fn stopped_publication_mismatch(
         &self,
         candidate: &Candidate,
