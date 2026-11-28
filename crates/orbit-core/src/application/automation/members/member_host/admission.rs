@@ -94,6 +94,10 @@ impl Host<'_> {
             return self.resident_admission(member);
         }
 
+        if self.trigger.kind == StateTriggerKind::NoticeStanding {
+            return self.notice_admission(member);
+        }
+
         if self.trigger.kind == StateTriggerKind::DecisionRequested {
             use orbit_types::task::DecisionRequestState;
             if !self.runtime.decision_channel_enabled() {

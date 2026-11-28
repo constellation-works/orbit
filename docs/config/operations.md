@@ -20,6 +20,7 @@ The remaining keys, grouped as `orbit config show` groups them.
 | `seeding.routines` | `all` | Which shipped default routines this workspace seeds: `"all"`, `"none"` or a list of file stems. See [below](extensions.md#seeding--which-shipped-defaults-a-workspace-carries). |
 | `seeding.auto_tasks` | `all` | Which shipped default auto-tasks this workspace seeds: `"all"`, `"none"` or a list of names. See [below](extensions.md#seeding--which-shipped-defaults-a-workspace-carries). |
 | `decision_channel.enabled` | `false` | Raise decision requests for work held on a human decision. |
+| `decision_channel.notice_after` | `60m` | How long a warn notice that an operator did not post stands before a `notice_standing` state routine observes it. A duration such as `60m`, or `off` to observe none. |
 
 Store retention selects resource-history candidates once on a read connection,
 including the deliveries kept for each profile key and crew model. It deletes

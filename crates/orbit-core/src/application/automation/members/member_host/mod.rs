@@ -2,6 +2,9 @@
 
 mod admission;
 mod host;
+
+mod notice;
+
 mod observation;
 mod outcomes;
 mod pilot_steps;

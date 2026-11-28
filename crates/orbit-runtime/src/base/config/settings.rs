@@ -63,6 +63,8 @@ pub(crate) struct DeliveryRuntimeSettings {
     pub(crate) light_delivery_paths: Vec<String>,
     pub(crate) completion_hold: Vec<orbit_types::workflow::CompletionHoldRule>,
     pub(crate) decision_channel_enabled: bool,
+    /// `None` is `off`: a standing-notice routine observes nothing.
+    pub(crate) decision_channel_notice_after: Option<u64>,
     pub(crate) experiments: orbit_config::ExperimentSettings,
 }
 
@@ -194,6 +196,8 @@ pub struct OrbitRuntimeSettings {
     regression_layers: Vec<orbit_config::RegressionLayerDefinition>,
     /// `[decision_channel] enabled`: raise decision requests for held work.
     decision_channel_enabled: bool,
+    /// `[decision_channel] notice_after` in seconds. `None` is `off`.
+    decision_channel_notice_after: Option<u64>,
     /// The fixed lease policy (path leases disabled) [ORB-22808]: whether
     /// path leases are accepted and the per-class guards a request is held to.
     lease_policy: crate::base::config::lease_policy::LeasePolicy,
@@ -263,6 +267,7 @@ impl OrbitRuntimeSettings {
             task_types: workflow.task_types,
             regression_layers: workflow.regression_layers,
             decision_channel_enabled: delivery.decision_channel_enabled,
+            decision_channel_notice_after: delivery.decision_channel_notice_after,
             lease_policy: path_policy.lease_policy,
             experiments: delivery.experiments,
             machine_labels: host.machine_labels,
@@ -284,6 +289,11 @@ impl OrbitRuntimeSettings {
 
     pub(crate) fn pilot_notes(&self) -> &orbit_config::PilotNoteSettings {
         &self.pilot_notes
+    }
+
+    /// Seconds a warn notice stands before it is observed, or `None` for `off`.
+    pub(crate) fn decision_channel_notice_after(&self) -> Option<u64> {
+        self.decision_channel_notice_after
     }
 
     pub(crate) fn set_machine_labels(&mut self, labels: Vec<String>) {

@@ -143,7 +143,9 @@ pub fn evaluate(
 
     if page.candidates.len() + page.withheld.len() > 50
         || page.candidates.iter().any(|member| {
-            member.key.is_empty() || member.fingerprint.is_empty() || member.task_ids.is_empty()
+            member.key.is_empty()
+                || member.fingerprint.is_empty()
+                || (member.task_ids.is_empty() && trigger.kind != StateTriggerKind::NoticeStanding)
         })
     {
         return Err(AutomationError::Deferred(DeferredReason::SourcePageInvalid));

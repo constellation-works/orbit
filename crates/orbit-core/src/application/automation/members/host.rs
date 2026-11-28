@@ -40,6 +40,8 @@ impl<'a> Host<'a> {
             inspection_cache: None,
             pilot_hold: RefCell::new(None),
             resident_now: std::cell::Cell::new(None),
+            notice_now: std::cell::Cell::new(None),
+            notice_scan: RefCell::new(None),
             guard: None,
             guard_verdict: RefCell::new(None),
         }
@@ -140,6 +142,7 @@ pub(crate) fn evaluate_with_cache(
     effective.retries = effective.retries.min(definition.policy.retries.max);
 
     let mut host = Host::new(runtime, &definition.name, &effective, dry_run);
+    host.notice_now.set(Some(now));
     host.inspection_cache = cache;
     host.guard = definition.trigger.when.clone();
     members::evaluate(

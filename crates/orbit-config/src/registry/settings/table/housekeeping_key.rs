@@ -48,6 +48,13 @@ macro_rules! with_housekeeping_keys {
         section: ConfigSection::Housekeeping, order: 95,
         resolve: |raw: Option<bool>| Ok::<_, OrbitError>(raw.unwrap_or(false)),
     },
+    decision_channel_notice_after: Option<u64> => String {
+        key: "decision_channel.notice_after", value_type: "string",
+        description: "How long a non-operator warn stands before notice_standing observes it.",
+        section: ConfigSection::Housekeeping, order: 96,
+        allowed: format("off, or a duration from 1m to 30d, such as 60m"),
+        resolve: resolve_notice_after,
+    },
             ]
     experiments_enabled: bool => bool {
         key: "experiments.enabled", value_type: "bool",

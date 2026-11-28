@@ -69,6 +69,13 @@ impl MemberHost for Host<'_> {
     }
 
     fn observable(&self, keys: &BTreeSet<String>) -> Result<BTreeSet<String>, AutomationError> {
+        // A notice key stays while that notice is still standing. Task
+        // status says nothing about a notice id.
+        if self.trigger.kind == StateTriggerKind::NoticeStanding {
+            let now = self.notice_now.get().unwrap_or_else(Utc::now);
+            let standing = self.standing_notice_ids(now)?;
+            return Ok(keys.intersection(&standing).cloned().collect());
+        }
         // Hidden task reads say nothing about membership; retire nothing.
         if !self.runtime.stored().task().reads_visible() {
             return Ok(keys.clone());
@@ -109,6 +116,7 @@ impl MemberHost for Host<'_> {
             | StateTriggerKind::PilotWarningsHeld
             | StateTriggerKind::BlockEscalated
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => None,
         };
 
@@ -163,6 +171,7 @@ impl MemberHost for Host<'_> {
                 "escalation_triage"
             }
             StateTriggerKind::DecisionRequested => "decision_request",
+            StateTriggerKind::NoticeStanding => "notice_standing",
             StateTriggerKind::ResidentDue => "resident_cycle",
         };
 
@@ -293,7 +302,8 @@ impl Host<'_> {
             // Retired: no member is ever observed.
             StateTriggerKind::BlockEscalated
             | StateTriggerKind::FindingUnverified
-            | StateTriggerKind::PilotWarningsHeld => Vec::new(),
+            | StateTriggerKind::PilotWarningsHeld
+            | StateTriggerKind::NoticeStanding => Vec::new(),
             // An open request can hold a task at any gate: blocked
             // (block triage), backlog (pilot admission), proposed or
             // review (approvals).
@@ -329,6 +339,7 @@ impl Host<'_> {
             | StateTriggerKind::ExecutionFailed
             | StateTriggerKind::FindingUnverified
             | StateTriggerKind::DecisionRequested
+            | StateTriggerKind::NoticeStanding
             | StateTriggerKind::ResidentDue => None,
         }
     }

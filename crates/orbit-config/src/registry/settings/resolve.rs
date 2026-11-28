@@ -81,6 +81,15 @@ pub(super) const DEFAULT_STANDING_DRAIN_WINDOW_SECONDS: u64 = 86_400;
 /// Default `workflow.standing_drain.min_resubmit_interval`: ten minutes.
 pub(super) const DEFAULT_STANDING_DRAIN_MIN_RESUBMIT_SECONDS: u64 = 600;
 
+/// Default `[decision_channel] notice_after`: one hour.
+pub(super) const NOTICE_AFTER_DEFAULT_SECONDS: u64 = 3600;
+
+/// Shortest admitted `notice_after` wait.
+pub(super) const NOTICE_AFTER_MIN_SECONDS: u64 = 60;
+
+/// Longest admitted `notice_after` wait: 30 days.
+pub(super) const NOTICE_AFTER_MAX_SECONDS: u64 = 30 * 24 * 60 * 60;
+
 /// Add the physical layer to value-admission errors while preserving other
 /// error kinds for callers that distinguish I/O and store failures.
 pub(super) fn resolve_at<T>(
@@ -846,6 +855,31 @@ pub(super) fn resolve_tag_requires_labels(
 ) -> Result<orbit_types::task::TagLabelRequirements, OrbitError> {
     orbit_types::task::TagLabelRequirements::try_from(raw.unwrap_or_default())
         .map_err(|error| OrbitError::InvalidInput(error.to_string()))
+}
+
+/// `[decision_channel] notice_after`: `Some(seconds)` when a warn notice
+/// must stand that long before it is observed, `None` for `off`.
+///
+/// Unset is the default hour. `off` in any ASCII case observes nothing.
+/// Any other value is a duration from one minute through 30 days.
+pub(super) fn resolve_notice_after(raw: Option<String>) -> Result<Option<u64>, OrbitError> {
+    let Some(raw) = raw else {
+        return Ok(Some(NOTICE_AFTER_DEFAULT_SECONDS));
+    };
+    if raw.eq_ignore_ascii_case("off") {
+        return Ok(None);
+    }
+    let seconds =
+        orbit_common::protocol::tool_input::parse_duration_seconds(&raw).map_err(|error| {
+            OrbitError::InvalidInput(format!("decision_channel.notice_after: {error}"))
+        })?;
+    if (NOTICE_AFTER_MIN_SECONDS..=NOTICE_AFTER_MAX_SECONDS).contains(&seconds) {
+        Ok(Some(seconds))
+    } else {
+        Err(OrbitError::InvalidInput(format!(
+            "decision_channel.notice_after has invalid value {raw:?}; expected \"off\" or a duration from {NOTICE_AFTER_MIN_SECONDS} to {NOTICE_AFTER_MAX_SECONDS} seconds"
+        )))
+    }
 }
 
 /// A `workflow.standing_drain.*` duration (`30m`, `24h`): `default_seconds`

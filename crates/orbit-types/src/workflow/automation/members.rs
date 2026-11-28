@@ -49,6 +49,12 @@ pub enum StateTriggerKind {
     /// a cycle and no cycle is live: one member per mandate, admitted one at
     /// a time.
     ResidentDue,
+    /// A fleet notice of kind `warn` that an operator did not post and that
+    /// has been open for `[decision_channel] notice_after`: one member per
+    /// notice. The key and the fingerprint are the notice id, so a re-post
+    /// or a corroboration does not notify again. The member settles when
+    /// the notice leaves open or its notification is assessed.
+    NoticeStanding,
 }
 
 impl StateTriggerKind {
@@ -70,6 +76,10 @@ impl StateTriggerKind {
             // ships in a later slice; a state routine on this kind targets
             // that job by this canonical name.
             StateTriggerKind::DecisionRequested => "decision_request_pipeline",
+            // The notification job the same transport plugin ships for a
+            // standing notice. This trigger names it; the job itself is a
+            // later slice.
+            StateTriggerKind::NoticeStanding => "notice_standing_pipeline",
             StateTriggerKind::ResidentDue => "resident_cycle_pipeline",
         }
     }

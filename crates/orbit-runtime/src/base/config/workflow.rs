@@ -288,6 +288,13 @@ impl RuntimeKernel {
         self.base().settings().decision_channel_enabled()
     }
 
+    /// How long a warn notice stands before a `notice_standing` routine
+    /// observes it, in seconds. `None` is `off` and observes nothing.
+    /// Unset configuration is 3600 seconds (60 minutes).
+    pub fn decision_channel_notice_after(&self) -> Option<u64> {
+        self.base().settings().decision_channel_notice_after()
+    }
+
     /// `experiments.*` as admitted: whether experiments may start, how many
     /// may run at once, and the config keys an arm may override.
     pub fn experiment_settings(&self) -> &orbit_config::ExperimentSettings {

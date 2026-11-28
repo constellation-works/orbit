@@ -28,8 +28,10 @@ plugin-raised requests whose effect is the plugin's own apply tool: request rais
 operator allowlisting and two-phase apply are implemented; request notifications,
 `decision-mail` rendering and first downstream adoption remain in §12.11. §12 code
 anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
-numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) proposes
-sending standing `warn` notices through the channel; none of it is built. §9 (Concerns &
+numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) sends
+standing `warn` notices through the channel: the `NoticeStanding` trigger and
+`notice_after` are built ([ORB-29998]); the digest, the transport and the resident
+wording are not. §9 (Concerns &
 Honest Limitations) precedes §10 only because the slice list must close the doc;
 CONVENTIONS.md §3 otherwise puts Concerns last.
 
@@ -1700,7 +1702,8 @@ request-identity notification, `decision-mail` support and first downstream adop
 
 ## 13. Standing notices: a message that owes no answer
 
-Status: proposal ([ORB-29992]). Nothing in this section is built.
+Status: slice 1 built ([ORB-29998]): the trigger and `notice_after`. The digest, transport,
+and resident wording are not built. The selection rule was approved with [ORB-29992].
 
 ### 13.1 What is missing today
 
@@ -1724,10 +1727,10 @@ The channel delivers a notice when all of these hold:
 - it is effective-open and its kind is `warn`;
 - its author class is not `operator`, since the channel's human is the operator and wrote
   those;
-- it has been open for `notice_after` (proposed default 60 minutes), counted from
+- it has been open for `notice_after` (default 60 minutes), counted from
   `opened_at`. A re-post or a corroboration does not restart the count.
 
-The proposed 60-minute `notice_after` default is elapsed wall-clock time, not a resident
+The 60-minute `notice_after` default is elapsed wall-clock time, not a resident
 cycle. The dashboard's resident form currently prefills `heartbeat_minutes` with 60; that
 form default is separate from the `heartbeat_minutes` each saved mandate configures. The
 mandate's value makes it due for a heartbeat check after that interval. When heartbeat is
@@ -1800,7 +1803,7 @@ Orbit has not verified it.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[decision_channel] notice_after` | `"60m"` | Proposed elapsed time from `opened_at` before a `warn` notice stands; independent of resident cadence. `"off"` sends no notice and lists none in the digest |
+| `[decision_channel] notice_after` | `"60m"` | Elapsed time from `opened_at` before an eligible `warn` notice produces a member; independent of resident cadence. `"off"` selects no members |
 
 With no channel registered nothing is sent, as for decision requests.
 
@@ -1816,16 +1819,14 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 ### 13.8 Implementation slices
 
-None is filed. They are filed after this section is approved.
-
-1. **Core trigger.** `NoticeStanding`, its observation query and its settlement rule
-   (`crates/orbit-types/src/workflow/automation/members.rs`, `crates/orbit-automation`), and
-   the `notice_after` key.
-2. **Digest.** The digest query lists standing notices (`orbit.decision.digest`).
-3. **Transport.** In `orbit-decision-mail`: the seeded routine, the notice message, reply
-   filing and the `orbit.notice.show` grant.
-4. **Resident wording.** The resident cycle's prompt says a `warn` is sent to the human once
-   it has stood, and that a choice between options goes as a decision request, which
+1. **Core trigger — done** ([ORB-29998]). `NoticeStanding`, its observation over the
+   effective-open notice read, its settlement rule, and `[decision_channel] notice_after`.
+   A routine targets `job:notice_standing_pipeline`; that job is not shipped in this slice.
+2. **Digest — not built.** The digest query lists standing notices (`orbit.decision.digest`).
+3. **Transport — not built.** In `orbit-decision-mail`: the seeded routine, the notice message,
+   reply filing and the `orbit.notice.show` grant.
+4. **Resident wording — not built.** The resident cycle's prompt says a `warn` is sent to the
+   human once it has stood, and that a choice between options goes as a decision request, which
    [notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates) already
    requires.
 
@@ -1851,6 +1852,7 @@ None is filed. They are filed after this section is approved.
 ## Task References
 
 - [ORB-30021] — proposes the decision history view, its bounded listing and the `decision` search kind ([spec](./specs/decision-history.md)).
+- [ORB-29998] — implements `NoticeStanding` and `[decision_channel] notice_after` (§13.2, §13.3, §13.8 slice 1).
 - [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).
 - [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.
 - [ORB-29938] — implements the apply-tool allowlist and its CLI (§12.5, slice 2).
