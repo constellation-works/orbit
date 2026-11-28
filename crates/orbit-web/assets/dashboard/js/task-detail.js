@@ -401,6 +401,64 @@ export function buildHumanTaskPanel(task) {
   return panel;
 }
 
+// One status line at a 375px detail (STD-07 R14). The detail is built
+// off-document, so the budget is a character estimate, as a long description is.
+// Forty matches the wide-capital line that fits that width in this typeface.
+const HOLD_LINE_CHARS = 40;
+// `<workspace>:<task id>` of holds the operator expanded; a repaint keeps them open.
+const expandedHolds = new Set();
+let holdTextSerial = 0;
+
+function holdTextIsLong(text) {
+  return String(text || "").length > HOLD_LINE_CHARS;
+}
+
+function holdHeading() {
+  return el("h4", { class: "section-title" }, [el("span", { class: "field-title", text: "Hold" })]);
+}
+
+// Reason and release condition are plain text. A line longer than one status
+// line starts collapsed; "Show full hold" reveals both. The setter stays visible.
+function holdRecordBody(task, hold) {
+  const reason = String(hold.reason || "");
+  const release = `Release when: ${hold.until || ""}`;
+  const lines = el("div", { class: "task-hold-text" }, [
+    el("p", { class: "task-hold-line", text: reason }),
+    el("p", { class: "task-hold-line", text: release }),
+  ]);
+  const body = el("div", { class: "task-hold-body" }, [lines]);
+  if (holdTextIsLong(reason) || holdTextIsLong(release)) {
+    holdTextSerial += 1;
+    const textId = `task-hold-text-${holdTextSerial}`;
+    lines.id = textId;
+    const key = taskDispatchIdentity(task);
+    const open = expandedHolds.has(key);
+    if (!open) lines.classList.add("clamped");
+    const toggle = el("button", {
+      class: "task-hold-toggle",
+      type: "button",
+      text: open ? "Show less" : "Show full hold",
+      "aria-expanded": String(open),
+      "aria-controls": textId,
+    });
+    toggle.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const nowOpen = lines.classList.contains("clamped");
+      lines.classList.toggle("clamped", !nowOpen);
+      if (nowOpen) expandedHolds.add(key);
+      else expandedHolds.delete(key);
+      toggle.setAttribute("aria-expanded", String(nowOpen));
+      toggle.textContent = nowOpen ? "Show less" : "Show full hold";
+    });
+    body.appendChild(toggle);
+  }
+  body.appendChild(el("p", {
+    class: "muted",
+    text: `Set by ${hold.set_by} · ${hold.set_at}`,
+  }));
+  return body;
+}
+
 // Repaint only the hold readout so open field editors retain their drafts.
 export function refreshTaskHold(wrap, task) {
   const slot = wrap.querySelector(".task-hold");
@@ -411,14 +469,10 @@ export function refreshTaskHold(wrap, task) {
     return;
   }
   const hold = task.hold;
-  const content = hold
-    ? el("div", {}, [
-      el("p", { text: hold.reason }),
-      el("p", { text: `Release when: ${hold.until}` }),
-      el("p", { class: "muted", text: `Set by ${hold.set_by} · ${hold.set_at}` }),
-    ])
-    : el("p", { text: "No reason recorded." });
-  slot.replaceChildren(el("h4", { class: "section-title" }, [el("span", { class: "field-title", text: "Hold" })]), content);
+  const content = hold && typeof hold === "object"
+    ? holdRecordBody(task, hold)
+    : el("p", { class: "task-hold-missing", text: "No reason recorded." });
+  slot.replaceChildren(holdHeading(), content);
 }
 
 export function buildTaskDetail(task, context, drain = null) {

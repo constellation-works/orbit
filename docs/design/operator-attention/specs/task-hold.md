@@ -109,7 +109,10 @@ Nothing rewrites stored tasks, and nothing invents a reason for one.
 - **`orbit run readiness`** and the backlog-exclusion listing add the reason and the release
   condition to the `no_drain_tag` detail.
 - **The dashboard** shows the hold on a task's detail as plain text, and its tag control asks
-  for the two texts when `no-drain` is added.
+  for the two texts when `no-drain` is added. A reason or release condition longer than one
+  line starts collapsed; Show full hold reveals both as plain text. The detail's Readiness
+  row states the admission consequence and does not repeat the reason, the release condition
+  or the missing-record state. `orbit run readiness` still includes them.
 
 ## The `held_ready` kind
 

@@ -168,7 +168,11 @@ The write adds the tag and records the writer and time. If you also supply a rep
 tag list, include `no-drain`. Tag-only writes still work. `orbit task show`,
 `orbit.task.show` and `orbit.task.list` with `fields` containing `hold` expose the record.
 In the dashboard, adding the tag asks for both texts; task detail shows the hold or
-says when no reason is recorded. Removing the tag releases the hold.
+says when no reason is recorded. A reason or release condition longer than one
+line starts collapsed behind Show full hold, which reveals both as plain text.
+The detail's Readiness row keeps the admission consequence and does not repeat
+that text; `orbit run readiness` still includes the reason and release condition.
+Removing the tag releases the hold.
 Orbit leaves the hold in place until a writer releases it. Use `not_before` to schedule
 a date and dependencies to wait for other tasks.
 
