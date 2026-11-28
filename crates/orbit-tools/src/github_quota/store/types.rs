@@ -193,7 +193,7 @@ pub struct GithubResourceStatus {
     /// this host made (other hosts or processes on the account, or `gh` run
     /// outside the guard); `None` until an observation names the window.
     pub untracked_calls: Option<u64>,
-    /// The latest window that ran the bucket out, kept until another does.
+    /// The latest confirmed or estimated exhausted window, kept until another.
     pub last_exhausted_window: Option<GithubSpendWindow>,
 }
 
@@ -213,6 +213,8 @@ pub struct GithubSpendWindow {
     pub refused: CallCounts,
     /// As [`GithubResourceStatus::untracked_calls`], when the window closed.
     pub untracked_calls: Option<u64>,
+    /// True when local debits estimated exhaustion without GitHub confirming it.
+    pub estimated: bool,
     /// Calls per consumer, most first.
     pub consumers: Vec<ConsumerCalls>,
 }

@@ -130,6 +130,9 @@ pub(super) struct ResourceRecord {
     /// rate-limit answer set a hold in it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) window_exhausted: bool,
+    /// Local debits estimated the remaining quota at zero, without confirmation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) window_estimated_exhausted: bool,
     /// The spend of the latest window that ran the bucket out, kept until
     /// another window does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -193,12 +196,16 @@ impl ResourceRecord {
     /// Empty the counts for a new window, keeping an exhausted window's spend
     /// as [`Self::last_exhausted_window`].
     pub(super) fn close_window(&mut self, now: u64) {
-        if self.window_exhausted {
+        if self.window_exhausted || self.window_estimated_exhausted {
             self.last_exhausted_window = Some(SpendWindow {
                 ended_at: self.window_ends_at.unwrap_or(now),
                 calls: self.calls,
                 refused: self.refused,
-                untracked_calls: self.untracked_calls(),
+                untracked_calls: self
+                    .window_exhausted
+                    .then(|| self.untracked_calls())
+                    .flatten(),
+                estimated: !self.window_exhausted,
                 consumers: std::mem::take(&mut self.consumers),
             });
         }
@@ -206,6 +213,7 @@ impl ResourceRecord {
         self.refused = CallCounts::default();
         self.consumers.clear();
         self.window_exhausted = false;
+        self.window_estimated_exhausted = false;
     }
 
     /// Start a new counting window once the current one ended.
@@ -265,6 +273,8 @@ pub(super) struct SpendWindow {
     pub(super) refused: CallCounts,
     #[serde(default)]
     pub(super) untracked_calls: Option<u64>,
+    #[serde(default)]
+    pub(super) estimated: bool,
     #[serde(default)]
     pub(super) consumers: BTreeMap<String, u64>,
 }
@@ -330,6 +340,9 @@ pub(super) fn apply_answer(
                     quota.remaining.saturating_sub(debits)
                 };
                 entry.remaining = Some(remaining);
+                if quota.reset_epoch_seconds > now && !entry.window_exhausted {
+                    entry.window_estimated_exhausted = remaining == 0 && quota.remaining > 0;
+                }
                 entry.reset_epoch_seconds = Some(quota.reset_epoch_seconds);
                 entry.observed_at = Some(now);
                 if quota.remaining == 0 && quota.reset_epoch_seconds > now {

@@ -323,6 +323,9 @@ impl GithubQuotaStore {
             }
             if entry.current(now).is_some() {
                 entry.remaining = entry.remaining.map(|left| left.saturating_sub(1));
+                if entry.remaining == Some(0) {
+                    entry.window_estimated_exhausted = true;
+                }
             }
             Ok(())
         });
@@ -547,6 +550,7 @@ impl GithubQuotaStore {
                             calls: window.calls,
                             refused: window.refused,
                             untracked_calls: window.untracked_calls,
+                            estimated: window.estimated,
                             consumers: ranked_consumers(&window.consumers),
                         }
                     }),
