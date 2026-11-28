@@ -674,10 +674,12 @@ word      := approve | reject | approve-anyway | clear | evaluated | done | dism
 ## 7. Triggers and the digest routine
 
 **Decision: add a new state-trigger kind.** `StateTriggerKind`
-(`crates/orbit-types/src/workflow/automation/members.rs:16`) gains
-`DecisionRequested`: a task with an `open` decision request that has not yet been
-notified. A plugin-seeded state routine on this kind runs the mail job; the member
-settles when the request leaves `open` or the notification marker is written.
+(`crates/orbit-types/src/workflow/automation/members.rs`) gains
+`DecisionRequested`. Each open decision request is one member. A plugin-seeded
+state routine on this kind runs the mail job. That member settles when its own
+request leaves `open`, or when the notification for that request's fingerprint
+is assessed. A second open request on the same task is a second member (§7.1).
+It is not folded into the first, and the digest does not stand in for it.
 
 Why not poll the existing markers (`pilot_warning_triaged`, and the retired
 `blocked_task_triaged`)?
@@ -698,6 +700,83 @@ is the compatible direction (new definitions name it; old member state never
 contains it), but it is forever: the variant, its observation query (§2.4's open
 list), and its settlement rule become core maintenance. That is the right trade —
 the alternative smears the same logic across every transport plugin.
+
+### 7.1 Request-level notification identity
+
+The member key is the request id, not the task id. The fingerprint is that same
+request id. `task_ids` carries the one task the request sits on, and the
+evidence keeps `task_id`, `request_id`, `gate` and `binding`. The observation
+fold stores pending, assessed and failed members by that key (`absorb` in
+`crates/orbit-automation/src/members/observe.rs`). Two open requests therefore
+stay two entries. The fold stays one entry per key. A shared task key is what
+overwrites the earlier pending entry in one pass, and what lets an already
+assessed sibling remove the other pending entry on a later pass, because
+`pending.remove` names that shared key.
+
+**Both stay pending.** One pass over two open requests on one task emits two
+members. Each remains pending under its own key until that request settles or
+is assessed. A batch may carry both. Assessment, release and retry stay per
+member: `decision_outcome` already walks `attempt.members()`.
+
+**Settlement does not mask a sibling.** A request that leaves `open`
+(answered, superseded, expired or withdrawn) releases its own member. The
+release is not an assessment, so a later reopen of that same request id can
+notify once. An attempt that is still running stays in flight. When it stops,
+`decision_outcome` classifies each member on its own: a request that has left
+`open` is released, and a request that is still open is assessed only when the
+run completed. A sibling is not released or assessed because the other member
+was. A later observation of an assessed open request does not enter pending
+and does not start another attempt. The assessed-fingerprint match removes
+only that key. It does not remove a sibling's pending entry, and it does not
+notify the sibling again.
+
+**Reopen.** `orbit decision reverse`, and a veto that re-opens the same request
+id, find no assessment left from the closed episode, so that request notifies
+once. A sibling already assessed at its own fingerprint is not notified again.
+A sibling still pending stays pending. A re-raise that returns the same open
+request (`deduplicated: true`, same revision) is the same key and the same
+fingerprint. If it was already assessed it stays assessed. If it was pending it
+stays that pending member.
+
+**Supersession.** A new revision, a withdrawal, a manifest change or a task
+close makes that request leave `open`, so only its member is released. The
+replacement request has a new id, becomes pending once and notifies once.
+Other open subjects on the same task keep their pending or assessed state.
+Closing the task releases every open request on it because each left `open`,
+not because one sibling cleared the others. Retiring a generic approval
+releases only that approval's member (§12.3).
+
+**The digest is not the immediate route.** `orbit.decision.digest` still
+returns raised approvals and requests inside the 24-hour expiry window. A
+second live subject, including both subjects on a `someday` holder, is
+observable as soon as it is open, through its own `DecisionRequested` member.
+The digest may remind about one of them later. It never creates the other's
+notification.
+
+**Which tasks are observed.** The kind continues to observe every open request
+on a task in `blocked`, `backlog`, `proposed` or `review`. It also observes a
+`someday` holder tagged `plugin-request:<ns>`, and any other open task that
+has an open `plugin_request` (a task-form subject on `in-progress`, for
+example). Non-plugin requests outside those four statuses stay unobserved.
+With the channel disabled the kind emits nothing and retains no member.
+
+**Retirement across pages.** `observable` for this kind reports a key only
+when the channel is enabled and that request id still reads `open`, resolved
+through the request-owner index (§2.3) and a live recheck. A task id is not a
+decision-member key, so it is not observable. Absence from one observation
+page does not settle a request the host still reports as open.
+
+**Already notified state from a task key.** Persisted member state may still
+hold a pending or assessed record under the task id, which is what the trigger
+emitted before this rule. The observed-key set also keeps every `task_ids`
+entry, so that leftover is not dropped merely because the new members name the
+task. Before the fold, a decision-specific preparation on the member host
+rewrites those records. `absorb` itself does not change. If the leftover
+fingerprint equals an open request id on that task, that request is assessed
+at that fingerprint and is not notified again, and the task-id record is
+removed. Every other open request on the task is a new member and notifies
+once. A task-id record whose fingerprint matches no open request is removed
+and suppresses nothing.
 
 **Raising.** Requests are raised by the mechanisms that create the hold, in the
 same write: final recovery's `decide`/`escalate` decisions (formerly `record_block_triage`); pilot
@@ -742,9 +821,13 @@ batching, quiet hours and multi-answer parsing stay the plugin's (§6, §8).
 
 ## 8. Noise control and transport failure
 
-- **Once per episode.** One notification per (task, gate, binding); the trigger
-  member settles on notify. A task that blocks three times gets at most one mail
-  per episode, and only the digest ever repeats a still-open request.
+- **Once per episode.** One notification per open request. For the original
+  gates that is still one open request per (task, gate, binding). A second open
+  subject on the same task is a second request and gets its own notification
+  (§7.1). The member settles on notify. A task that blocks three times gets at
+  most one mail per episode, and only the digest ever repeats a still-open
+  request. Assessing or releasing one request does not notify or clear a
+  sibling.
 - **Batching mode.** `[decision_channel] digest = immediate | daily | off`:
   `immediate` mails each request as raised; `daily` (default) holds non-blocked
   gates for the digest and sends blocked-task requests immediately (a blocked
@@ -860,6 +943,9 @@ Ordered; each slice is independently deliverable and leaves the tree shippable.
    settlement on notify/answer). Depends on: 1. Acceptance sketch: a state
    routine fires once per open request per binding, settles on answer or
    supersession, and persisted member state from before the variant still loads.
+   Concurrent open requests, including two plugin subjects on one holder, are
+   request-keyed as §7.1 specifies. That identity is §12.11 slice 4, not a
+   change to this slice.
 5. **Email transport plugin (`decision-mail`) — done** ([ORB-18304]). Owner: new plugin (SMTP send,
    IMAP poll job + cron routine, §6 rendering/parsing, §4 layers 4–5, secrets).
    Depends on: 3, 4. Acceptance sketch: end-to-end on dk-server-2 against the
@@ -1049,7 +1135,7 @@ plugin's object and knows nothing about what the answer does.
 | Step | Owner | What happens |
 |---|---|---|
 | Raise | Plugin, through a callback | `orbit.decision.plugin_raise` puts a request on a task (its own, or a core-filed holder) with plugin-declared answers, an apply tool and an opaque revision (§12.3) |
-| Route | Core | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions`, dashboard, digest, `DecisionRequested` trigger and `decision-mail`, unchanged (§2.4, §7) |
+| Route | Core | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions`, the dashboard and `decision-mail` stay the §2.4 and §7 surfaces. `DecisionRequested` is one member per open request (§7.1), not one per task. The digest stays the approval and near-expiry reminder; it is not how a second open subject is first seen |
 | Answer | Human | Dashboard (operator-authorized; §12.4), `orbit decision answer`, or a channel submission (§3.3). Never precedent or automation (§12.6) |
 | Apply | Core calls the plugin | The operator-allowlisted apply tool runs once with the pinned input and the answer; the plugin re-checks its revision (§12.4) |
 | Record | Core | The human's answer and the apply outcome, both on the task history (§12.4) |
@@ -1094,6 +1180,10 @@ Example input (task form, e.g. `orbit-research` result acceptance while its task
   holder (`script_grant_holder`,
   `crates/orbit-core/src/application/job/scripts/grant_request.rs`). No agent dispatch
   picks it up, and every decision and attention surface shows its requests unchanged.
+  Each open subject on that holder is its own `DecisionRequested` member (§7.1).
+  The holder is `someday`, outside the original four observed statuses, so the
+  notification slice observes it. The digest does not list those subjects until
+  they enter the expiry window.
 
 The handler checks, in order, and writes nothing on any refusal:
 
@@ -1174,7 +1264,9 @@ subjects or unrelated independent gates. Conversely, generic approval retirement
 explicit and must not rely on the existing ordinary-request-per-task fold accidentally
 superseding every plugin request. The reverse holds too: a generic approval raised while a
 plugin request is open never supersedes that request. All open plugin subjects remain
-individually answerable.
+individually answerable, and individually notifiable under §7.1: a deduped re-raise does
+not notify again, a new revision notifies only the new request, and neither masks a
+sibling.
 
 ### 12.4 The apply step
 
@@ -1419,8 +1511,9 @@ rules (all within `host_api: 1`, with no core knowledge of the plugin's schema):
    `orbit.decision.plugin_raise` with the original target and subject (best effort):
    `{task_id, subject, withdraw: true}` for a task-form raise, or
    `{subject, withdraw: true}` with `task_id` omitted for a holder-form raise. This
-   retires only that request. The revision check guarantees the first writer wins even
-   if withdraw is missed.
+   retires only that request, and notification releases only that request's member
+   (§7.1). The revision check guarantees the first writer wins even if withdraw
+   is missed.
 5. **Provenance.** Record `decision.{request_id, answered_by, via}` in the plugin's own
    audit/evidence record so the effect traces back to the Orbit decision entry.
 
@@ -1443,7 +1536,9 @@ closed investigation task.
 ### 12.11 Implementation slices
 
 The first slice records and displays requests. Executing an answer depends on
-apply-tool consent and apply execution in slices 2 and 3.
+apply-tool consent and apply execution in slices 2 and 3. Notifying each open
+subject is slice 4. It depends only on slice 1: the trigger does not wait for
+apply.
 
 1. **Record, binding, raise and attention folding.** `orbit-types`:
    `DecisionGate::PluginRequest`, `DecisionBinding::PluginObject`, `PluginApply`, the
@@ -1480,17 +1575,48 @@ apply-tool consent and apply execution in slices 2 and 3.
    operator dashboard session is refused; plugin refusal and timeout record `failed` and
    `unknown`; a revoked or digest-suspended tool refuses `plugin_unavailable` and writes
    nothing; precedent and automation actors are refused.
-4. **Channel and mail (`orbit-decision-mail`).** `orbit.decision.submit` returns the
+4. **Notification identity.** Owner: `orbit-core`, preparing `DecisionRequested`
+   member state before the fold. The fold in `orbit-automation` stays one entry
+   per key. Emission follows §7.1: the member key and the fingerprint are the
+   request id, `task_ids` is the single task, and evidence keeps `task_id`,
+   `request_id`, `gate` and `binding`. `observable` for this kind reports a key
+   only while the channel is enabled and that request id still reads `open`.
+   Observation covers `blocked`, `backlog`, `proposed` and `review` for every
+   open request, plus a `someday` holder tagged `plugin-request:<ns>`, plus any
+   other open task that has an open `plugin_request`. Non-plugin requests
+   outside those four statuses stay unobserved. A legacy task-id pending or
+   assessed record is migrated as §7.1 describes, then removed. Depends on: 1.
+   Acceptance: one deterministic fixture in
+   `crates/orbit-core/tests/runtime/decision_requested.rs`, on one holder and
+   two open subjects, using the routine's debounce clock and store transitions
+   rather than a wall-clock race. After one pass both request ids are pending,
+   neither key is the holder id, and each member's `task_ids` is the holder.
+   Assessing only the first leaves it assessed at its fingerprint and leaves
+   the second pending, with no second attempt for the first. Superseding or
+   withdrawing only the second releases the second without assessing it, and
+   does not re-queue the first. A new revision of the second becomes pending
+   once under the new request id. A deduped re-raise of the still-open first
+   does not enter pending. The existing single-request cases still hold, with
+   the member key equal to the request id: fire once, no refire at the same
+   fingerprint, release on answer, and release on supersession both before
+   fire and while active.
+5. **Channel and mail (`orbit-decision-mail`).** `orbit.decision.submit` returns the
    derived apply outcome, and `orbit-decision-mail` renders `plugin_request` items
    (summary and answers, both single and digest) and reports the actual apply outcome in
    confirmation and refusal mail (never saying "done" on `failed` or `unknown`). Depends
-   on: 3.
-5. **First distribution / plugin adoption (downstream repo, e.g. `orbit-research`).**
+   on: 3, 4. Distinct subjects are already distinct members before mail renders them.
+6. **First distribution / plugin adoption (downstream repo, e.g. `orbit-research`).**
    Adopt §12.10 in an Orbit-plane plugin (`mcp_scope: none` apply tool, revision check,
    raise/withdraw, provenance) as end-to-end proof outside core. Depends on: 3.
 
 ### 12.12 Compatibility
 
+- **Decision member keys.** `DecisionRequested` members persisted before §7.1
+  are keyed by task id. §12.11 slice 4 migrates an assessed fingerprint that
+  still matches an open request id onto that request id, then drops the
+  task-id record. A sibling that was never that fingerprint notifies once.
+  Until a host runs that slice, two open subjects on one task still collapse
+  to one member. The slice's release note says so.
 - **Persisted enums.** `DecisionGate::PluginRequest` and
   `DecisionBinding::PluginObject` are new variants of closed, persisted serde enums, so
   they follow retain-don't-remove from their first release, like `ExecutionFailed` in
@@ -1541,6 +1667,7 @@ apply-tool consent and apply execution in slices 2 and 3.
 
 ## Task References
 
+- [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.
 - [ORB-29938] — implements the apply-tool allowlist and its CLI (§12.5, slice 2).
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback (§12).
 - [ORB-21835] — bounds decision-list scanning for the Tasks waiting count.
