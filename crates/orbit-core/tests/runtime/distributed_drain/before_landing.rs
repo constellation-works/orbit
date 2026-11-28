@@ -184,8 +184,7 @@ fn a_reviewing_leaf_lets_its_full_drain_admit_a_replacement() {
     let drain = pair.run_drain();
     let leaf = pair.running_leaf(&drain, 1);
     let stages = || {
-        pair.follower
-            .pull_drain_claimed_leaves(&drain)
+        orbit_core::unit::distributed::pull_drain_claimed_leaves(&pair.follower, &drain)
             .expect("claimed leaves")
             .into_iter()
             .map(|leaf| (leaf.leaf_run_id, leaf.stage))
@@ -367,7 +366,7 @@ fn probe_as(owner: &OrbitRuntime, machine: &str) -> Value {
         .run_tool_with_context(
             "orbit.drain.probe",
             json!({
-                "caller_version": orbit_core::application::distributed::owner_binary_version(),
+                "caller_version": orbit_core::unit::distributed::owner_binary_version(),
                 "caller_schema": orbit_store::contract::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
             }),
             ToolContext {

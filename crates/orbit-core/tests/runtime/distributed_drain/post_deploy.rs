@@ -158,10 +158,9 @@ fn a_claimed_handoff_owing_an_untyped_criterion_is_refused() {
     assess(&pair, false);
     let (settled, delivered, drain) = hand_off_owing(&pair);
     assert_eq!(settled["settlement_refused"], 1, "{settled}");
-    let refused = pair
-        .follower
-        .pull_drain_refused_settlements(&drain)
-        .unwrap();
+    let refused =
+        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
+            .unwrap();
     assert!(
         refused[0]
             .reason

@@ -30,33 +30,29 @@ fn another_session_machine_cannot_bind_or_settle_a_followers_claim() {
         ClaimMutation::Release(evidence.clone()),
         ClaimMutation::Fail(evidence.clone()),
     ] {
-        let error = pair
-            .wire
-            .owner
-            .serve_claim_settle(
-                &wrong_session,
-                &claim.claim_id,
-                Some(&leaf),
-                mutation,
-                orbit_store::contract::ClaimAttribution::default(),
-            )
-            .expect_err("another session machine must not settle this claim");
+        let error = orbit_core::unit::distributed::serve_claim_settle(
+            &pair.wire.owner,
+            &wrong_session,
+            &claim.claim_id,
+            Some(&leaf),
+            mutation,
+            orbit_store::contract::ClaimAttribution::default(),
+        )
+        .expect_err("another session machine must not settle this claim");
         assert_eq!(
             error.claim_refusal(),
             Some(orbit_common::ClaimRefusalKind::StaleClaim),
             "the claim ownership fence must refuse the wrong session machine: {error}"
         );
     }
-    let error = pair
-        .wire
-        .owner
-        .serve_claim_bind(
-            &wrong_session,
-            &claim.claim_id,
-            &leaf,
-            record.request.ship.clone(),
-        )
-        .expect_err("another session machine must not replay the bound claim");
+    let error = orbit_core::unit::distributed::serve_claim_bind(
+        &pair.wire.owner,
+        &wrong_session,
+        &claim.claim_id,
+        &leaf,
+        record.request.ship.clone(),
+    )
+    .expect_err("another session machine must not replay the bound claim");
     assert!(
         matches!(&error, OrbitError::InvalidInput(message) if message == "mutation_mismatch"),
         "bind replay must refuse a change to its recorded session machine: {error}"
@@ -68,17 +64,15 @@ fn another_session_machine_cannot_bind_or_settle_a_followers_claim() {
         caller_machine_id: Some(FOLLOWER.into()),
         ..wrong_session
     };
-    let settled = pair
-        .wire
-        .owner
-        .serve_claim_settle(
-            &matching_session,
-            &claim.claim_id,
-            Some(&leaf),
-            ClaimMutation::Release(evidence),
-            orbit_store::contract::ClaimAttribution::default(),
-        )
-        .expect("the owning session machine can still settle its attempt");
+    let settled = orbit_core::unit::distributed::serve_claim_settle(
+        &pair.wire.owner,
+        &matching_session,
+        &claim.claim_id,
+        Some(&leaf),
+        ClaimMutation::Release(evidence),
+        orbit_store::contract::ClaimAttribution::default(),
+    )
+    .expect("the owning session machine can still settle its attempt");
     assert_eq!(
         settled.phase,
         orbit_store::contract::ExecutionClaimPhase::Revoked
@@ -190,7 +184,9 @@ fn operator_cancelled_claimed_leaf_returns_to_backlog_with_reason() {
             .is_some_and(|note| note.contains(cancel_reason)),
         "owner comment should preserve the operator reason: {comments:?}"
     );
-    let claim = pair.follower.pull_leaf_claim(&leaf).unwrap().unwrap();
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     assert_eq!(claim.settlement_phase, "settled");
 }
 
@@ -281,9 +277,7 @@ fn a_settlement_whose_reply_is_lost_is_redelivered_and_applied_once() {
     );
     assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
     let leaf = pair.leaf_runs().pop().expect("leaf");
-    let claim = pair
-        .follower
-        .pull_leaf_claim(&leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settled");
@@ -348,7 +342,9 @@ fn a_recovered_claim_closes_its_pending_handoff_before_observing_the_pr() {
     let settled = pair.pass(&drain);
     assert!(settled["error"].is_null(), "{settled}");
     assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
-    let closed = pair.follower.pull_leaf_claim(&leaf).unwrap().unwrap();
+    let closed = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     assert_eq!(closed.settlement_phase, "settled");
     assert!(closed.refusal.as_deref().unwrap().contains("already ended"));
     assert_eq!(pair.owner_status(&task), "blocked");
@@ -437,10 +433,9 @@ fn a_settlement_the_owner_refuses_while_holding_its_claim_backs_off_until_it_acc
         pulls,
         "no new claim is requested while the owner refuses what is owed"
     );
-    let refused = pair
-        .follower
-        .pull_drain_refused_settlements(&drain)
-        .unwrap();
+    let refused =
+        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
+            .unwrap();
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert_eq!(refused[0].code.as_deref(), Some("policy_denied"));
     assert!(
@@ -448,7 +443,9 @@ fn a_settlement_the_owner_refuses_while_holding_its_claim_backs_off_until_it_acc
         "{refused:?}"
     );
     assert!(!refused[0].remedy.is_empty());
-    let claim = pair.follower.pull_leaf_claim(&leaf).unwrap().unwrap();
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     assert_eq!(claim.settlement_phase, "settling");
     assert_eq!(claim.settlement_refusal.as_ref(), Some(&refused[0]));
 
@@ -475,12 +472,13 @@ fn a_settlement_the_owner_refuses_while_holding_its_claim_backs_off_until_it_acc
         "the recorded handoff is re-sent unchanged"
     );
     assert!(settles[0]["settlement"].get("AcceptHandoff").is_some());
-    let claim = pair.follower.pull_leaf_claim(&leaf).unwrap().unwrap();
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     assert_eq!(claim.settlement_phase, "settled");
     assert_eq!(claim.settlement_refusal, None);
     assert!(
-        pair.follower
-            .pull_drain_refused_settlements(&drain)
+        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
             .unwrap()
             .is_empty()
     );
@@ -608,7 +606,9 @@ fn a_delivery_refused_settlement_backs_off_closes_and_lets_other_work_proceed() 
         "{closed}"
     );
     assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
-    let claim_view = pair.follower.pull_leaf_claim(&leaf).unwrap().unwrap();
+    let claim_view = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     assert_eq!(claim_view.settlement_phase, "settled");
     assert!(
         claim_view
@@ -654,7 +654,9 @@ fn an_operator_stop_delivers_a_refused_settlement_without_waiting_for_its_backof
         2,
         "{stopped:#}"
     );
-    let claim = pair.follower.pull_leaf_claim(&leaf).unwrap().unwrap();
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     assert_eq!(claim.settlement_phase, "settled", "{stopped:#}");
 }
 
@@ -697,9 +699,7 @@ fn a_pending_settlement_is_retried_after_an_owner_outage_before_the_drain_ends()
         1,
         "no new request"
     );
-    let claim = pair
-        .follower
-        .pull_leaf_claim(&leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(claim.settlement_phase, "settled");
@@ -822,17 +822,15 @@ fn replayed_settlement_leaves_newer_crew_unchanged(
         .iter()
         .filter(|entry| entry["event"] == "crew_assigned")
         .count();
-    let first = pair
-        .wire
-        .owner
-        .serve_claim_settle(
-            &session,
-            &claim.claim_id,
-            Some(&leaf),
-            mutation.clone(),
-            attribution.clone(),
-        )
-        .expect("first settlement");
+    let first = orbit_core::unit::distributed::serve_claim_settle(
+        &pair.wire.owner,
+        &session,
+        &claim.claim_id,
+        Some(&leaf),
+        mutation.clone(),
+        attribution.clone(),
+    )
+    .expect("first settlement");
     assert_eq!(first.phase, expected_phase);
     let after_first = pair.owner_task(&task);
     assert_eq!(after_first["crew"], "luna", "{after_first:#}");
@@ -865,17 +863,15 @@ fn replayed_settlement_leaves_newer_crew_unchanged(
     let after_update = pair.owner_task(&task);
     assert_eq!(after_update["crew"], "opus", "{after_update:#}");
 
-    let replay = pair
-        .wire
-        .owner
-        .serve_claim_settle(
-            &session,
-            &claim.claim_id,
-            Some(&leaf),
-            mutation,
-            attribution,
-        )
-        .expect("replayed settlement returns the original receipt");
+    let replay = orbit_core::unit::distributed::serve_claim_settle(
+        &pair.wire.owner,
+        &session,
+        &claim.claim_id,
+        Some(&leaf),
+        mutation,
+        attribution,
+    )
+    .expect("replayed settlement returns the original receipt");
     assert_eq!(replay, first);
     let after_replay = pair.owner_task(&task);
     for field in ["crew", "crew_source", "history"] {
@@ -982,9 +978,15 @@ fn an_overlapping_fail_replay_leaves_the_crew_chosen_after_the_settlement_unchan
         );
         let (fail, attribution, settled) = (fail.clone(), attribution.clone(), settled.clone());
         move || {
-            let first = owner
-                .serve_claim_settle(&session, &claim_id, Some(&leaf), fail, attribution)
-                .expect("the settlement that wins the commit");
+            let first = orbit_core::unit::distributed::serve_claim_settle(
+                &owner,
+                &session,
+                &claim_id,
+                Some(&leaf),
+                fail,
+                attribution,
+            )
+            .expect("the settlement that wins the commit");
             let show = |owner: &OrbitRuntime| {
                 owner
                     .run_tool("orbit.task.show", json!({"id": task}))
@@ -1005,9 +1007,14 @@ fn an_overlapping_fail_replay_leaves_the_crew_chosen_after_the_settlement_unchan
         }
     };
     let replay = orbit_core::test_support::with_claim_settle_checkpoint(hook, || {
-        pair.wire
-            .owner
-            .serve_claim_settle(&session, &claim_id, Some(&leaf), fail, attribution)
+        orbit_core::unit::distributed::serve_claim_settle(
+            &pair.wire.owner,
+            &session,
+            &claim_id,
+            Some(&leaf),
+            fail,
+            attribution,
+        )
     })
     .expect("the overlapping replay returns the original receipt");
 
@@ -1058,21 +1065,19 @@ fn a_fail_settlement_reporting_its_crew_in_evidence_writes_it_back() {
         effective_capabilities: BTreeSet::from([McpCapability::Agent]),
         ..ToolSessionContext::default()
     };
-    let settled = pair
-        .wire
-        .owner
-        .serve_claim_settle(
-            &session,
-            &claim.claim_id,
-            Some(&leaf),
-            ClaimMutation::Fail(ClaimEvidence {
-                summary: Some("leaf failed".into()),
-                crew: Some("luna".into()),
-                ..Default::default()
-            }),
-            orbit_store::contract::ClaimAttribution::default(),
-        )
-        .expect("a failure reporting its crew settles");
+    let settled = orbit_core::unit::distributed::serve_claim_settle(
+        &pair.wire.owner,
+        &session,
+        &claim.claim_id,
+        Some(&leaf),
+        ClaimMutation::Fail(ClaimEvidence {
+            summary: Some("leaf failed".into()),
+            crew: Some("luna".into()),
+            ..Default::default()
+        }),
+        orbit_store::contract::ClaimAttribution::default(),
+    )
+    .expect("a failure reporting its crew settles");
     assert_eq!(
         settled.phase,
         orbit_store::contract::ExecutionClaimPhase::Failed

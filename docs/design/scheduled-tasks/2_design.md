@@ -112,7 +112,7 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     (`unit/admission/backlog_exclusion/snapshot.rs`, `listing.rs`,
     `scheduled_exclusion` in `exclusions.rs`). The owner's pull admission,
     before and inside the claim section
-    (`application/distributed/serve/admission.rs`, `admit_pull_request`). And the
+    (`unit/distributed/serve/admission.rs`, `admit_pull_request`). And the
     workflow-entry check
     `ensure_task_can_enter_workflow_honouring_schedule`
     (`application/task/transitions/`), which is shared by explicit ship

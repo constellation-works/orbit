@@ -11,8 +11,8 @@ use orbit_types::workflow::ClaimFailureClass;
 
 use super::failure::release_evidence;
 use super::{Bind, PullDrain, PullPeer, Reconciled, ReconciliationHold, SettleScope};
-use crate::application::distributed::{self, is_owner_refusal, is_owner_transport_failure};
 use crate::application::job::pipeline::WorkerLaunchError;
+use crate::unit::distributed::{self, is_owner_refusal, is_owner_transport_failure};
 
 /// A [`PullPeer`] that stops calling the owner after its first transport
 /// failure. A hung owner costs one blocking call (up to the routed delivery

@@ -8,7 +8,7 @@
 
 use super::{Command, Operation};
 use crate::OrbitRuntime;
-use crate::application::distributed::DeclaredCallerContract;
+use crate::unit::distributed::DeclaredCallerContract;
 use orbit_common::OrbitError;
 use orbit_common::governance::drain::DrainVerb;
 use orbit_common::governance::operation::{OperationInput, OperationVerb};
@@ -93,7 +93,7 @@ fn probe(
             .map(str::to_owned),
         caller_before_pr: input.optional_bool("caller_before_pr")?,
     };
-    let report = runtime.drain_probe(session, &declared)?;
+    let report = crate::unit::distributed::drain_probe(runtime, session, &declared)?;
     serde_json::to_value(report).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -107,7 +107,8 @@ fn receipt_lookup(
     let lookup_schema = optional_u32(input, "lookup_schema")?
         .unwrap_or(orbit_store::contract::ADMISSION_RECEIPT_LOOKUP_SCHEMA);
     let machine_id = optional_string(input, "machine_id");
-    let lookup = runtime.lookup_admission_receipt(
+    let lookup = crate::unit::distributed::lookup_admission_receipt(
+        runtime,
         session,
         &request_id,
         machine_id.as_deref(),
@@ -134,7 +135,7 @@ fn pull(
         input,
         &properties.keys().map(String::as_str).collect::<Vec<_>>(),
     )?;
-    let response = runtime.serve_task_pull(session, &request)?;
+    let response = crate::unit::distributed::serve_task_pull(runtime, session, &request)?;
     serde_json::to_value(response).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -148,7 +149,8 @@ fn claim_bind(
     let claim_id = orbit_tools::require_str(input, "claim_id")?;
     let run_id = orbit_tools::require_str(input, "run_id")?;
     let ship = parse_field(input, "ship")?;
-    let result = runtime.serve_claim_bind(session, &claim_id, &run_id, ship)?;
+    let result =
+        crate::unit::distributed::serve_claim_bind(runtime, session, &claim_id, &run_id, ship)?;
     serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -169,7 +171,8 @@ fn claim_settle(
         worktree_path: optional_string(input, "worktree_path"),
         reasoning_effort: reported_effort(input),
     };
-    let result = runtime.serve_claim_settle(
+    let result = crate::unit::distributed::serve_claim_settle(
+        runtime,
         session,
         &claim_id,
         run_id.as_deref(),
@@ -197,8 +200,9 @@ fn claim_effort(
         .get("crew_model")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let result =
-        runtime.serve_claim_effort_with_crew(session, &claim_id, &run_id, effort, crew, model)?;
+    let result = crate::unit::distributed::serve_claim_effort_with_crew(
+        runtime, session, &claim_id, &run_id, effort, crew, model,
+    )?;
     serde_json::to_value(result).map_err(|error| OrbitError::Store(error.to_string()))
 }
 
@@ -230,7 +234,9 @@ fn parse_fields<T: serde::de::DeserializeOwned>(
 }
 
 fn claims(runtime: &OrbitRuntime) -> Result<Value, OrbitError> {
-    Ok(Value::Array(runtime.inspect_distributed_claims()?))
+    Ok(Value::Array(
+        crate::unit::distributed::inspect_distributed_claims(runtime)?,
+    ))
 }
 
 fn optional_string(input: &Value, key: &str) -> Option<String> {

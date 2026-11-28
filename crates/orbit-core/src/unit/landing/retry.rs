@@ -126,7 +126,7 @@ pub(super) fn reserve_landing_retry(
             "a landing job is still live; retry refused".into(),
         ));
     }
-    let observation = rt.observe_accepted_claim_handoff(&accepted)?;
+    let observation = crate::unit::distributed::observe_accepted_claim_handoff(rt, &accepted)?;
     let context = ClaimInvocation::trusted_operator(
         claim.claim.task_id.clone(),
         claim.claim.claim_id.clone(),

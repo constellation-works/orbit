@@ -28,8 +28,8 @@ use crate::app::codebase::{
 struct HorizonTelemetry {
     runs: std::collections::BTreeMap<String, Vec<super::model::RunRecord>>,
     run_costs: std::collections::BTreeMap<String, Option<f64>>,
-    leaves: Vec<crate::application::distributed::LeafSettlement>,
-    late_claims: Vec<crate::application::distributed::LateClaimAttribution>,
+    leaves: Vec<crate::unit::distributed::LeafSettlement>,
+    late_claims: Vec<crate::unit::distributed::LateClaimAttribution>,
 }
 
 /// Read the horizon telemetry: implementation runs, their costs and the
@@ -42,10 +42,11 @@ fn horizon_telemetry(
 ) -> HorizonTelemetry {
     let runs = implementation_runs(runtime, horizon);
     let run_costs = run_costs(runtime, horizon, computed_at);
-    let (leaves, late_claims) = runtime.scorecard_claims().unwrap_or_else(|error| {
-        tracing::warn!(%error, "agent scorecards: claim settlements unreadable");
-        (Vec::new(), Vec::new())
-    });
+    let (leaves, late_claims) =
+        crate::unit::distributed::scorecard_claims(runtime).unwrap_or_else(|error| {
+            tracing::warn!(%error, "agent scorecards: claim settlements unreadable");
+            (Vec::new(), Vec::new())
+        });
     HorizonTelemetry {
         runs,
         run_costs,

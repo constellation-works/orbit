@@ -149,7 +149,7 @@ impl OrbitRuntime {
         };
         // Settlement attributes the contract this leaf actually received,
         // even when the experiment ended while its worker was running.
-        let captured = self
+        let captured = crate::app::port::JobDrain(self)
             .claim_admission_receipt(claim_id)
             .ok()
             .and_then(|receipt| receipt.experiments);

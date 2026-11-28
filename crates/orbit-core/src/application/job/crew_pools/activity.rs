@@ -79,7 +79,7 @@ impl OrbitRuntime {
         let holds = if self.frozen_activity_draw(input, &key)?.is_some() {
             Vec::new()
         } else {
-            self.host_provider_holds(now)
+            crate::app::port::JobDrain(self).host_provider_holds(now)
         };
         self.frozen_activity_crew(input, &key, &mut |allowlist| {
             let (candidates, source) =
@@ -130,7 +130,7 @@ impl OrbitRuntime {
         let holds = if frozen {
             Vec::new()
         } else {
-            self.host_provider_holds(now)
+            crate::app::port::JobDrain(self).host_provider_holds(now)
         };
         let crew = self.frozen_activity_crew(input, key, &mut |allowlist| {
             let (candidates, source) =
@@ -342,7 +342,7 @@ impl OrbitRuntime {
     /// configuration problem itself. A pool that still has a crew the hold
     /// does not cover returns `None`, and the draw skips the held crews.
     pub(crate) fn task_pilot_provider_withhold(&self, now: DateTime<Utc>) -> Option<String> {
-        let holds = self.host_provider_holds(now);
+        let holds = crate::app::port::JobDrain(self).host_provider_holds(now);
         if holds.is_empty() {
             return None;
         }

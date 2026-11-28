@@ -1,12 +1,12 @@
 //! Pull admission: cancel-state reads, owner negotiation, the failure breaker, the crew window, `os:` tag routing, host throttling and local/claim exclusion.
 
 use orbit_core::application::contracts::DrainEntryPoint;
-use orbit_core::application::distributed::WorkspacePullRequest;
-use orbit_core::application::distributed::{PullCrewWindow, RESOURCE_THROTTLED};
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::pending_pull_settlements;
+use orbit_core::unit::distributed::WorkspacePullRequest;
+use orbit_core::unit::distributed::{PullCrewWindow, RESOURCE_THROTTLED};
 use orbit_engine::HostEnvironment;
 use orbit_engine::{Dispatch, Recovery, RunLifecycle};
 use orbit_store::contract::DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA;
@@ -46,8 +46,7 @@ fn job_store(owner: &OrbitRuntime) -> Arc<JobRuns> {
 }
 
 fn crew_window(pair: &Pair, drain: &str) -> PullCrewWindow {
-    pair.follower
-        .pull_drain_crew_window(drain)
+    orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, drain)
         .unwrap()
         .expect("a pull drain has a crew window")
 }
@@ -484,16 +483,16 @@ fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
     let probes_before = pair.wire.calls("orbit.drain.probe").len();
     for seconds in [86_401, 172_800, u64::MAX] {
         let before = follower.list_job_runs(Default::default()).unwrap();
-        let error = follower
-            .submit_workspace_pull_run(
-                WorkspacePullRequest {
-                    selector: &format!("{OWNER}/{logical}"),
-                    for_seconds: Some(seconds),
-                    ..Default::default()
-                },
-                JobRunTrigger::cli(),
-            )
-            .unwrap_err();
+        let error = orbit_core::unit::distributed::submit_workspace_pull_run(
+            &follower,
+            WorkspacePullRequest {
+                selector: &format!("{OWNER}/{logical}"),
+                for_seconds: Some(seconds),
+                ..Default::default()
+            },
+            JobRunTrigger::cli(),
+        )
+        .unwrap_err();
         assert!(
             matches!(error, OrbitError::InvalidInput(ref message)
             if message == "for_seconds must be a whole number from 1 to 86400 (24 hours)"),
@@ -508,18 +507,18 @@ fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
     }
 
     for for_seconds in [Some(60), None, Some(0), Some(86_400)] {
-        let submitted = follower
-            .submit_workspace_pull_run(
-                WorkspacePullRequest {
-                    selector: &format!("{OWNER}/{logical}"),
-                    for_seconds,
-                    max_active_leaf_runs: Some(1),
-                    allowed_crews: &[],
-                    actor: None,
-                },
-                JobRunTrigger::cli(),
-            )
-            .expect_err("a fixture without job assets never submits a run");
+        let submitted = orbit_core::unit::distributed::submit_workspace_pull_run(
+            &follower,
+            WorkspacePullRequest {
+                selector: &format!("{OWNER}/{logical}"),
+                for_seconds,
+                max_active_leaf_runs: Some(1),
+                allowed_crews: &[],
+                actor: None,
+            },
+            JobRunTrigger::cli(),
+        )
+        .expect_err("a fixture without job assets never submits a run");
 
         assert!(
             matches!(
@@ -612,7 +611,7 @@ fn an_older_owner_is_refused_before_a_newer_request_is_sent() {
         &pair,
         "orbit.drain.probe",
         json!({
-            "caller_version": orbit_core::application::distributed::owner_binary_version(),
+            "caller_version": orbit_core::unit::distributed::owner_binary_version(),
             "caller_schema": 1, "caller_review_policy": "none",
         }),
     )
@@ -1967,11 +1966,12 @@ fn a_pull_claim_is_gated_by_the_follower_host_never_the_owner() {
         .throttle
         .expect("the owner is throttled on CPU");
     assert_eq!(owner_hold.resources[0].resource, "cpu", "{owner_hold:?}");
-    let discovery = pair
-        .wire
-        .owner
-        .drain_entry_admission(DrainEntryPoint::ExplicitShip, &[])
-        .unwrap();
+    let discovery = orbit_core::unit::distributed::drain_entry_admission(
+        &pair.wire.owner,
+        DrainEntryPoint::ExplicitShip,
+        &[],
+    )
+    .unwrap();
     assert_eq!(
         discovery.refusal.map(|refusal| refusal.code()),
         Some(RESOURCE_THROTTLED),
@@ -2473,7 +2473,7 @@ fn probe_owner(owner: &OrbitRuntime, caller_before_pr: bool) -> Value {
         .run_tool_with_context(
             "orbit.drain.probe",
             json!({
-                "caller_version": orbit_core::application::distributed::owner_binary_version(),
+                "caller_version": orbit_core::unit::distributed::owner_binary_version(),
                 "caller_schema": DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
                 "caller_before_pr": caller_before_pr,
             }),
@@ -2597,19 +2597,18 @@ fn a_pull_drain_on_a_host_that_fails_the_git_scan_claims_nothing() {
     let before: Vec<String> = pair.tasks.iter().map(|id| pair.owner_status(id)).collect();
     let selector = pair.destination["selector"].as_str().unwrap().to_string();
 
-    let error = pair
-        .follower
-        .submit_workspace_pull_run(
-            WorkspacePullRequest {
-                selector: &selector,
-                for_seconds: Some(60),
-                max_active_leaf_runs: Some(1),
-                allowed_crews: &[],
-                actor: None,
-            },
-            JobRunTrigger::cli(),
-        )
-        .expect_err("a failing scan refuses admission");
+    let error = orbit_core::unit::distributed::submit_workspace_pull_run(
+        &pair.follower,
+        WorkspacePullRequest {
+            selector: &selector,
+            for_seconds: Some(60),
+            max_active_leaf_runs: Some(1),
+            allowed_crews: &[],
+            actor: None,
+        },
+        JobRunTrigger::cli(),
+    )
+    .expect_err("a failing scan refuses admission");
 
     let message = error.to_string();
     assert!(

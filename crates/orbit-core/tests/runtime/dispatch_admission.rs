@@ -1617,9 +1617,12 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
     let other_workspace = root.path().join("other/.orbit");
     std::fs::create_dir_all(&other_workspace).unwrap();
     let other = open(&other_workspace);
-    let decision = other
-        .drain_entry_admission(DrainEntryPoint::ExplicitShip, &[])
-        .unwrap();
+    let decision = orbit_core::unit::distributed::drain_entry_admission(
+        &other,
+        DrainEntryPoint::ExplicitShip,
+        &[],
+    )
+    .unwrap();
     assert_eq!(decision.refusal.unwrap().code(), "resource_throttled");
     for runtime in [&runtime, &other] {
         let jobs = orbit_core::runtime::JobRuns::shared(
@@ -1637,12 +1640,12 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
             );
         }
     }
-    let explicit = runtime
-        .drain_entry_admission(
-            DrainEntryPoint::ExplicitShip,
-            std::slice::from_ref(&queued.id),
-        )
-        .unwrap();
+    let explicit = orbit_core::unit::distributed::drain_entry_admission(
+        &runtime,
+        DrainEntryPoint::ExplicitShip,
+        std::slice::from_ref(&queued.id),
+    )
+    .unwrap();
     assert!(explicit.refusal.is_none());
     assert!(
         explicit.resource_throttle.is_some(),
@@ -1677,7 +1680,7 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
         reading.0 = None;
         reading.1 = None;
     }
-    let unknown = open(&workspace).admission_resource_throttle();
+    let unknown = orbit_core::unit::distributed::admission_resource_throttle(&open(&workspace));
     assert!(unknown.throttle.is_none());
     assert!(
         unknown
@@ -1686,11 +1689,14 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
             .any(|reason| reason == "memory unavailable")
     );
     assert!(
-        runtime
-            .drain_entry_admission(DrainEntryPoint::ExplicitShip, &[])
-            .unwrap()
-            .refusal
-            .is_none()
+        orbit_core::unit::distributed::drain_entry_admission(
+            &runtime,
+            DrainEntryPoint::ExplicitShip,
+            &[]
+        )
+        .unwrap()
+        .refusal
+        .is_none()
     );
     assert!(matches!(
         ship(&open(&workspace), None),
@@ -1700,7 +1706,7 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
     probe.sustain_memory(&runtime, 95.0);
     assert!(runtime.resource_admission().throttle.is_some());
     probe.memory(95.0, Utc::now() - chrono::Duration::seconds(20));
-    let stale = open(&workspace).admission_resource_throttle();
+    let stale = orbit_core::unit::distributed::admission_resource_throttle(&open(&workspace));
     assert!(stale.throttle.is_none());
     assert!(stale.unknown.iter().any(|reason| reason == "memory stale"));
     assert!(matches!(
@@ -1876,12 +1882,12 @@ fn sustained_host_pressure(kind: HostPressure) {
             matches!(&refused, OrbitError::PolicyDenied(reason) if reason.starts_with("resource_throttled: Admissions throttled: memory 95%")),
             "{refused}"
         );
-        let explicit = runtime
-            .drain_entry_admission(
-                DrainEntryPoint::ExplicitShip,
-                std::slice::from_ref(&queued.id),
-            )
-            .unwrap();
+        let explicit = orbit_core::unit::distributed::drain_entry_admission(
+            runtime,
+            DrainEntryPoint::ExplicitShip,
+            std::slice::from_ref(&queued.id),
+        )
+        .unwrap();
         assert!(explicit.refusal.is_none(), "{:?}", explicit.refusal);
         assert!(explicit.resource_throttle.is_some());
     }
@@ -2491,9 +2497,12 @@ fn a_shutdown_inside_the_hold_horizon_holds_local_admission_and_one_beyond_it_ad
         );
         let entry = readiness_task(&ready, &queued.id);
         // An explicit entry is reported the schedule and proceeds past it.
-        let decision = runtime
-            .drain_entry_admission(DrainEntryPoint::ExplicitShip, &[])
-            .unwrap();
+        let decision = orbit_core::unit::distributed::drain_entry_admission(
+            &runtime,
+            DrainEntryPoint::ExplicitShip,
+            &[],
+        )
+        .unwrap();
         assert!(decision.host_shutdown.is_some(), "{case}: {decision:?}");
         assert!(decision.refusal.is_none(), "{case}: {decision:?}");
         if holding {

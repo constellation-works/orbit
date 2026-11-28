@@ -10,7 +10,7 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
-use crate::application::distributed::{OwnerAnswer, PullPassRecord, RefusedPullSettlement};
+use crate::unit::distributed::{OwnerAnswer, PullPassRecord, RefusedPullSettlement};
 use crate::unit::pull_drain::drain::{BreakerGate, PullDrain};
 
 /// The refusal code of a pass the load forecast held.
@@ -87,7 +87,8 @@ pub(super) fn protocol_skew_failure(
     throttle: Option<orbit_types::workflow::ResourceThrottle>,
     message: String,
 ) -> DispatchError {
-    match runtime.record_pull_pass(
+    match crate::unit::distributed::record_pull_pass(
+        runtime,
         run_id,
         PullPassRecord {
             resource_throttle: throttle,

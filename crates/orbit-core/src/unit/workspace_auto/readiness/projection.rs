@@ -7,13 +7,13 @@ use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::distributed::RESOURCE_THROTTLED;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
 use crate::unit::admission::{
     AdmissionHolders, AdmissionSelection, BacklogSnapshot, BacklogTaskExclusionReason,
     CPU_LIGHT_BUDGET_FULL, ClaimHolders, DeferralReason, LightBudget, ResourceGate, is_cpu_light,
 };
+use crate::unit::distributed::RESOURCE_THROTTLED;
 
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
 

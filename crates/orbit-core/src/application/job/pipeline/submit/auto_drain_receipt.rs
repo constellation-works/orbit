@@ -126,7 +126,8 @@ impl OrbitRuntime {
         let mut warnings = notices.warnings();
         if matches!(source, AutoDrainSubmissionSource::Pull { .. }) {
             // [ORB-15622] A replica whose gates drifted from the owner's.
-            warnings.extend(self.drain_pull_gate_drift(&invoke.run_id)?);
+            warnings
+                .extend(crate::app::port::JobDrain(self).drain_pull_gate_drift(&invoke.run_id)?);
         }
         let notes = notices.notes();
         Ok(AutoDrainSubmissionReceipt {

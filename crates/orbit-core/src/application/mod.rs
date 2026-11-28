@@ -9,8 +9,7 @@
 //! - Automation: `automation`, `seeding_policy`.
 //! - Agents and runs: `executor`, `vision_probe`, `statistics`.
 //! - Tool names: `tool_name_migration`.
-//! - Workspace and host: `distributed`,
-//!   `host_labels`, `change_watch`.
+//! - Workspace and host: `host_labels`, `change_watch`.
 //! - Policy: `application_authority`, `contracts`,
 //!   `pilot_note`, `tag_instructions`.
 //! - `test_support` is compiled only for tests.
@@ -19,7 +18,6 @@ mod application_authority;
 pub mod automation;
 pub mod change_watch;
 pub mod contracts;
-pub mod distributed;
 pub(crate) mod executor;
 pub(crate) mod host_labels;
 pub mod job;

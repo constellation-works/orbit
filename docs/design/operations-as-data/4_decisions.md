@@ -393,7 +393,7 @@ The dashboard chokepoint (`authorized_caller`) resolved its caller with `CallerE
 ## A governed row may be an identification floor, not only an operator gate
 
 **Recorded:** 2026-09-20 · [ORB-12582] · **Implemented** in [ORB-12582]
-**Paths:** `crates/orbit-common/src/governance/authorization/mod.rs`, `crates/orbit-core/src/application/distributed/probe.rs`, `crates/orbit-core/src/runtime/authorization.rs`, `crates/orbit-tools/src/builtin/orbit/tests/authorization.rs`, `crates/orbit-cli/tests/tool/tool_list.rs`
+**Paths:** `crates/orbit-common/src/governance/authorization/mod.rs`, `crates/orbit-core/src/unit/distributed/probe.rs`, `crates/orbit-core/src/runtime/authorization.rs`, `crates/orbit-tools/src/builtin/orbit/tests/authorization.rs`, `crates/orbit-cli/tests/tool/tool_list.rs`
 
 ### Context
 

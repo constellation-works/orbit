@@ -357,7 +357,9 @@ fn every_pipeline_that_hands_over_its_gates_validates_after_implementing() {
 fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
     let drifted = Pair::with_configs(OWNER_GATES, REPLICA_GATES, &[]);
     let drain = run_windowless_drain(&drifted, 1, &[]);
-    let drift = drifted.follower.pull_gate_drift(&drain).unwrap().unwrap();
+    let drift = orbit_core::unit::distributed::pull_gate_drift(&drifted.follower, &drain)
+        .unwrap()
+        .unwrap();
     for expected in [
         "`workflow.required_validation_commands` is [`make replica-check`] here but \
          [`make owner-check`] on the owner",
@@ -369,12 +371,17 @@ fn a_pull_drain_reports_how_the_replicas_gates_differ_from_the_owners() {
 
     let matched = Pair::with_configs(OWNER_GATES, OWNER_GATES, &[]);
     let drain = run_windowless_drain(&matched, 1, &[]);
-    assert_eq!(matched.follower.pull_gate_drift(&drain).unwrap(), None);
+    assert_eq!(
+        orbit_core::unit::distributed::pull_gate_drift(&matched.follower, &drain).unwrap(),
+        None
+    );
 
     let older = Pair::with_configs(OWNER_GATES, OWNER_GATES, &[]);
     *older.wire.gateless.lock().unwrap() = true;
     let drain = run_windowless_drain(&older, 1, &[]);
-    let drift = older.follower.pull_gate_drift(&drain).unwrap().unwrap();
+    let drift = orbit_core::unit::distributed::pull_gate_drift(&older.follower, &drain)
+        .unwrap()
+        .unwrap();
     assert!(drift.contains("reported no validation gates"), "{drift}");
 }
 

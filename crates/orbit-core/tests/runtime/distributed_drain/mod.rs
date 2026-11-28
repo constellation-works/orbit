@@ -1067,9 +1067,7 @@ impl Pair {
     }
 
     fn owner_claims(&self) -> Vec<Value> {
-        self.wire
-            .owner
-            .inspect_distributed_claims()
+        orbit_core::unit::distributed::inspect_distributed_claims(&self.wire.owner)
             .expect("owner claims")
     }
 

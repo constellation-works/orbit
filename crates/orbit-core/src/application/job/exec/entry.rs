@@ -124,7 +124,7 @@ impl OrbitRuntime {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        self.admit_explicit_drain_entry(
+        crate::app::port::JobDrain(self).admit_explicit_drain_entry(
             crate::application::contracts::DrainEntryPoint::Replay,
             &task_ids,
         )?;

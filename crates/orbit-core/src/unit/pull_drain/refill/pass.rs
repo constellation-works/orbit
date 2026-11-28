@@ -129,7 +129,8 @@ pub(crate) fn pull_refill(
     })?;
     let peer = runtime.follower_pull_peer(transport.clone());
     let launcher = runtime.bound_leaf_launcher();
-    let claimed_review = |run_id: &str| runtime.claimed_review_carry(run_id);
+    let claimed_review =
+        |run_id: &str| crate::unit::distributed::claimed_review_carry(runtime, run_id);
     let drain = PullDrain {
         jobs: runtime.stores().jobs(),
         peer: peer.as_ref(),

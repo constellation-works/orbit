@@ -75,8 +75,7 @@ impl Pass<'_, '_> {
         // A windowless drain's only admission pass is this one if nothing has
         // taken it yet; a timed window is open until it expires.
         let open = if self.refill.single_pass {
-            self.runtime
-                .take_pull_single_pass(&self.refill.run_id)
+            crate::unit::distributed::take_pull_single_pass(self.runtime, &self.refill.run_id)
                 .map_err(|error| {
                     deterministic_failure(
                         self.action,
@@ -135,7 +134,8 @@ impl Pass<'_, '_> {
             && streak.is_some();
         let settled_before_pass = self.settled_before_pass();
         if ledger.admitting
-            && let Err(failure) = self.runtime.recover_pull_auth_exclusions(run_id)
+            && let Err(failure) =
+                crate::unit::distributed::recover_pull_auth_exclusions(self.runtime, run_id)
         {
             ledger.note(failure);
             ledger.admitting = false;
@@ -172,7 +172,10 @@ impl Pass<'_, '_> {
             None | Some(BreakerGate::Closed) => false,
             Some(BreakerGate::Open) => true,
             Some(BreakerGate::HalfOpen) => {
-                match self.runtime.pull_drain_admissions(&self.refill.run_id) {
+                match crate::unit::distributed::pull_drain_admissions(
+                    self.runtime,
+                    &self.refill.run_id,
+                ) {
                     Ok(carried) => !carried.is_empty(),
                     Err(failure) => {
                         ledger.note(failure);

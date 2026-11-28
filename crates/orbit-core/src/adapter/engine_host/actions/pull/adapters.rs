@@ -77,19 +77,19 @@ impl RoutedPullPeer<'_> {
     ) -> Result<Value, OrbitError> {
         self.transport
             .call(&destination.selector, tool, input)
-            .map_err(crate::application::distributed::owner_protocol_error)
+            .map_err(crate::unit::distributed::owner_protocol_error)
     }
 }
 
 impl PullPeer for RoutedPullPeer<'_> {
     fn prepare(&self, request: &AdmissionRequest) -> Result<bool, OrbitError> {
-        self.runtime.prepare_pull_capacity(request)
+        crate::unit::distributed::prepare_pull_capacity(self.runtime, request)
     }
     fn capacity(&self, admission: &LocalPullAdmission) -> Result<bool, OrbitError> {
-        self.runtime.reconcile_pull_capacity(admission)
+        crate::unit::distributed::reconcile_pull_capacity(self.runtime, admission)
     }
     fn discard(&self, request: &AdmissionRequest) -> Result<(), OrbitError> {
-        self.runtime.release_pull_capacity(request)
+        crate::unit::distributed::release_pull_capacity(self.runtime, request)
     }
 
     fn request(

@@ -64,8 +64,7 @@ fn each_submission_kind_carries_its_notices() {
             ..Seed::default()
         },
     );
-    let hold = runtime
-        .admission_resource_throttle()
+    let hold = orbit_core::unit::distributed::admission_resource_throttle(&runtime)
         .throttle
         .expect("sustained memory pressure throttles")
         .hold_reason();

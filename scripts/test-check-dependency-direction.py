@@ -516,7 +516,7 @@ class RelativeImportTests(unittest.TestCase):
     def test_inherent_calls_from_task_into_upper_modules_rejected(self):
         # Each owner defines its own name, so a row's call is reported only when
         # the guard derives that owner's inherent names.
-        owners = ("automation", "job", "review", "distributed")
+        owners = ("automation", "job", "review")
         self.check_rows(
             [("task/worker.rs",
               "impl OrbitRuntime {\n    pub(crate) fn drive_task(&self) {\n"
@@ -563,7 +563,7 @@ class RelativeImportTests(unittest.TestCase):
             "app/codebase/diff_stat.rs":
                 "impl TaskCodebasePort for TaskPort<'_> {\n    fn record_landed_probe(&self) {}\n}\n",
             "app/codebase/fact/block_cause.rs":
-                "use crate::application::distributed::LeafSettlement;\n"
+                "use crate::unit::distributed::LeafSettlement;\n"
                 "pub(crate) use crate::application::task::classify_block;\n",
         }, rejected=False, base=core_src)
 
@@ -657,7 +657,7 @@ class RelativeImportTests(unittest.TestCase):
         }, rejected=False)
 
     def test_lower_modules_cannot_reach_workspace_auto(self):
-        lowers = ("contracts", "task", "job", "automation", "review", "distributed",
+        lowers = ("contracts", "task", "job", "automation", "review", "../unit/distributed",
                   "../unit/pull_drain", "../unit/admission")
         self.check_rows([
             row for lower in lowers for row in (
@@ -672,7 +672,7 @@ class RelativeImportTests(unittest.TestCase):
         ], rejected=True)
 
     def test_lower_modules_cannot_reach_the_forecast(self):
-        lowers = ("contracts", "task", "job", "automation", "review", "distributed",
+        lowers = ("contracts", "task", "job", "automation", "review", "../unit/distributed",
                   "../unit/pull_drain", "../unit/admission", "../unit/workspace_auto")
         self.check_rows([
             row for lower in lowers for row in (
@@ -837,29 +837,28 @@ class RelativeImportTests(unittest.TestCase):
         # Admission reaches capture through the port. Readout can read the
         # claim receipt back.
         self.check_rows([
-            ("distributed/serve/admission.rs",
+            ("../unit/distributed/serve/admission.rs",
              "fn admit(rt: &OrbitRuntime) { crate::app::experiment::capture(rt); }\n"),
-            ("distributed/serve/admission.rs",
+            ("../unit/distributed/serve/admission.rs",
              "use crate::app::{experiment::Probe};\n"),
-            ("distributed/worker.rs", "use super::super::super::app::experiment::Probe;\n"),
-            ("distributed/worker.rs", "use super::super::super::{app::experiment::Probe};\n"),
-            ("distributed/serve/admission.rs",
+            ("../unit/distributed/worker.rs", "use super::super::super::app::experiment::Probe;\n"),
+            ("../unit/distributed/worker.rs", "use super::super::super::{app::experiment::Probe};\n"),
+            ("../unit/distributed/serve/admission.rs",
              "use super::super::super::super::app::{experiment::Probe};\n"),
         ], rejected=True)
         self.check_files({
-            "application/distributed/experiment_port.rs":
+            "unit/distributed/experiment_port.rs":
                 "pub(crate) trait DistributedExperimentPort {\n"
                 "    fn capture_pull_experiments(&self);\n}\n",
             "app/experiment/distributed_port.rs":
                 "impl DistributedExperimentPort for DistributedPort<'_> {\n"
                 "    fn capture_pull_experiments(&self) {\n"
                 "        super::capture(self.0);\n    }\n}\n",
-            "application/distributed/serve/admission.rs":
-                "impl OrbitRuntime {\n    fn admit(&self) {\n"
-                "        crate::app::port::DistributedExperiment(self).capture_pull_experiments();\n"
-                "    }\n}\n",
+            "unit/distributed/serve/admission.rs":
+                "fn admit(rt: &OrbitRuntime) {\n"
+                "    crate::app::port::DistributedExperiment(rt).capture_pull_experiments();\n}\n",
             "app/experiment/readout/admission.rs":
-                "use crate::application::distributed::claim_receipt;\n",
+                "use crate::unit::distributed::claim_receipt;\n",
         }, rejected=False, base=self.app.parent)
 
     def test_automation_job_and_distributed_reach_auto_task_only_through_ports(self):
@@ -868,7 +867,7 @@ class RelativeImportTests(unittest.TestCase):
         # evaluates delivery and conditions through automation: a cycle. Job
         # and pull admission reach the job-step rules through their own ports.
         self.check_rows([
-            row for module in ("automation", "job", "distributed") for row in (
+            row for module in ("automation", "job", "../unit/distributed") for row in (
                 (f"{module}/task.rs",
                  "fn mint(runtime: &OrbitRuntime) {\n"
                  "    crate::app::auto_task::fresh_mint_params(runtime);\n}\n"),
@@ -898,7 +897,7 @@ class RelativeImportTests(unittest.TestCase):
             "application/job/pipeline/admission.rs":
                 "fn freeze(rt: &OrbitRuntime) {\n"
                 "    crate::app::port::JobAutoTask(rt).freeze_job_auto_task_run();\n}\n",
-            "application/distributed/serve/admission.rs":
+            "unit/distributed/serve/admission.rs":
                 "fn hold(rt: &OrbitRuntime) {\n"
                 "    crate::app::port::DistributedAutoTask(rt).step_bound_claim_hold();\n}\n",
             "app/auto_task/projection.rs":
@@ -1042,7 +1041,7 @@ class RelativeImportTests(unittest.TestCase):
         }
         # One batch per detector across the four modules' landing chains,
         # as in the forecast shim rows above.
-        modules = ("task", "job", "review", "distributed")
+        modules = ("task", "job", "review", "../unit/distributed")
         self.check_rows([
             (f"{module}/probe.rs",
              "impl OrbitRuntime {\n    fn probe(&self) {\n"
@@ -1090,7 +1089,7 @@ class RelativeImportTests(unittest.TestCase):
             "../unit/landing/context.rs":
                 "fn land(rt: &OrbitRuntime) { rt.landing_claim(); }\n",
             "../unit/landing/dispatch.rs": "use crate::application::job::pipeline;\n",
-            "../unit/landing/identity.rs": "use crate::application::distributed::claim_receipt;\n",
+            "../unit/landing/identity.rs": "use crate::unit::distributed::claim_receipt;\n",
         }, rejected=False)
 
     def test_landing_store_reads_do_not_allow_runtime_calls(self):
@@ -1370,7 +1369,7 @@ class RelativeImportTests(unittest.TestCase):
         }, rejected=False)
 
     def test_grouped_relative_imports_rejected(self):
-        for climb, module in (("", "distributed"), ("super::", "unit::pull_drain")):
+        for climb, module in (("super::", "unit::distributed"), ("super::", "unit::pull_drain")):
             self.check_rows([(relative, f"use {tree};\n") for relative, tree in (
                 ("job/worker.rs", f"{climb}super::super::{{{module}::Probe}}"),
                 ("job/worker.rs", f"{climb}super::super::{{\n    RunOwnerLiveness,\n    {module}::{{Probe}},\n}}"),
@@ -1468,11 +1467,10 @@ class RelativeImportTests(unittest.TestCase):
         ("application/contracts/probe.rs", 2, "task"),
         ("application/task/probe.rs", 2, "job"),
         ("application/task/probe.rs", 2, "review"),
-        ("application/job/worker.rs", 2, "distributed"),
         ("application/job/worker.rs", 2, "review"),
         ("application/automation/probe.rs", 3, "app::auto_task"),
         ("application/automation/probe.rs", 2, "review"),
-        ("application/distributed/probe.rs", 3, "app::experiment"),
+        ("unit/distributed/probe.rs", 3, "app::experiment"),
         ("app/agent/probe.rs", 2, "experiment"),
         ("application/task/probe.rs", 3, "app::agent"),
         ("application/review/probe.rs", 3, "app::codebase"),
@@ -1498,7 +1496,8 @@ class RelativeImportTests(unittest.TestCase):
     INLINE_DEPTH_CORE_CALLERS = (
         ("app/resident/probe.rs", 3, "app::routine"),
         ("application/review/probe.rs", 3, "unit::landing"),
-        ("application/distributed/probe.rs", 3, "unit::pull_drain"),
+        ("unit/distributed/probe.rs", 3, "unit::pull_drain"),
+        ("application/job/worker.rs", 3, "unit::distributed"),
     )
     INLINE_DEPTH_STORE_CALLERS = (
         ("contract/probe.rs", 2, "repository"),
@@ -1949,17 +1948,17 @@ class RelativeImportTests(unittest.TestCase):
         # One batch per detector, as in the forecast shim rows above.
         self.check_rows([
             ("job/worker.rs", f"use crate::{module}::Probe;\n")
-            for module in ("application::distributed", "unit::pull_drain")
+            for module in ("unit::distributed", "unit::pull_drain")
         ], rejected=True)
         self.check_rows([
             ("job/worker.rs", f"use super::super::{module}::Probe;\n")
-            for module in ("distributed", "super::unit::pull_drain")
+            for module in ("super::unit::distributed", "super::unit::pull_drain")
         ], rejected=True)
 
     def test_commented_grouped_imports_rejected(self):
         for owner, modules in (
-            ("job", ("distributed", "super::unit::pull_drain", "review")),
-            ("task", ("job", "review", "distributed")),
+            ("job", ("super::unit::distributed", "super::unit::pull_drain", "review")),
+            ("task", ("job", "review", "super::unit::distributed")),
         ):
             self.check_rows([
                 (f"{owner}/worker.rs", f"use {tree};\n")
@@ -1976,7 +1975,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_quoted_grouped_paths_accepted(self):
         rows = []
-        for owner, module in (("job", "distributed"), ("task", "review")):
+        for owner, module in (("job", "super::unit::distributed"), ("task", "review")):
             tree = f"super::super::{{{module}::Probe}}"
             rows += [(f"{owner}/worker.rs", source + "\n") for source in (
                 f"// use {tree};",
@@ -2001,7 +2000,7 @@ class RelativeImportTests(unittest.TestCase):
 
     def test_test_fixtures_accepted(self):
         self.check_files({
-            relative: "use super::super::{distributed::Probe};\n"
+            relative: "use crate::unit::distributed::Probe;\n"
                       "use crate::unit::pull_drain::Other;\n"
                       "fn probe() { let _: Option<Probe> = None; }\n"
             for relative in ("job/tests/worker.rs", "job/tests.rs")

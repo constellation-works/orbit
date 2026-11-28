@@ -1717,11 +1717,10 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
             "{case}: the owner ran the base itself"
         );
         let claim = pair.owner_claim(&handoff.claim_id);
-        let follower = pair
-            .follower
-            .pull_leaf_claim(&fixture.leaf)
-            .unwrap()
-            .unwrap();
+        let follower =
+            orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &fixture.leaf)
+                .unwrap()
+                .unwrap();
         assert!(
             pair.wire
                 .owner
@@ -1750,11 +1749,10 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
                 2,
                 "{case}"
             );
-            let follower = pair
-                .follower
-                .pull_leaf_claim(&fixture.leaf)
-                .unwrap()
-                .unwrap();
+            let follower =
+                orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &fixture.leaf)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(follower.settlement_phase, "settling", "{case}");
             assert_eq!(
                 follower.settlement_refusal.map(|refused| refused.refusals),

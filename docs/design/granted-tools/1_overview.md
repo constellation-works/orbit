@@ -34,7 +34,7 @@ whose requirements never override a deny [ORB-15162]
 field-level operator authorization already exists in
 [`tool_exec.rs`](../../../crates/orbit-runtime/src/host/exec/tool_exec.rs); and claimed
 (follower) implementers already refuse coordination requirements in
-[`serve/admission.rs`](../../../crates/orbit-core/src/application/distributed/serve/admission.rs).
+[`serve/admission.rs`](../../../crates/orbit-core/src/unit/distributed/serve/admission.rs).
 
 ### The gap
 

@@ -577,7 +577,7 @@ the submission. Acceptance and landing resolve revisions through one shared rule
 tools over a composition-supplied `orbit_tools::DrainOwnerTransport` — in production the
 federated mux over the host's registered hosts (`~/.orbit/hosts.toml`), opened as `agent` (`orbit-cmd`
 `worker_coordination.rs`). The owner serves the same code the owner-local adapter calls:
-`application::distributed::serve` resolves the caller machine from the trusted session, requires a
+`unit::distributed::serve` resolves the caller machine from the trusted session, requires a
 new request to carry the ship contract the owner resolves now (`ship_contract_mismatch`
 otherwise), fences bind and settle through `ClaimInvocation` on that machine, and refuses a remote
 `LocalCandidate` handoff. The follower's `LeafPullLauncher` routes its bound worker's coordination
@@ -660,7 +660,7 @@ for a pull drain as for a local one.
 ### Pull-mode contract
 
 `orbit run auto --pull <selector>` binds a local replica checkout to the owner's host-qualified
-selector from federated discovery. Submission (`application::distributed::follower`) refuses unless
+selector from federated discovery. Submission (`unit::distributed::follower`) refuses unless
 the checkout is a replica whose owner is the selector's machine and whose logical workspace is the
 selector's, and the owner answers the probe as that machine and would admit this executor. An
 empty `workflow.required_validation_commands` is noted, not refused. It persists the resolved `PullDestination` (owner
@@ -1725,7 +1725,7 @@ workspace that still holds the routine loads it as retired and never fires it, a
 still sets `workflow.auto_ship` loads with a deprecation warning. Landing never depended on a
 sweep.
 
-[ORB-12500] put every entry point behind one decision, `OrbitRuntime::drain_entry_admission`,
+[ORB-12500] put every entry point behind one decision, `unit::distributed::drain_entry_admission`,
 taken before dispatch: `orbit run ship` (and the MCP and dashboard surfaces behind
 `submit_ship_run`) and `orbit run auto`. Every caller is an explicit operator command, so no
 reading stands a caller down; it reads and reports:

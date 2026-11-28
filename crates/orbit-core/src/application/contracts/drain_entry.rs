@@ -7,8 +7,9 @@
 /// Every one of these existed before the distributed drain and keeps its own
 /// surface, schedule and enablement. What they no longer keep is a private
 /// idea of what the host is already doing: they all ask
-/// [`OrbitRuntime::drain_entry_admission`](crate::OrbitRuntime::drain_entry_admission), which reads one occupancy, one
-/// claim ledger and one destination-authority rule.
+/// [`drain_entry_admission`](crate::unit::distributed::drain_entry_admission),
+/// which reads one occupancy, one claim ledger and one destination-authority
+/// rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DrainEntryPoint {
     /// `orbit run auto`.

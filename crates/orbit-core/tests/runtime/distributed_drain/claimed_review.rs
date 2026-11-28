@@ -833,8 +833,11 @@ fn a_rejected_claimed_review_blocks_the_task_on_the_owner() {
         "failed"
     );
     // [ORB-21840] A rejected candidate is no designed wait: it still counts.
-    let listed =
-        serde_json::to_value(leaf.pair.wire.owner.leaf_settlements(None, false).unwrap()).unwrap();
+    let listed = serde_json::to_value(
+        orbit_core::unit::distributed::leaf_settlements(&leaf.pair.wire.owner, None, false)
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(listed[0]["review_decision_pending"], false, "{listed}");
     assert_eq!(listed[0]["accounting"]["outcome"], "failure", "{listed}");
     assert_eq!(
@@ -916,7 +919,9 @@ fn a_claimed_landing_review_refusal_records_its_pending_decision() {
             claim["settlement"]["review_decision_pending"], true,
             "{claim}"
         );
-        let records = leaf.pair.wire.owner.leaf_settlements(None, false).unwrap();
+        let records =
+            orbit_core::unit::distributed::leaf_settlements(&leaf.pair.wire.owner, None, false)
+                .unwrap();
         let json = serde_json::to_value(&records).unwrap();
         assert_eq!(json[0]["kind"], "fail", "{json}");
         assert_eq!(json[0]["failure_class"], "candidate", "{json}");
@@ -1038,7 +1043,10 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         .unwrap();
     assert_eq!(latest.event, "review_awaiting_evidence");
     // [ORB-21840] The named evidence hold keeps its own accounting outcome.
-    let listed = serde_json::to_value(owner.leaf_settlements(None, false).unwrap()).unwrap();
+    let listed = serde_json::to_value(
+        orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         listed[0]["accounting"],
         json!({"outcome": "evidence_hold", "counts_as_failure": false, "reason": "evidence_hold"}),

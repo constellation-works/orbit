@@ -49,8 +49,7 @@ fn run_show_names_a_capacity_backoff_and_the_reviewer_hold_it_lifts() {
     runtime.write_run_state(drain, &state).unwrap();
     // The hold the drain's pass records for an owner whose before-landing
     // review runs as `sol`, read off the window this store derives.
-    let reason = runtime
-        .pull_drain_crew_window(drain)
+    let reason = orbit_core::unit::distributed::pull_drain_crew_window(&runtime, drain)
         .unwrap()
         .expect("a pull drain has a crew window")
         .reviewer_unrunnable_reason("sol")

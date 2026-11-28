@@ -155,18 +155,18 @@ fn run_single_pass_drain(
     // The job and its activities as `orbit init` deploys them.
     install_pull_job_assets(pair);
     let (follower, selector) = bound_follower(pair);
-    let submitted = follower
-        .submit_workspace_pull_run(
-            orbit_core::application::distributed::WorkspacePullRequest {
-                selector: &selector,
-                for_seconds,
-                max_active_leaf_runs: Some(slots),
-                allowed_crews,
-                actor: None,
-            },
-            orbit_types::workflow::JobRunTrigger::cli(),
-        )
-        .expect("the replica submits its pull drain");
+    let submitted = orbit_core::unit::distributed::submit_workspace_pull_run(
+        &follower,
+        orbit_core::unit::distributed::WorkspacePullRequest {
+            selector: &selector,
+            for_seconds,
+            max_active_leaf_runs: Some(slots),
+            allowed_crews,
+            actor: None,
+        },
+        orbit_types::workflow::JobRunTrigger::cli(),
+    )
+    .expect("the replica submits its pull drain");
     let run_id = submitted.run_id;
     // These fixtures test outcomes, not poll cadence: an idle owner ends the
     // pass at once. A pass that waits on a leaf still sleeps one second.
@@ -485,19 +485,19 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
     let release = pair._root.path().join("release");
     crate::worker_fixture::install(&release, "created");
     let (follower, selector) = bound_follower(&pair);
-    let source = follower
-        .submit_workspace_pull_run(
-            orbit_core::application::distributed::WorkspacePullRequest {
-                selector: &selector,
-                for_seconds: None,
-                max_active_leaf_runs: Some(1),
-                allowed_crews: &[],
-                actor: Some("review-test"),
-            },
-            orbit_types::workflow::JobRunTrigger::cli(),
-        )
-        .expect("submit a zero-window source run")
-        .run_id;
+    let source = orbit_core::unit::distributed::submit_workspace_pull_run(
+        &follower,
+        orbit_core::unit::distributed::WorkspacePullRequest {
+            selector: &selector,
+            for_seconds: None,
+            max_active_leaf_runs: Some(1),
+            allowed_crews: &[],
+            actor: Some("review-test"),
+        },
+        orbit_types::workflow::JobRunTrigger::cli(),
+    )
+    .expect("submit a zero-window source run")
+    .run_id;
 
     // This is the shape of a checkpoint written before pull_single_pass was
     // added: the open-window step has completed, but no pass marker exists.

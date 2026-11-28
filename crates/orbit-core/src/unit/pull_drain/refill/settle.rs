@@ -13,7 +13,7 @@ use super::pass::{Pass, deterministic_failure};
 use super::record::{PullPass, record_admission_fit, record_breaker, refused_settlements};
 use super::refusal::{RefusalInputs, no_runnable_crew_refusal, pass_refusal};
 use super::request::RequestTrail;
-use crate::application::distributed::{OwnerAnswer, PullCrewWindow, PullPassRecord};
+use crate::unit::distributed::{OwnerAnswer, PullCrewWindow, PullPassRecord};
 use crate::unit::pull_drain::settle::reclaim_settled_leaf_build_output;
 
 /// What the settlement phase worked out, for the report.
@@ -143,7 +143,7 @@ impl Pass<'_, '_> {
         // A half-open breaker that took no probe this pass names what it waits
         // for: the claims this drain carries that have not settled.
         let probe_waits_on = if state == BreakerGate::HalfOpen && ledger.admitted == 0 {
-            match self.runtime.pull_drain_admissions(run_id) {
+            match crate::unit::distributed::pull_drain_admissions(self.runtime, run_id) {
                 Ok(carried) => carried.len(),
                 Err(failure) => {
                     ledger.note(failure);
@@ -359,25 +359,24 @@ impl Pass<'_, '_> {
         // [ORB-15637] The refusal is recorded on the pass, so `orbit run show`
         // and readiness name it: an open breaker otherwise looks like an idle
         // owner.
-        let health = self
-            .runtime
-            .record_pull_pass(
-                &self.refill.run_id,
-                PullPassRecord {
-                    resource_throttle: gate.resource.throttle.clone(),
-                    admission_refusal: refusal.as_deref(),
-                    error: ledger.error.as_deref(),
-                    error_code: None,
-                    owner_answer,
-                    observation,
-                },
+        let health = crate::unit::distributed::record_pull_pass(
+            self.runtime,
+            &self.refill.run_id,
+            PullPassRecord {
+                resource_throttle: gate.resource.throttle.clone(),
+                admission_refusal: refusal.as_deref(),
+                error: ledger.error.as_deref(),
+                error_code: None,
+                owner_answer,
+                observation,
+            },
+        )
+        .map_err(|error| {
+            deterministic_failure(
+                self.action,
+                format!("pull drain could not record pass health: {error}"),
             )
-            .map_err(|error| {
-                deterministic_failure(
-                    self.action,
-                    format!("pull drain could not record pass health: {error}"),
-                )
-            })?;
+        })?;
         // A single-pass drain (including an owner repair-only pull) has no next
         // iteration to retry on: ending with zero admissions and a pass error
         // must fail the run rather than report success [ORB-29594].

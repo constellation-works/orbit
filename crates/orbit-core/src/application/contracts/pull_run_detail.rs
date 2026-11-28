@@ -65,10 +65,10 @@ pub struct PullCrewWindow {
     /// the restriction selects the implementation crews a claim may carry,
     /// not the review it owes.
     #[serde(skip)]
-    pub(in crate::application) reviewable: Option<Vec<String>>,
+    pub(crate) reviewable: Option<Vec<String>>,
     /// Preflight crews permitted by the effective allowlist, before timed holds.
     #[serde(skip)]
-    pub(in crate::application) permitted: Option<Vec<String>>,
+    pub(crate) permitted: Option<Vec<String>>,
     /// Per-crew weekly usage pressure from this host's own readings
     /// [ORB-17773], recomputed each pass like the limit gate. Empty under
     /// `workflow.crew_selection = "static"`: then the capability reports

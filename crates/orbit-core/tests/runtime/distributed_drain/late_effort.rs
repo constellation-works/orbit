@@ -261,11 +261,15 @@ fn a_late_report_from_another_machine_is_refused() {
         effective_capabilities: BTreeSet::from([McpCapability::Agent]),
         ..ToolSessionContext::default()
     };
-    let error = pair
-        .wire
-        .owner
-        .serve_claim_effort(&wrong_session, &claim, &leaf, Some("high".into()), None)
-        .expect_err("another machine must not report this claim's effort");
+    let error = orbit_core::unit::distributed::serve_claim_effort(
+        &pair.wire.owner,
+        &wrong_session,
+        &claim,
+        &leaf,
+        Some("high".into()),
+        None,
+    )
+    .expect_err("another machine must not report this claim's effort");
     assert!(
         error.to_string().contains("not_settling_host"),
         "the refusal names the fence: {error}"
@@ -492,17 +496,15 @@ fn a_late_report_for_a_claim_without_a_settlement_record_is_recorded() {
         ..ToolSessionContext::default()
     };
     let before = owner_state(&pair);
-    let error = pair
-        .wire
-        .owner
-        .serve_claim_effort(
-            &wrong_session,
-            &claim,
-            &leaf,
-            Some("high".into()),
-            Some(model.clone()),
-        )
-        .expect_err("another machine must not report this claim");
+    let error = orbit_core::unit::distributed::serve_claim_effort(
+        &pair.wire.owner,
+        &wrong_session,
+        &claim,
+        &leaf,
+        Some("high".into()),
+        Some(model.clone()),
+    )
+    .expect_err("another machine must not report this claim");
     assert!(error.to_string().contains("not_settling_host"), "{error}");
     assert_eq!(
         owner_state(&pair),

@@ -271,7 +271,8 @@ impl OrbitRuntime {
             candidate: accepted.handoff.candidate.clone(),
             footprint_widening: accepted.handoff.footprint_widening.clone(),
             required_commands: self.workflow_required_validation_commands().to_vec(),
-            owner_completion_authority: self.handoff_completion_authority(),
+            owner_completion_authority: crate::app::port::JobDrain(self)
+                .handoff_completion_authority(),
             review: None,
             known_red: vec![],
             // Approval and landing recompute this owner's judgement of the
@@ -287,7 +288,8 @@ impl OrbitRuntime {
             "owner-base-update".into(),
         )
         .with_handoff_observation(observation);
-        self.owner_commit_boundary()?
+        crate::app::port::JobDrain(self)
+            .owner_commit_boundary()?
             .reserve_handoff_base_update(&auth, request)
     }
 
@@ -414,7 +416,8 @@ impl OrbitRuntime {
                 candidate: candidate.clone(),
                 footprint_widening: accepted.handoff.footprint_widening.clone(),
                 required_commands: self.workflow_required_validation_commands().to_vec(),
-                owner_completion_authority: self.handoff_completion_authority(),
+                owner_completion_authority: crate::app::port::JobDrain(self)
+                    .handoff_completion_authority(),
                 review: None,
                 known_red: vec![],
                 light_delivery: self.owner_light_delivery(&accepted.handoff.task_id, candidate)?,
@@ -425,13 +428,15 @@ impl OrbitRuntime {
                 "owner-ci-retry".into(),
             )
             .with_handoff_observation(observation);
-            return self.owner_commit_boundary()?.reserve_handoff_ci_rerun(
-                &auth,
-                handoff_id,
-                plan,
-                self.pr_config().ci_infrastructure_retry,
-                now_ms,
-            );
+            return crate::app::port::JobDrain(self)
+                .owner_commit_boundary()?
+                .reserve_handoff_ci_rerun(
+                    &auth,
+                    handoff_id,
+                    plan,
+                    self.pr_config().ci_infrastructure_retry,
+                    now_ms,
+                );
         }
         let primary = task_ids
             .iter()

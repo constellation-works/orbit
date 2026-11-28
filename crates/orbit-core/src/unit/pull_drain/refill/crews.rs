@@ -6,7 +6,7 @@ use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, PullCrewPrefligh
 
 use crate::OrbitRuntime;
 use crate::application::contracts::EngineHostPort;
-use crate::application::distributed::PullCrewWindow;
+use crate::unit::distributed::PullCrewWindow;
 
 /// The drain's crew window, taking and persisting its preflight on the first
 /// pass of the window. A preflight that cannot be persisted is still used for
@@ -45,7 +45,7 @@ pub(crate) fn crew_window(
             preflight
         }
     };
-    runtime.crew_window_from(run_id, Some(preflight))
+    crate::unit::distributed::crew_window_from(runtime, run_id, Some(preflight))
 }
 
 /// The window's provider preflight [ORB-13941]: every configured crew this

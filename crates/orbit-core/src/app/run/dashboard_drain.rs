@@ -141,11 +141,14 @@ fn drain_start_options(
             .map(|entry| entry.name.clone())
     });
     let local_refusal = match owner {
-        Some(_) => runtime
-            .drain_entry_admission(DrainEntryPoint::OwnerDrain, &[])?
-            .into_result()
-            .err()
-            .map(|error| error.to_string()),
+        Some(_) => crate::unit::distributed::drain_entry_admission(
+            runtime,
+            DrainEntryPoint::OwnerDrain,
+            &[],
+        )?
+        .into_result()
+        .err()
+        .map(|error| error.to_string()),
         None => None,
     };
     let crews = runtime
@@ -179,8 +182,7 @@ fn drain_start_options(
             .zip(workspace_id.as_deref())
             .map(|(machine, workspace)| format!("{machine}/{workspace}")),
         "local_refusal": local_refusal,
-        "pull_refusal": runtime
-            .pull_drain_checkout_refusal()
+        "pull_refusal": crate::unit::distributed::pull_drain_checkout_refusal(runtime)
             .map(|error| error.to_string()),
         "crews": crews,
         "complexity_pools": complexity_pools,

@@ -113,7 +113,8 @@ impl<'a> Command<'a, AutoDrainSubmissionReceipt> {
             move |core| {
                 let rt = core.runtime();
                 let selector = request.selector;
-                let invoke = rt.submit_workspace_pull_run(request, trigger)?;
+                let invoke =
+                    crate::unit::distributed::submit_workspace_pull_run(rt, request, trigger)?;
                 rt.auto_drain_submission_receipt(
                     &invoke,
                     AutoDrainSubmissionSource::Pull { selector },

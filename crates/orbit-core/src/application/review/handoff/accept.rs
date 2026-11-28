@@ -89,7 +89,7 @@ impl OrbitRuntime {
     /// Record the certificate an accepted before-PR handoff pinned, read
     /// back through the claim journal's digest check.
     fn record_handoff_review_certificate(&self, claim_id: &str) -> Result<(), OrbitError> {
-        let Some(certificate) = self
+        let Some(certificate) = crate::app::port::JobDrain(self)
             .owner_commit_boundary()?
             .accepted_review_certificate(claim_id)?
         else {
