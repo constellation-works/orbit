@@ -39,6 +39,10 @@ pub struct LateEffortReportResult {
 /// settled claim `claim_id`'s leaf `run_id` ran at and, when given,
 /// `model` as its implementing model. A report without a crew, as a
 /// follower that predates the crew field sends, is recorded as before.
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(dead_code, reason = "used by test-support callers")
+)]
 pub fn serve_claim_effort(
     rt: &OrbitRuntime,
     session: &ToolSessionContext,

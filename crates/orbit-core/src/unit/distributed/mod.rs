@@ -71,19 +71,25 @@ pub(crate) use auth_failures::{pilot_run_crew_from_draws, provider_auth_failures
 pub(crate) use auth_recovery::{active_pull_auth_exclusions, recover_pull_auth_exclusions};
 pub(crate) use auto_task_port::DistributedAutoTaskPort;
 pub(crate) use claimed_review::claimed_review_carry;
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unused_imports, reason = "exposed to test-support callers")
+)]
+pub use contract::OWNER_COMPLETION_POLICY;
 pub use contract::{
-    DeclaredCallerContract, OWNER_COMPLETION_POLICY, ensure_distributed_mutation_available,
-    owner_binary_version,
+    DeclaredCallerContract, ensure_distributed_mutation_available, owner_binary_version,
 };
 pub(crate) use contract::{
     claimed_review_refusal, local_review_before_pr, owner_completion_authority,
     owner_protocol_error, probe_pull_contract,
 };
 pub(crate) use entry::check_git_protection;
-pub use entry::{
-    DrainEntryAdmission, DrainEntryRefusal, RESOURCE_THROTTLED, admission_resource_throttle,
-    drain_entry_admission,
-};
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unused_imports, reason = "exposed to test-support callers")
+)]
+pub use entry::{DrainEntryAdmission, DrainEntryRefusal};
+pub use entry::{RESOURCE_THROTTLED, admission_resource_throttle, drain_entry_admission};
 pub(crate) use experiment_port::DistributedExperimentPort;
 pub use follower::{
     PULL_START_CONFLICT_ARG_IDS, PULL_START_HOST_REQUIRES_ARG_ID, PullStartOptionsSupplied,
@@ -93,39 +99,63 @@ pub(crate) use follower::{
     PullPassRecord, pull_drain_checkout_refusal, record_pull_pass, take_pull_single_pass,
 };
 pub(crate) use job_port::JobPort;
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unused_imports, reason = "exposed to test-support callers")
+)]
 pub use leaf_hydration::{
-    DEFAULT_LEAF_HYDRATION_LIMIT, FollowerRunObserver, LeafHydrationOutcome, LeafHydrationReport,
-    LeafHydrationRequest, LeafHydrationRow, MAX_LEAF_HYDRATION_LIMIT, hydrate_leaf_run_evidence,
+    DEFAULT_LEAF_HYDRATION_LIMIT, LeafHydrationRow, MAX_LEAF_HYDRATION_LIMIT,
+};
+pub use leaf_hydration::{
+    FollowerRunObserver, LeafHydrationOutcome, LeafHydrationReport, LeafHydrationRequest,
+    hydrate_leaf_run_evidence,
 };
 pub(crate) use leaf_settlements::{LateClaimAttribution, scorecard_claims};
-pub use leaf_settlements::{
-    LeafRunEvidenceView, LeafSettlement, SettlementAccounting, SettlementOutcome, leaf_settlements,
-};
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unused_imports, reason = "exposed to test-support callers")
+)]
+pub use leaf_settlements::{LeafRunEvidenceView, SettlementAccounting, SettlementOutcome};
+pub use leaf_settlements::{LeafSettlement, leaf_settlements};
 pub(crate) use owner_repair::{OwnerRepairDrain, owner_repair_fallback};
 pub(crate) use probe::lookup_admission_receipt;
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unused_imports, reason = "exposed to test-support callers")
+)]
 pub use probe::{
     AdmissionReceiptLookup, AdmissionReceiptLookupOutcome, DrainProbeReport, DrainProbeSession,
-    drain_probe, inspect_admission_receipt_storage, inspect_distributed_claims,
 };
+pub use probe::{drain_probe, inspect_admission_receipt_storage, inspect_distributed_claims};
 pub(crate) use pull_waiting::OwnerAnswer;
 pub(crate) use review_port::ReviewPort;
-pub use serve::{
-    LateEffortReportResult, TaskPullResponse, compact_admission_receipts, serve_claim_bind,
-    serve_claim_effort, serve_claim_settle, serve_task_pull,
-};
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unused_imports, reason = "exposed to test-support callers")
+)]
+pub use serve::{LateEffortReportResult, TaskPullResponse, serve_claim_effort};
 pub(crate) use serve::{
     admission_boundary, admitted_claim_receipt, observe_accepted_claim_handoff,
     observe_landing_handoff, serve_claim_effort_with_crew,
+};
+pub use serve::{
+    compact_admission_receipts, serve_claim_bind, serve_claim_settle, serve_task_pull,
 };
 pub(crate) use settlement::{
     OWNER_BUSY_EPISODE_LIMIT, claim_failure_excludes_crew, crew_window_from,
     is_delivery_refusal_code, is_owner_refusal, is_owner_transport_failure, owner_refusal_code,
     pull_drain_admissions, settlement_refusal_backoff,
 };
+#[cfg_attr(
+    not(feature = "test-support"),
+    allow(unused_imports, reason = "exposed to test-support callers")
+)]
 pub use settlement::{
-    OwnerBusyBackoff, PendingPullSettlements, PullCrewWindow, PullLeafClaim, RefusedPullSettlement,
-    pull_drain_claimed_leaves, pull_drain_crew_window, pull_drain_refused_settlements,
+    OwnerBusyBackoff, PullLeafClaim, pull_drain_crew_window, pull_drain_refused_settlements,
     pull_leaf_claim,
+};
+pub use settlement::{
+    PendingPullSettlements, PullCrewWindow, RefusedPullSettlement, pull_drain_claimed_leaves,
 };
 pub(crate) use task_port::TaskPort;
 pub(crate) use work_fit::{
