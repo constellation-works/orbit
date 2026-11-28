@@ -941,6 +941,16 @@ fn lint_base_replays_confirm_only_the_same_warning() {
         --> crates/orbit-core/src/lib.rs:3:5";
     const OTHER: &str = "warning: unused variable: `gone`\n  \
         --> crates/orbit-core/src/lib.rs:12:5";
+    // Cargo's own progress, as captured from `cargo check`: a build on a cold
+    // target directory prints `Checking`; a rerun that replays the cached
+    // warning prints only `Finished`. The candidate builds cold, its base
+    // replay warm.
+    const COLD_PROGRESS: &str =
+        "    Checking orbit-core v0.1.0 (/work/candidate/crates/orbit-core)";
+    const COLD_FINISHED: &str =
+        "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.21s";
+    const WARM_FINISHED: &str =
+        "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s";
     let honours = "selection=\"$ORBIT_VALIDATION_SELECTION\"";
     let summary = |selection: &str, passes: &str| {
         format!(
@@ -949,13 +959,15 @@ fn lint_base_replays_confirm_only_the_same_warning() {
         )
     };
     let fails = |output: &str| format!("printf '%s\\n' '{BANNER}\n{output}'; exit 1");
+    let cold = |output: &str| format!("{COLD_PROGRESS}\n{output}\n{COLD_FINISHED}");
+    let warm = |output: &str| format!("{output}\n{WARM_FINISHED}");
     for (case, base_script, reproduced) in [
         (
             "same-warning",
             format!(
                 "{honours}\n{}\n{}",
                 summary("$selection", "1"),
-                fails(WARNING)
+                fails(&warm(WARNING))
             ),
             true,
         ),
@@ -964,7 +976,7 @@ fn lint_base_replays_confirm_only_the_same_warning() {
             format!(
                 "{honours}\n{}\n{}",
                 summary("$selection", "1"),
-                fails(OTHER)
+                fails(&warm(OTHER))
             ),
             false,
         ),
@@ -993,7 +1005,7 @@ fn lint_base_replays_confirm_only_the_same_warning() {
         let candidate = format!(
             "{}\n{}",
             summary(&SELECTION.replace('"', "\\\""), "1"),
-            fails(WARNING)
+            fails(&cold(WARNING))
         );
         fs::write(
             repo.join("lint.sh"),

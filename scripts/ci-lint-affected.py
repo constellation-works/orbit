@@ -153,17 +153,17 @@ def crate_checks(crate, package, cargo):
     if prod_flags:
         checks.append((
             "production",
-            [*cargo, "check", "-p", crate, *prod_flags, "--message-format=json"],
+            [*cargo, "check", "-p", crate, *prod_flags, "--message-format=json", "--quiet"],
             {},
         ))
     checks.append((
         "all-targets",
-        [*cargo, "check", "-p", crate, "--all-targets", "--message-format=json"],
+        [*cargo, "check", "-p", crate, "--all-targets", "--message-format=json", "--quiet"],
         {},
     ))
     checks.append((
         "rustdoc",
-        [*cargo, "doc", "--no-deps", "-p", crate, "--message-format=json"],
+        [*cargo, "doc", "--no-deps", "-p", crate, "--message-format=json", "--quiet"],
         {"RUSTDOCFLAGS": "-D warnings"},
     ))
     return checks
