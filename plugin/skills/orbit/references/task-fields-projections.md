@@ -232,8 +232,11 @@ unresolved/conflict states.
 For show only, request delivery evidence with `field: "delivery"` as the
 only field; do not combine it with other fields. Optional `run_id` is allowed
 only with this selection and chooses the delivery run. Without it, the newest
-task-delivery run submitted with this task is used. `run_id` requires the
-delivery selection.
+task-delivery run submitted with this task is used on the ordinary read route.
+A claimed worker reading its claimed task instead gets the delivery for its
+bound leaf run (the recovering leaf during final recovery). It may omit
+`run_id` or name that leaf; any other explicit run is refused. `run_id`
+requires the delivery selection.
 
 Delivery reports what the run committed and landed for the task: typed status,
 base/head and landed commit SHAs, PR number, timestamps and provenance only,
