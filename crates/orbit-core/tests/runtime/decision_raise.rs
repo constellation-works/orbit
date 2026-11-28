@@ -3,6 +3,8 @@
 //! operator answers; the answer lands in the task's history, completes the
 //! task and unblocks its `blocked_by` dependents.
 
+mod history;
+
 mod listing;
 
 use std::path::PathBuf;

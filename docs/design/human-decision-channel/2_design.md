@@ -413,9 +413,16 @@ token fingerprint.
 - Dashboard: the task view renders the request with one button per answer; a
   workspace-level open-requests list aggregates them. Answering there is the
   existing human path and supersedes the email token.
-- Proposed ([ORB-30021]): closed requests are listed under the dashboard's Knowledge tab
-  and found by `orbit.search` kind `decision`, through a bounded listing
-  ([specs/decision-history.md](./specs/decision-history.md)).
+- Built ([ORB-30028]): the bounded read contract of
+  [specs/decision-history.md §2](./specs/decision-history.md#2-the-read-contract).
+  `list` takes repeatable `state` and `gate`, `q`, `projection` (`full` or `summary`),
+  `limit` and `offset` on the CLI, the MCP tool and `GET /api/decisions`; a listing that
+  includes a closed state is newest first and pages at 50 by default, reporting `total`
+  and `truncated`. The closed projection carries each request's summary row and
+  searchable text, so a history listing reads no unchanged closed bundle.
+  `GET /api/decisions/{id}` serves the `show` form read-only. Proposed ([ORB-30021]):
+  the dashboard's Knowledge › Decisions view and `orbit.search` kind `decision` on top
+  of it.
 
 Workspace decision listings and digests omit corrupt task bundles and return
 per-task `warnings` when the results are partial. The CLI displays those warnings;
@@ -1857,6 +1864,7 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 ## Task References
 
+- [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30021] — proposes the decision history view, its bounded listing and the `decision` search kind ([spec](./specs/decision-history.md)).
 - [ORB-29998] — implements `NoticeStanding` and `[decision_channel] notice_after` (§13.2, §13.3, §13.8 slice 1).
 - [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).

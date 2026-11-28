@@ -37,6 +37,10 @@ impl OrbitRuntime {
                 projection_key: self.decision_projection_key(),
                 observed_at,
                 requests: requests.clone(),
+                history: requests
+                    .iter()
+                    .map(orbit_types::task::DecisionHistoryProjection::of)
+                    .collect(),
             }]);
         }
         Ok(requests)

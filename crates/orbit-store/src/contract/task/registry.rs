@@ -191,6 +191,10 @@ pub struct TaskDecisionSnapshot {
     pub projection_key: String,
     pub observed_at: DateTime<Utc>,
     pub requests: Vec<orbit_types::task::DecisionRequest>,
+    /// Each request's summary row and searchable text, in `requests` order.
+    /// Absent on rows written before the history projection.
+    #[serde(default)]
+    pub history: Vec<orbit_types::task::DecisionHistoryProjection>,
 }
 
 /// A relation edge whose target uses a locally known task prefix but does not

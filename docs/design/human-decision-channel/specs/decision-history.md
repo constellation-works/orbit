@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "Spec (proposal): closed decision requests listed under the dashboard's Knowledge tab, the bounded read contract that serves them, and a `decision` kind in `orbit.search`"
+summary: "Spec (approved; read contract built): closed decision requests listed under the dashboard's Knowledge tab, the bounded read contract that serves them, and a `decision` kind in `orbit.search`"
 last_validated: 2026-11-28
 title: Spec — Decision history
 owner: claude
@@ -8,14 +8,14 @@ status: Draft
 feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
 related_features: [human-decision-channel, user-interface, orbit-search, workspace-agent-corpus]
-related_artifacts: [ORB-30021]
+related_artifacts: [ORB-30021, ORB-30028]
 last_updated: 2026-11-28
 ---
 
 # Spec: Decision history
 
-Status: proposal ([ORB-30021]). Nothing here is built, and no build task is filed until the
-operator approves this spec.
+Status: approved ([ORB-30021]). The read contract of §2 is built ([ORB-30028]); the
+Knowledge › Decisions view (§3) and the search kind (§4) are not.
 
 A closed decision request is readable today by its id and in the closed listing, but no
 dashboard view browses closed requests across tasks, and no surface searches or pages them.
@@ -96,6 +96,11 @@ A call that passes none of them returns exactly what it returns today.
 | `q` | Text | Every whitespace-separated term must appear, case-insensitively, in the request's searchable text (§2.2) |
 | `projection` | `full` (default), `summary` | `summary` returns the row in §2.1 in place of the whole record |
 | `limit`, `offset` | `limit` 1 to 200 | A page of the matching requests. The envelope reports the count of all matches and `truncated` when more remain |
+
+A paged listing (one that includes a closed state, or passes `limit` or `offset`) adds
+`truncated` to the envelope. The tool envelope keeps `count` as the number of requests
+returned and adds `total`, the count of all matches; the dashboard envelope's `total` is
+the count of all matches.
 
 Invariants:
 
@@ -240,7 +245,7 @@ question.
 
 ## 6. Implementation slices
 
-Each is a ws_orbit task, filed after the operator approves this spec.
+Each is a ws_orbit task. Slice 1 is built ([ORB-30028]).
 
 1. **Read contract.** The `decision.list` parameters and invariants of §2, the summary
    row, the searchable text in the closed projection, and `GET /api/decisions/{id}`. CLI
@@ -279,6 +284,7 @@ Each is a ws_orbit task, filed after the operator approves this spec.
 ## Task References
 
 - [ORB-30021] — proposes the decision history view, its read contract and the search kind.
+- [ORB-30028] — builds the read contract (slice 1).
 - [ORB-10726] — retired the design-decision store and its dashboard and search surfaces.
 - [ORB-10736] — removed the native learning curation surface.
 

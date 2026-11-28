@@ -454,3 +454,47 @@ fn plugin_request_answers_need_the_operator_session() {
         },
     );
 }
+
+#[test]
+fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
+    isolated(
+        "decisions::decision_read_route_and_list_parameters_serve_the_shared_contract",
+        || {
+            let fixture = Fixture::new();
+            let request = blocked_task_with_request(&fixture.runtime, "Waits on triage");
+            let server = fixture.server(true);
+            let ws = "workspace=ws_http_fixture";
+
+            let shown =
+                super::support::json_ok(server.get(&format!("/api/decisions/{}?{ws}", request.id)));
+            assert_eq!(
+                shown,
+                fixture
+                    .runtime
+                    .run_tool("orbit.decision.show", json!({"id": request.id}))
+                    .unwrap(),
+                "the read route serves the show form"
+            );
+            assert_eq!(shown["state"], "open");
+            error_code(
+                server.get(&format!("/api/decisions/dr-missing?{ws}")),
+                404,
+                "request_not_found",
+            );
+
+            let rows = super::support::json_ok(server.get(&format!(
+                "/api/decisions?{ws}&state=open&state=answered&gate=block_triage,agent_request&projection=summary&limit=5&q={}",
+                request.task_id
+            )));
+            assert_eq!(rows["total"], 1, "{rows}");
+            assert_eq!(rows["truncated"], false, "{rows}");
+            assert_eq!(rows["items"][0]["id"], request.id.as_str());
+            assert!(rows["items"][0].get("answers").is_none(), "{rows}");
+
+            for query in ["state=closed", "projection=brief", "limit=0", "limit=many"] {
+                let response = server.get(&format!("/api/decisions?{ws}&{query}"));
+                assert_eq!(response.status().as_u16(), 400, "{query}");
+            }
+        },
+    );
+}

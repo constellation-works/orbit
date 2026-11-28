@@ -6,8 +6,11 @@ mod history;
 mod model;
 mod options;
 
+mod summary;
+
 pub use binding::*;
 pub use gates::*;
 pub use history::*;
 pub use model::*;
 pub use options::*;
+pub use summary::*;

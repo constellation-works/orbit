@@ -25,13 +25,15 @@ pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
     ])
     .empty_message("no decision requests");
     for request in value["requests"].as_array().into_iter().flatten() {
-        let answers = request["answers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|answer| answer["id"].as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
+        // A summary row names only the chosen answer, not the offered ones.
+        let answers = match request["answers"].as_array() {
+            Some(answers) => answers
+                .iter()
+                .filter_map(|answer| answer["id"].as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            None => text(&request["answer"]["id"]),
+        };
         table.add_row(vec![
             text(&request["id"]),
             text(&request["task_id"]),
@@ -44,6 +46,12 @@ pub(super) fn list_blocks(value: &Value) -> Vec<Block> {
         ]);
     }
     let mut blocks = vec![Block::table(table)];
+    if value["truncated"].as_bool() == Some(true) {
+        blocks.push(Block::text(format!(
+            "showing {} of {} matching requests; use --offset or --limit for more",
+            value["count"], value["total"],
+        )));
+    }
     for warning in value["warnings"]
         .as_array()
         .into_iter()
