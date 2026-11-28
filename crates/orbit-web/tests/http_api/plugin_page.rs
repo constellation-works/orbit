@@ -2,11 +2,14 @@
 //! §2–§3): one document under the frame policy, and the declared read-only
 //! tool calls a page makes, behind the unchanged origin guard.
 
-use std::fs;
-use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -92,6 +95,12 @@ const PREPROCESSING_PAGE: &str = concat!(
     "        tools: [status]\n",
 );
 
+/// How long [`release`] waits for a live backend to open its FIFO.
+///
+/// A backend that has already exited is reported on the first attempt. The
+/// deadline applies only while that pid is still alive.
+const RELEASE_DEADLINE: Duration = Duration::from_secs(5);
+
 struct ServedPage {
     body: String,
     policy: String,
@@ -106,16 +115,21 @@ fn write_executable(path: &Path, body: &str) {
 /// A backend that records each run in `<control>/calls`, blocks on its own
 /// FIFO under `<control>/hold`'s gate directory while held until [`release`],
 /// and echoes its request; with `<control>/big` it returns more than a panel may.
+///
+/// The FIFO is named with the backend's pid. The shell finishes opening its
+/// read side before it logs the run, so [`release`] arrives after that open
+/// has completed. [`release`] uses the pid to tell a backend that has exited
+/// from one that has not opened its reader yet.
 fn backend(control: &Path) -> String {
     let control = control.display();
     format!(
         "#!/bin/sh\nrequest=$(cat)\ngate=$(cat '{control}/hold' 2>/dev/null || true)\nif [ -n \
-         \"$gate\" ]; then\n  fifo=\"$gate/$$\"\n  mkfifo \"$fifo\"\n  echo run >> \
-         '{control}/calls'\n  read _ < \"$fifo\"\n  rm -f \"$fifo\"\nelse\n  echo run >> \
-         '{control}/calls'\nfi\nif [ -f '{control}/big' ]; then\n  blob=$(head -c 300000 \
-         /dev/zero | tr '\\0' a)\n  printf '{{\"ok\":true,\"output\":{{\"blob\":\"%s\"}}}}\\n' \
-         \"$blob\"\nelse\n  printf '{{\"ok\":true,\"output\":{{\"request\":%s}}}}\\n' \
-         \"$request\"\nfi\n"
+         \"$gate\" ]; then\n  fifo=\"$gate/$$\"\n  mkfifo \"$fifo\"\n  read _ < \"$fifo\" &\n  \
+         exec 4>\"$fifo\"\n  echo run >> '{control}/calls'\n  wait\n  exec 4>&-\n  rm -f \
+         \"$fifo\"\nelse\n  echo run >> '{control}/calls'\nfi\nif [ -f '{control}/big' ]; then\n  \
+         blob=$(head -c 300000 /dev/zero | tr '\\0' a)\n  printf \
+         '{{\"ok\":true,\"output\":{{\"blob\":\"%s\"}}}}\\n' \"$blob\"\nelse\n  printf \
+         '{{\"ok\":true,\"output\":{{\"request\":%s}}}}\\n' \"$request\"\nfi\n"
     )
 }
 
@@ -681,22 +695,91 @@ fn hold(control: &Path) {
     fs::rename(&staging, control.join("hold")).unwrap();
 }
 
-/// Let every held backend finish: each waiting backend created its own FIFO
-/// before logging to `calls`, so opening each FIFO for writing pairs 1:1 with
-/// its reader instead of sharing one FIFO across multiple readers.
-fn release(control: &Path) {
+/// Let every held backend finish.
+///
+/// Each waiting backend creates `<gate>/<pid>` and finishes opening its read
+/// side before it logs the run. Opening that FIFO for writing pairs 1:1 with
+/// its reader.
+/// A backend that exits first leaves the FIFO with no reader. A blocking open
+/// would wait there forever and never reach a later live reader (STD-03 §R17,
+/// §R22). Each open is nonblocking. A pid that is still alive is retried until
+/// [`RELEASE_DEADLINE`]; a pid that is gone is recorded immediately. Live
+/// readers are released before the departed backends are reported.
+fn release(control: &Path) -> Result<(), String> {
+    let deadline = Instant::now() + RELEASE_DEADLINE;
     let hold_path = control.join("hold");
     let gate = PathBuf::from(fs::read_to_string(&hold_path).unwrap());
     fs::remove_file(&hold_path).unwrap();
-    let mut fifos: Vec<PathBuf> = fs::read_dir(&gate)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
+    let mut fifos = Vec::new();
+    let mut departed = Vec::new();
+    for entry in fs::read_dir(&gate).unwrap() {
+        let path = entry.unwrap().path();
+        match fs::metadata(&path) {
+            Ok(meta) if meta.file_type().is_fifo() => fifos.push(path),
+            Ok(_) => departed.push(format!("{}: not a fifo", path.display())),
+            Err(error) => departed.push(format!("{}: {error}", path.display())),
+        }
+    }
     fifos.sort();
     for fifo in fifos {
-        let mut writer = fs::OpenOptions::new().write(true).open(&fifo).unwrap();
-        let _ = writer.write_all(b"\n");
+        if let Err(reason) = release_one(&fifo, deadline) {
+            departed.push(format!("{}: {reason}", fifo.display()));
+        }
     }
+    if departed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "held backend failed before release: {}",
+            departed.join("; ")
+        ))
+    }
+}
+
+/// Wake one held backend, or report why it can no longer be woken.
+fn release_one(fifo: &Path, deadline: Instant) -> Result<(), String> {
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(fifo)
+        {
+            Ok(mut writer) => {
+                return writer
+                    .write_all(b"\n")
+                    .map_err(|error| format!("backend exited during release: {error}"));
+            }
+            Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {
+                if !held_backend_alive(fifo) {
+                    return Err("backend exited".to_string());
+                }
+                if Instant::now() >= deadline {
+                    return Err("backend was still unread at the release deadline".to_string());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(format!("could not open the gate: {error}")),
+        }
+    }
+}
+
+/// Whether the backend that created `fifo` is still running.
+///
+/// The file name is the backend's pid (`$$` in the fixture shell). `kill(0)`
+/// does not deliver a signal. Pid 0 is not a backend: that call would check
+/// this process group instead of a child.
+fn held_backend_alive(fifo: &Path) -> bool {
+    let Some(pid) = fifo
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.parse::<libc::pid_t>().ok())
+        .filter(|pid| *pid > 0)
+    else {
+        return false;
+    };
+    // SAFETY: signal 0 only checks that `pid` exists. It does not deliver a signal.
+    let running = unsafe { libc::kill(pid, 0) };
+    running == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
@@ -816,7 +899,7 @@ fn a_page_runs_only_its_declared_read_only_tools_within_its_bounds() {
                 wait_until("the second call to share the first", || {
                     shared_calls(&trace) == 1
                 });
-                release(&control);
+                release(&control).expect("held backends finished");
                 assert_eq!(first.join().unwrap(), second.join().unwrap());
             });
             assert_eq!(run_count(&control), 2, "the shared call ran once");
@@ -850,7 +933,7 @@ fn a_page_runs_only_its_declared_read_only_tools_within_its_bounds() {
                     busy["error"].as_str().unwrap().contains("4 calls"),
                     "{busy}"
                 );
-                release(&control);
+                release(&control).expect("held backends finished");
                 for handle in running {
                     handle.join().unwrap();
                 }
@@ -1015,7 +1098,7 @@ fn page_calls_share_json_with_reordered_object_keys() {
                 wait_until("the reordered call to share the first", || {
                     shared_calls(&trace) == 1
                 });
-                release(&control);
+                release(&control).expect("held backends finished");
 
                 let first_result = first.join().unwrap();
                 assert_eq!(first_result, second.join().unwrap());
@@ -1033,4 +1116,110 @@ fn page_calls_share_json_with_reordered_object_keys() {
             );
         },
     );
+}
+
+/// Open the read side without waiting for a writer, then return the byte
+/// [`release`] writes. Poll bounds the wait so a missed release fails the
+/// caller instead of leaving this thread blocked.
+fn read_release_byte(mut reader: File) -> io::Result<Vec<u8>> {
+    let mut poll_fd = libc::pollfd {
+        fd: reader.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `poll_fd.fd` belongs to `reader` for this call. `poll` does not retain it.
+    let ready = unsafe { libc::poll(&mut poll_fd, 1, 2_000) };
+    let revents = poll_fd.revents;
+    if ready != 1 || (revents & libc::POLLIN) == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("live reader was not released (poll={ready}, revents={revents})"),
+        ));
+    }
+    let mut buf = [0u8; 8];
+    let count = reader.read(&mut buf)?;
+    Ok(buf[..count].to_vec())
+}
+
+/// A readerless FIFO sorts ahead of a live reader. Release returns inside its
+/// deadline, names the exited backend, and still wakes the live reader.
+#[test]
+fn release_reports_an_exited_backend_and_wakes_the_remaining_reader() {
+    let root = tempfile::tempdir().expect("control directory");
+    let control = root.path();
+    hold(control);
+    let gate = PathBuf::from(fs::read_to_string(control.join("hold")).expect("hold gate"));
+
+    // Zero-padded names sort numerically, so the readerless FIFO is first on
+    // every host. Pid 0 is rejected before `kill` (that call would check this
+    // process group). `pid_t::MAX` is never allocated, so `kill` reports it gone
+    // without reaping a child or depending on which low pids are alive.
+    let names = [
+        format!("{:010}", 0),
+        format!("{:010}", std::process::id()),
+        format!("{:010}", libc::pid_t::MAX),
+    ];
+    assert!(names[0] < names[1] && names[1] < names[2]);
+    for name in &names {
+        orbit_common::test_env::create_fixture_fifo(&gate.join(name)).expect("fifo");
+    }
+
+    let live_fifo = gate.join(&names[1]);
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (read_tx, read_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&live_fifo);
+        let opened = reader.is_ok();
+        let _ = ready_tx.send(opened);
+        let Ok(reader) = reader else {
+            return;
+        };
+        let _ = read_tx.send(read_release_byte(reader));
+    });
+    assert!(
+        ready_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("reader thread started"),
+        "live reader did not open"
+    );
+
+    let release_control = control.to_path_buf();
+    let (result_tx, result_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let started = Instant::now();
+        let outcome = release(&release_control);
+        let _ = result_tx.send((outcome, started.elapsed()));
+    });
+    let (outcome, elapsed) = result_rx
+        .recv_timeout(RELEASE_DEADLINE + Duration::from_secs(1))
+        .expect("release returned within its deadline");
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "an exited backend must not consume the release deadline, took {elapsed:?}"
+    );
+    let error = outcome.expect_err("an exited backend is reported");
+    assert!(
+        error.contains("backend exited"),
+        "release did not report the exited backend: {error}"
+    );
+    assert!(
+        !error.contains("deadline"),
+        "release waited out its deadline: {error}"
+    );
+    assert!(
+        error.contains(&names[0]) && error.contains(&names[2]),
+        "release did not name both readerless FIFOs: {error}"
+    );
+    assert!(
+        !error.contains(&names[1]),
+        "release reported the live reader as exited: {error}"
+    );
+    let received = read_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("live reader finished")
+        .expect("live reader read the release byte");
+    assert_eq!(received, b"\n", "release did not wake the remaining reader");
 }
