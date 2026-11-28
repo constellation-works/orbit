@@ -226,7 +226,7 @@ pub struct LeafRunEvidenceView {
     pub build_state: &'static str,
     /// The failing step the leaf's run record held.
     pub root_cause: Option<LeafRootCause>,
-    /// `recorded`, or `unrecorded` like [`build_state`].
+    /// `recorded`, or `unrecorded` like [`LeafRunEvidenceView::build_state`].
     pub root_cause_state: &'static str,
 }
 
