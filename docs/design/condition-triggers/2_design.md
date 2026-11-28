@@ -971,6 +971,10 @@ What is missing:
   does not by itself deliver `notify` notices: the no-answer notice record and its
   integration are still missing. Until they ship, notices appear in the dashboard
   Automation view, in `orbit automation explain` and in the clock log.
+  [Human-decision-channel §13](../human-decision-channel/2_design.md#137-condition-triggers-notify)
+  proposes the route ([ORB-29992]): `notify` posts a `warn` fleet notice and the channel
+  delivers it, so no separate notice record is needed. A system author for that notice
+  and its wait remain this phase's to settle.
 - **Other mounts.** Reading a mount other than the three sampled paths needs a declared
   extra path.
 - **Follower hosts.** dk-server-1's worktrees are where the disk fills. Adding
@@ -1254,6 +1258,7 @@ Daniel's answers, folded into the sections named:
 
 ## Task References
 
+- [ORB-29992] — proposes delivering `notify` as a fleet notice through the decision channel.
 - [ORB-19990] — shipped phase 1: CEL schema, load-time checking and `orbit automation explain`.
 - [ORB-20156] — shipped phase 2: firing for task and workspace scopes, `when:` guards, chains and `clear-stall`.
 - [ORB-20263] — shipped load-time refusal of conditions matching their own template output.

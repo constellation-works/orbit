@@ -11,7 +11,7 @@ type: design
 summary: "Design: decision-request record, delegated-human authority, email reply authentication, stale guard, triggers and digest for deciding held Orbit work by email; generic plugin-raised requests with an apply callback for distributions and Orbit-plane plugins"
 tags: [human-decision-channel, plugins, distributions, routines, blocked-recovery, task-pilot]
 paths: ["crates/orbit-core/**", "crates/orbit-types/**", "crates/orbit-common/**", "crates/orbit-tools/**", "crates/orbit-web/src/api/decisions.rs"]
-related_features: [plugins, distributions, operator-attention, automation-triggers, routines, state-compatibility]
+related_features: [plugins, distributions, operator-attention, automation-triggers, routines, state-compatibility, fleet-notices, resident-orchestrator, condition-triggers]
 related_artifacts: [ORB-17979, ORB-21089, ORB-22824]
 ---
 
@@ -28,7 +28,8 @@ plugin-raised requests whose effect is the plugin's own apply tool: request rais
 operator allowlisting and two-phase apply are implemented; request notifications,
 `decision-mail` rendering and first downstream adoption remain in §12.11. §12 code
 anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
-numbers that no longer sit on the symbol were dropped. §9 (Concerns &
+numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) proposes
+sending standing `warn` notices through the channel; none of it is built. §9 (Concerns &
 Honest Limitations) precedes §10 only because the slice list must close the doc;
 CONVENTIONS.md §3 otherwise puts Concerns last.
 
@@ -1663,8 +1664,147 @@ request-identity notification, `decision-mail` support and first downstream adop
   supplied by the plugin. The operator's `apply-tool` allowlist is the consent that
   bounds which plugins may ask at all.
 
+## 13. Standing notices: a message that owes no answer
+
+Status: proposal ([ORB-29992]). Nothing in this section is built.
+
+### 13.1 What is missing today
+
+The channel sends decision requests and the digest. A fleet notice of kind `warn` is an
+operator ask ([notice-delivery](../fleet-notices/specs/notice-delivery.md)) that reaches the
+dashboard and `orbit attention` and nothing else, so it is read only when a person or a
+session opens one of them. On 2026-11-28 a resident posted eight `warn` notices. Four closed
+within 40 minutes, when their linked tasks finished. Four stood for 7.5 to 9.5 hours until
+an interactive session started and read attention. One of the four named an open decision
+request; three asked for an act that needed a right the resident lacked. No channel was
+registered on that host, so the decision request was not sent either.
+
+Condition triggers wait on the same piece: their `notify` action needs a message with no
+answer and a transport for it ([condition-triggers](../condition-triggers/2_design.md), use
+case C).
+
+### 13.2 Which notices
+
+The channel delivers a notice when all of these hold:
+
+- it is effective-open and its kind is `warn`;
+- its author class is not `operator`, since the channel's human is the operator and wrote
+  those;
+- it has been open for `notice_after` (default 60 minutes), counted from `opened_at`. A
+  re-post or a corroboration does not restart the count.
+
+`incident`, `maintenance` and `info` notices inform agents and ask nothing of the human, so
+they are not delivered. A resident's status line is an `info` notice and is never delivered.
+Only the owner of the notice's home workspace derives the set, as for the `notice_open`
+attention kind, and a `global` notice is one member whichever workspace reads it.
+
+The wait is what "standing" means. A resident's default heartbeat is 60 minutes, so the
+default is one cycle: the resident has had one more chance to clear the blocker itself, and
+a notice whose linked task finishes meanwhile is never sent.
+
+### 13.3 The trigger
+
+`StateTriggerKind` gains `NoticeStanding`. Each standing notice is one member.
+
+| | |
+|---|---|
+| Member key and fingerprint | the notice id |
+| Observation | the notice store's effective-open read, filtered as §13.2 says |
+| `task_ids` | the linked task, when the notice has one |
+| Evidence | `notice_id`, `revision`, home workspace, linked task and its status |
+| Settles | when the notice leaves open, or when its notification is assessed |
+
+The fingerprint leaves out the revision on purpose: a resident re-posts an open warn every
+cycle, and a member keyed by revision would mail the human once an hour. A notice is mailed
+once. The digest is what repeats it (§13.5).
+
+### 13.4 The message
+
+A plugin-seeded state routine on `NoticeStanding` runs the mail job, as §7's routine does for
+decision requests. Members that are ready in the same pass go in one message, at most ten,
+with a count of the rest.
+
+For each notice the message gives the title, the body as plain text cut to the 600 characters
+the agent brief uses, the author (class, crew, and the mandate's task for a resident), the
+linked task and its status, how long the notice has stood, the ids of any open decision
+requests on the linked task, and a dashboard link. It says that an agent wrote the text and
+Orbit has not verified it.
+
+- **No token.** The message can apply nothing. A choice the human must make is a decision
+  request with its own message (§6); the notice names it and does not replace it.
+- **A reply is not an answer.** The plugin files a reply to a notice message as it files
+  mail it does not understand (§8, mailbox hygiene) and sends no refusal.
+- **The plugin reads the notice with `orbit.notice.show`.** Its `orbit_tools` gain that one
+  read tool, and the upgrade asks the operator for the grant.
+
+### 13.5 Noise rules
+
+- **Once per notice.** The member settles on notify. Closing a notice sends nothing.
+- **Batching mode.** A standing notice is stopped work, like a blocked-task request (§8), so
+  `immediate` and `daily` both send it when it becomes standing. `off` sends none.
+- **Quiet hours** defer the send to the window's end. A notice that closes before the send is
+  dropped from the batch.
+- **The digest lists what still stands.** It gains a section of every open notice that §13.2
+  selects, mailed or not, with its age. With none open the section is left out.
+- **The bound is the poster's.** A mandate can hold ten open non-status notices
+  ([notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates)), so one
+  resident can put at most ten notices in front of the human between closes.
+
+### 13.6 Configuration
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[decision_channel] notice_after` | `"60m"` | How long a `warn` notice stands before the channel sends it. `"off"` sends no notice and lists none in the digest |
+
+With no channel registered nothing is sent, as for decision requests.
+
+### 13.7 Condition triggers' `notify`
+
+A fleet notice is already a durable message that owes no answer: it has a dedupe key, an
+expiry, a close, a dashboard view and an attention kind. `notify` therefore posts a `warn`
+notice and this route delivers it. Condition triggers need no second record and no second
+transport ([The channel's notice is the fleet notice](./4_decisions.md#the-channels-notice-is-the-fleet-notice)).
+That phase still owns two things this section does not settle: a system author for a notice
+no agent or operator posted ([notice-authority](../fleet-notices/specs/notice-authority.md)),
+and whether such a notice waits `notice_after` or is sent at once.
+
+### 13.8 Implementation slices
+
+None is filed. They are filed after this section is approved.
+
+1. **Core trigger.** `NoticeStanding`, its observation query and its settlement rule
+   (`crates/orbit-types/src/workflow/automation/members.rs`, `crates/orbit-automation`), and
+   the `notice_after` key.
+2. **Digest.** The digest query lists standing notices (`orbit.decision.digest`).
+3. **Transport.** In `orbit-decision-mail`: the seeded routine, the notice message, reply
+   filing and the `orbit.notice.show` grant.
+4. **Resident wording.** The resident cycle's prompt says a `warn` is sent to the human once
+   it has stood, and that a choice between options goes as a decision request, which
+   [notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates) already
+   requires.
+
+### 13.9 Concerns & honest limitations
+
+- **Delivery does not shorten a wait the human sleeps through.** The message is there when
+  they next read mail. What it removes is the need to open the dashboard or start a session
+  to learn that something stands.
+- **Most of what stood on 2026-11-28 needed a right, not a reader.** Three of the four
+  notices asked for an operator act. Widening what a resident may do removes more waiting
+  than this section does; the two are separate changes.
+- **The 60-minute default rests on one night.** Four of eight notices closed inside 40
+  minutes. Nobody has measured how often a notice clears between 40 and 60 minutes.
+- **Agent-written text reaches an inbox.** The message cannot apply anything, but it can
+  advise the human badly. The line that marks it unverified is the only guard.
+- **A decision request and a notice about one task are two messages.** The notice names the
+  request; nothing merges them.
+- **Email reach is per owner host,** as §12.13 says for requests. A notice whose home
+  workspace's owner has no channel is not sent.
+- **`NoticeStanding` is permanent.** `StateTriggerKind` is a closed, persisted enum (§7), so
+  the variant, its query and its settlement rule become core maintenance.
+
 ## Task References
 
+- [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).
 - [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.
 - [ORB-29938] — implements the apply-tool allowlist and its CLI (§12.5, slice 2).
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback (§12).
