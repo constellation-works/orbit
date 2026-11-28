@@ -577,14 +577,27 @@ fn settle(
         resumed_hold_attempt: held.map(|(hold, _)| hold.attempt_id),
         issued_at: now,
     };
-    if crate::application::review::evidence::evidence_only(
+    let owners = crate::application::review::cargo_target::CargoOwners::at(
+        &context.workspace_path,
+        &certificate.final_candidate.tree,
+    );
+    // An owner question is not evidence-only, so the first arm does not
+    // take it. The second still records the Linux host tests it deferred
+    // [ORB-29978]. Settlement then blocks; it does not await evidence.
+    let held_requirements = if crate::application::review::evidence::evidence_only(
         &certificate,
         &judgement.external_evidence,
-        &crate::application::review::cargo_target::CargoOwners::at(
-            &context.workspace_path,
-            &certificate.final_candidate.tree,
-        ),
+        &owners,
     ) {
+        Some(judgement.external_evidence)
+    } else {
+        crate::application::review::evidence::linux_owner_question_requirements(
+            &certificate,
+            &judgement.external_evidence,
+            &owners,
+        )
+    };
+    if let Some(requirements) = held_requirements {
         let mut hold = orbit_types::workflow::ReviewEvidenceHold {
             schema_version: 1,
             attempt_id: certificate.attempt_id.clone(),
@@ -592,7 +605,7 @@ fn settle(
             run_id: context.run_id.clone(),
             candidate: certificate.final_candidate.clone(),
             task_meaning_digest: certificate.task_meaning_digest.clone(),
-            requirements: judgement.external_evidence,
+            requirements,
             task_spec_digest: context
                 .tasks
                 .first()

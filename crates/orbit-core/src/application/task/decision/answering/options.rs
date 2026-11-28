@@ -13,7 +13,8 @@ use crate::application::task::TaskRecordUpdateParams;
 use crate::application::task::lifecycle::is_application_consent_actor;
 use crate::application::task::params::{TaskAddParams, TaskUpdateParams};
 use crate::application::task::{
-    PilotAdmissionHold, TaskJobPort, TaskRecords, TriageTarget, pilot_assessable_status,
+    OwnerQuestionEvidence, PilotAdmissionHold, TaskJobPort, TaskRecords, TaskReviewPort,
+    TriageTarget, pilot_assessable_status,
 };
 
 impl OrbitRuntime {
@@ -107,6 +108,22 @@ impl OrbitRuntime {
                 params.acceptance_criteria.as_deref(),
             )?;
         params.discard_candidate = discards;
+        // [ORB-29978] A requeue that does not change the task still owes the
+        // Linux host tests recorded beside the open owner question. The
+        // answer is recorded; the task stays blocked until that evidence
+        // arrives. When the evidence is already recorded, the answer also
+        // leaves the task blocked so settlement can requeue it with
+        // `review_evidence_received` once this answer is saved. A rewrite
+        // changes the task meaning, so it returns to the backlog as before.
+        let returns_to_backlog =
+            blocked && !rewrites && option_returns_blocked_task_to_backlog(&option.action);
+        let evidence = if returns_to_backlog {
+            self.owner_question_evidence(task_id)?
+        } else {
+            OwnerQuestionEvidence::Absent
+        };
+        let evidence_pending = evidence == OwnerQuestionEvidence::Pending;
+        let evidence_resumes = evidence == OwnerQuestionEvidence::Ready;
         if answer.id == ACCEPT_FINDINGS_ANSWER_ID {
             if rewrites || !matches!(option.action, Some(DecisionAction::Requeue)) {
                 return Err(refuse(
@@ -130,7 +147,11 @@ impl OrbitRuntime {
         // authenticated on the unchanged task: a failure handoff checks the
         // specification before liveness, so a rewritten preview would refuse
         // the answer for a change it made itself.
-        if blocked && !discards && option_returns_blocked_task_to_backlog(&option.action) {
+        if blocked
+            && !discards
+            && !evidence_pending
+            && option_returns_blocked_task_to_backlog(&option.action)
+        {
             // A run held on a read-only forge observation is not a requeue
             // source; its resume is the route that keeps the candidate.
             if let Some(run_id) = self.held_forge_observation_resume(&task)? {
@@ -165,6 +186,18 @@ impl OrbitRuntime {
         if let Some(kind) = action_kind {
             consequence.push_str(&format!("\nAction: {kind}."));
         }
+        if evidence_pending {
+            consequence.push_str(
+                "\nHost evidence is still pending, so the task stays blocked until that evidence \
+                 is recorded.",
+            );
+        }
+        if evidence_resumes {
+            consequence.push_str(
+                "\nHost evidence is already recorded, so the task returns to the backlog for a \
+                 fresh review.",
+            );
+        }
         let comment = decision_comment(
             request,
             &answer.id,
@@ -175,7 +208,7 @@ impl OrbitRuntime {
         );
         params.comment = Some(comment.clone());
         let actor = actor_label.to_string();
-        let backlog = if blocked {
+        let backlog = if blocked && !evidence_pending && !evidence_resumes {
             Some(TaskStatus::Backlog)
         } else {
             None
@@ -272,6 +305,7 @@ impl OrbitRuntime {
         Ok(DecisionAnswerEffects {
             deferred_approval,
             requirements_rewritten: rewrites && !explicit_pilot,
+            resume_owner_evidence: evidence_resumes,
             ..Default::default()
         })
     }

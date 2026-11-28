@@ -10,17 +10,18 @@ use orbit_automation::review::{
 use orbit_common::OrbitError;
 use orbit_types::record::OrbitEvent;
 use orbit_types::task::{
-    ArtifactWriter, Task, TaskStatus, canonical_artifact_path, validate_relative_artifact_path,
+    ArtifactWriter, DecisionBinding, DecisionGate, DecisionRequestState, Task, TaskStatus,
+    canonical_artifact_path, validate_relative_artifact_path,
 };
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{
-    BUBBLEWRAP_DEFERRAL_PREFIX, FindingDisposition, HostSandboxCommand,
+    BUBBLEWRAP_DEFERRAL_PREFIX, EvidenceHostOs, FindingDisposition, HostSandboxCommand,
     LEGACY_BUBBLEWRAP_DEFERRAL_PREFIX, PS_DENIED_DEFERRAL_PREFIX, REVIEW_EVIDENCE_FINDINGS_EVENT,
     REVIEW_EVIDENCE_HOLD_ARTIFACT, REVIEW_EVIDENCE_RECEIVED_EVENT, REVIEW_GATE_ARTIFACT,
     ReviewCertificate, ReviewEvidenceCarried, ReviewEvidenceHold, ReviewEvidenceKind,
     ReviewEvidenceRequirement, ReviewEvidenceRerequestReason, ReviewExternalEvidence,
-    ReviewGateHistoryEvent, ReviewGateHistoryNote, ReviewValidation, SEATBELT_DEFERRAL_PREFIX,
-    ValidationOutcome, ValidationRole, is_reserved_review_artifact,
+    ReviewGateHistoryEvent, ReviewGateHistoryNote, ReviewValidation, ReviewVerdict,
+    SEATBELT_DEFERRAL_PREFIX, ValidationOutcome, ValidationRole, is_reserved_review_artifact,
 };
 use serde_json::{Value, json};
 
@@ -28,10 +29,16 @@ use super::cargo_target::CargoOwners;
 use crate::OrbitRuntime;
 use crate::application::task::TaskRecordUpdateParams;
 use crate::application::task::TaskRecords;
+use crate::application::task::{OwnerQuestionEvidence, TaskReviewPort};
 
 /// Repository-owned scheduling wrapper prefixes that execute their trailing
 /// command verbatim after `--` without altering Cargo targets or build flags.
 const BUILD_BUDGET_WRAPPERS: [&str; 2] = ["scripts/build-budget.py", "./scripts/build-budget.py"];
+
+/// The escalation prefix a reviewer uses when an incomplete report also asks
+/// the owner to decide something settlement must not answer by accepting.
+/// A sandbox-gap sentence without this prefix stays an evidence-only hold.
+pub(crate) const OWNER_DECISION_MARKER: &str = "Owner decision:";
 
 /// A required `cargo test` record whose deferrals a host requirement can cover.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,14 +98,25 @@ impl EvidenceCarry {
     }
 }
 
+/// Whether `escalation` asks the owner to decide something besides the
+/// missing host evidence. The marker is a prefix the reviewer writes; leftover
+/// words or a question mark are not, so a sandbox-gap sentence still holds.
+pub(crate) fn asks_owner_question(escalation: Option<&str>) -> bool {
+    escalation.is_some_and(|text| text.contains(OWNER_DECISION_MARKER))
+}
+
 /// Only named, unavailable external checks may hold a review. Failed checks,
 /// open defects, malformed roles and dropped obligations remain escalations.
+/// An owner question is not evidence-only either: the host requirements are
+/// recorded separately and the review stays blocked until that decision is
+/// answered [ORB-29978].
 pub(super) fn evidence_only(
     certificate: &ReviewCertificate,
     requirements: &[ReviewEvidenceRequirement],
     owners: &CargoOwners,
 ) -> bool {
-    if certificate.verdict.passed()
+    if asks_owner_question(certificate.escalation.as_deref())
+        || certificate.verdict.passed()
         || certificate.task_ids.len() != 1
         || requirements.is_empty()
         || certificate
@@ -125,6 +143,68 @@ pub(super) fn evidence_only(
         },
     )
     .is_ok()
+}
+
+/// [ORB-29978] Linux `host_sandbox_test` requirements an incomplete review
+/// still records when its escalation asks an owner question. The report is
+/// not evidence-only — a broader uncovered deferral, or the question itself,
+/// keeps it from holding as awaiting evidence — but each admitted Linux
+/// command that has its own required unavailable record, and whose filter is
+/// not a scenario row, is still a requirement a Linux owner can run while
+/// that decision stays open. `None` when nothing qualifies: a failed required
+/// check, an open finding, another verdict, or no such command.
+pub(super) fn linux_owner_question_requirements(
+    certificate: &ReviewCertificate,
+    external: &[ReviewEvidenceRequirement],
+    owners: &CargoOwners,
+) -> Option<Vec<ReviewEvidenceRequirement>> {
+    if certificate.verdict != ReviewVerdict::Incomplete
+        || certificate.task_ids.len() != 1
+        || !asks_owner_question(certificate.escalation.as_deref())
+        || certificate
+            .findings
+            .iter()
+            .any(|finding| finding.disposition == FindingDisposition::Open)
+        || certificate.validation.iter().any(|record| {
+            record.role == ValidationRole::Required && record.outcome == ValidationOutcome::Failed
+        })
+    {
+        return None;
+    }
+    let requirements = canonical_requirements(external)?;
+    let owner_required = certificate
+        .required_validation_commands
+        .clone()
+        .unwrap_or_default();
+    let recorded: Vec<ReviewEvidenceRequirement> = requirements
+        .into_iter()
+        .filter(|required| {
+            required.kind == ReviewEvidenceKind::HostSandboxTest
+                && required.os == Some(EvidenceHostOs::Linux)
+                && HostSandboxCommand::admit(&required.command, &owner_required)
+                    .is_ok_and(|command| !scenario_filter(&command, owners))
+                && certificate.validation.iter().any(|record| {
+                    record.command == required.command
+                        && record.role == ValidationRole::Required
+                        && matches!(
+                            record.executed_outcome(),
+                            ValidationOutcome::NotRun | ValidationOutcome::Denied
+                        )
+                })
+        })
+        .collect();
+    (!recorded.is_empty()).then_some(recorded)
+}
+
+/// Whether an admitted command's filter names a consolidated scenario row.
+/// A command with no filter, including an owner-required command, does not.
+fn scenario_filter(command: &HostSandboxCommand, owners: &CargoOwners) -> bool {
+    let filter = match command {
+        HostSandboxCommand::CargoTest { filter, .. }
+        | HostSandboxCommand::CargoLibTest { filter, .. } => filter.as_deref(),
+        HostSandboxCommand::RequiredValidation(_) => None,
+    };
+    filter.is_some_and(|filter| owners.scenarios().is_row(filter))
 }
 
 /// Check the requirement shape and simulate receipt, without hiding failures
@@ -894,11 +974,83 @@ pub(crate) fn hold_is_current(
 /// Called under the task write lock after an artifact update. All requirements
 /// must match the held candidate and unchanged task meaning before requeueing.
 /// This schedules another review; it never converts incomplete into accept.
+/// A blocked owner-question hold requeues only once that decision is answered
+/// and the host evidence is recorded [ORB-29978].
 pub(crate) fn resume_evidence_hold(
     runtime: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), OrbitError> {
     let task = runtime.get_task(task_id)?;
+    if task.status == TaskStatus::Blocked {
+        // Evidence that arrives while the decision is open leaves the task
+        // blocked. A dismiss, or a decision that has not been raised, does too.
+        let ready = TaskReviewPort::owner_question_evidence(runtime, task_id)?
+            == OwnerQuestionEvidence::Ready;
+        if !ready {
+            return Ok(());
+        }
+        let history = runtime.get_task_history(task_id)?;
+        let Some(episode) = history
+            .iter()
+            .rev()
+            .find(|entry| entry.to_status == Some(TaskStatus::Blocked))
+            .map(|entry| entry.at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
+        else {
+            return Ok(());
+        };
+        let mut open = false;
+        let mut answered = false;
+        for request in runtime.get_task_decision_requests(task_id)? {
+            if request.gate != DecisionGate::BlockTriage {
+                continue;
+            }
+            let DecisionBinding::BlockEpisode { episode: bound } = &request.binding else {
+                continue;
+            };
+            if bound != &episode {
+                continue;
+            }
+            match request.state {
+                DecisionRequestState::Open => open = true,
+                DecisionRequestState::Answered
+                    if request
+                        .resolution
+                        .as_ref()
+                        .is_some_and(|resolution| resolution.answer_id != "dismiss") =>
+                {
+                    answered = true;
+                }
+                DecisionRequestState::Answered
+                | DecisionRequestState::Superseded
+                | DecisionRequestState::Expired => {}
+            }
+        }
+        if open || !answered {
+            return Ok(());
+        }
+        let Some(hold) = evidence_hold(runtime, task_id)? else {
+            return Ok(());
+        };
+        runtime.with_mutation(|| {
+            let updated = runtime.stores().task_records().update(
+                task_id,
+                TaskRecordUpdateParams {
+                    actor: "system".into(),
+                    status: Some(TaskStatus::Backlog),
+                    status_event: Some(REVIEW_EVIDENCE_RECEIVED_EVENT.into()),
+                    status_note: Some(ReviewGateHistoryNote::evidence_received_text(
+                        &hold.run_id,
+                        "queued for fresh review now that the owner decision is answered and the \
+                         host evidence is recorded",
+                    )),
+                    expected_status: Some(vec![TaskStatus::Blocked]),
+                    ..Default::default()
+                },
+            )?;
+            Ok((updated, OrbitEvent::TaskUpdated { id: task_id.into() }))
+        })?;
+        return Ok(());
+    }
     if task.status != TaskStatus::InProgress {
         return Ok(());
     }

@@ -12,11 +12,12 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::super::evidence::{evidence_hold, evidence_ready, hold_is_current};
 use crate::OrbitRuntime;
 use crate::application::contracts::RetryKey;
 use crate::application::job::pipeline::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
+use crate::application::review::evidence::{evidence_hold, evidence_ready, hold_is_current};
 use crate::application::task::SYSTEM_ACTOR_LABEL;
+use crate::application::task::{OwnerQuestionEvidence, TaskReviewPort};
 
 use super::{
     ATTEMPT_KEY_FIELD, DEFAULT_FULFILMENT_MIN_FREE_MIB, FULFIL_STEP, FulfilmentRefusal,
@@ -130,9 +131,19 @@ impl OrbitRuntime {
             ));
             return Ok(tick);
         }
-        for task in
-            self.list_tasks_filtered(Some(TaskStatus::InProgress), None, None, None, None, None)?
-        {
+        // In-progress evidence-only holds first, then a blocked review that
+        // asked an owner question and still owes its Linux host tests.
+        let mut tasks =
+            self.list_tasks_filtered(Some(TaskStatus::InProgress), None, None, None, None, None)?;
+        tasks.extend(self.list_tasks_filtered(
+            Some(TaskStatus::Blocked),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )?);
+        for task in tasks {
             if capacity == 0 {
                 break;
             }
@@ -235,20 +246,26 @@ pub(super) fn fulfilable_hold(
     runtime: &OrbitRuntime,
     task: &Task,
 ) -> Result<Option<ReviewEvidenceHold>, OrbitError> {
-    if task.status != TaskStatus::InProgress {
-        return Ok(None);
-    }
     let Some(hold) = evidence_hold(runtime, &task.id)? else {
         return Ok(None);
     };
     if hold.requirements.is_empty()
         || !hold.requirements.iter().all(owner_fulfils)
-        || !hold_is_current(runtime, task, &hold)?
         || evidence_ready(runtime, &task.id, &hold)?
     {
         return Ok(None);
     }
-    Ok(Some(hold))
+    let current = match task.status {
+        TaskStatus::InProgress => hold_is_current(runtime, task, &hold)?,
+        // [ORB-29978] The review blocked on an owner question. The Linux
+        // host tests are still owed and run while that decision is open.
+        TaskStatus::Blocked => {
+            TaskReviewPort::owner_question_evidence(runtime, task.id.as_str())?
+                == OwnerQuestionEvidence::Pending
+        }
+        _ => false,
+    };
+    Ok(current.then_some(hold))
 }
 
 /// Whether a Linux owner produces this requirement's evidence.

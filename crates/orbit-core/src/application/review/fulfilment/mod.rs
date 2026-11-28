@@ -16,7 +16,10 @@
 //! A hold is fulfilled only when:
 //!
 //! - it is still the in-progress task's latest decision
-//!   ([`super::evidence::hold_is_current`]) and its evidence has not arrived;
+//!   ([`super::evidence::hold_is_current`]), or it is a blocked task's
+//!   owner-question hold ([`super::evidence::owner_question_hold_is_current`],
+//!   [ORB-29978]) whose Linux host tests are still owed while that decision
+//!   stays open, and its evidence has not arrived;
 //! - every command is admitted before anything runs: a `codeql` requirement
 //!   names the local CodeQL script with nothing but its own options and one
 //!   query selector; a `host_sandbox_test` is

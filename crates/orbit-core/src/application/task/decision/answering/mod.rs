@@ -24,6 +24,10 @@ const CANDIDATE_DISCARDED_NOTE: &str = "\nCandidate discarded: the rewrite chang
 struct DecisionAnswerEffects {
     deferred_approval: Option<DeferredApprovalEffects>,
     requirements_rewritten: bool,
+    /// The answer left a blocked owner-question task blocked because its
+    /// Linux host evidence is already recorded. After this answer is saved,
+    /// settlement requeues it with `review_evidence_received` [ORB-29978].
+    resume_owner_evidence: bool,
     /// A plugin request's apply call, admitted under the task lock and run
     /// once that lock is released.
     plugin_apply: Option<PluginApplyCall>,
