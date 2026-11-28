@@ -88,6 +88,18 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
         &run,
         json!({"notes": "Workload: two slices remain. Blocker: awaiting approval.", "requests": [{"id": "approval", "decision_request": "decision-1", "task": watched, "blocking": true}]}),
     );
+    let status_post = fx
+        .as_cycle_agent(&run, || {
+            fx.agent_call(
+                "orbit.notice.post",
+                json!({
+                    "kind": "info",
+                    "title": "Watching work",
+                    "dedupe_key": orbit_types::record::resident_status_notice_key(&mandate),
+                }),
+            )
+        })
+        .unwrap();
     fx.finish_cycle(&run);
     let ahead = mandate_with_deadline(&fx, &watched, Some(now + Duration::days(3)));
 
@@ -116,6 +128,21 @@ fn a_passed_deadline_hands_off_without_a_live_cycle_when_the_routine_is_disabled
     assert_eq!(
         fx.runtime.get_task(&mandate).unwrap().status,
         TaskStatus::Review
+    );
+    let status_notice = call(
+        &fx.runtime,
+        "orbit.notice.show",
+        json!({"id": status_post["notice"]["id"]}),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    assert_eq!(
+        status_notice["notice"]["status"], "closed",
+        "{status_notice}"
+    );
+    assert_eq!(
+        status_notice["notice"]["closed"]["cause"], "resident_mandate_ended",
+        "{status_notice}"
     );
     let summary = fx.runtime.get_task(&mandate).unwrap().execution_summary;
     assert!(summary.contains("Workload: two slices remain"), "{summary}");

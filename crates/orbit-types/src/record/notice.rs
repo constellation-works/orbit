@@ -148,6 +148,7 @@ impl PostOutcome {
 pub enum NoticeCloseCause {
     Manual,
     LinkedTaskDone,
+    ResidentMandateEnded,
 }
 
 /// The home workspace of a notice.
