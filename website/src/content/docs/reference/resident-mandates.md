@@ -143,7 +143,7 @@ flag.
 | `merge` | Land a reviewed pull request. |
 | `plugin_upgrade` | Nothing yet. The right is recognized, but no resident cycle tool installs or upgrades a workspace plugin. |
 | `refresh` | Merge the base branch tip into a held or review delivery pull request head (conflict-free) and re-run its required checks. |
-| `recover` | Start a recovery leaf for a blocked task’s preserved delivery. |
+| `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or resume a quota-held review task’s original run. |
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
 
 The effective authority is what the resident can act on now: the granted
@@ -177,6 +177,18 @@ changed path matches [`workflow.light_delivery_paths`](/reference/config/#settab
 
 Landing is a separate step. Use `land` with the `merge` right once the
 repaired head's required checks pass.
+
+A task already in `review` whose delivery run is held on a GitHub core quota
+needs no source repair. Call `orbit.task.recover` with the same
+`resume_delivery` action, the task ID, the exact held run ID and a diagnosis,
+once the quota has verifiably reset and the original account has fresh
+capacity. Orbit continues that run with the reviewed publication unchanged and
+completes it at `done`, so no `land` follows. The task must be ordinary
+(not `security`) and have no open decision at all, including a block-triage
+request, so the source-repair decision exception does not apply. Orbit refuses
+the call while the quota stays exhausted or cannot be verified, after the run's
+checkpoints changed, or when the run already has a resumed run. The
+once-per-cycle limit covers this route too.
 
 A cycle can attempt recovery once. A task can reserve one resident recovery
 in 24 hours, with up to 120 minutes for the leaf's agent activities. An open

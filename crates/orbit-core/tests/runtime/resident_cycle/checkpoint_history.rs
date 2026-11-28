@@ -887,3 +887,52 @@ fn resident_cycle_activity_names_the_final_recovery_triage_case_that_permits_rec
         "resident_cycle.yaml must keep the hard rule against answering decisions"
     );
 }
+
+#[test]
+fn resident_cycle_activity_distinguishes_quota_held_continuation_from_source_repair() {
+    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
+    // Wrapped YAML lines read as one sentence, so match on joined words.
+    let prompt = activity.split_whitespace().collect::<Vec<_>>().join(" ");
+    for needle in [
+        "Quota-held continuation. A task already in `review`",
+        "stopped held on a GitHub core quota is not a source repair",
+        "call the same `resume_delivery` with the exact held `run_id`",
+        "once the quota has verifiably reset and the original account has fresh capacity",
+        "with the reviewed publication unchanged and ends the completion at `done`",
+        "the cycle makes no `land` call",
+        "with no open decision on the task, not even a `block_triage` request",
+        "The one-attempt-per-cycle limit applies, and the source-repair exception above does not extend to this route.",
+        "The handoff remains at review.",
+    ] {
+        assert!(
+            prompt.contains(needle),
+            "resident_cycle.yaml must keep the quota-held continuation and source-repair guidance: {needle}"
+        );
+    }
+}
+
+#[test]
+fn resident_quota_continuation_guidance_matches_in_shipped_references() {
+    let core = include_str!("../../../assets/skills/orbit/references/resident-cycle-act.md");
+    let plugin =
+        include_str!("../../../../../plugin/skills/orbit/references/resident-cycle-act.md");
+    let site =
+        include_str!("../../../../../website/src/content/docs/reference/resident-mandates.md");
+    assert_eq!(core, plugin, "the plugin copy must match the shipped copy");
+    for (name, text) in [("core reference", core), ("website", site)] {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for needle in [
+            "already in `review` whose delivery run is held on a GitHub core quota",
+            "`resume_delivery`",
+            "the exact held",
+            "verifiably reset",
+            "fresh capacity",
+            "reviewed publication unchanged",
+            "no open decision",
+            "source-repair decision exception does not apply",
+            "once-per-cycle limit covers this route too",
+        ] {
+            assert!(text.contains(needle), "{name} must contain: {needle}");
+        }
+    }
+}
