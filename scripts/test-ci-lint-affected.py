@@ -434,11 +434,11 @@ class LintAffectedRealCargoTests(unittest.TestCase):
         ):
             subprocess.run(["git", *args], cwd=self.root, env=self.env, check=True, capture_output=True)
 
-    def run_make(self):
+    def run_make(self, **extra_env):
         return subprocess.run(
             ["make", "ci-lint-affected"],
             cwd=self.root,
-            env=self.env,
+            env=dict(self.env, **extra_env),
             text=True,
             capture_output=True,
         )
@@ -503,6 +503,66 @@ class LintAffectedRealCargoTests(unittest.TestCase):
         self.alpha.write_text(self.clean_alpha + "\n/// Returns two.\npub fn second() -> u32 {\n    2\n}\n")
         clean = self.run_make()
         self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+    def git(self, *arguments):
+        subprocess.run(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+             "-c", "commit.gpgsign=false", *arguments],
+            cwd=self.root, env=self.env, check=True, capture_output=True,
+        )
+
+    def test_warning_only_failure_prints_the_same_progress_lines_in_candidate_and_replay(self):
+        # The same warning sits in crate-alpha's untouched lib.rs on the base and
+        # the candidate. A warning has no located error identity, so Orbit
+        # compares the complete output: the progress lines must not differ.
+        self.git("checkout", "-q", "agent-main")
+        self.alpha.write_text(
+            "//! Warning at the base.\n\nuse std::fmt;\n\n/// Returns one.\npub fn value() -> u32 {\n    1\n}\n"
+        )
+        self.git("commit", "-qam", "warning at base")
+        self.git("checkout", "-q", "-B", "candidate")
+        (self.root / "crates/crate-alpha/NOTES.md").write_text("changed beside the warning\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "candidate")
+
+        summary = self.root / "summary.json"
+        candidate = self.run_make(
+            CI_TEST_BASE="agent-main", ORBIT_VALIDATION_SUMMARY=str(summary)
+        )
+        selection = json.loads(summary.read_text())["selection"]
+        self.assertEqual(selection, {"crates": ["crate-alpha"]})
+
+        # The base replay lints the candidate's selection on a checkout whose own diff is empty.
+        replay = self.run_make(
+            CI_TEST_BASE="HEAD",
+            ORBIT_VALIDATION_SELECTION=json.dumps(selection),
+            ORBIT_VALIDATION_SUMMARY=str(self.root / "replay.json"),
+        )
+
+        for result in (candidate, replay):
+            self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+            self.assertIn("unused import", result.stderr)
+            self.assertIn("Rust lint gate:", result.stderr)
+
+        def progress(result):
+            return [line for line in result.stderr.splitlines() if line.startswith("ci-lint-affected:")]
+
+        self.assertEqual(progress(candidate), progress(replay))
+        self.assertEqual(
+            progress(candidate),
+            [
+                "ci-lint-affected: crates=crate-alpha",
+                "ci-lint-affected: crate-alpha (production)",
+                "ci-lint-affected: FAILED crate-alpha (production, exit 1)",
+            ],
+        )
+
+        # A different selection still lints different crates: strict refusal is unchanged.
+        other = self.run_make(
+            CI_TEST_BASE="HEAD",
+            ORBIT_VALIDATION_SELECTION=json.dumps({"crates": ["crate-beta"]}),
+        )
+        self.assertNotEqual(progress(other), progress(replay))
 
 
 if __name__ == "__main__":

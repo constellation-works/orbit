@@ -16,7 +16,9 @@ it completed. When ORBIT_VALIDATION_SELECTION holds such a selection (from a
 candidate run), the run lints exactly those crates instead of selecting from
 a diff, so a rerun on the base commit lints what the candidate linted rather
 than the base's own, empty, diff. A selection naming a crate this checkout
-lacks fails before any summary is written.
+lacks fails before any summary is written. The progress lines name the crates
+and passes but not the base or the selection's source, so a failure that is
+only warnings (no located error) prints the same output in both runs.
 """
 
 import argparse
@@ -205,7 +207,6 @@ def main():
     packages = workspace_packages(metadata)
     if given:
         crates = given_selection(packages, given)
-        print(f"ci-lint-affected: linting the selection {SELECTION_ENV} names", file=sys.stderr, flush=True)
     else:
         crates = changed_crates(packages, changed_paths(base))
 
@@ -220,8 +221,11 @@ def main():
         write_summary(summary, crates, 0, base, 0)
         return 0
 
-    label_base = base[:12] if base else "selection"
-    print(f"ci-lint-affected: base={label_base} crates={', '.join(crates)}", file=sys.stderr, flush=True)
+    # The banner names neither the base nor where the selection came from: a
+    # candidate run and its base replay lint the same crates, and a warning-only
+    # failure has no located identity, so its output must compare equal. The
+    # summary records the base.
+    print(f"ci-lint-affected: crates={', '.join(crates)}", file=sys.stderr, flush=True)
     # A run stopped before the passes finish still reports what it selected.
     write_summary(summary, crates, None, base)
     passes_run = 0
