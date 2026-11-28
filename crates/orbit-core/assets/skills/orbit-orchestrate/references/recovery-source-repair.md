@@ -16,6 +16,12 @@ workspace together](../../orbit-setup/references/multi-host.md#upgrading-a-works
 orbit tool run orbit.run --input '{"action":"resume","id":"<source-run>","source_repair":{"action":"inspect","task_id":"<task-id>"}}'
 ```
 
+If a before-landing review does not accept, its repair remains on the preserved
+candidate. In the inspect result, `binding.head_sha` is still the published
+tip, `binding.candidate_head_sha` is the reviewed tip, and
+`binding.candidate_ref` names the preserved ref holding the repair. Submit the
+inspected binding unchanged so a later resume uses the reviewer content.
+
 Supported order is: make sure a valid execution plan is present when the
 task's status requires one, freshly inspect the exact immutable source
 binding/policy, then submit the unchanged binding with the required acceptance
