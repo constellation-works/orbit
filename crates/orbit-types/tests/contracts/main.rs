@@ -83,13 +83,16 @@ fn delivery_decisions_are_expected_but_faults_remain_unexpected() {
         "deterministic action `review_gate_settle` refused: review_gate_blocked: verdict reject (findings); 1 finding(s) recorded",
         "deterministic action review_gate_settle refused: review_gate_blocked: verdict incomplete (missing evidence)",
         "deterministic action `pr_complete` refused: pr_complete: timed out after 3600s waiting for pull request #11877 to merge (budget 3600s); the task stays in review",
-        "deterministic action `pr_complete` refused: delivery_evidence_stale: pull request #42 did not report headRefOid; the task stays in review",
+        "deterministic action `pr_complete` refused: delivery_evidence_stale: pull request #42 reports headRefOid 'reported' but this run published 'candidate'; completion delivers only the candidate it published, so the task stays in review",
         "deterministic action `pr_complete` refused: pr_complete: pull request #42 cannot be merged (the branch has merge conflicts); no authorized conflict repair is admitted, so the task stays in review",
         "deterministic action `pr_complete` refused: pr_complete: pull request #42 was closed without being merged; the task stays in review",
         "deterministic action `pr_complete` refused: pr_complete: pull request #42 head abc has no workflow run and no run of any required check 300s after its one check re-trigger; the task stays in review",
     ];
     let unexpected = [
         "deterministic action `pr_complete` refused: delivery_forge_observation_unavailable: forge read failed; the task stays in review",
+        "deterministic action `pr_complete` refused: delivery_evidence_stale: pull request #42 did not report headRefOid; the task stays in review",
+        "deterministic action `pr_complete` refused: delivery_evidence_stale: pull request #42 reports a contradictory merge state (merged and closed); completion needs an unambiguous merged state, so the task stays in review",
+        "deterministic action `pr_complete` refused: delivery_evidence_stale: pull request #42 reports headRefOid 'reported' but this run published 'candidate'; completion could not verify whether this task stays in review",
         "deterministic action `pr_complete` refused: quota exhausted; the task stays in review",
         "deterministic action `pr_complete` failed: merge API returned 500; the task stays in review",
         "deterministic action `pr_complete` failed: executor crashed",
