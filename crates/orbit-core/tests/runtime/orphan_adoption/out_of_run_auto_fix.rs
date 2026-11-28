@@ -239,19 +239,14 @@ fn one_tasks_repair_starts_without_a_drain_and_refusals_are_typed() {
 }
 
 /// [ORB-23003] A dashboard or `orbit run ship` delivery without `--complete`
-/// succeeds at review; its red pull request is handed back by Fix PR, while a
-/// drain pass still repairs only stopped leaves.
+/// succeeds at review; its red pull request is handed back by Fix PR, which
+/// takes the head as it is, while a drain without `--auto-fix` leaves it alone.
 fn fix_pr_hands_back_a_red_pull_request_a_review_delivery_left() {
     let fx = fixture();
     let shipped = fx.review_leaf(131);
     fx.blocked(&shipped, "ggg1", BOT, false, &["Test"]);
-    // A stopped leaf nominates the drain pass; the shipped task's leaf did not
-    // stop, so the pass leaves it alone.
-    let stopped = fx.stopped_leaf(132, "review", Shelf::Review);
-    fx.blocked(&stopped, "ggg2", BOT, true, &[]);
     let drain = fx.drain();
-    let pass = fx.pass(&drain, "review", true);
-    assert_started(&pass, &stopped.task);
+    let pass = fx.pass(&drain, "review", false);
     assert_not_started(&pass, &shipped.task);
     fx.assert_not_resumed(&shipped);
 
@@ -326,7 +321,11 @@ fn a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fi
 
     // A drain started without `--auto-fix` never repairs.
     let plain = fx.pass(&drain, "review", false);
-    assert!(plain.get("auto_fix").is_none(), "{plain}");
+    assert_eq!(plain["auto_fix"]["started"], json!([]), "{plain}");
+    assert_eq!(
+        plain["auto_fix"]["hold_reason"], "auto_fix_not_granted",
+        "{plain}"
+    );
     fx.assert_not_resumed(&leaf);
 
     let pass = fx.pass(&drain, "review", true);
@@ -378,6 +377,64 @@ fn a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fi
     assert_eq!(live.len(), 1, "{readiness}");
     assert_eq!(live[0]["run_id"], resumed.run_id);
     assert_eq!(live[0]["pr_number"], "81");
+
+    // The resumed leaf is live, so a later pass starts nothing more.
+    let again = fx.pass(&drain, "review", true);
+    assert_eq!(again["auto_fix"]["started"], json!([]), "{again}");
+    fx.assert_resumed(&leaf, 1);
+}
+
+/// A delivery that succeeded at review (`completion: review`) leaves its pull
+/// request with no run once it ends. When that pull request later conflicts
+/// with its base, an `--auto-fix` drain hands it back to completion on the
+/// head the leaf published; a drain without `--auto-fix`, and a head that
+/// moved past the recorded publication, are refused with a reason.
+fn a_review_delivery_whose_pull_request_later_conflicts_is_adopted_by_an_auto_fix_drain() {
+    let fx = fixture();
+    let leaf = fx.review_leaf(141);
+    fx.blocked(&leaf, PUBLISHED, BOT, true, &[]);
+    let drain = fx.drain();
+
+    let plain = fx.pass(&drain, "review", false);
+    assert_not_started(&plain, &leaf.task);
+    assert_eq!(
+        plain["auto_fix"]["hold_reason"], "auto_fix_not_granted",
+        "{plain}"
+    );
+    fx.assert_not_resumed(&leaf);
+
+    // Someone pushed to the branch after the leaf published.
+    fx.blocked(&leaf, "pushed-by-someone-else", BOT, true, &[]);
+    let moved = fx.pass(&drain, "review", true);
+    assert_not_started(&moved, &leaf.task);
+    assert_skip_with(
+        &moved,
+        &leaf.task,
+        "publication_identity_changed",
+        &["#141", "published head"],
+    );
+    fx.assert_not_resumed(&leaf);
+
+    fx.blocked(&leaf, PUBLISHED, BOT, true, &[]);
+    let pass = fx.pass(&drain, "review", true);
+    let entry = started_of(&pass, &leaf.task);
+    assert_eq!(entry["blocker"], "conflict", "{pass}");
+    assert_eq!(entry["head_sha"], PUBLISHED, "{pass}");
+    let retries = fx.retries(&leaf.run);
+    assert_eq!(retries.len(), 1, "the review leaf is resumed once");
+    let input = retries[0].input.as_ref().unwrap();
+    assert_eq!(input["auto_fix"], true);
+    assert_eq!(input["footprint_deferred"], true);
+    assert_eq!(
+        input["completion"], "review",
+        "a repair never gains merge authority the leaf lacked"
+    );
+    assert_eq!(input["out_of_run_auto_fix"]["drain_run_id"], drain);
+    assert_eq!(input["out_of_run_auto_fix"]["source_run_id"], leaf.run);
+    let seeded = fx.state(&retries[0].run_id);
+    assert_reused(&seeded, 0..4);
+    assert_eq!(seeded.next_step_index, 4, "completion reruns");
+    assert_eq!(fx.status(&leaf.task), TaskStatus::Review);
 
     // The resumed leaf is live, so a later pass starts nothing more.
     let again = fx.pass(&drain, "review", true);
@@ -1196,7 +1253,9 @@ fn a_newer_finished_delivery_of_the_task_keeps_its_older_stopped_leaf_from_resum
     let drain = fx.drain();
     let pass = fx.pass(&drain, "review", true);
     assert_not_started(&pass, &leaf.task);
-    assert_eq!(repair_skip(&pass, &leaf.task), None, "{pass}");
+    // The newer delivery speaks for the task: it ended at review without
+    // opening a pull request, so the pass reports that and resumes nothing.
+    assert_skip(&pass, &leaf.task, "no_pull_request");
     fx.assert_not_resumed(&leaf);
 }
 
@@ -1312,6 +1371,7 @@ crate::scenario_table!(
     fix_pr_hands_back_a_red_pull_request_a_review_delivery_left,
     fix_pr_resumes_a_finished_delivery_with_its_compacted_outputs,
     a_conflicting_pull_request_its_delivery_blocked_is_handed_back_for_an_auto_fix,
+    a_review_delivery_whose_pull_request_later_conflicts_is_adopted_by_an_auto_fix_drain,
     a_requeued_tasks_repair_observes_its_latest_recorded_pull_request,
     a_repair_reruns_the_completion_round_that_published_the_pull_requests_head,
     a_repair_reruns_the_second_round_when_it_is_the_one_that_failed,

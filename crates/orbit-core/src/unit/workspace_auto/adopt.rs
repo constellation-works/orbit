@@ -109,17 +109,16 @@ fn adoption_pass(
             .saturating_sub(occupied),
     };
     let mut output = runtime.adopt_orphaned_deliveries(&authority, Utc::now());
-    if authority.auto_fix {
-        // Adoption came first: its leaves hold slots the repairs may not.
-        let adopted = output
-            .get("adopted")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        let repairs = runtime
-            .repair_out_of_run_pull_requests(&authority, authority.budget.saturating_sub(adopted));
-        if let Some(object) = output.as_object_mut() {
-            object.insert("auto_fix".into(), repairs);
-        }
+    // Adoption came first: its leaves hold slots the repairs may not. Without
+    // `auto_fix` the repair reports why it started nothing.
+    let adopted = output
+        .get("adopted")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let repairs = runtime
+        .repair_out_of_run_pull_requests(&authority, authority.budget.saturating_sub(adopted));
+    if let Some(object) = output.as_object_mut() {
+        object.insert("auto_fix".into(), repairs);
     }
     Ok(output)
 }
