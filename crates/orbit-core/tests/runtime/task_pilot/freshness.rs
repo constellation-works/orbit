@@ -376,6 +376,55 @@ fn automatic_discovery_repilots_previously_piloted_tasks_after_a_meaning_edit() 
     assert_eq!(workspace.prepare(&[&task.id])["task_ids"], json!([task.id]));
 }
 
+fn meaning_edit_during_a_pilot_is_reassessed_after_the_hold_ends() {
+    let workspace = Workspace::new();
+    let task = workspace.task("edit during a pilot");
+    apply_explicit_pilot_assessment(&workspace, &task, false);
+    let holder = workspace.hold(&[&task.id]);
+    assert_eq!(discover(&workspace)["task_ids"], json!([]));
+
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let human = orbit_core::test_support::with_runtime_env(
+        runtime_at(
+            &workspace.runtime.global_root(),
+            &workspace.repo.join(".orbit"),
+        ),
+        orbit_common::Env::capture(),
+    )
+    .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+        "human:operator",
+    ));
+    human
+        .run_tool(
+            "orbit.task.update",
+            json!({
+                "id": task.id,
+                "workspace": workspace.repo,
+                "repilot": true,
+                "description": "Requirements changed while the pilot was running.",
+            }),
+        )
+        .expect("meaning edit should be saved while the current pilot holds the task");
+    assert_eq!(
+        human.get_task(&task.id).unwrap().description,
+        "Requirements changed while the pilot was running."
+    );
+    assert_eq!(
+        workspace
+            .jobs
+            .list_job_runs("task_pilot_pipeline")
+            .unwrap()
+            .len(),
+        1,
+        "the edit must not submit a duplicate while the pilot holds the task"
+    );
+    assert_eq!(discover(&workspace)["task_ids"], json!([]));
+
+    workspace.runtime.cancel_job_run(&holder).unwrap();
+    let reassessment = discover(&workspace);
+    assert_eq!(reassessment["task_ids"], json!([task.id]), "{reassessment}");
+}
+
 fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
     for field in ["description", "acceptance_criteria"] {
         let workspace = Workspace::new();
@@ -931,6 +980,7 @@ crate::scenario_table!(
     newer_unready_explicit_evidence_is_fresh_without_releasing_active_pilot_holds,
     admission_reuses_an_explicit_assessment_off_the_scan_page,
     automatic_discovery_repilots_previously_piloted_tasks_after_a_meaning_edit,
+    meaning_edit_during_a_pilot_is_reassessed_after_the_hold_ends,
     automatic_discovery_retries_failed_repilot_only_after_new_requirements,
     stale_scoped_no_diff_task_is_excluded_while_eligible_stale_task_is_selected,
     stale_scoped_pr_route_task_without_forge_is_excluded_while_local_route_is_selected
