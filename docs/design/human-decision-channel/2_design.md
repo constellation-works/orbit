@@ -411,6 +411,9 @@ token fingerprint.
 - Dashboard: the task view renders the request with one button per answer; a
   workspace-level open-requests list aggregates them. Answering there is the
   existing human path and supersedes the email token.
+- Proposed ([ORB-30021]): closed requests are listed under the dashboard's Knowledge tab
+  and found by `orbit.search` kind `decision`, through a bounded listing
+  ([specs/decision-history.md](./specs/decision-history.md)).
 
 Workspace decision listings and digests omit corrupt task bundles and return
 per-task `warnings` when the results are partial. The CLI displays those warnings;
@@ -1833,6 +1836,7 @@ None is filed. They are filed after this section is approved.
 
 ## Task References
 
+- [ORB-30021] — proposes the decision history view, its bounded listing and the `decision` search kind ([spec](./specs/decision-history.md)).
 - [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).
 - [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.
 - [ORB-29938] — implements the apply-tool allowlist and its CLI (§12.5, slice 2).
