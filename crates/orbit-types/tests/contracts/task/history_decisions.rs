@@ -633,6 +633,14 @@ fn a_plugin_answer_derives_its_apply_state_from_history() {
     assert_eq!(apply.code.as_deref(), Some("stale_revision"));
     assert_eq!(apply.summary.as_deref(), Some("stale revision"));
 
+    // A timed-out call records `unknown` at once, well inside the grace.
+    let mut unknown = answered_history.clone();
+    unknown.push(outcome(DecisionApplyOutcome::Unknown, Some("timeout")));
+    unknown.push(outcome(DecisionApplyOutcome::Applied, None));
+    let apply = apply_at(&unknown, now);
+    assert_eq!(apply.state, DecisionApplyState::Unknown);
+    assert_eq!(apply.code.as_deref(), Some("timeout"));
+
     let mut applied = answered_history;
     applied.push(outcome(DecisionApplyOutcome::Applied, None));
     assert_eq!(apply_at(&applied, later).state, DecisionApplyState::Applied);

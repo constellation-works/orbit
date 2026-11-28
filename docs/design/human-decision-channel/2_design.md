@@ -1342,8 +1342,9 @@ The session record and every audit row of the call and its callbacks carry a new
 reads: human answered through the channel, then plugin applied under that answer.
 
 **Derived apply state** (on read, like §2.2): `pending` (no `decision_applied` yet),
-`applied`, `failed`, and `unknown` when the `pending` entry is older than the backend's
-`timeout_ms` plus one minute, or the process that wrote it is gone. Nothing retries a
+`applied`, `failed`, and `unknown` when the call timed out (recorded as outcome `unknown`), when the `pending`
+entry is older than the backend's `timeout_ms` plus one minute, or when the process that
+wrote it is gone. Nothing retries a
 `failed` or `unknown` apply automatically. The operator inspects it, and the plugin may
 raise a fresh request. `orbit.decision` action `show`, `open_decisions` and the dashboard
 render `apply_state` (with `apply_code` and `apply_summary`) beside the answer. The
@@ -1354,7 +1355,8 @@ actually happened, not only that the answer was recorded.
 block records the plugin call ceiling (`PLUGIN_TIMEOUT_CEILING_MS`, 300 s) as
 `timeout_ms`, plus the writer's process id as `writer_pid`. A pending apply whose writer
 process is gone reads `unknown` only on the host that wrote it. A plugin call that times
-out records no `decision_applied`; the answer response reports `unknown`. Exec and MCP
+out records a `decision_applied` with outcome `unknown`, so the answer response and every
+later read, in any process, report `unknown` at once. Exec and MCP
 backends report a timeout as a typed timeout error, so core can tell it from a failure.
 The apply call's audit row, and the rows of the callbacks it makes, store the `decision`
 provenance in a new `audit_events.decision_json` column (store migration v98). The
@@ -1492,7 +1494,7 @@ All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kinds.rs`) expose
 | Stale revision | The plugin's object changed after raise (for example, settled out-of-band via the distribution UI or CLI, or artifact digest moved) | Plugin's own code, outcome `failed` | `decision_answered` + `decision_applied` | Answered, apply `failed`; the plugin re-raises if its object is still open |
 | Stale task | Holder or named task closed, a newer revision for the subject was raised, the plugin withdrew it, or the manifest digest changed | `request_superseded` | Nothing (token rules as §5) | Superseded |
 | Plugin disabled | Plugin removed, disabled on the host or in the workspace, or apply tool revoked or suspended (§12.5) | `plugin_unavailable` | Nothing; token not consumed | Open until expiry |
-| Apply failure | The tool errors, times out, or its outcome is unknown | outcome `failed` / `unknown` | `decision_answered` + `decision_applied` (or none for `unknown`) | Answered; never retried; operator inspects |
+| Apply failure | The tool errors, times out, or its outcome is unknown | outcome `failed` / `unknown` | `decision_answered` + `decision_applied` (a timeout records outcome `unknown`) | Answered; never retried; operator inspects |
 | Host mismatch | Raise or answer on a runtime that does not own the task, or a claimed worker | `host_not_owner` | Nothing | Unchanged |
 | Not a plugin's tool | `apply.tool` outside the caller's namespace, `agent_callable: true`, read-only, `mcp_scope != none`, or not allowlisted | `caller_not_allowed` / `answer_not_applicable` at raise | Nothing | Not raised |
 | Agent or automation answer | Any non-human answerer, including `precedent` | `caller_not_allowed` | Nothing | Open |

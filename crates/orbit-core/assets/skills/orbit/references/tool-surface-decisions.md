@@ -201,7 +201,7 @@ audit rows keep the plugin's provenance, plus a `decision` field
 
 The answered request reports `apply_state`: `pending`, `applied`, `failed`
 (with the plugin's own error code as `apply_code`) or `unknown`. `unknown`
-means the call timed out, its process exited before recording an outcome,
+means the call timed out (recorded at once), its process exited before recording an outcome,
 or it stayed pending past the plugin call ceiling plus one minute. The
 plugin's one-line `summary` output, or its error, is `apply_summary`.
 `show`, `list`, the CLI, the dashboard and the `orbit.decision.submit`

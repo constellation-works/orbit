@@ -231,8 +231,8 @@ impl OrbitRuntime {
                 .get_task_decision_requests(&task_id)?
                 .into_iter()
                 .find(|candidate| candidate.id == request_id);
-            // An apply whose outcome was not recorded, such as a timed-out
-            // call, cannot say whether its effect happened.
+            // An apply whose outcome could not be written cannot say whether
+            // its effect happened.
             if !recorded
                 && let Some(apply) = answered
                     .as_mut()
@@ -615,9 +615,9 @@ impl OrbitRuntime {
     }
 
     /// Phase 2, with the task lock released: run the apply tool once and
-    /// append its `decision_applied` outcome. Returns whether an outcome was
-    /// recorded; a timed-out call records none, so it reads `unknown`. The
-    /// answer stands either way, and nothing retries it.
+    /// append its `decision_applied` outcome; a timed-out call records
+    /// `unknown`. Returns whether an outcome was recorded. The answer stands
+    /// either way, and nothing retries it.
     fn run_plugin_decision_apply(&self, call: PluginApplyCall) -> bool {
         let PluginApplyCall {
             task_id,
@@ -635,13 +635,20 @@ impl OrbitRuntime {
                 None,
                 output.get("summary").and_then(Value::as_str).map(one_line),
             ),
+            // A timed-out call cannot say whether its effect happened. The
+            // outcome is recorded so every later read, in any process, sees
+            // `unknown` at once; nothing retries it.
             Err(error) if error.is_timeout() => {
                 tracing::warn!(
                     request = %request_id,
                     tool = %tool,
                     "decision apply tool timed out; its outcome is unknown and is not retried"
                 );
-                return false;
+                (
+                    DecisionApplyOutcome::Unknown,
+                    Some(error.wire_code().to_string()),
+                    Some("the apply call timed out; its effect is unknown".to_string()),
+                )
             }
             Err(error) => (
                 DecisionApplyOutcome::Failed,
