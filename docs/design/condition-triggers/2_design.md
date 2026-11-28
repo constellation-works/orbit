@@ -935,6 +935,10 @@ What is missing, and why B is phase 5:
 
 ### C. Disk at 90% → notify and GC
 
+This is the proposed phase 3 shape. Host scope and `notify` are not shipped: this Orbit refuses
+`scope: host` at load as `scope_unavailable`, and the condition schema has no `notify` key, so
+the file fails to load as written.
+
 ```yaml
 # .orbit/routines/disk-pressure-gc.yaml
 schemaVersion: 1
@@ -964,17 +968,25 @@ policy: {timeout_minutes: 30, overlap: forbid}
 
 What is missing:
 
-- **Notice delivery.** `notify` currently appears in the dashboard Automation view, in
-  `orbit automation explain` and in the clock log. The existing `orbit-decision-mail`
-  transport handles decision requests and digests behind the default-off decision channel
-  ([human decision channel](../human-decision-channel/2_design.md), phases 4 and 5); it
-  does not yet deliver these notices. The selected route is described in
+- **Notice delivery (proposed).** `notify` is not shipped, and a condition that fires posts
+  no notice. The shipped `ConditionTrigger` schema has no `notify` key and denies unknown
+  fields, so a routine that declares one fails to load. Host scope is refused at load too.
+  The current surfaces show condition state without any notification:
+  - the dashboard Automation view shows a condition's armed, holding and waiting counts,
+    fired subjects, pending actions, last fire and last skip;
+  - `orbit automation explain` shows its matches, closest misses, any stall and, for one
+    subject, each clause's value;
+  - the clock and the dashboard report a file that fails to load as a load diagnostic.
+    A load diagnostic does not mean an action fired.
+
+  The selected route is described in
   [Human-decision-channel §13](../human-decision-channel/2_design.md#137-condition-triggers-notify)
   and recorded in [The channel's notice is the fleet notice](../human-decision-channel/4_decisions.md#the-channels-notice-is-the-fleet-notice):
   `notify` posts a `warn` fleet notice for the channel to deliver. This reuses the
-  fleet-notice record, with no separate decision-store record or transport. That route is
-  still proposed work; this phase must settle a system author for a notice no agent or
-  operator posted and whether it waits `notice_after` or is sent at once.
+  fleet-notice record, with no separate decision-store record or transport. The existing
+  `orbit-decision-mail` transport delivers decision requests and digests, not these notices.
+  The route is still proposed work. This phase must settle a system author for a notice no
+  agent or operator posted, and whether such a notice waits `notice_after` or is sent at once.
 - **Other mounts.** Reading a mount other than the three sampled paths needs a declared
   extra path.
 - **Follower hosts.** dk-server-1's worktrees are where the disk fills. Adding
@@ -1198,9 +1210,13 @@ target: job:media_ingest_pipeline    # workspace-defined
    load-time refusal of a condition matching its own template output; [ORB-20265]
    repaired retained-state capacity handling, and [ORB-20266] included condition
    runs in routine fire history.
-3. **Host scope and notifications — not filed.** Host facts from the sampler, notice records in
-   the decision channel, the `notify` action, and `hosts:` (parsed since phase 1) with
-   follower evaluation of host-local GC actions (§4). Covers use case C on the owner and on followers.
+3. **Host scope and notifications — not filed.** Host facts from the sampler, the `notify`
+   action, and `hosts:` (parsed since phase 1) with follower evaluation of host-local GC
+   actions (§4). `notify` posts a `warn` fleet notice that the decision channel delivers, with
+   no separate record or transport ([Human-decision-channel §13.7](../human-decision-channel/2_design.md#137-condition-triggers-notify)).
+   Its open decisions are the system author for such a notice and whether it waits
+   `notice_after` or is sent at once. Covers use case C on the owner. A follower variant drops
+   `notify` until phase 6 relays its notice to the owner's channel.
 4. **File scope — not filed.** This phase adds:
    - roots, the `watch_roots` allowlist, and the rescan manifest;
    - plugin-seeded templated roots checked against plugin grants;
