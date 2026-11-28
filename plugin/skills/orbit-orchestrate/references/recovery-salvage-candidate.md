@@ -15,7 +15,12 @@ pull request, with its task in `review`, is resumed on that pull request once by
 the owner drain's next pass, when that drain holds the leaf's `--complete` and
 `--auto-fix` grants. An `--auto-fix` drain also hands a conflicting or red pull
 request of a task with no live run back to its stopped leaf's completion step,
-unless an operator holds the task. When you
+unless an operator holds the task. A leaf that succeeded at review without
+`--complete` is included when its pull request later conflicts or a required
+check fails: the drain adopts it only while the pull request still carries the
+head that leaf published, or an Orbit-audited clean refresh of it. A head that
+moved some other way is listed as `publication_identity_changed` and left
+alone. When you
 must decide what happens next, follow these steps:
 
 1. **Diagnose the preserved worktree.** On the host that owns it (`orbit run

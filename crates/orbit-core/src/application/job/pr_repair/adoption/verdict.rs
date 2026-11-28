@@ -598,8 +598,10 @@ impl OrbitRuntime {
         let check_runs_absent_hold =
             held.hold_code == Some(DeliveryRefusal::CheckRunsAbsent.error_code());
         // A drain pass adopts a leaf that ended at review only while the pull
-        // request still carries the head that leaf published; an operator's
-        // Fix PR names the task and takes the head as it is.
+        // request still carries the head that leaf published, or an
+        // Orbit-audited clean refresh of it. Any other head is
+        // `publication_identity_changed`. An operator's Fix PR names the task
+        // and takes the head as it is.
         let unwatched_review = ended_at_review && authority.drain_run_id.is_some();
         let identity_guarded = unwatched_review
             || held.auto_fix_hold

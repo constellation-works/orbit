@@ -75,7 +75,12 @@ It cannot be combined with `--pull` or `--stop`.
 - A blocked Orbit PR whose task no run is delivering any more is repaired out
   of run. Each `--auto-fix` drain pass hands it back to the task's newest
   failed, timed-out or interrupted leaf, rewound to completion, when the task
-  is in `review` or was blocked or requeued by that leaf's own delivery.
+  is in `review` or was blocked or requeued by that leaf's own delivery. A leaf
+  that succeeded without `--complete` is included when the pull request later
+  conflicts or a required check fails: the drain adopts it only while the pull
+  request still carries the head that leaf published, or an Orbit-audited clean
+  refresh of it. A head that moved some other way is listed as
+  `publication_identity_changed` and left alone.
 
   - The same ledger bounds it, each hand-back is recorded as `pr_auto_fix_out_of_run`,
     and `orbit run readiness` lists live repairs and the latest drain pass's
