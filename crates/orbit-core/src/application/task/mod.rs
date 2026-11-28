@@ -113,9 +113,9 @@ pub(crate) use blocked_recovery::{
 };
 pub use contention::LockContentionReport;
 pub(crate) use corpus_port::TaskCorpusPort;
-pub use decision::DecisionListProfile;
 #[cfg(feature = "test-support")]
 pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
+pub use decision::{DecisionListProfile, DecisionListQuery};
 pub(crate) use decision::{
     decision_request_json, is_plugin_decision_holder, resident_triage_refusal,
 };

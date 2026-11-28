@@ -1,5 +1,5 @@
-//! Human decision requests: the workspace's open-request list and the
-//! operator's answer action.
+//! Human decision requests: the workspace's request list, one request's
+//! read, and the operator's answer action.
 //!
 //! Listing mirrors `orbit.decision` action `list`; answering goes through the same
 //! core apply step as `orbit decision answer`
@@ -9,14 +9,14 @@
 //! nothing.
 
 use crate::state::run_read;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     DASHBOARD_PLUGIN_PAGE_ACTION, DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT,
 };
 use orbit_core::app::run::Command as RunCommand;
-use orbit_core::app::task::{DashboardAction, Outcome};
+use orbit_core::app::task::{DashboardAction, DecisionListQuery, Outcome};
 use orbit_types::task::DecisionGate;
 use serde::Deserialize;
 use serde_json::json;
@@ -25,20 +25,6 @@ use super::routines::{authorization_denied, authorized_caller};
 use super::tasks::human_comment_author;
 use super::{bad_request, blocking, non_empty_string, server_error};
 use crate::state::{DashboardState, Ws, WsCore};
-
-/// Query string for `GET /api/decisions`.
-#[derive(Debug, Default, Deserialize)]
-pub(super) struct DecisionListQuery {
-    /// Only requests waiting on this gate.
-    #[serde(default)]
-    gate: Option<String>,
-    /// Only requests on this task.
-    #[serde(default)]
-    task_id: Option<String>,
-    /// Include answered, superseded and expired requests.
-    #[serde(default)]
-    include_closed: bool,
-}
 
 /// Body of `POST /api/decisions/:id/answer`.
 #[derive(Debug, Default, Deserialize)]
@@ -54,19 +40,73 @@ pub(super) struct DecisionAnswerBody {
     author: Option<String>,
 }
 
-/// `GET /api/decisions` — decision requests across the workspace.
-pub(super) async fn list_decisions(
-    Ws(runtime): Ws,
-    Query(query): Query<DecisionListQuery>,
-) -> Response {
-    let gate = query.gate;
-    let task_id = query.task_id;
-    let include_closed = query.include_closed;
+/// Parse the query string of `GET /api/decisions`: `state` and `gate`
+/// repeat or comma-separate, `task_id`, `topic`, `q`, `projection`,
+/// `limit`, `offset` and `include_closed` take one value, and other keys
+/// (such as `workspace`) are ignored. Value checks are core's.
+fn decision_list_query(raw: Option<&str>) -> Result<DecisionListQuery, String> {
+    let mut query = DecisionListQuery::default();
+    let count = |key: &str, value: &str| {
+        value
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| format!("{key} must be a non-negative integer"))
+    };
+    let text = |value: &str| Some(value.trim().to_string()).filter(|value| !value.is_empty());
+    for (key, value) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
+        let list = || {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        match key.as_ref() {
+            "state" => query.states.extend(list()),
+            "gate" => query.gates.extend(list()),
+            "task_id" => query.task_id = text(&value),
+            "topic" => query.topic = text(&value),
+            "q" => query.q = text(&value),
+            "projection" => query.projection = text(&value),
+            "limit" => query.limit = Some(count("limit", &value)?),
+            "offset" => query.offset = Some(count("offset", &value)?),
+            "include_closed" => {
+                query.include_closed = match value.trim() {
+                    "true" => true,
+                    "false" | "" => false,
+                    _ => return Err("include_closed must be true or false".to_string()),
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(query)
+}
+
+/// `GET /api/decisions` — decision requests across the workspace, with the
+/// filters, paging and projection of `orbit.decision` action `list`.
+pub(super) async fn list_decisions(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> Response {
+    let query = match decision_list_query(raw.as_deref()) {
+        Ok(query) => query,
+        Err(message) => return bad_request(message),
+    };
     match blocking("decision list", move || {
-        run_read(
-            &runtime,
-            RunCommand::decision_requests(gate.as_deref(), task_id.as_deref(), include_closed),
-        )
+        run_read(&runtime, RunCommand::decision_requests(query))
+    })
+    .await
+    {
+        Ok(value) => Json(value).into_response(),
+        Err(response) => *response,
+    }
+}
+
+/// `GET /api/decisions/{id}` — one request as `orbit.decision` action `show`
+/// serves it: the record, its effective state and its resolution. Read-only;
+/// an unknown id is a 404.
+pub(super) async fn show_decision(Ws(runtime): Ws, Path(id): Path<String>) -> Response {
+    match blocking("decision show", move || {
+        run_read(&runtime, RunCommand::decision_request_shown(&id))
     })
     .await
     {

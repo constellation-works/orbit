@@ -1,12 +1,13 @@
 use crate::OrbitRuntime;
 use crate::application::task::decision_request_json;
 use crate::application::task::{
-    AgentDecisionRaise, DecisionListProfile, DecisionSubmitCaller, DecisionSubmitParams,
+    AgentDecisionRaise, DecisionListProfile, DecisionListQuery, DecisionSubmitCaller,
+    DecisionSubmitParams,
 };
 use crate::runtime::authorization::resolved_caller_capabilities;
+use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::operation::OperationVerb;
-use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::task::AgentDecisionOptionInput;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
@@ -23,27 +24,21 @@ pub(super) fn dispatch(
     let input = verb.spec().parse_input(input)?;
     match verb {
         DecisionVerb::List => {
-            let gate = input.optional_string("gate")?;
-            let task_id = input.optional_string("task_id")?;
-            let topic = input.optional_string("topic")?;
-            let include_closed = input.optional_bool("include_closed")?.unwrap_or(false);
-            runtime.list_decision_requests_projected(
-                gate.as_deref(),
-                task_id.as_deref(),
-                topic.as_deref(),
-                include_closed,
-                DecisionListProfile::Tool,
-            )
+            let query = DecisionListQuery {
+                states: input.optional_string_list("state")?.unwrap_or_default(),
+                gates: input.optional_string_list("gate")?.unwrap_or_default(),
+                task_id: input.optional_string("task_id")?,
+                topic: input.optional_string("topic")?,
+                q: input.optional_string("q")?,
+                projection: input.optional_string("projection")?,
+                limit: input.optional_count("limit")?,
+                offset: input.optional_count("offset")?,
+                include_closed: input.optional_bool("include_closed")?.unwrap_or(false),
+            };
+            runtime.list_decision_requests_projected(&query, DecisionListProfile::Tool)
         }
         DecisionVerb::Show => {
-            let id = input.required_string("id")?;
-            let request = runtime.get_decision_request(&id)?.ok_or_else(|| {
-                OrbitError::decision_refused(
-                    DecisionRefusalCode::RequestNotFound,
-                    format!("no decision request `{id}` in this workspace; see `orbit decision list --all` or `orbit.decision` with action `list` and `include_closed: true` for valid request IDs"),
-                )
-            })?;
-            Ok(decision_request_json(&request))
+            runtime.decision_request_shown(&input.required_string("id")?)
         }
         DecisionVerb::Raise => {
             let options = input

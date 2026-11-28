@@ -66,6 +66,17 @@ requests on held work (or all with `include_closed`), filtered by `gate`,
 expiry and derived effective state (`open`, `answered`, `superseded` or
 `expired`). Seeing a request never answers it.
 
+For past answers, pass `state` (repeatable: `open`, `answered`, `superseded`,
+`expired`), repeatable `gate`, `q` (every term must appear, case-insensitively,
+in the question, topic, answer labels and consequences, note, request id or
+task id) and `projection: "summary"` for one compact row per request (its
+chosen `answer`, `answered_by`, `answered_at`, `has_note` and
+`off_recommendation`, without options or binding). A listing that includes a
+closed state is newest first and returns at most `limit` requests (50 by
+default, 200 at most) from `offset`; `total` counts every match and
+`truncated` says more remain. Read one request in full with action `show`. An
+earlier answer is evidence, never a rule.
+
 Channel administration (`orbit decision channel register|list|revoke|rotate-key`)
 is operator CLI only (refused from agent envelopes and plugin callbacks):
 `register` generates the channel key, mirrors it to the bound plugin's

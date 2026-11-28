@@ -72,7 +72,7 @@ use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task::{
-    CrewUsagePressure, DecisionApplyToolState, ExternalMergeSettlement,
+    CrewUsagePressure, DecisionApplyToolState, DecisionListQuery, ExternalMergeSettlement,
     ExternalMergeSettlementProfile, InfraBlockedTask, LockContentionReport,
     PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput, ProviderLimitReading,
     ProviderUsageStatus, TaskAddParams, TaskArtifactRead, TaskListFilter, TaskListQuery,

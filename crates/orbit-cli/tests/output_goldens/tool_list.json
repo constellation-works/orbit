@@ -852,9 +852,21 @@
         ]
       },
       {
+        "name": "state",
+        "description": "list: Only these effective states.",
+        "param_type": "string_list",
+        "required": false,
+        "enum": [
+          "open",
+          "answered",
+          "superseded",
+          "expired"
+        ]
+      },
+      {
         "name": "gate",
-        "description": "list: Only requests waiting on this gate.",
-        "param_type": "string",
+        "description": "list: Only requests waiting on these gates.",
+        "param_type": "string_list",
         "required": false,
         "enum": [
           "agent_request",
@@ -884,6 +896,34 @@
         "name": "include_closed",
         "description": "list: Include answered, superseded, and expired requests.",
         "param_type": "boolean",
+        "required": false
+      },
+      {
+        "name": "q",
+        "description": "list: Every whitespace-separated term must appear, case-insensitively, in the question, topic, answer labels and consequences, note, request ID or task ID.",
+        "param_type": "string",
+        "required": false
+      },
+      {
+        "name": "projection",
+        "description": "list: full (default) returns whole records; summary returns one row per request with its answer and no options, binding or note.",
+        "param_type": "string",
+        "required": false,
+        "enum": [
+          "full",
+          "summary"
+        ]
+      },
+      {
+        "name": "limit",
+        "description": "list: Page size, 1-200.",
+        "param_type": "integer",
+        "required": false
+      },
+      {
+        "name": "offset",
+        "description": "list: Matches to skip before the page.",
+        "param_type": "integer",
         "required": false
       },
       {

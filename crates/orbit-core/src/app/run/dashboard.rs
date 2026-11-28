@@ -36,7 +36,7 @@ use crate::application::job::scripts::grant_request::ScriptGrantOverview;
 use crate::application::job::{
     EscalationTriageSubmitError, TaskAutoFixError, TaskPilotSubmission, TaskPilotSubmitError,
 };
-use crate::application::task::{DecisionListProfile, TerminalTaskDates};
+use crate::application::task::{DecisionListProfile, DecisionListQuery, TerminalTaskDates};
 use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
 use crate::runtime::engine::{FirstImplementEdits, OrchestratorInvocationMetrics};
@@ -183,18 +183,15 @@ dashboard_reads! {
     task_riskiness_model() -> TaskRiskinessModel = "task-riskiness-model",
         |rt| codebase::task_riskiness_model(rt);
     /// Decision requests across the workspace, in the dashboard's profile.
-    decision_requests(gate: Option<&'a str>, task_id: Option<&'a str>, include_closed: bool)
-        -> Value = "decision-requests",
-        |rt| rt.list_decision_requests_projected(
-            gate,
-            task_id,
-            None,
-            include_closed,
-            DecisionListProfile::Dashboard,
-        );
+    decision_requests(query: DecisionListQuery) -> Value = "decision-requests",
+        |rt| rt.list_decision_requests_projected(&query, DecisionListProfile::Dashboard);
     /// One decision request.
     decision_request(id: &'a str) -> Option<DecisionRequest> = "decision-request",
         |rt| rt.get_decision_request(id);
+    /// One decision request as `orbit.decision` action `show` serves it,
+    /// refused as not found when no task carries it.
+    decision_request_shown(id: &'a str) -> Value = "decision-request-shown",
+        |rt| rt.decision_request_shown(id);
     /// The directory holding the audit trail's blobs.
     audit_blob_root() -> PathBuf = "audit-blob-root",
         |rt| Ok(rt.data_root().join("state").join("audit").join("blobs"));

@@ -5,7 +5,7 @@ use super::decision_answer::raise_block_triage;
 use super::failed_publication::{escalated_completion_fixture, escalated_handoff_fixture};
 use super::*;
 use orbit_common::OrbitError;
-use orbit_core::application::task::DecisionListProfile;
+use orbit_core::application::task::{DecisionListProfile, DecisionListQuery};
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, HandoffLandingPullRequest, LeasePullRequest, MergedPullRequest,
@@ -200,10 +200,11 @@ fn owner_lands_green_handoff_and_refusals_change_nothing() {
         let listed = f
             .runtime
             .list_decision_requests_projected(
-                Some("block_triage"),
-                Some(&f.task),
-                None,
-                false,
+                &DecisionListQuery {
+                    gates: vec!["block_triage".into()],
+                    task_id: Some(f.task.clone()),
+                    ..Default::default()
+                },
                 profile,
             )
             .unwrap();

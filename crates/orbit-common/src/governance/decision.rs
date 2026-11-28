@@ -60,13 +60,29 @@ const GATES: &[EnumValue] = &[
     EnumValue::plain("script_grant"),
 ];
 
+const STATES: &[EnumValue] = &[
+    EnumValue::plain("open"),
+    EnumValue::plain("answered"),
+    EnumValue::plain("superseded"),
+    EnumValue::plain("expired"),
+];
+
+const PROJECTIONS: &[EnumValue] = &[EnumValue::plain("full"), EnumValue::plain("summary")];
+
 const LIST_FILTER: &[ParamSpec] = &[
     both(
+        "state",
+        ParamType::EnumList(STATES),
+        "Only these effective states. Default: open, or every state with include_closed.",
+        CliArgKind::flag("state"),
+        "Only requests in this effective state, repeatable. Default: open, or every state with --all",
+    ),
+    both(
         "gate",
-        ParamType::Enum(GATES),
-        "Only requests waiting on this gate.",
+        ParamType::EnumList(GATES),
+        "Only requests waiting on these gates.",
         CliArgKind::flag("gate"),
-        "Only requests waiting on this gate",
+        "Only requests waiting on this gate, repeatable",
     ),
     both(
         "task_id",
@@ -89,13 +105,45 @@ const LIST_FILTER: &[ParamSpec] = &[
         CliArgKind::flag("all"),
         "Include answered, superseded and expired requests",
     ),
+    both(
+        "q",
+        ParamType::String,
+        "Every whitespace-separated term must appear, case-insensitively, in the question, topic, answer labels and consequences, note, request ID or task ID.",
+        CliArgKind::flag("q"),
+        "Only requests whose question, topic, answers, note, request id or task id hold every term, case-insensitively",
+    ),
+    both(
+        "projection",
+        ParamType::Enum(PROJECTIONS),
+        "full (default) returns whole records; summary returns one row per request with its answer and no options, binding or note.",
+        CliArgKind::flag("projection"),
+        "full returns whole records; summary returns one row per request with its answer",
+    ),
+    both(
+        "limit",
+        ParamType::Integer,
+        "Page size, 1-200. Default: 50 when a closed state is listed, else every open request.",
+        CliArgKind::flag("limit"),
+        "Page size, 1 to 200. Default: 50 when closed requests are listed, else every open request",
+    ),
+    both(
+        "offset",
+        ParamType::Integer,
+        "Matches to skip before the page.",
+        CliArgKind::flag("offset"),
+        "Matching requests to skip before the page",
+    ),
 ];
 
 const LIST: OperationSpec<DecisionVerb> = OperationSpec {
     verb: DecisionVerb::List,
     cli_path: &["list"],
     tool_name: "orbit.decision.list",
-    tool_description: "List open human decision requests on held work (or all with include_closed), read-only. Details: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
+    tool_description: concat!(
+        "List open human decision requests on held work (or closed ones with include_closed or state), read-only. ",
+        "Closed listings are newest first and paged (limit 50 by default; total and truncated report the rest). ",
+        "Details: the orbit skill's references/tool-surface-decisions.md, section `Decision requests`.",
+    ),
     cli_about: "List decision requests held work is waiting on",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
