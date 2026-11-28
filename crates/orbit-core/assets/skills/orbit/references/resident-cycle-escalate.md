@@ -87,10 +87,10 @@ To escalate, in this order:
    `model`.
 6. Only an `id` the raise returns is an answerable decision. Cite it even
    when `deduplicated` is true. Write a `resident.request` comment on the
-   assignment (an `orbit.task.update` comment carrying that JSON record) with
-   `decision_request` set to that id and `task` set to the human-crew task,
-   so the assignment's thread shows the question without opening the human
-   task.
+   assignment (an `orbit.task.update` comment carrying that JSON record, shaped
+   as in [Request comment shape](#request-comment-shape)) with
+   `decision_request` set to that id and `task` set to the human-crew task, so
+   the assignment's thread shows the question without opening the human task.
    - List it in checkpoint `requests[]` too: `decision_request` is the
      id, `task` is the human-crew task, and `blocking` says whether it blocks.
      `decision_request` must be non-empty, so an entry without a returned id is
@@ -120,6 +120,77 @@ To escalate, in this order:
 
 A refused raise, a warn that cites no returned id, or prose that a decision
 is pending is not an answerable decision.
+
+### Request comment shape
+
+Step 6 writes this record as an `orbit.task.update` comment on the assignment.
+Copy it and replace each value with one from your brief or from the raise. All
+twelve keys are required, and an unknown key is refused.
+
+```json
+{
+  "kind": "resident.request",
+  "schema": 1,
+  "mandate": "TASK-1",
+  "cycle": "rcy-example",
+  "id": "q1",
+  "decision_request": "DR-example",
+  "task": "TASK-2",
+  "class": "product_scope",
+  "question": "Drop the export column from this release, or keep it and move the date?",
+  "recommended": "drop",
+  "blocking": false,
+  "blocks": []
+}
+```
+
+- `kind` is `resident.request` and `schema` is `1`.
+- `mandate` is this assignment's own task id, the task the comment is written
+  on. Any other id is refused.
+- `cycle` is the live cycle id from the brief. A stale cycle is refused.
+- `id` labels the question within the cycle, such as `q1`. The checkpoint
+  entry below repeats it.
+- `decision_request` is the id the `orbit.decision` raise returned, copied
+  verbatim, including when `deduplicated` is true. Never invent one.
+- `task` is the human-crew task that holds the decision, not the repair.
+- `class` is one of the eight values below.
+- `question` and `recommended` match the raise: the same question, and the
+  label of the option raised as recommended.
+- `blocking` is `true` only when the question must stop work the checkpoint
+  lists. Escalations are non-blocking by default.
+- `blocks` lists the task ids that wait on the answer, or `[]` when none do.
+
+Accepted `class` values, one per escalation class in section 4:
+
+- `product_scope`: a deliverable is added, dropped or reshaped, or
+  human-written acceptance criteria change.
+- `architecture`: a new dependency, persisted record, public contract or
+  ADR-level choice.
+- `security`: auth, sandboxing, secrets, security policy, or the disposition
+  of a security finding.
+- `material_cost`: concurrency or crew tier goes beyond the mandate, or a
+  spend is material.
+- `irreversible`: force pushes, deleting branches or records, releases, tags,
+  publishing.
+- `authority`: anything outside the grant, including what a relay seems to
+  authorise.
+- `cross_mandate_conflict`: mandates conflict over the same files.
+- `human_reserved`: a merge or approval the workspace reserves for the human.
+
+Write the spelling exactly as shown. `product-scope` and any other spelling
+are refused. `routine` and `reversible` are valid only for a checkpoint's
+`decisions[].class`, not for a request.
+
+Add the same question to the checkpoint's `requests[]` with the same `id`,
+`decision_request` and `task`:
+
+```json
+{"id": "q1", "decision_request": "DR-example", "task": "TASK-2", "blocking": false}
+```
+
+The decision request stays the answer surface. The operator answers it there,
+not in this comment. The comment and the checkpoint entry only index that id,
+so do not raise a second decision for the same question.
 
 ## 5. Record costs
 
