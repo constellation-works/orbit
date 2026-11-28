@@ -128,7 +128,13 @@ fn is_delivery_outcome(message: &str) -> bool {
         return false;
     };
     if reason.starts_with("delivery_evidence_stale:") {
-        return true;
+        // This code also covers forge-read gaps and contradictory merge
+        // states. Only a reported head that moved away from this run's
+        // published candidate is an expected delivery outcome, and only
+        // while the task remains in review.
+        return reason.contains(" reports headrefoid '")
+            && reason.contains(" but this run published '")
+            && reason.contains("the task stays in review");
     }
     if !reason.contains("the task stays in review") || !reason.starts_with("pr_complete: ") {
         return false;
