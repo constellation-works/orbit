@@ -1678,7 +1678,7 @@ fi
 
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
-for moved_subject in app/gc unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission; do
+for moved_subject in app/gc unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed; do
   if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
     ! inherent_calls_into "$core_src" "$moved_subject" 'adapter|bootstrap|composition' '' '' "$core_src"; then
     echo "orbit-core ${moved_subject/\//::} must reach adapters, bootstrap and composition through application-owned ports"
@@ -1701,13 +1701,13 @@ if dependency_matches -n 'crate::application::automation\b|(super::)+automation\
 fi
 
 # [ORB-17936] `task` is the lowest of the ten modules above contracts. It
-# reaches `job`, `review`, `distributed`,
+# reaches `job`, `review`, `unit::distributed`,
 # `unit::sweep_filing` and `unit::workspace_auto` only through the ports it
 # owns (`TaskJobPort`, `TaskReviewPort`, `TaskDistributedPort`,
-# `TaskSweepFilingPort`, `TaskWorkspaceAutoPort`), which those modules
-# implement on `OrbitRuntime` or, for `unit::sweep_filing` and
-# `unit::workspace_auto`, on their `TaskPort` bound in `app::port`. Task never
-# names `unit::pull_drain`; the higher-unit path guard below rejects it. A
+# `TaskSweepFilingPort`, `TaskWorkspaceAutoPort`), which `job` and `review`
+# implement on `OrbitRuntime` and the units implement on their `TaskPort`
+# bound in `app::port`. Task never names `unit::distributed` or
+# `unit::pull_drain`; the higher-unit path guard below rejects them. A
 # path, a grouped tree, a `super::` chain that climbs out of `task` into one of
 # them, or a call to an inherent method they define is a reintroduced edge
 # [ORB-17972], [ORB-22003]. The names are derived from their
@@ -1732,7 +1732,7 @@ fi
 # decision rules, task history, tasks and blobs through `task::base_revision`.
 # Task reaches it only through
 # `TaskCorpusPort`, implemented on `app::agent::TaskPort` and bound in `app::port`.
-task_upper_modules='job|review|distributed|tag_instructions'
+task_upper_modules='job|review|tag_instructions'
 # Same-named methods on other types are not upper inherent methods; only
 # these exact lines are allowed: store reads through `stores().jobs()` and
 # `stores().tasks()`.
@@ -1783,21 +1783,8 @@ fi
 
 # [ORB-17937] `job` reaches the distributed drain and pull settlement only
 # through the ports it owns (`JobDrainPort`, `JobPullSettlementPort`), which
-# `distributed` implements on `OrbitRuntime` and `unit::pull_drain` implements
-# on an adapter bound in `app::port`. The higher-unit path guard below checks
-# the pull settlement edge. A path into `distributed` or a call to one of its
-# inherent methods (derived from its `impl OrbitRuntime` blocks [ORB-22003])
-# is a reintroduced edge.
-job_drain_modules='distributed'
-if dependency_matches -n "crate::application::(${job_drain_modules})\\b" \
-  "$app_src/job" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U "crate::application::\\{[^}]*\\b(${job_drain_modules})\\b" \
-    "$app_src/job" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" job "$job_drain_modules" '' '' ||
-  ! super_chains_into "$app_src" job "$job_drain_modules"; then
-  echo "orbit-core job must reach distributed and pull_drain through job::JobDrainPort and job::JobPullSettlementPort"
-  fail=1
-fi
+# `unit::distributed` and `unit::pull_drain` implement on adapters bound in
+# `app::port`. The higher-unit path guard below checks both edges.
 
 # [ORB-17938] `job` reaches review admission, state automation, backlog
 # admission and the auto drain's concurrency mode and leaf settlement only
@@ -1843,24 +1830,25 @@ fi
 # edge.
 
 # Fail when production code under application module `$1` names one of the
-# `|`-separated higher modules `$2` or calls one of the `|`-separated inherent
-# methods and functions `$3` (empty for none).
+# `|`-separated higher application modules `$2` (empty for none) or calls one
+# of the `|`-separated inherent methods and functions `$3` (empty for none).
+# The higher-unit path guard below checks `unit::distributed`.
 guard_upper_layer() {
   local module="$1" higher="$2" calls="$3"
-  if dependency_matches -n "crate::application::(${higher})\\b" \
-    "$app_src/$module" -g '*.rs' -g '!**/tests/**' ||
-    dependency_matches -n -U "crate::application::\\{[^}]*\\b(${higher})\\b" \
-      "$app_src/$module" -g '*.rs' -g '!**/tests/**' ||
+  if { [[ -n "$higher" ]] && dependency_matches -n "crate::application::(${higher})\\b" \
+    "$app_src/$module" -g '*.rs' -g '!**/tests/**'; } ||
+    { [[ -n "$higher" ]] && dependency_matches -n -U "crate::application::\\{[^}]*\\b(${higher})\\b" \
+      "$app_src/$module" -g '*.rs' -g '!**/tests/**'; } ||
     { [[ -n "$calls" ]] && dependency_matches -n "\\b(${calls})\\s*(::<[^>]*>)?\\s*\\(" \
       "$app_src/$module" -g '*.rs' -g '!**/tests/**'; } ||
-    ! super_chains_into "$app_src" "$module" "$higher"; then
-    echo "orbit-core ${module} must reach ${higher//|/, } only through ports the lower module owns"
+    { [[ -n "$higher" ]] && ! super_chains_into "$app_src" "$module" "$higher"; }; then
+    echo "orbit-core ${module} must reach ${higher:+${higher//|/, }, }unit::distributed only through ports the lower module owns"
     fail=1
   fi
 }
-guard_upper_layer automation 'review|distributed' \
+guard_upper_layer automation 'review' \
   'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_boundary'
-guard_upper_layer review 'distributed' \
+guard_upper_layer review '' \
   'admission_boundary|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id'
 
 # The moved pull drain still reaches the adapter through PullTransportPort and
@@ -1871,10 +1859,17 @@ if ! super_chains_into "$core_src" unit/pull_drain 'crate::adapter|crate::bootst
   fail=1
 fi
 
+# The moved distributed drain reaches the higher units only through the ports
+# it owns, which they implement on adapters bound in app::port.
+if ! super_chains_into "$core_src" unit/distributed 'crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
+  echo "orbit-core unit::distributed must reach higher units through ports the lower module owns"
+  fail=1
+fi
+
 # Only the lower-owned ports reach the moved units from application code.
-# The pull settlement and admission adapters are bound in app::port.
-for lower_module in contracts task job automation review distributed; do
-  if ! super_chains_into "$app_src" "$lower_module" 'crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
+# The drain, pull settlement and admission adapters are bound in app::port.
+for lower_module in contracts task job automation review; do
+  if ! super_chains_into "$app_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
     echo "orbit-core ${lower_module} must reach higher units through ports the lower module owns"
     fail=1
   fi
@@ -1917,12 +1912,16 @@ done
 # reached, is a reintroduced edge. The downward edges from `app::auto_task`
 # stay legal.
 auto_task_path='crate::app::auto_task'
-for auto_task_consumer in automation job distributed; do
+for auto_task_consumer in automation job; do
   if ! super_chains_into "$app_src" "$auto_task_consumer" "$auto_task_path" named-path; then
     echo "orbit-core ${auto_task_consumer} must reach app::auto_task through its auto-task port bound in app::port"
     fail=1
   fi
 done
+if ! super_chains_into "$core_src" unit/distributed "$auto_task_path" named-path; then
+  echo "orbit-core unit::distributed must reach app::auto_task through its auto-task port bound in app::port"
+  fail=1
+fi
 # app::experiment reads tasks, runs, claim receipts, tag instructions and agent
 # facts. Lower modules that need experiment operations use their own ports
 # bound in app::port. Agent facts have no dependency on experiment.
@@ -1933,12 +1932,16 @@ if ! super_chains_into "$core_src/app" experiment 'crate::adapter|crate::bootstr
 fi
 
 experiment_path='crate::app::experiment'
-for experiment_consumer in task job distributed tag_instructions.rs; do
+for experiment_consumer in task job tag_instructions.rs; do
   if ! super_chains_into "$app_src" "$experiment_consumer" "$experiment_path" named-path; then
     echo "orbit-core ${experiment_consumer%.rs} must reach app::experiment through its experiment port bound in app::port"
     fail=1
   fi
 done
+if ! super_chains_into "$core_src" unit/distributed "$experiment_path" named-path; then
+  echo "orbit-core unit::distributed must reach app::experiment through its experiment port bound in app::port"
+  fail=1
+fi
 if ! super_chains_into "$core_src/app" agent "$experiment_path" named-path; then
   echo "orbit-core app::agent must not name app::experiment"
   fail=1
@@ -1951,12 +1954,16 @@ fi
 # [ORB-22708] Landing sits above distributed. Task owns the pure
 # handoff-to-claim read. Review reaches dispatch through its own
 # ReviewLandingDispatchPort, bound in app::port.
-for lower_module in task job review distributed; do
+for lower_module in task job review; do
   if ! super_chains_into "$app_src" "$lower_module" 'crate::unit::landing' named-path; then
     echo "orbit-core ${lower_module} must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
     fail=1
   fi
 done
+if ! super_chains_into "$core_src" unit/distributed 'crate::unit::landing' named-path; then
+  echo "orbit-core unit::distributed must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
+  fail=1
+fi
 
 # The routine app sits above automation and app::auto_task, and consumes clock
 # and schedule display contracts without a back-edge. The resident app reads

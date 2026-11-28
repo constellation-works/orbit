@@ -11,7 +11,7 @@ impl OrbitRuntime {
     /// follower handoffs, without changing claim or landing authority.
     pub fn repair_missing_handoff_pr_refs(&self) -> Result<Vec<String>, OrbitError> {
         self.ensure_coordination_task_write_permitted()?;
-        let boundary = self.owner_commit_boundary()?;
+        let boundary = crate::app::port::JobDrain(self).owner_commit_boundary()?;
         let mut repaired = Vec::new();
         for task in
             self.list_tasks_filtered(Some(TaskStatus::Review), None, None, None, None, None)?

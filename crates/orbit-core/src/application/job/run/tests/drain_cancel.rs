@@ -543,7 +543,7 @@ fn forced_pull_cancel_releases_admissions_persisted_during_stop_and_keeps_inheri
         json!({"destination": destination()}),
     );
     assert_eq!(
-        runtime.pull_drain_admissions(&selected.run_id).unwrap(),
+        crate::unit::distributed::pull_drain_admissions(&runtime, &selected.run_id).unwrap(),
         vec![inherited]
     );
 
@@ -619,8 +619,7 @@ fn forced_pull_cancel_stops_a_late_launch_without_touching_another_live_drains_a
     );
     let theirs = admission(&runtime, &owner, &other, LocalPullPhase::Launching);
     assert!(
-        runtime
-            .pull_drain_admissions(&selected.run_id)
+        crate::unit::distributed::pull_drain_admissions(&runtime, &selected.run_id)
             .unwrap()
             .is_empty()
     );

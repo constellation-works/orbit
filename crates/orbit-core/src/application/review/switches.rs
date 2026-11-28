@@ -307,7 +307,11 @@ fn review_switches_under(
         // The listed hosts' claims are what reviews here, admitted under the
         // owner's claim ship mode; a follower resolves the crew itself, but
         // an unset one refuses every claim.
-        if runtime.owner_delivery_ship().mode == "local" {
+        if crate::app::port::ReviewDistributed(runtime)
+            .owner_delivery_ship()
+            .mode
+            == "local"
+        {
             before_landing_problems.push(format!(
                 "review.before_landing_hosts ({}) lists machines, but this workspace ships \
                  locally and opens no pull request to review, so their claims are refused",
@@ -321,7 +325,7 @@ fn review_switches_under(
             ));
         }
     }
-    if let Some(owner) = runtime.drain_owner_machine()
+    if let Some(owner) = crate::app::port::ReviewDistributed(runtime).drain_owner_machine()
         && hosts.value.contains(&owner)
     {
         before_landing_warnings.push(format!(

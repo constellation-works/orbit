@@ -66,38 +66,40 @@ pub(super) fn reserve(
         return Ok(PilotTaskReservation::Reserved(BTreeMap::new()));
     }
     let mut operation_started = false;
-    let result = runtime.owner_commit_boundary()?.with_admission(|| {
-        operation_started = true;
-        let mut held = active_task_pilot_preparations(runtime)?;
-        held.retain(|task_id, holders| {
-            if let Some(run_id) = run_id {
-                holders.remove(run_id);
+    let result = crate::app::port::JobDrain(runtime)
+        .owner_commit_boundary()?
+        .with_admission(|| {
+            operation_started = true;
+            let mut held = active_task_pilot_preparations(runtime)?;
+            held.retain(|task_id, holders| {
+                if let Some(run_id) = run_id {
+                    holders.remove(run_id);
+                }
+                !holders.is_empty() && task_ids.contains(task_id)
+            });
+            let Some(run_id) = run_id else {
+                return Ok(held);
+            };
+            let mut reservations = Reservations {
+                schema_version: SCHEMA_VERSION,
+                runs: BTreeMap::new(),
+            };
+            for (holder, tasks) in read(runtime)?.runs {
+                if holder != run_id && run_is_live(runtime, &holder)? {
+                    reservations.runs.insert(holder, tasks);
+                }
             }
-            !holders.is_empty() && task_ids.contains(task_id)
+            let reserved = task_ids
+                .iter()
+                .filter(|task_id| !held.contains_key(*task_id))
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            if !reserved.is_empty() {
+                reservations.runs.insert(run_id.to_string(), reserved);
+            }
+            write(runtime, &reservations)?;
+            Ok(held)
         });
-        let Some(run_id) = run_id else {
-            return Ok(held);
-        };
-        let mut reservations = Reservations {
-            schema_version: SCHEMA_VERSION,
-            runs: BTreeMap::new(),
-        };
-        for (holder, tasks) in read(runtime)?.runs {
-            if holder != run_id && run_is_live(runtime, &holder)? {
-                reservations.runs.insert(holder, tasks);
-            }
-        }
-        let reserved = task_ids
-            .iter()
-            .filter(|task_id| !held.contains_key(*task_id))
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        if !reserved.is_empty() {
-            reservations.runs.insert(run_id.to_string(), reserved);
-        }
-        write(runtime, &reservations)?;
-        Ok(held)
-    });
     match result {
         Ok(held) => Ok(PilotTaskReservation::Reserved(held)),
         // Only a typed acquisition timeout before entering the reservation

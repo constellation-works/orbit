@@ -45,7 +45,8 @@ fn mark_old(pair: &Pair, leaf: &str, pid: u32, long_identity: bool) {
 }
 
 fn owner_reason(pair: &Pair, leaf: &str) -> String {
-    let settlements = pair.wire.owner.leaf_settlements(None, false).unwrap();
+    let settlements =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
     let settlement = settlements
         .iter()
         .find(|settlement| settlement.leaf_run_id.as_deref() == Some(leaf))

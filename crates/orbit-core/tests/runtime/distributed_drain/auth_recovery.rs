@@ -275,8 +275,7 @@ fn auth_probe_backoff_recovery_fixture(binary: &str) {
     assert!(recovery.recovered_at.is_some());
     assert_eq!(recovery.recovery_source.as_deref(), Some("auth_probe"));
     assert!(
-        pair.follower
-            .pull_drain_crew_window(&drain)
+        orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
             .unwrap()
             .unwrap()
             .auth_exclusions
@@ -361,11 +360,10 @@ fn only_declared_auth_exclusions_probe_and_timeout_keeps_them_excluded() {
             "{diagnostic}"
         );
         if expect_probe {
-            let window = pair
-                .follower
-                .pull_drain_crew_window(&drain)
-                .unwrap()
-                .unwrap();
+            let window =
+                orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(window.auth_exclusions.len(), 1);
             assert_eq!(window.auth_exclusions[0].attempts, 1);
             assert!(window.auth_exclusions[0].next_probe_at.unwrap() > Utc::now());

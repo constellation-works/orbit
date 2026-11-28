@@ -227,7 +227,7 @@ fn assessment_author(
     Ok(runtime
         .stored_run_state(run_id)?
         .as_ref()
-        .and_then(|state| runtime.pilot_assessment_crew(state)))
+        .and_then(|state| crate::app::port::TaskDistributed(runtime).pilot_assessment_crew(state)))
 }
 
 /// `task`'s triager: a draw from the subject's `workflow.purpose_crews` pool,

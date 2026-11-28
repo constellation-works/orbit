@@ -103,16 +103,15 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
                 .unwrap();
             let before = reset(&pair, ledger);
             if refusal == "replay" {
-                pair.wire
-                    .owner
-                    .serve_claim_settle(
-                        &session(FOLLOWER),
-                        &claim.claim_id,
-                        Some(&leaf),
-                        mutation(fail, original.clone()),
-                        ClaimAttribution::default(),
-                    )
-                    .unwrap();
+                orbit_core::unit::distributed::serve_claim_settle(
+                    &pair.wire.owner,
+                    &session(FOLLOWER),
+                    &claim.claim_id,
+                    Some(&leaf),
+                    mutation(fail, original.clone()),
+                    ClaimAttribution::default(),
+                )
+                .unwrap();
             } else if refusal == "revoked" {
                 pair.wire
                     .owner
@@ -135,21 +134,19 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
             carry.ledgers = vec![missing.clone(), replacement];
             let claims_before = pair.owner_claims();
             let task_before = pair.owner_task(&claim.task_id);
-            let error = pair
-                .wire
-                .owner
-                .serve_claim_settle(
-                    &session(if refusal == "machine" {
-                        "hm_other"
-                    } else {
-                        FOLLOWER
-                    }),
-                    &claim.claim_id,
-                    Some(if refusal == "run" { "wrong-run" } else { &leaf }),
-                    mutation(fail, incoming),
-                    ClaimAttribution::default(),
-                )
-                .expect_err("unauthorized or changed settlement must be refused");
+            let error = orbit_core::unit::distributed::serve_claim_settle(
+                &pair.wire.owner,
+                &session(if refusal == "machine" {
+                    "hm_other"
+                } else {
+                    FOLLOWER
+                }),
+                &claim.claim_id,
+                Some(if refusal == "run" { "wrong-run" } else { &leaf }),
+                mutation(fail, incoming),
+                ClaimAttribution::default(),
+            )
+            .expect_err("unauthorized or changed settlement must be refused");
             if refusal == "replay" {
                 assert!(
                     matches!(&error, OrbitError::InvalidInput(s) if s == "mutation_mismatch"),
@@ -199,16 +196,15 @@ fn settlement_review_scope_and_replay_preserve_operator_reset() {
                 _ => carry.executor_machine_id = "hm_other".into(),
             }
             carry.ledgers.push(unrelated.clone());
-            pair.wire
-                .owner
-                .serve_claim_settle(
-                    &session(FOLLOWER),
-                    &claim.claim_id,
-                    Some(&leaf),
-                    mutation(fail, incoming),
-                    ClaimAttribution::default(),
-                )
-                .expect_err("a foreign carry must be refused before any mutation");
+            orbit_core::unit::distributed::serve_claim_settle(
+                &pair.wire.owner,
+                &session(FOLLOWER),
+                &claim.claim_id,
+                Some(&leaf),
+                mutation(fail, incoming),
+                ClaimAttribution::default(),
+            )
+            .expect_err("a foreign carry must be refused before any mutation");
             assert_eq!(read(&pair, &ledger.lineage_key), None);
             assert_eq!(read(&pair, &unrelated.lineage_key), None);
             assert_eq!(pair.owner_task(&claim.task_id), task_before);

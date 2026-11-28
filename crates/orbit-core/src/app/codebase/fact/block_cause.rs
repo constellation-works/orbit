@@ -11,10 +11,10 @@ use chrono::{DateTime, Utc};
 use orbit_store::contract::{ClaimSettlementKind, ExecutionClaimPhase};
 
 use crate::OrbitRuntime;
-use crate::application::distributed::LeafSettlement;
 pub(crate) use crate::application::task::{
     SettledFailure, actor_kind, classify_block, entry_marks_run,
 };
+use crate::unit::distributed::LeafSettlement;
 
 /// Every failed claim's settlement, by task, for `claim_failed` entries
 /// written before their note named the cause. An owner whose claims cannot
@@ -22,8 +22,7 @@ pub(crate) use crate::application::task::{
 pub(crate) fn failed_claim_settlements(
     runtime: &OrbitRuntime,
 ) -> BTreeMap<String, Vec<SettledFailure>> {
-    let settlements = runtime
-        .leaf_settlements(None, false)
+    let settlements = crate::unit::distributed::leaf_settlements(runtime, None, false)
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "codebase analytics: claim settlements unreadable");
             Vec::new()

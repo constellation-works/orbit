@@ -742,7 +742,9 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             ..Default::default()
         };
         let pull = |request_id: &str| {
-            let probe = runtime.drain_probe(&session, &Default::default()).unwrap();
+            let probe =
+                orbit_core::unit::distributed::drain_probe(&runtime, &session, &Default::default())
+                    .unwrap();
             let mut request = crate::admission_test_support::admission_request(
                 request_id.into(),
                 AdmissionRunContext {
@@ -753,7 +755,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
                 probe.ship,
             );
             request.caller_version = probe.binary_version;
-            runtime.serve_task_pull(&session, &request).unwrap()
+            orbit_core::unit::distributed::serve_task_pull(&runtime, &session, &request).unwrap()
         };
         assert!(
             submit()

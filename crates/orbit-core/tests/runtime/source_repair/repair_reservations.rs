@@ -49,7 +49,7 @@ fn pulled_repair_releases_only_after_verified_drop() {
     published_repair_drop(true);
 }
 
-fn pull_repair(f: &Fixture) -> orbit_core::application::distributed::TaskPullResponse {
+fn pull_repair(f: &Fixture) -> orbit_core::unit::distributed::TaskPullResponse {
     use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
     let session = ToolSessionContext {
         caller_machine_id: Some("hm_follower".into()),
@@ -58,10 +58,9 @@ fn pull_repair(f: &Fixture) -> orbit_core::application::distributed::TaskPullRes
         effective_capabilities: std::collections::BTreeSet::from([McpCapability::Agent]),
         ..Default::default()
     };
-    let probe = f
-        .runtime
-        .drain_probe(&session, &Default::default())
-        .unwrap();
+    let probe =
+        orbit_core::unit::distributed::drain_probe(&f.runtime, &session, &Default::default())
+            .unwrap();
     let request = serde_json::from_value(json!({
         "request_id": "repair-reservations-pull",
         "caller_version": probe.binary_version, "caller_schema": probe.protocol_schema,
@@ -69,7 +68,7 @@ fn pull_repair(f: &Fixture) -> orbit_core::application::distributed::TaskPullRes
         "review_gate": true, "ship": probe.ship,
         "run_context": {"run_id": "repair-reservations-drain", "job_name": "workspace_pull_pipeline"}
     })).unwrap();
-    f.runtime.serve_task_pull(&session, &request).unwrap()
+    orbit_core::unit::distributed::serve_task_pull(&f.runtime, &session, &request).unwrap()
 }
 
 fn published_repair_drop(use_pull: bool) {

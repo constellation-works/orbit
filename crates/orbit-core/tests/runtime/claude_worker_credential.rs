@@ -8,9 +8,9 @@
 
 use orbit_common::OrbitError;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::distributed::WorkspacePullRequest;
 use orbit_core::application::job::{JobRunListParams, SubmissionKind};
 use orbit_core::runtime::OrbitRuntime;
+use orbit_core::unit::distributed::WorkspacePullRequest;
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
 
@@ -152,7 +152,8 @@ fn a_claude_provider_alias_is_excluded_and_refused_like_its_canonical_provider()
     assert!(refusal.contains(REMEDY_MARK), "{refusal}");
 
     let allowed = ["writer".to_string()];
-    let refusal = match runtime.submit_workspace_pull_run(
+    let refusal = match orbit_core::unit::distributed::submit_workspace_pull_run(
+        &runtime,
         WorkspacePullRequest {
             selector: "owner-machine/ws_claude_credential",
             for_seconds: Some(60),
@@ -237,7 +238,8 @@ fn a_pull_drain_without_a_worker_credential_refuses_a_claude_only_window_before_
     for writer in ["writer", "writer@high"] {
         let allowed = [writer.to_string()];
 
-        let refusal = match runtime.submit_workspace_pull_run(
+        let refusal = match orbit_core::unit::distributed::submit_workspace_pull_run(
+            &runtime,
             WorkspacePullRequest {
                 selector: "owner-machine/ws_claude_credential",
                 for_seconds: Some(60),

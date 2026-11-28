@@ -369,7 +369,7 @@ impl OrbitRuntime {
     /// drain is still carrying (it dispatches none: its leaves are recorded
     /// as pull admissions).
     fn remaining_children(&self, run_id: &str) -> Result<Vec<RemainingDrainChild>, OrbitError> {
-        let mut remaining = self
+        let mut remaining = crate::app::port::JobDrain(self)
             .drain_claimed_leaves(run_id)?
             .into_iter()
             .map(|leaf| RemainingDrainChild {

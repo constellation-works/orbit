@@ -6,7 +6,7 @@ use orbit_store::contract::{ExecutorCapability, ExecutorCensus};
 use orbit_types::task::TaskStatus;
 
 use crate::OrbitRuntime;
-use crate::application::distributed::DistributedAdmissionPort;
+use crate::unit::distributed::DistributedAdmissionPort;
 
 /// Adapter binding the distributed admission port to the admission unit.
 pub(crate) struct DistributedPort<'a>(pub(crate) &'a OrbitRuntime);

@@ -441,7 +441,7 @@ fn unsupported_on_this_os(def: &ExecutorDef) -> bool {
 /// authentication: `provider-auth:claude`, or `provider-auth:claude/<crew>`
 /// for a crew that sets `env` and so is its own account.
 fn provider_auth_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
-    match runtime.active_pull_auth_exclusions() {
+    match crate::unit::distributed::active_pull_auth_exclusions(runtime) {
         Ok(exclusions) => exclusions
             .into_iter()
             .map(|exclusion| WorkspaceDoctorResult {

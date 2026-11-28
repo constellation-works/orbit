@@ -124,9 +124,6 @@ pub mod test_support {
     pub use crate::application::automation::source::SOURCE_ELAPSED_ENV;
     pub use crate::application::automation::source::test_support::with_delivery_source_clock;
     pub use crate::application::automation::with_reset_probe_hook;
-    pub use crate::application::distributed::admission_checkpoint::{
-        with_claim_settle_checkpoint, with_pull_admission_checkpoint,
-    };
     pub use crate::application::job::crew_pools::{
         with_crew_backfill_checkpoint, with_crew_draw_quantile, with_crew_selection_checkpoint,
         without_auto_effort_exploration,
@@ -167,6 +164,9 @@ pub mod test_support {
     pub use crate::unit::backlog_forecast::{
         COMPUTE_BUDGET_ENV as BACKLOG_FORECAST_COMPUTE_BUDGET_ENV,
         MAX_GENERATED_ENV as BACKLOG_FORECAST_MAX_GENERATED_ENV,
+    };
+    pub use crate::unit::distributed::admission_checkpoint::{
+        with_claim_settle_checkpoint, with_pull_admission_checkpoint,
     };
     pub use crate::unit::landing::with_landing_retry_reservation_hook;
     pub use crate::unit::managed_asset::with_auto_task_manifest_read_hook;
@@ -303,7 +303,6 @@ pub(crate) use app::routine::RoutineSeedIdentity;
 pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
 pub(crate) use app::workspace::reconcile_workspace_managed_artifacts;
 pub(crate) use application::contracts::DrainEntryPoint;
-pub(crate) use application::distributed::WorkspacePullRequest;
 pub(crate) use application::job::{
     AutoDrainRequest, CatalogReferenceLayer, DrainAdmissionsStopRequest,
     DrainWindowExtensionRequest, DrainWorkerLimitRequest, PipelineInvokeResult, PipelineWaitEntry,
@@ -323,6 +322,7 @@ pub(crate) use orbit_types::workflow::{JobRun, JobRunState, JobRunStep};
 pub(crate) use runtime::OrbitRuntime;
 pub(crate) use runtime::engine::ResolvedCrewProjection;
 pub(crate) use unit::backlog_forecast::BacklogForecastHistory;
+pub(crate) use unit::distributed::WorkspacePullRequest;
 pub(crate) use unit::workspace_auto::{FleetReadinessFacts, IDLE_WITH_WORK_DAYS, IdleWithWork};
 
 use orbit_runtime::paths;

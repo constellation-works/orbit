@@ -30,7 +30,8 @@ pub(crate) fn record_pool_crew_health(
         {
             return Ok(());
         }
-        let window = runtime.crew_window_from(
+        let window = crate::unit::distributed::crew_window_from(
+            runtime,
             run_id,
             recorded.and_then(|state| state.pull_drain.pull_crew_preflight),
         )?;

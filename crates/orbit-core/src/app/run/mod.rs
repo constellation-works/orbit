@@ -82,11 +82,6 @@ pub use crate::application::contracts::{
     ClaimedLeafStage, DrainClaimedLeaf, PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome,
     SUPERVISOR_LOCAL_REVIEW_SCOPE,
 };
-pub use crate::application::distributed::{
-    FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PULL_START_CONFLICT_ARG_IDS,
-    PULL_START_HOST_REQUIRES_ARG_ID, PullStartOptionsSupplied, WorkspacePullRequest,
-    pull_start_review_refusal,
-};
 pub use crate::application::job::{
     ActivityInvocationEvidence, AutoDrainRequest, AutoDrainSubmissionProfile,
     AutoDrainSubmissionReceipt, CatalogReferenceLayer, DrainAdmissionsStopOutcome,
@@ -103,6 +98,11 @@ pub use crate::application::job::{
     run_upgrade_paused,
 };
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
+pub use crate::unit::distributed::{
+    FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PULL_START_CONFLICT_ARG_IDS,
+    PULL_START_HOST_REQUIRES_ARG_ID, PullStartOptionsSupplied, WorkspacePullRequest,
+    pull_start_review_refusal,
+};
 pub use orbit_runtime::HostLifetime;
 pub use orbit_runtime::audit::run::{
     AuditStepOutcome, RunAuditEvent, RunAuditStep, RunProviderProcess, RunScriptExecution,

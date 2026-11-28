@@ -227,7 +227,7 @@ impl OrbitRuntime {
         // already executing is settled or recovered, never shipped beside
         // itself. Saturation does not stand an operator's explicit invocation
         // down — the leaf definition's own `max_active_runs` bounds it.
-        self.admit_explicit_drain_entry(
+        crate::app::port::JobDrain(self).admit_explicit_drain_entry(
             crate::application::contracts::DrainEntryPoint::ExplicitShip,
             task_ids,
         )?;
@@ -409,11 +409,11 @@ impl OrbitRuntime {
         self.require_workspace_claim("orbit.workflow.auto", request.claim_token)?;
         // [ORB-12500] An explicit owner drain is owner coordination work; a
         // replica executes through pull instead of running one locally.
-        self.admit_explicit_drain_entry(
+        crate::app::port::JobDrain(self).admit_explicit_drain_entry(
             crate::application::contracts::DrainEntryPoint::OwnerDrain,
             &[],
         )?;
-        self.drain_git_protection_preflight()?;
+        crate::app::port::JobDrain(self).drain_git_protection_preflight()?;
         let crews =
             self.drain_crews_runnable_here(self.canonical_allowed_crews(request.allowed_crews)?)?;
         let workflow_job_id = orbit_types::workflow::WORKSPACE_AUTO_PIPELINE_JOB;

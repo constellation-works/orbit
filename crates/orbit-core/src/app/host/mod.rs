@@ -338,7 +338,7 @@ pub fn run(ports: Ports<'_>, command: Command) -> Result<Outcome, Error> {
 
 /// This machine's Orbit version, as a probe compares it.
 pub fn local_binary_version() -> &'static str {
-    crate::application::distributed::owner_binary_version()
+    crate::unit::distributed::owner_binary_version()
 }
 
 /// This machine's distributed-drain protocol fingerprint.

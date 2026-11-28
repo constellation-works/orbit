@@ -26,7 +26,7 @@ pub(super) fn probe(
     transport: &std::sync::Arc<dyn orbit_tools::DrainOwnerTransport>,
     destination: &PullDestination,
 ) -> Result<ProbeVerdict, OrbitError> {
-    let report = crate::application::distributed::probe_pull_contract(
+    let report = crate::unit::distributed::probe_pull_contract(
         transport.as_ref(),
         &destination.selector,
         captured_before_pr(runtime, run_id)?,
@@ -96,7 +96,7 @@ fn reviewer_refusal(
     run_id: &str,
     ship: &AdmissionShipContract,
 ) -> Result<Option<String>, OrbitError> {
-    if let Some(refusal) = runtime.claimed_review_refusal(ship) {
+    if let Some(refusal) = crate::unit::distributed::claimed_review_refusal(runtime, ship) {
         return Ok(Some(refusal));
     }
     let Some(crew) = ship
@@ -127,7 +127,7 @@ fn reviewer_refusal(
 pub(super) fn captured_before_pr(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
     Ok(
         crate::application::review::run_review_admission(runtime, run_id)?.map_or_else(
-            || runtime.local_review_before_pr(),
+            || crate::unit::distributed::local_review_before_pr(runtime),
             |admission| admission.gates_pr(),
         ),
     )

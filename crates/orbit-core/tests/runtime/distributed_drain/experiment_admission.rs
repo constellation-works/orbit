@@ -238,25 +238,25 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "fixture operator".into(),
         );
         assert!(matches!(pin, Err(OrbitError::InvalidInput(_))));
-        owner
-            .serve_claim_settle(
-                &ToolSessionContext {
-                    caller_machine_id: Some(FOLLOWER.into()),
-                    process_machine_id: Some(OWNER.into()),
-                    transport: Some(McpTransport::SshMcp),
-                    effective_capabilities: BTreeSet::from([McpCapability::Agent]),
-                    ..Default::default()
-                },
-                &claim.claim_id,
-                Some(&first),
-                ClaimMutation::Fail(ClaimEvidence {
-                    summary: Some("fixture completes admission checks".into()),
-                    crew: Some("luna".into()),
-                    ..Default::default()
-                }),
-                orbit_store::contract::ClaimAttribution::default(),
-            )
-            .unwrap();
+        orbit_core::unit::distributed::serve_claim_settle(
+            owner,
+            &ToolSessionContext {
+                caller_machine_id: Some(FOLLOWER.into()),
+                process_machine_id: Some(OWNER.into()),
+                transport: Some(McpTransport::SshMcp),
+                effective_capabilities: BTreeSet::from([McpCapability::Agent]),
+                ..Default::default()
+            },
+            &claim.claim_id,
+            Some(&first),
+            ClaimMutation::Fail(ClaimEvidence {
+                summary: Some("fixture completes admission checks".into()),
+                crew: Some("luna".into()),
+                ..Default::default()
+            }),
+            orbit_store::contract::ClaimAttribution::default(),
+        )
+        .unwrap();
         owner
             .update_task_as_human(
                 &claim.task_id,

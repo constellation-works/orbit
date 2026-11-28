@@ -2326,7 +2326,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(claim["claim"]["phase"], "revoked", "release: {claim:#}");
     assert_eq!(claim["bound_run"]["machine_id"], FOLLOWER, "release");
     assert_eq!(claim["bound_run"]["run_id"], leaf, "release");
-    let settlements = owner.leaf_settlements(None, false).unwrap();
+    let settlements = orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap();
     let settlement = &settlements[0];
     assert_eq!(settlement.kind, Some(ClaimSettlementKind::Release));
     assert_eq!(settlement.evidence, "baseline_red", "release");
@@ -2496,7 +2496,7 @@ fn a_settled_follower_release_completes_on_current_review_evidence() {
     assert_eq!(completed["job_run_machine"]["machine_id"], FOLLOWER);
     assert!(owner_jobs.get_job_run(&leaf).unwrap().is_none(), "release");
     assert_eq!(
-        owner.leaf_settlements(None, false).unwrap()[0].kind,
+        orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap()[0].kind,
         Some(ClaimSettlementKind::Release),
         "release"
     );

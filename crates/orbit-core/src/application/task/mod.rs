@@ -133,7 +133,7 @@ pub use decision_rules::{
     CorpusRuleStatus, ProposedCorpusDocument, citable_decision_rules, consolidate_decision_corpus,
     corpus_content_digest, parse_decision_rules,
 };
-pub(in crate::application) use distributed_port::TaskDistributedPort;
+pub(crate) use distributed_port::TaskDistributedPort;
 pub(crate) use distributed_port::execution_claim_phase_label;
 pub(crate) use escalation_triage_steps::PILOT_WARNING_TRIAGED_EVENT;
 pub(crate) use escalation_triage_steps::{PilotWarningCandidacy, pilot_warning_candidacy};

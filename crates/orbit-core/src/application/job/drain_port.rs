@@ -5,10 +5,9 @@
 //! under a host provider hold, and cancel, stop and worker execution settle
 //! the pull admissions a run carries. `distributed` and `pull_drain` own
 //! those rules, and both also drive job runs, so a direct call from here
-//! would close a cycle. These ports are the way in: `distributed` and
-//! `pull_drain` provide their implementations. The former implements
-//! `JobDrainPort` on [`OrbitRuntime`](crate::OrbitRuntime), and
-//! `app::port` binds the latter's runtime-backed adapter.
+//! would close a cycle. These ports are the way in: `unit::distributed` and
+//! `unit::pull_drain` implement them on runtime-backed adapters bound in
+//! `app::port`.
 //!
 //! [ORB-17939] `review`'s handoff console and `automation`'s pilot
 //! reservations read the owner's commit boundary, and the console the
@@ -29,7 +28,7 @@ use crate::application::contracts::{
 /// Drain admission and owner coordination reads job code calls,
 /// implemented by `distributed`. `review` and `automation` call its owner
 /// reads too.
-pub(in crate::application) trait JobDrainPort {
+pub(crate) trait JobDrainPort {
     /// Admit an operator's explicit `entry_point` invocation over
     /// `task_ids`, or refuse it the way the shared drain entry decision
     /// does.

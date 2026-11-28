@@ -109,9 +109,7 @@ fn a_busy_owner_release_backs_the_drain_off_and_it_claims_again_in_the_window() 
     let failure = released_failure(&pair, &first);
     assert_eq!(failure["class"], "transient", "{failure}");
     assert_eq!(failure["owner_busy"], true, "{failure}");
-    let window = pair
-        .follower
-        .pull_drain_crew_window(&drain)
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
         .unwrap()
         .expect("a pull drain has a crew window");
     assert_eq!(window.host_suppressed, None, "{window:#?}");
@@ -177,9 +175,7 @@ fn busy_owner_releases_past_the_episode_bound_suppress_the_host_naming_the_count
     let settled = pair.pass(&drain);
     assert_eq!(settled["admitted"], 0, "{settled}");
 
-    let window = pair
-        .follower
-        .pull_drain_crew_window(&drain)
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
         .unwrap()
         .expect("a pull drain has a crew window");
     let suppressed = window

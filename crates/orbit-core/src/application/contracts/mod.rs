@@ -62,7 +62,7 @@ pub(in crate::application) use pilot::SUPERSEDED_BY_SOURCE;
 pub(crate) use pilot::{PilotFingerprints, PilotTaskReservation};
 pub(crate) use published_delivery::PublishedDelivery;
 pub use pull_run_detail::{OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement};
-pub(in crate::application) use pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
+pub(crate) use pull_settlement::SETTLEMENT_REFUSAL_REMEDY;
 pub use pull_settlement::{PullSettlementEntry, PullSettlementOutcome};
 pub(crate) use retry_key::RetryKey;
 pub use review_layer::SUPERVISOR_LOCAL_REVIEW_SCOPE;

@@ -46,13 +46,13 @@ pub(super) fn latest_claim_experiment_treatments(
     }
     // An unreadable receipt leaves the claim's treatment unknown, as it
     // did when each receipt opened its own boundary.
-    let boundary = rt.admission_boundary().ok();
+    let boundary = crate::unit::distributed::admission_boundary(rt).ok();
     let mut latest: BTreeMap<String, ClaimTreatment> = BTreeMap::new();
     for (task, (at, inspection)) in claims {
         let capture = boundary
             .as_ref()
             .and_then(|boundary| {
-                OrbitRuntime::admitted_claim_receipt(boundary, &inspection.claim).ok()
+                crate::unit::distributed::admitted_claim_receipt(boundary, &inspection.claim).ok()
             })
             .and_then(|receipt| receipt.experiments);
         let entry = capture.as_ref().and_then(|capture| {

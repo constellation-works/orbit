@@ -253,7 +253,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let host_shutdown_holding = runtime.host_shutdown_admission_hold();
     // [ORB-13901] The live drain's own throttle when this process has not
     // sampled long enough to judge sustained pressure itself.
-    let resource = runtime.admission_resource_throttle();
+    let resource = crate::unit::distributed::admission_resource_throttle(runtime);
     let shared_occupancy = shared_leaf_occupancy(runtime)?;
     let unthrottled_slots = if admissions_stopped || host_shutdown_holding.is_some() {
         0
@@ -445,7 +445,7 @@ pub(super) fn readiness_snapshot_with_detail(
     // Recent authentication failures, grouped by host and provider, dropped
     // once a successful run of that provider on that host that started after
     // the failure is on record.
-    let provider_auth_failures = runtime.provider_auth_failures(now);
+    let provider_auth_failures = crate::unit::distributed::provider_auth_failures(runtime, now);
 
     let mut payload = json!({
         "crew_pool_warnings": status_state.as_ref().filter(|_| active_drain.is_some() || pull_drain.is_none()).or(pull_state.as_ref()).map(|state| state.pull_drain.pool_crew_exclusion_warnings()).unwrap_or_default(),

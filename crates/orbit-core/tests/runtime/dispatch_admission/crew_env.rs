@@ -459,8 +459,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             .with_drain_owner_transport(probe.clone());
         let submit = |runtime: &OrbitRuntime, names: &[String], pull: bool| {
             if pull {
-                runtime.submit_workspace_pull_run(
-                    orbit_core::application::distributed::WorkspacePullRequest {
+                orbit_core::unit::distributed::submit_workspace_pull_run(
+                    runtime,
+                    orbit_core::unit::distributed::WorkspacePullRequest {
                         selector: "credential-owner/ws_review_option",
                         for_seconds: Some(60),
                         allowed_crews: names,

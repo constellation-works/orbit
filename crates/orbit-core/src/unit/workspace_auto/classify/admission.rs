@@ -9,12 +9,12 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::gc;
-use crate::application::distributed::OwnerRepairDrain;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
 use crate::unit::admission::{
     ClaimHolders, DeferralReason, GapFit, GapFitMode, PassError, ResourceGate,
     allowlist_from_input, backlog_snapshot, record_owner_census, report_stuck_head,
 };
+use crate::unit::distributed::OwnerRepairDrain;
 
 use super::super::drains::{
     DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_leaf_runs,
@@ -295,8 +295,9 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     // [ORB-17303] A stopped landing's repair is offered to its original
     // executor first. Once the fallback window has passed, this owner pulls
     // it into one of these slots; until then the pass names who it waits on.
-    let repairs = runtime
-        .owner_repair_fallback(&OwnerRepairDrain {
+    let repairs = crate::unit::distributed::owner_repair_fallback(
+        runtime,
+        &OwnerRepairDrain {
             drain_run_id: drain_run_id(input),
             action,
             held: if admissions_stopped {
@@ -308,8 +309,9 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
             },
             max_active_leaf_runs,
             free_slots: slots.free_slots,
-        })
-        .map_err(|error| PassError::store(action, "read pending landing repairs", error))?;
+        },
+    )
+    .map_err(|error| PassError::store(action, "read pending landing repairs", error))?;
     let wave = AdmissionWave::build(AdmissionWaveInput {
         snapshot: &snapshot,
         claimed: &claimed,

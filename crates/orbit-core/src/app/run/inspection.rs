@@ -1,11 +1,9 @@
 use super::{Command, Operation};
 use crate::OrbitError;
-use crate::application::distributed::LeafSettlement;
-use crate::application::distributed::{
-    FollowerRunObserver, LeafHydrationReport, LeafHydrationRequest,
-};
 use crate::runtime::host_resource::accuracy::{AccuracySelection, ForecastAccuracy};
 use crate::runtime::host_resource::profile::ProfileSet;
+use crate::unit::distributed::LeafSettlement;
+use crate::unit::distributed::{FollowerRunObserver, LeafHydrationReport, LeafHydrationRequest};
 use chrono::{DateTime, Utc};
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use std::sync::Arc;
@@ -43,7 +41,9 @@ impl<'a> Command<'a, Vec<LeafSettlement>> {
     pub fn settlements(since: Option<DateTime<Utc>>, reconcile: bool) -> Self {
         Self::new(
             Operation::command("run", "settlements").target(Some("execution_claim"), None),
-            move |core| core.runtime().leaf_settlements(since, reconcile),
+            move |core| {
+                crate::unit::distributed::leaf_settlements(core.runtime(), since, reconcile)
+            },
         )
     }
 }
@@ -103,7 +103,7 @@ impl<'a> Command<'a, LeafHydrationReport> {
                         )),
                     };
                 let (request, observer) = make_observer(root, caller)?;
-                rt.hydrate_leaf_run_evidence(&request, &observer)
+                crate::unit::distributed::hydrate_leaf_run_evidence(rt, &request, &observer)
             },
         )
     }

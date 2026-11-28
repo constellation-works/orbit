@@ -40,7 +40,8 @@ impl OrbitRuntime {
             candidate: candidate.clone(),
             footprint_widening: accepted.handoff.footprint_widening,
             required_commands: accepted.required_commands,
-            owner_completion_authority: self.external_merge_completion_authority(),
+            owner_completion_authority: crate::app::port::TaskDistributed(self)
+                .external_merge_completion_authority(),
             review: None,
             known_red: Vec::new(),
             light_delivery: self.owner_light_delivery(&accepted.handoff.task_id, candidate)?,

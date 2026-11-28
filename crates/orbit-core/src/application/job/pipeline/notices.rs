@@ -127,7 +127,9 @@ impl OrbitRuntime {
         });
         SubmissionNotices {
             kind,
-            resource_throttle: throttled.then(|| self.admission_throttle()).flatten(),
+            resource_throttle: throttled
+                .then(|| crate::app::port::JobDrain(self).admission_throttle())
+                .flatten(),
             validation_env_warning: self.validation_env_preflight_warning(),
             host_os_backlog_warning: (kind == SubmissionKind::Drain)
                 .then(|| self.host_os_backlog_warning())

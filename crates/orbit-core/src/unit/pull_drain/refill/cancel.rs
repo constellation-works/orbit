@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::application::contracts::DrainClaimedLeaf;
-use crate::application::distributed::{OwnerAnswer, PullPassRecord};
+use crate::unit::distributed::{OwnerAnswer, PullPassRecord};
 use crate::unit::pull_drain::drain::PullDrain;
 use crate::unit::pull_drain::settle::reclaim_settled_leaf_build_output;
 
@@ -27,7 +27,10 @@ pub(super) fn cancelling_pass(
     let cause = cancel_cause(cancel);
     // Only what this drain carries: another live drain's work is its own.
     let mut error = None;
-    let carried = carried_admissions(|| runtime.pull_drain_admissions(run_id), &mut error);
+    let carried = carried_admissions(
+        || crate::unit::distributed::pull_drain_admissions(runtime, run_id),
+        &mut error,
+    );
     let carries = |record: &LocalPullAdmission| {
         carried
             .iter()
@@ -48,14 +51,17 @@ pub(super) fn cancelling_pass(
         error.get_or_insert(failure.to_string());
     }
     let reclaimed_build_bytes = reclaim_settled_leaf_build_output(runtime, &settled_before_pass);
-    let unsettled = match runtime.pull_drain_admissions(run_id) {
+    let unsettled = match crate::unit::distributed::pull_drain_admissions(runtime, run_id) {
         Ok(records) => Some(records.len()),
         Err(failure) => {
             error.get_or_insert(failure.to_string());
             None
         }
     };
-    let waiting_leaves = waiting_leaves(|| runtime.pull_drain_claimed_leaves(run_id), &mut error);
+    let waiting_leaves = waiting_leaves(
+        || crate::unit::distributed::pull_drain_claimed_leaves(runtime, run_id),
+        &mut error,
+    );
     let mut done = unsettled == Some(0);
     if done && let Err(failure) = runtime.complete_graceful_drain_cancel(run_id) {
         // The drain stays running and the next pass tries again.
@@ -70,7 +76,8 @@ pub(super) fn cancelling_pass(
             "cancelling pull drain pass did not complete; retrying next iteration",
         );
     }
-    let health = runtime.record_pull_pass(
+    let health = crate::unit::distributed::record_pull_pass(
+        runtime,
         run_id,
         PullPassRecord {
             resource_throttle: None,

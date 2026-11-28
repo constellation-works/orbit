@@ -240,12 +240,10 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
         leaf.pair.follower.run_review_layer(&repair_leaf).unwrap(),
         json!({"timing": "none", "source": "claim"})
     );
-    let pull_claim = leaf
-        .pair
-        .follower
-        .pull_leaf_claim(&repair_leaf)
-        .unwrap()
-        .expect("pull_claim for repair leaf");
+    let pull_claim =
+        orbit_core::unit::distributed::pull_leaf_claim(&leaf.pair.follower, &repair_leaf)
+            .unwrap()
+            .expect("pull_claim for repair leaf");
     assert_eq!(pull_claim.owner_review_timing, ReviewTiming::None);
     assert_eq!(
         pull_claim.repairs_claim_id.as_deref(),
@@ -259,11 +257,9 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
         "{}",
         pull_claim.describe()
     );
-    let claimed_leaves = leaf
-        .pair
-        .follower
-        .pull_drain_claimed_leaves(&leaf.drain)
-        .unwrap();
+    let claimed_leaves =
+        orbit_core::unit::distributed::pull_drain_claimed_leaves(&leaf.pair.follower, &leaf.drain)
+            .unwrap();
     assert!(
         claimed_leaves.iter().any(|entry| {
             entry.leaf_run_id == repair_leaf
@@ -437,12 +433,10 @@ fn claimed_landing_repair_retains_before_landing_contract_and_enforces_exact_rep
             .unwrap(),
         json!({"timing": "before-landing", "source": "claim"})
     );
-    let pull_claim = first
-        .pair
-        .follower
-        .pull_leaf_claim(&repair_leaf_id)
-        .unwrap()
-        .expect("pull_claim for repair leaf");
+    let pull_claim =
+        orbit_core::unit::distributed::pull_leaf_claim(&first.pair.follower, &repair_leaf_id)
+            .unwrap()
+            .expect("pull_claim for repair leaf");
     assert_eq!(pull_claim.owner_review_timing, ReviewTiming::BeforeLanding);
     assert_eq!(
         pull_claim.repairs_claim_id.as_deref(),

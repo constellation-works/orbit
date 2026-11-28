@@ -1,7 +1,7 @@
 //! Pull-drain health: protocol skew on the latest pull, validation gates that
 //! drifted from the owner's, and follower settlements not yet delivered.
 
-use crate::application::distributed::PendingPullSettlements;
+use crate::unit::distributed::PendingPullSettlements;
 
 use crate::app::doctor::*;
 
@@ -96,7 +96,7 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(
         let Some(run) = runs.first() else {
             return Ok(None);
         };
-        runtime.pull_gate_drift(&run.run_id).map(Some)
+        crate::unit::distributed::pull_gate_drift(runtime, &run.run_id).map(Some)
     };
     match inspect() {
         Ok(None) => check(

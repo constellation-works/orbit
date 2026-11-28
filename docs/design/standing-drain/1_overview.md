@@ -34,7 +34,7 @@ operator-only, so no resident can submit a drain. The explicit ship route is sep
 `orbit run ship`, `orbit.workflow` action `ship` and the dashboard's ship submit a
 `task_auto_pipeline` run directly, for the task ids they name or, with none, a run whose worker
 discovers the backlog work itself. It needs no live drain, and it passes the same entry admission as the owner drain
-(`drain_entry_admission` in `crates/orbit-core/src/application/distributed/entry.rs`), which
+(`drain_entry_admission` in `crates/orbit-core/src/unit/distributed/entry.rs`), which
 refuses every entry point on a replica. The admission ladder, which covers
 pilot, approval, auto-concurrency, build budget and host labels, is in
 [distributed-drain](../distributed-drain/2_design.md). This scope adds none of that. It adds the

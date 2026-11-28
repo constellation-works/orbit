@@ -300,7 +300,7 @@ fn seed_stopped_follower_repair_pending(
     };
     let request = AdmissionRequest {
         request_id: "follower-initial-admission".to_string(),
-        caller_version: orbit_core::application::distributed::owner_binary_version().to_string(),
+        caller_version: orbit_core::unit::distributed::owner_binary_version().to_string(),
         caller_schema: DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
         caller_fingerprint: Some(distributed_drain_protocol_fingerprint().to_string()),
         caller_before_pr: false,
@@ -319,20 +319,19 @@ fn seed_stopped_follower_repair_pending(
         labels: Vec::new(),
         admissible: None,
     };
-    let pull = owner
-        .serve_task_pull(&follower_session, &request)
+    let pull = orbit_core::unit::distributed::serve_task_pull(owner, &follower_session, &request)
         .expect("admit follower claim");
     let claim = pull.receipt.claim.expect("follower claim");
     assert_eq!(claim.task_id, task_id);
 
-    owner
-        .serve_claim_bind(
-            &follower_session,
-            &claim.claim_id,
-            "jrun-follower-leaf",
-            ship,
-        )
-        .expect("bind follower leaf");
+    orbit_core::unit::distributed::serve_claim_bind(
+        owner,
+        &follower_session,
+        &claim.claim_id,
+        "jrun-follower-leaf",
+        ship,
+    )
+    .expect("bind follower leaf");
 
     let candidate = HandoffCandidate {
         repository: owner.workspace_id().unwrap(),
@@ -541,7 +540,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
                 &owner_selector,
                 "orbit.drain.probe",
                 json!({
-                    "caller_version": orbit_core::application::distributed::owner_binary_version(),
+                    "caller_version": orbit_core::unit::distributed::owner_binary_version(),
                     "caller_schema": DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
                     "caller_fingerprint": distributed_drain_protocol_fingerprint(),
                     "caller_before_pr": false,
@@ -569,8 +568,7 @@ fn federated_drain_owner_routes_local_repair_pull_in_process_and_keeps_remote_an
         // superseded follower claim.
         let pull_request = AdmissionRequest {
             request_id: "owner-repair-req-1".to_string(),
-            caller_version: orbit_core::application::distributed::owner_binary_version()
-                .to_string(),
+            caller_version: orbit_core::unit::distributed::owner_binary_version().to_string(),
             caller_schema: DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
             caller_fingerprint: Some(distributed_drain_protocol_fingerprint().to_string()),
             caller_before_pr: false,

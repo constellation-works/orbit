@@ -234,7 +234,8 @@ impl OrbitRuntime {
         // own unlaunched claims on its next pass.
         result.pull_settlements =
             crate::app::port::JobPullSettlement(self).settle_workspace_pulls();
-        result.waiting_leaves = self.drain_claimed_leaves(&run.run_id)?;
+        result.waiting_leaves =
+            crate::app::port::JobDrain(self).drain_claimed_leaves(&run.run_id)?;
         Ok(result)
     }
 
@@ -324,7 +325,7 @@ impl OrbitRuntime {
     where
         F: FnOnce(&JobRun) -> Result<String, OrbitError>,
     {
-        let carried = self
+        let carried = crate::app::port::JobDrain(self)
             .drain_carried_admissions(&run.run_id)?
             .into_iter()
             .map(|record| (record.destination, record.request.request_id))

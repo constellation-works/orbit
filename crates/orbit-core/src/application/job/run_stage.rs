@@ -39,7 +39,7 @@ impl OrbitRuntime {
             // The run lives on another host (or is unreadable here): the
             // claim's leaf stage is the only durable local fact, and only
             // where this host holds the pull admission.
-            return Ok(self
+            return Ok(crate::app::port::JobDrain(self)
                 .held_claimed_leaf_stage(&task.id)?
                 .map(|(stage, _, leaf_state)| claimed_stage_value(stage, &leaf_state)));
         };

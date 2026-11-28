@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 
 use crate::OrbitRuntime;
-use crate::application::distributed::DistributedAutoTaskPort;
+use crate::unit::distributed::DistributedAutoTaskPort;
 
 pub(crate) struct DistributedPort<'a>(pub(crate) &'a OrbitRuntime);
 

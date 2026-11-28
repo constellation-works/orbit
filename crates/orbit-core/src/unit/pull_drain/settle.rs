@@ -60,7 +60,7 @@ use super::drain::{
 use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::application::contracts::{PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome};
-use crate::application::distributed::{PendingPullSettlements, is_owner_transport_failure};
+use crate::unit::distributed::{PendingPullSettlements, is_owner_transport_failure};
 use orbit_common::OrbitError;
 use orbit_engine::{WORKTREE_IDENTITY_INPUT_KEYS, run_worktree_has_reclaim_output};
 use orbit_store::contract::{
@@ -117,7 +117,10 @@ pub(super) fn record_claimed_leaf_settlement(
     let settlement = leaf_failure_settlement(&record, &run, diagnostic, state.as_ref(), &|hold| {
         recorded_base_no_longer_red(rt, repo, hold)
     });
-    let settlement = attach_claimed_review(settlement, rt.claimed_review_carry(run_id));
+    let settlement = attach_claimed_review(
+        settlement,
+        crate::unit::distributed::claimed_review_carry(rt, run_id),
+    );
     let settlement = attach_leaf_attribution(settlement, Some(&run), diagnostic);
     match jobs.mutate_local_pull(
         &record.destination,
@@ -509,7 +512,7 @@ fn carry_settlements_scoped(
     };
     let peer = rt.follower_pull_peer(transport);
     let launcher = rt.bound_leaf_launcher();
-    let claimed_review = |run_id: &str| rt.claimed_review_carry(run_id);
+    let claimed_review = |run_id: &str| crate::unit::distributed::claimed_review_carry(rt, run_id);
     let drain = PullDrain {
         jobs: rt.stores().jobs(),
         peer: peer.as_ref(),

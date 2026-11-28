@@ -98,10 +98,13 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
 pub(super) fn admission_receipts(core: &Core, compact: bool) -> Result<Outcome, OrbitError> {
     let runtime = core.runtime();
     let (compacted_receipts, storage) = if compact {
-        let report = runtime.compact_admission_receipts()?;
+        let report = crate::unit::distributed::compact_admission_receipts(runtime)?;
         (report.compacted_receipts, report.storage)
     } else {
-        (0, runtime.inspect_admission_receipt_storage()?)
+        (
+            0,
+            crate::unit::distributed::inspect_admission_receipt_storage(runtime)?,
+        )
     };
     Ok(Outcome::AdmissionReceipts {
         compacted_receipts,

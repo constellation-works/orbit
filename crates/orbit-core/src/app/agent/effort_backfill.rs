@@ -242,7 +242,7 @@ pub fn backfill_claimed_leaf_effort(
         }
         let answer = transport
             .call(selector, CLAIM_EFFORT_TOOL, input)
-            .map_err(crate::application::distributed::owner_protocol_error);
+            .map_err(crate::unit::distributed::owner_protocol_error);
         if let (Ok(answer), Some(_)) = (&answer, &model) {
             row.model_outcome = Some(match answer.get("model_outcome").and_then(Value::as_str) {
                 Some("recorded") => "recorded",
@@ -288,7 +288,7 @@ fn refused_outcome(error: &OrbitError) -> ClaimedEffortOutcome {
         // A structured RPC refusal other than the legacy unknown-operation
         // reply is an answer from the owner, not a connection failure.
         ClaimedEffortOutcome::Refused
-    } else if crate::application::distributed::is_owner_transport_failure(error) {
+    } else if crate::unit::distributed::is_owner_transport_failure(error) {
         ClaimedEffortOutcome::OwnerUnreachable
     } else {
         ClaimedEffortOutcome::Refused
