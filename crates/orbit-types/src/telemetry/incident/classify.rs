@@ -60,6 +60,15 @@ pub fn classify_failure(
     error_message: Option<&str>,
 ) -> FailureClass {
     let error_message = error_message.map(crate::workflow::failure_classification_text);
+    // A completed conformance suite's message includes arbitrary case names,
+    // not an error to classify. Recognize its existing audit shape before
+    // scanning for markers, including provider-limit markers in those names.
+    if surface == "plugin test"
+        && status == AuditEventStatus::Failure
+        && error_message.is_some_and(is_conformance_failure_summary)
+    {
+        return FailureClass::Unexpected;
+    }
     if is_deferral(surface, error_message) {
         return FailureClass::Deferred;
     }
@@ -90,6 +99,19 @@ pub fn classify_failure(
         return FailureClass::Expected;
     }
     FailureClass::Unexpected
+}
+
+fn is_conformance_failure_summary(message: &str) -> bool {
+    let Some((counts, _)) = message.split_once(" conformance test(s) failed against Orbit ") else {
+        return false;
+    };
+    let Some((failed, total)) = counts.split_once(" of ") else {
+        return false;
+    };
+    !failed.is_empty()
+        && !total.is_empty()
+        && failed.bytes().all(|byte| byte.is_ascii_digit())
+        && total.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// [ORB-15517] A deferral, not a failure: the row a run records when it
