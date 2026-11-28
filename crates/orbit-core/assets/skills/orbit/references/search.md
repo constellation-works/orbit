@@ -12,6 +12,12 @@ orbit search "recovery" --all
 orbit tool run orbit.search --input '{"query":"scheduler retry","kind":"task","limit":5,"workspace":"<workspace-id>"}'
 ```
 
+For `orbit.search`, pass only declared input parameters. `query` is the search
+text parameter; `q` is not accepted. An undeclared key is refused with an
+`invalid_input` error, which includes a did-you-mean hint when a close parameter
+name is available. To verify this behavior, call `orbit.search` with an
+undeclared key and check for the `invalid_input` error and hint.
+
 Task search ranks indexed title, description, acceptance criteria, plan, and
 execution summary chunks with SQLite FTS5 BM25. Query words need not be adjacent:
 `"scheduler retry"` ranks chunks containing both terms first. When fewer than
