@@ -44,7 +44,7 @@ const ROLLUP_PAGE: &str = concat!(
     "nodes{__typename ",
     "... on CheckRun{name status conclusion ",
     "checkSuite{workflowRun{workflow{name}}}} ",
-    "... on StatusContext{context state}}}}}}}}}",
+    "... on StatusContext{context state}}}}}}}}}}",
 );
 
 const ROLLUP_PAGE_AFTER: &str = concat!(
@@ -57,7 +57,7 @@ const ROLLUP_PAGE_AFTER: &str = concat!(
     "pageInfo{hasNextPage endCursor} nodes{__typename ",
     "... on CheckRun{name status conclusion ",
     "checkSuite{workflowRun{workflow{name}}}} ",
-    "... on StatusContext{context state}}}}}}}}}",
+    "... on StatusContext{context state}}}}}}}}}}",
 );
 
 enum GraphqlRollup {
