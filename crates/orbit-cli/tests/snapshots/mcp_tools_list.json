@@ -362,24 +362,7 @@
         },
         "hold": {
           "type": "object",
-          "description": "Set a hold and add no-drain.",
-          "properties": {
-            "reason": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 240
-            },
-            "until": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 240
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "reason",
-            "until"
-          ]
+          "description": "Set a hold and add no-drain."
         },
         "required_tools": {
           "type": "array",
@@ -902,31 +885,7 @@
         },
         "hold": {
           "type": "object",
-          "description": "Set a hold or release it with {}.",
-          "properties": {
-            "reason": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 240
-            },
-            "until": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 240
-            }
-          },
-          "additionalProperties": false,
-          "oneOf": [
-            {
-              "required": [
-                "reason",
-                "until"
-              ]
-            },
-            {
-              "maxProperties": 0
-            }
-          ]
+          "description": "Hold; {} releases."
         },
         "granted_tools": {
           "type": "array",

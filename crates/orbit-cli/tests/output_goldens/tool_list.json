@@ -3601,7 +3601,7 @@
       },
       {
         "name": "hold",
-        "description": "Set a hold or release it with {}.",
+        "description": "Hold; {} releases.",
         "param_type": "object",
         "required": false
       },

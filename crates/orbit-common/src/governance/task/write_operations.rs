@@ -504,11 +504,7 @@ pub(super) const UPDATE: TaskOperation = TaskOperation {
                 flag_with_delimiter("tag", &[], None),
                 "Replacement task tags; repeat or comma-separate. `os:linux|macos|windows` limits the host OS",
             ),
-            mcp_only(
-                "hold",
-                ParamType::Object,
-                "Set a hold or release it with {}.",
-            ),
+            mcp_only("hold", ParamType::Object, "Hold; {} releases."),
             HOLD_REASON_FLAG,
             HOLD_UNTIL_FLAG,
             cli_only(
