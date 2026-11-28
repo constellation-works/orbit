@@ -1432,7 +1432,11 @@ human-only; they need no `plugin_request`.
 
 Decision requests are task history, so they live on the host that owns the task's
 workspace. Answering is a coordination write, which replicas and claimed workers refuse.
-The apply tool must run where the plugin and its workspace data live.
+A replica refuses every answer with `host_not_owner`, for any gate and any request id,
+known or unknown, because it cannot read the authoritative request to tell them apart.
+A claimed worker refuses a plugin request with `host_not_owner` and any other answer
+with the ordinary write refusal (`PolicyDenied`). The apply tool must run where the
+plugin and its workspace data live.
 
 **Rule: a plugin request is raised only on a task its plugin can apply on the same host,
 and core never forwards an apply to another host**
@@ -1498,7 +1502,7 @@ All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kinds.rs`) expose
 | Stale task | Holder or named task closed, a newer revision for the subject was raised, the plugin withdrew it, or the manifest digest changed | `request_superseded` | Nothing (token rules as §5) | Superseded |
 | Plugin disabled | Plugin removed, disabled on the host or in the workspace, or apply tool revoked or suspended (§12.5) | `plugin_unavailable` | Nothing; token not consumed | Open until expiry |
 | Apply failure | The tool errors, times out, or its outcome is unknown | outcome `failed` / `unknown` | `decision_answered` + `decision_applied` (a timeout records outcome `unknown`) | Answered; never retried; operator inspects |
-| Host mismatch | Raise or answer on a runtime that does not own the task, or a claimed worker | `host_not_owner` | Nothing | Unchanged |
+| Host mismatch | Raise on a runtime that does not own the task, or a claimed worker. Answer on a replica, for any gate and any id. Answer on a claimed worker, for a plugin request | `host_not_owner`. A claimed worker's answer for any other gate gets `PolicyDenied` | Nothing | Unchanged |
 | Not a plugin's tool | `apply.tool` outside the caller's namespace, `agent_callable: true`, read-only, `mcp_scope != none`, or not allowlisted | `caller_not_allowed` / `answer_not_applicable` at raise | Nothing | Not raised |
 | Agent or automation answer | Any non-human answerer, including `precedent` | `caller_not_allowed` | Nothing | Open |
 
@@ -1647,6 +1651,13 @@ request-identity notification, `decision-mail` support and first downstream adop
   then invisible to that binary and cannot be answered there. That fails closed, but it
   is silent, so the release notes for slice 1 must say that mixed-version hosts do not
   list plugin requests.
+- **Persisted apply outcome.** `DecisionApplyOutcome::Unknown`, written as
+  `outcome: "unknown"` in a `decision_applied` entry, is a new variant of the closed,
+  persisted `DecisionApplyOutcome` enum. It follows retain-don't-remove: the variant is
+  kept and never removed. A binary older than it cannot parse that entry. The reader
+  takes `decision_applied` with `from_str(...).ok()`, so it skips the entry silently, and
+  the request's apply block reads `pending` until the tool's timeout and
+  `DECISION_APPLY_UNKNOWN_GRACE_SECS` have passed. Nothing else breaks.
 - **History events.** `decision_applied` and the `apply` block on `decision_answered`
   are additive. Old readers ignore an unknown event, and `DecisionResolution` gains an
   optional field (`#[serde(default)]`).
