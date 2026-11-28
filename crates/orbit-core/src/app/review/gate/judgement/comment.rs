@@ -12,7 +12,7 @@ use crate::application::task::TaskUpdateParams;
 
 /// Where delivery stands when a settlement comment is written [ORB-15130], so
 /// the comment says what is true instead of what the before-PR gate implies.
-pub(in crate::application::review::gate) enum Delivery {
+pub(in crate::app::review::gate) enum Delivery {
     /// The before-PR gate: no PR is open and the task is still in progress.
     BeforePr,
     /// The before-landing gate: the PR is already open and the task already
@@ -28,18 +28,18 @@ pub(in crate::application::review::gate) enum Delivery {
 }
 
 /// A before-landing PR that merged outside Orbit while its review ran.
-pub(in crate::application::review::gate) struct ExternalMerge {
+pub(in crate::app::review::gate) struct ExternalMerge {
     /// The commit the PR merged as.
-    pub(in crate::application::review::gate) merge_commit: String,
+    pub(in crate::app::review::gate) merge_commit: String,
     /// The review worktree, where a reviewer commit that never reached the
     /// merged branch is still findable.
-    pub(in crate::application::review::gate) worktree: String,
+    pub(in crate::app::review::gate) worktree: String,
 }
 
 impl Delivery {
     /// The delivery a before-landing settlement comment on `task` describes:
     /// the PR the task carries and the status the store holds now.
-    pub(in crate::application::review::gate) fn before_landing(
+    pub(in crate::app::review::gate) fn before_landing(
         task: &Task,
         external_merge: Option<ExternalMerge>,
     ) -> Self {
@@ -73,7 +73,7 @@ fn comment_lead(certificate: &ReviewCertificate, delivery: &Delivery) -> String 
 /// finding with what the reviewer changed for it, the one-line consequence,
 /// then only the evidence lines that carry information [ORB-25129]. The full
 /// certificate is the `review-gate.json` artifact.
-pub(in crate::application::review::gate) fn verdict_comment(
+pub(in crate::app::review::gate) fn verdict_comment(
     certificate: &ReviewCertificate,
     delivery: &Delivery,
 ) -> String {
@@ -376,7 +376,7 @@ fn finding_change(finding: &orbit_types::workflow::ReviewFinding) -> Option<Stri
 /// fixes, listing each fixed finding and what changed, and "Review validation
 /// limits" when a diagnostic failed, so the PR never reads as a claim that
 /// the whole workspace passed. `None` when neither applies.
-pub(in crate::application::review::gate) fn review_fixes_section(
+pub(in crate::app::review::gate) fn review_fixes_section(
     certificate: &ReviewCertificate,
 ) -> Option<String> {
     let sections = [
@@ -562,7 +562,7 @@ fn retained_line(certificate: &ReviewCertificate) -> Option<String> {
 /// claim evidence, like its validation logs [ORB-13908]. It crosses on the
 /// host's own channel: the owner refuses the reserved review names from any
 /// other claimed-worker write, an agent's included.
-pub(in crate::application::review::gate) fn write_artifact(
+pub(in crate::app::review::gate) fn write_artifact(
     runtime: &OrbitRuntime,
     task_id: &str,
     run_id: &str,

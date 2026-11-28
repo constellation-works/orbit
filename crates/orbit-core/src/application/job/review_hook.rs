@@ -15,7 +15,7 @@ use serde_json::Value;
 
 /// Review admission operations job submission and resume call, implemented
 /// by `review`.
-pub(in crate::application) trait ReviewAdmissionHook {
+pub(crate) trait ReviewAdmissionHook {
     /// Install the review admission a submission of `job_name` carries into
     /// `input`, or refuse a submission that tries to supply one.
     /// `parent_run_id` is set for a parent-authorized child; `resuming`

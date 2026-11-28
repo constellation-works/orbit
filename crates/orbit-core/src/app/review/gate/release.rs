@@ -18,43 +18,36 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
-use super::super::REVIEW_AUDIT;
 use crate::OrbitRuntime;
+use crate::application::review::REVIEW_AUDIT;
 
-impl OrbitRuntime {
-    /// Release every review attempt a terminating run still holds, so no
-    /// run ends with an attempt open — whether it failed, was cancelled or
-    /// was found dead — and a fresh lineage never leaves the old one open.
-    /// Best effort: run finalization never fails on review evidence.
-    pub(crate) fn best_effort_release_run_review_attempts(
-        &self,
-        run_id: &str,
-        finished_at: DateTime<Utc>,
-    ) {
-        let released = self.sqlite_store().and_then(|store| {
-            let workspace_id = self.workspace_id()?;
-            store.write(|tx| {
-                crate::application::review::ledger::release_run(
-                    tx,
-                    &workspace_id,
-                    run_id,
-                    finished_at,
-                )
-            })
-        });
-        match released {
-            Ok(ledgers) => {
-                for ledger in ledgers {
-                    audit_release(self, run_id, &ledger, finished_at);
-                }
+/// Release every review attempt a terminating run still holds, so no
+/// run ends with an attempt open — whether it failed, was cancelled or
+/// was found dead — and a fresh lineage never leaves the old one open.
+/// Best effort: run finalization never fails on review evidence.
+pub(crate) fn best_effort_release_run_review_attempts(
+    rt: &OrbitRuntime,
+    run_id: &str,
+    finished_at: DateTime<Utc>,
+) {
+    let released = rt.sqlite_store().and_then(|store| {
+        let workspace_id = rt.workspace_id()?;
+        store.write(|tx| {
+            crate::application::review::ledger::release_run(tx, &workspace_id, run_id, finished_at)
+        })
+    });
+    match released {
+        Ok(ledgers) => {
+            for ledger in ledgers {
+                audit_release(rt, run_id, &ledger, finished_at);
             }
-            Err(error) => tracing::warn!(
-                run_id = %run_id,
-                error = %error,
-                "terminating run could not release its review attempts; the next admission \
-                 of the lineage releases them"
-            ),
         }
+        Err(error) => tracing::warn!(
+            run_id = %run_id,
+            error = %error,
+            "terminating run could not release its review attempts; the next admission \
+             of the lineage releases them"
+        ),
     }
 }
 

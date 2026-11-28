@@ -12,8 +12,8 @@ use orbit_types::workflow::{
     ReviewReportRevision, ReviewValidation, ReviewVerdict, ValidationRole,
 };
 
-use super::super::super::automation_error;
 use crate::OrbitRuntime;
+use crate::application::review::automation_error;
 
 use super::super::context::GateContext;
 
@@ -25,7 +25,7 @@ impl Judgement {
     /// started are ignored; none at all, or one that is unreadable, names
     /// another contract, or names another attempt, is an incomplete review,
     /// never a pass. Benign shape drift is accepted ([`ReviewReport::parse`]).
-    pub(in crate::application::review::gate) fn from_report(
+    pub(in crate::app::review::gate) fn from_report(
         runtime: &OrbitRuntime,
         context: &GateContext,
         attempt: &ReviewAttempt,
@@ -111,7 +111,7 @@ impl Judgement {
     /// settles it without a reviewer once its owed evidence arrived. The
     /// held requirements are the named evidence; the held records, findings
     /// and verdict are otherwise the review's own.
-    pub(in crate::application::review::gate) fn from_held_certificate(
+    pub(in crate::app::review::gate) fn from_held_certificate(
         context: &GateContext,
         hold: &orbit_types::workflow::ReviewEvidenceHold,
         certificate: &ReviewCertificate,
@@ -172,7 +172,7 @@ impl Judgement {
     /// invalidate it. Selectors may grow — the reviewer through the task API,
     /// or Orbit widening for a path it changed; anything else re-establishes
     /// review.
-    pub(in crate::application::review::gate) fn check_task_meaning(
+    pub(in crate::app::review::gate) fn check_task_meaning(
         &mut self,
         context: &GateContext,
         attempt: &ReviewAttempt,

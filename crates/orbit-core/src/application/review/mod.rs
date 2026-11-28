@@ -31,7 +31,6 @@ mod distributed_port;
 pub(crate) mod evidence;
 pub(crate) mod flaky;
 mod fulfilment;
-mod gate;
 mod handoff;
 mod landing;
 mod landing_dispatch_port;
@@ -45,21 +44,18 @@ mod task_port;
 
 pub use admission::pull_review_request_refusal;
 pub(crate) use admission::{
-    input_run_review_admission, local_route_before_landing_conflict,
+    apply_security_state_review, input_run_review_admission, local_route_before_landing_conflict,
     local_route_before_pr_conflict, local_route_run_option_refusal, run_review_admission,
 };
 pub(crate) use candidate_size_port::ReviewCandidateSizePort;
+pub(crate) use cargo_target::CargoOwners;
 pub(crate) use distributed_port::ReviewDistributedPort;
-pub(crate) use fulfilment::fulfil_review_evidence;
 #[cfg(feature = "test-support")]
 pub(crate) use fulfilment::test_support as fulfilment_test_support;
 pub use fulfilment::{
     EVIDENCE_FULFILMENT_AUDIT, EvidenceFulfilmentTick, REVIEW_EVIDENCE_FULFILMENT_JOB,
 };
-pub(crate) use gate::{
-    record_reviewer_invocation, release_review_attempt, review_gate_admit, review_gate_settle,
-    review_report_correction, review_report_evidence_hold,
-};
+pub(crate) use fulfilment::{fulfil_review_evidence, fulfilment_artifact_paths};
 /// The owner handoff console [ORB-12516]: what an authorized owner surface
 /// reads and the typed refusals it renders. Adapters above Core cannot reach
 /// `orbit-store`, so these are the only shapes they need.
@@ -68,6 +64,7 @@ pub(crate) use landing::record_review_landing;
 pub(crate) use landing_dispatch_port::ReviewLandingDispatchPort;
 use orbit_common::OrbitError;
 pub(crate) use projection::task_review_projection;
+pub(crate) use scenario_row::unreconciled_scenario_deferrals;
 pub use switches::{
     AfterLandingSwitch, BeforeLandingSwitch, BeforePrSwitch, ReviewSwitches, review_switches,
     review_switches_view,
@@ -95,12 +92,12 @@ pub(crate) const REVIEW_ADMITTED_JOBS: &[&str] = &[
 ];
 
 /// Longest resume chain followed back to its first run.
-const MAX_RESUME_CHAIN: usize = 64;
+pub(crate) const MAX_RESUME_CHAIN: usize = 64;
 
 /// Whether `run_id` resumes `owner` through same-job `retry_source_run_id`
 /// links, within the bounded resume chain. Review admission and evidence
 /// receipt must agree on the checkpoint owner's authority.
-fn resumes_owner(
+pub(crate) fn resumes_owner(
     runtime: &crate::OrbitRuntime,
     run_id: &str,
     owner: &str,

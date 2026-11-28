@@ -24,7 +24,7 @@ impl Judgement {
     /// A reviewer may change any path a fix requires: a changed path no
     /// task selector covers widens the reviewed task's `context_files`, with
     /// review provenance in its history, and does not abandon the review.
-    pub(in crate::application::review::gate) fn commit_repairs(
+    pub(in crate::app::review::gate) fn commit_repairs(
         &mut self,
         runtime: &OrbitRuntime,
         context: &mut GateContext,
@@ -69,7 +69,7 @@ impl Judgement {
     /// did before committing. The interrupted run widened selectors before
     /// committing, so a repair path outside the admitted selectors is
     /// reported as widened even though it is in scope by now.
-    pub(in crate::application::review::gate) fn adopt_repairs(
+    pub(in crate::app::review::gate) fn adopt_repairs(
         &mut self,
         runtime: &OrbitRuntime,
         context: &mut GateContext,
@@ -175,8 +175,6 @@ fn normalize_git_path(path: &str) -> String {
 }
 
 /// The author label a reviewer's repair commit is attributed to.
-pub(in crate::application::review::gate) fn repair_author_label(
-    reviewer: &ReviewerIdentity,
-) -> String {
+pub(in crate::app::review::gate) fn repair_author_label(reviewer: &ReviewerIdentity) -> String {
     format!("{} / {}", reviewer.provider, reviewer.model)
 }

@@ -82,12 +82,12 @@ pub(super) fn awaiting_external_evidence(
     context: &GateContext,
 ) -> Result<bool, OrbitError> {
     for task in &context.tasks {
-        if let Some(hold) = super::super::super::evidence::evidence_hold(runtime, &task.id)?
+        if let Some(hold) = crate::application::review::evidence::evidence_hold(runtime, &task.id)?
             && hold.task_meaning_digest == context.task_digests.1
             && orbit_engine::review_gate::revision(runtime.env(), &context.workspace_path, "HEAD")?
                 .tree
                 == hold.candidate.tree
-            && !super::super::super::evidence::evidence_ready(runtime, &task.id, &hold)?
+            && !crate::application::review::evidence::evidence_ready(runtime, &task.id, &hold)?
         {
             return Ok(true);
         }

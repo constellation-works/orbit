@@ -42,7 +42,7 @@ pub(crate) const OWNER_DECISION_MARKER: &str = "Owner decision:";
 
 /// A required `cargo test` record whose deferrals a host requirement can cover.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum RecordedCargoScope<'a> {
+pub(crate) enum RecordedCargoScope<'a> {
     /// One package and one `--test` target, with at most one positional filter.
     Integration { package: &'a str, target: &'a str },
     /// Several selected packages and one integration target.
@@ -58,7 +58,7 @@ pub(super) enum RecordedCargoScope<'a> {
 
 /// [ORB-14450] Whether evidence checked on the task's last settled candidate
 /// counts for `head`, a candidate on `base` with another tree.
-pub(super) enum EvidenceCarry {
+pub(crate) enum EvidenceCarry {
     /// Nothing to carry: no evidence on an earlier tree, or the same tree.
     None,
     /// The patch is unchanged, so that evidence counts for `head`.
@@ -72,7 +72,7 @@ pub(super) enum EvidenceCarry {
 }
 
 impl EvidenceCarry {
-    pub(super) fn carried(&self) -> Option<&ReviewEvidenceCarried> {
+    pub(crate) fn carried(&self) -> Option<&ReviewEvidenceCarried> {
         match self {
             Self::Carried(carried) => Some(carried),
             Self::None | Self::Rerequested { .. } => None,
@@ -80,7 +80,7 @@ impl EvidenceCarry {
     }
 
     /// The admission output's `evidence_carry`.
-    pub(super) fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         match self {
             Self::None => Value::Null,
             Self::Carried(carried) => json!({"outcome": "carried", "carried": carried}),
@@ -110,7 +110,7 @@ pub(crate) fn asks_owner_question(escalation: Option<&str>) -> bool {
 /// An owner question is not evidence-only either: the host requirements are
 /// recorded separately and the review stays blocked until that decision is
 /// answered [ORB-29978].
-pub(super) fn evidence_only(
+pub(crate) fn evidence_only(
     certificate: &ReviewCertificate,
     requirements: &[ReviewEvidenceRequirement],
     owners: &CargoOwners,
@@ -153,7 +153,7 @@ pub(super) fn evidence_only(
 /// not a scenario row, is still a requirement a Linux owner can run while
 /// that decision stays open. `None` when nothing qualifies: a failed required
 /// check, an open finding, another verdict, or no such command.
-pub(super) fn linux_owner_question_requirements(
+pub(crate) fn linux_owner_question_requirements(
     certificate: &ReviewCertificate,
     external: &[ReviewEvidenceRequirement],
     owners: &CargoOwners,
@@ -216,7 +216,7 @@ fn scenario_filter(command: &HostSandboxCommand, owners: &CargoOwners) -> bool {
 /// counts as passed once those are received; one uncovered deferral leaves it
 /// `not_run`. Each requirement still needs its own required record, which
 /// the owner's handoff check binds to the host's result.
-pub(super) fn with_external_checks_passed(
+pub(crate) fn with_external_checks_passed(
     records: &[ReviewValidation],
     requirements: &[ReviewEvidenceRequirement],
     owners: &CargoOwners,
@@ -279,7 +279,7 @@ pub(super) fn with_external_checks_passed(
 /// library or package-wide record, a `--lib` requirement against a `--test`
 /// record, a different package, an unknown wrapper, build-changing flags, or a
 /// record carrying other target selectors.
-pub(super) fn covers_deferral(
+pub(crate) fn covers_deferral(
     required: &ReviewEvidenceRequirement,
     record: &ReviewValidation,
     notice: &str,
@@ -334,7 +334,7 @@ pub(super) fn covers_deferral(
 }
 
 /// The test a sandbox deferral notice names: `<prefix> <test>: <detail>`.
-pub(super) fn deferred_test(notice: &str) -> Option<&str> {
+pub(crate) fn deferred_test(notice: &str) -> Option<&str> {
     let notice = notice.trim();
     let rest = [
         BUBBLEWRAP_DEFERRAL_PREFIX,
@@ -362,7 +362,7 @@ pub(super) fn deferred_test(notice: &str) -> Option<&str> {
 /// targets, and `--release`, `--features`, `--profile` and `--target` change
 /// the build that a host replay does not reproduce, so a record carrying them
 /// stays uncovered.
-pub(super) fn recorded_cargo_scope(command: &str) -> Option<RecordedCargoScope<'_>> {
+pub(crate) fn recorded_cargo_scope(command: &str) -> Option<RecordedCargoScope<'_>> {
     if command.chars().any(|ch| !plain_scope_char(ch)) {
         return None;
     }
@@ -439,7 +439,7 @@ pub(super) fn recorded_cargo_scope(command: &str) -> Option<RecordedCargoScope<'
 /// cannot be reconciled with `requirements`, naming the unresolved record and
 /// giving a runnable native or fresh-review route. Non-Cargo records (such as
 /// Make wrappers) stay out of this diagnostic.
-pub(super) fn unreconciled_library_deferrals(
+pub(crate) fn unreconciled_library_deferrals(
     records: &[ReviewValidation],
     requirements: &[ReviewEvidenceRequirement],
     owners: &CargoOwners,
@@ -507,7 +507,7 @@ pub(super) fn unreconciled_library_deferrals(
 /// A command the admitted host contract (`host_required`) names must itself
 /// be established, so its advice offers only the native rerun; fresh Cargo
 /// records are offered for a reviewer-selected command alone.
-pub(super) fn unreconciled_opaque_deferrals(
+pub(crate) fn unreconciled_opaque_deferrals(
     records: &[ReviewValidation],
     owners: &CargoOwners,
     host_required: Option<&[String]>,
@@ -670,7 +670,7 @@ pub(super) fn evidence_artifact_path(raw: &str) -> Option<String> {
 }
 
 /// Normalize locators before persisting a hold or comparing requirements.
-pub(super) fn canonical_requirements(
+pub(crate) fn canonical_requirements(
     requirements: &[ReviewEvidenceRequirement],
 ) -> Option<Vec<ReviewEvidenceRequirement>> {
     let mut seen = std::collections::BTreeSet::new();
@@ -763,7 +763,7 @@ fn accepted_writer(kind: ReviewEvidenceKind, writer: Option<ArtifactWriter>) -> 
 /// Collect passing result/log pairs on this tree from accepted writers.
 /// Artifact paths and display names may change between reviews; they are
 /// locators, not check identity.
-pub(super) fn satisfied_external_evidence(
+pub(crate) fn satisfied_external_evidence(
     runtime: &OrbitRuntime,
     task_id: &str,
     candidate: &SourceRevision,
@@ -818,7 +818,7 @@ pub(super) fn satisfied_external_evidence(
 /// on that candidate's tree or on the tree it was already carried from. A resumed held candidate on a moved base and a
 /// completion-step rebase both land here: the evidence carries only when
 /// `git patch-id --stable` of the whole change is unchanged.
-pub(super) fn evidence_carry(
+pub(crate) fn evidence_carry(
     runtime: &OrbitRuntime,
     task_id: &str,
     workspace_path: &Path,
@@ -891,7 +891,7 @@ pub(super) fn evidence_carry(
 
 /// [ORB-14450] The passing result/log pairs on the tree `carry` came from,
 /// restated for `candidate`. Empty unless `carry` leads to its tree.
-pub(super) fn carried_external_evidence(
+pub(crate) fn carried_external_evidence(
     runtime: &OrbitRuntime,
     task_id: &str,
     candidate: &SourceRevision,

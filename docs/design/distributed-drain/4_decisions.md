@@ -375,7 +375,7 @@ whether a sweep or drain is running.
 
 **Recorded:** 2026-09 · Daniel narrowed v1 after review of the contract authored by [ORB-12488].
 **Superseded by:** [A claimed leaf runs the before-PR review its claim captured](#a-claimed-leaf-runs-the-before-pr-review-its-claim-captured)
-**Code anchors:** `crates/orbit-core/src/application/review/gate/`, `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`
+**Code anchors:** `crates/orbit-core/src/app/review/gate/`, `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`
 
 ### Context
 
@@ -409,8 +409,8 @@ handoff state; completion still requires explicit authorization and verified lan
 on claimed leaves, gated on the `review.before_pr` the claim captured ([ORB-13992], [ORB-13895]).
 **Code anchors:** `crates/orbit-store/src/boundary/coordination/admission/refusal.rs::admission_refusal`,
 `crates/orbit-runtime/src/stored/job_runs/pull.rs` (`claimed_leaf`, `claim_review_admission`),
-`crates/orbit-core/src/application/review/gate/context.rs::claimed_leaf_claim`,
-`crates/orbit-core/src/application/review/gate/settle.rs::handoff_evidence`,
+`crates/orbit-core/src/app/review/gate/context.rs::claimed_leaf_claim`,
+`crates/orbit-core/src/app/review/gate/settle/output.rs::handoff_evidence`,
 `crates/orbit-core/src/unit/pull_drain/refill/owner.rs::reviewer_refusal`,
 `crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml`
 

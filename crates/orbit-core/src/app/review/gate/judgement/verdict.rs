@@ -13,21 +13,155 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
-use crate::application::review::cargo_target::CargoOwners;
+use crate::application::review::CargoOwners;
 use crate::application::review::evidence::{
     covers_deferral, unreconciled_library_deferrals, unreconciled_opaque_deferrals,
 };
-use crate::application::review::scenario_row::unreconciled_scenario_deferrals;
+use crate::application::review::unreconciled_scenario_deferrals;
 
 use super::{Judgement, SettlementInputs};
 
 impl Judgement {
+    /// Whether the report is otherwise evidence-only: with every check the
+    /// canonical `requirements` name counted as passed, the records of a
+    /// passing verdict establish the candidate over `scope`.
+    pub(in crate::app::review::gate) fn evidence_would_complete(
+        &self,
+        requirements: &[ReviewEvidenceRequirement],
+        scope: &[String],
+        owners: &CargoOwners,
+    ) -> bool {
+        // [ORB-29978] An owner question is still open. Counting the host
+        // checks as passed must not accept the review or clear the question.
+        if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref()) {
+            return false;
+        }
+        crate::application::review::evidence::with_external_checks_passed(
+            &self.validation,
+            requirements,
+            owners,
+        )
+        .is_some_and(|validation| {
+            validation_evidence(&validation, &self.validation_context(scope)).is_ok()
+        })
+    }
+
+    /// [ORB-14616] What keeps a file a control says it temporarily mutated
+    /// from being restored, if anything: the final candidate must carry each
+    /// target byte-identical to the `reviewed` candidate. [ORB-14632] The
+    /// repository compares each target's blob between the two commits, with
+    /// no rename detection, so a target left modified, deleted or moved away
+    /// is caught however the review's commit records it; a target that is not
+    /// a repository-relative path cannot be compared and is refused.
+    ///
+    /// [ORB-16447] A target the review's own repair changed cannot come back
+    /// to the reviewed bytes, and the repair commit captures whatever the
+    /// control left there. Such a target is restored only to the repaired
+    /// blob its record declares, taken before the control ran: a repaired
+    /// finding must list it, `repair` must be the attempt's own repair commit
+    /// that is the final candidate, and the final candidate must carry that
+    /// blob. A target outside those conditions keeps the byte-identical
+    /// rule, and a declared blob the final candidate does not carry is
+    /// refused even on an otherwise unchanged target.
+    pub(in crate::app::review::gate) fn unrestored_mutation(
+        &self,
+        env: &orbit_common::Env,
+        workspace_path: &std::path::Path,
+        reviewed: &str,
+        final_candidate: &str,
+        repair: Option<&CommitIdentity>,
+    ) -> Result<Option<ValidationDefect>, OrbitError> {
+        let targets = match mutation_targets(&self.validation) {
+            Ok(targets) => targets,
+            Err(defect) => return Ok(Some(defect)),
+        };
+        let repaired = repaired_paths(&self.findings);
+        let own_repair = repair.is_some_and(|repair| repair.commit == final_candidate);
+        for target in targets {
+            let changed =
+                path_changed_between(env, workspace_path, reviewed, final_candidate, &target.path)?;
+            if changed && !(own_repair && repaired.contains(&target.path)) {
+                return Ok(Some(ValidationDefect::MutationTargetChanged {
+                    command: target.command.to_string(),
+                    target: target.path,
+                }));
+            }
+            if !changed && target.repaired_blob.is_none() {
+                continue;
+            }
+            let found = path_blob_at(env, workspace_path, final_candidate, &target.path)?;
+            let restored = target.repaired_blob.is_some_and(|declared| {
+                found
+                    .as_deref()
+                    .is_some_and(|found| found.eq_ignore_ascii_case(declared))
+            });
+            if !restored {
+                return Ok(Some(ValidationDefect::RepairedTargetChanged {
+                    command: target.command.to_string(),
+                    target: target.path,
+                    declared: target.repaired_blob.map(str::to_string),
+                    found,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// [ORB-14616] The defect a reviewer that just returned can still correct
+    /// in its report: a passing verdict whose records fail only in their
+    /// shape ([`ValidationDefect::correctable`]) over `scope`. A report that
+    /// does not claim a pass, or fails on what its checks observed, has
+    /// nothing to correct before settlement.
+    pub(in crate::app::review::gate) fn correctable_defect(
+        &self,
+        scope: &[String],
+    ) -> Option<ValidationDefect> {
+        if !self.verdict.passed() {
+            return None;
+        }
+        mutation_targets(&self.validation)
+            .err()
+            .or_else(|| self.validation_defect(scope))
+            .filter(ValidationDefect::correctable)
+    }
+
+    /// [ORB-15130] Whether the reviewer left nothing but its initial
+    /// provisional report: an `incomplete` verdict with no escalation,
+    /// finding, validation record or evidence requirement, which the reviewer
+    /// never updated. A genuine incomplete names what blocked it, records a
+    /// check, or revises its report, and a host refusal is its own reason;
+    /// none of those is abandoned work.
+    pub(in crate::app::review::gate) fn abandoned_placeholder(&self) -> bool {
+        self.initial_report_only
+            && self.verdict == ReviewVerdict::Incomplete
+            && !self.host_refused
+            && self
+                .escalation
+                .as_deref()
+                .is_none_or(|reason| reason.trim().is_empty())
+            && self.findings.is_empty()
+            && self.validation.is_empty()
+            && self.external_evidence.is_empty()
+            && self.retained_obligations.is_empty()
+    }
+
+    /// Whether the reviewer left any finding open.
+    pub(in crate::app::review::gate) fn has_open_findings(&self) -> bool {
+        open_findings(&self.findings).next().is_some()
+    }
+
+    /// What keeps the records of a passing verdict from establishing the
+    /// candidate over `scope`, if anything.
+    fn validation_defect(&self, scope: &[String]) -> Option<ValidationDefect> {
+        validation_evidence(&self.validation, &self.validation_context(scope)).err()
+    }
+
     /// Resolve a repeated evidence-only report from durable result/log pairs
     /// on the final tree, never from the admission's advisory snapshot. Pairs
     /// on an earlier tree count through `carry` only: its patch is unchanged.
     /// `host` holds the results this settlement's own host just produced
     /// ([`Self::fulfil_host_evidence`]), which count like durable ones.
-    pub(in crate::application::review::gate) fn reconcile_external_evidence(
+    pub(in crate::app::review::gate) fn reconcile_external_evidence(
         &mut self,
         runtime: &OrbitRuntime,
         inputs: SettlementInputs<'_>,
@@ -65,13 +199,13 @@ impl Judgement {
             }
             return Ok(());
         }
-        let mut satisfied = super::super::super::evidence::satisfied_external_evidence(
+        let mut satisfied = crate::application::review::evidence::satisfied_external_evidence(
             runtime,
             &context.task_ids[0],
             candidate,
         )?;
         satisfied.extend(host);
-        let carried = super::super::super::evidence::carried_external_evidence(
+        let carried = crate::application::review::evidence::carried_external_evidence(
             runtime,
             &context.task_ids[0],
             candidate,
@@ -141,33 +275,9 @@ impl Judgement {
         Ok(())
     }
 
-    /// Whether the report is otherwise evidence-only: with every check the
-    /// canonical `requirements` name counted as passed, the records of a
-    /// passing verdict establish the candidate over `scope`.
-    pub(in crate::application::review::gate) fn evidence_would_complete(
-        &self,
-        requirements: &[ReviewEvidenceRequirement],
-        scope: &[String],
-        owners: &CargoOwners,
-    ) -> bool {
-        // [ORB-29978] An owner question is still open. Counting the host
-        // checks as passed must not accept the review or clear the question.
-        if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref()) {
-            return false;
-        }
-        crate::application::review::evidence::with_external_checks_passed(
-            &self.validation,
-            requirements,
-            owners,
-        )
-        .is_some_and(|validation| {
-            validation_evidence(&validation, &self.validation_context(scope)).is_ok()
-        })
-    }
-
     /// Settle as a pass with nothing left to escalate: `accept_with_fixes`
     /// over the reviewer's `repair`, `accept` without one.
-    pub(in crate::application::review::gate) fn accept(&mut self, repair: Option<&CommitIdentity>) {
+    pub(in crate::app::review::gate) fn accept(&mut self, repair: Option<&CommitIdentity>) {
         if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref()) {
             return;
         }
@@ -184,7 +294,7 @@ impl Judgement {
     /// left short of one: nothing the host refused or failed, no base hold,
     /// no open finding, no pending evidence, and the records establish the
     /// candidate over `scope`. `accept_with_fixes` over a `repair`.
-    pub(in crate::application::review::gate) fn accept_on_host_evidence(
+    pub(in crate::app::review::gate) fn accept_on_host_evidence(
         &mut self,
         repair: Option<&CommitIdentity>,
         scope: &[String],
@@ -204,72 +314,11 @@ impl Judgement {
         self.accept(repair);
     }
 
-    /// [ORB-14616] What keeps a file a control says it temporarily mutated
-    /// from being restored, if anything: the final candidate must carry each
-    /// target byte-identical to the `reviewed` candidate. [ORB-14632] The
-    /// repository compares each target's blob between the two commits, with
-    /// no rename detection, so a target left modified, deleted or moved away
-    /// is caught however the review's commit records it; a target that is not
-    /// a repository-relative path cannot be compared and is refused.
-    ///
-    /// [ORB-16447] A target the review's own repair changed cannot come back
-    /// to the reviewed bytes, and the repair commit captures whatever the
-    /// control left there. Such a target is restored only to the repaired
-    /// blob its record declares, taken before the control ran: a repaired
-    /// finding must list it, `repair` must be the attempt's own repair commit
-    /// that is the final candidate, and the final candidate must carry that
-    /// blob. A target outside those conditions keeps the byte-identical
-    /// rule, and a declared blob the final candidate does not carry is
-    /// refused even on an otherwise unchanged target.
-    pub(in crate::application::review::gate) fn unrestored_mutation(
-        &self,
-        env: &orbit_common::Env,
-        workspace_path: &std::path::Path,
-        reviewed: &str,
-        final_candidate: &str,
-        repair: Option<&CommitIdentity>,
-    ) -> Result<Option<ValidationDefect>, OrbitError> {
-        let targets = match mutation_targets(&self.validation) {
-            Ok(targets) => targets,
-            Err(defect) => return Ok(Some(defect)),
-        };
-        let repaired = repaired_paths(&self.findings);
-        let own_repair = repair.is_some_and(|repair| repair.commit == final_candidate);
-        for target in targets {
-            let changed =
-                path_changed_between(env, workspace_path, reviewed, final_candidate, &target.path)?;
-            if changed && !(own_repair && repaired.contains(&target.path)) {
-                return Ok(Some(ValidationDefect::MutationTargetChanged {
-                    command: target.command.to_string(),
-                    target: target.path,
-                }));
-            }
-            if !changed && target.repaired_blob.is_none() {
-                continue;
-            }
-            let found = path_blob_at(env, workspace_path, final_candidate, &target.path)?;
-            let restored = target.repaired_blob.is_some_and(|declared| {
-                found
-                    .as_deref()
-                    .is_some_and(|found| found.eq_ignore_ascii_case(declared))
-            });
-            if !restored {
-                return Ok(Some(ValidationDefect::RepairedTargetChanged {
-                    command: target.command.to_string(),
-                    target: target.path,
-                    declared: target.repaired_blob.map(str::to_string),
-                    found,
-                }));
-            }
-        }
-        Ok(None)
-    }
-
     /// Cross-check the claimed verdict against what actually happened.
     /// `scope` is what validation sources are judged against: every task
     /// selector plus the candidate's changed paths. `unrestored` is what
     /// [`Self::unrestored_mutation`] found against the repository.
-    pub(in crate::application::review::gate) fn reconcile_verdict(
+    pub(in crate::app::review::gate) fn reconcile_verdict(
         &mut self,
         repair: Option<&CommitIdentity>,
         scope: &[String],
@@ -331,56 +380,7 @@ impl Judgement {
         }
     }
 
-    /// What keeps the records of a passing verdict from establishing the
-    /// candidate over `scope`, if anything.
-    fn validation_defect(&self, scope: &[String]) -> Option<ValidationDefect> {
-        validation_evidence(&self.validation, &self.validation_context(scope)).err()
-    }
-
-    /// [ORB-14616] The defect a reviewer that just returned can still correct
-    /// in its report: a passing verdict whose records fail only in their
-    /// shape ([`ValidationDefect::correctable`]) over `scope`. A report that
-    /// does not claim a pass, or fails on what its checks observed, has
-    /// nothing to correct before settlement.
-    pub(in crate::application::review::gate) fn correctable_defect(
-        &self,
-        scope: &[String],
-    ) -> Option<ValidationDefect> {
-        if !self.verdict.passed() {
-            return None;
-        }
-        mutation_targets(&self.validation)
-            .err()
-            .or_else(|| self.validation_defect(scope))
-            .filter(ValidationDefect::correctable)
-    }
-
-    /// [ORB-15130] Whether the reviewer left nothing but its initial
-    /// provisional report: an `incomplete` verdict with no escalation,
-    /// finding, validation record or evidence requirement, which the reviewer
-    /// never updated. A genuine incomplete names what blocked it, records a
-    /// check, or revises its report, and a host refusal is its own reason;
-    /// none of those is abandoned work.
-    pub(in crate::application::review::gate) fn abandoned_placeholder(&self) -> bool {
-        self.initial_report_only
-            && self.verdict == ReviewVerdict::Incomplete
-            && !self.host_refused
-            && self
-                .escalation
-                .as_deref()
-                .is_none_or(|reason| reason.trim().is_empty())
-            && self.findings.is_empty()
-            && self.validation.is_empty()
-            && self.external_evidence.is_empty()
-            && self.retained_obligations.is_empty()
-    }
-
-    /// Whether the reviewer left any finding open.
-    pub(in crate::application::review::gate) fn has_open_findings(&self) -> bool {
-        open_findings(&self.findings).next().is_some()
-    }
-
-    pub(in crate::application::review::gate) fn downgrade(&mut self, reason: &str) {
+    pub(in crate::app::review::gate) fn downgrade(&mut self, reason: &str) {
         self.host_refused = true;
         self.verdict = ReviewVerdict::Incomplete;
         self.external_evidence.clear();
@@ -388,7 +388,7 @@ impl Judgement {
         self.escalate(reason);
     }
 
-    pub(in crate::application::review::gate) fn escalate(&mut self, reason: &str) {
+    pub(in crate::app::review::gate) fn escalate(&mut self, reason: &str) {
         self.escalation = Some(match self.escalation.take() {
             Some(existing) if !existing.is_empty() => format!("{existing}; {reason}"),
             _ => reason.to_string(),
@@ -422,7 +422,7 @@ impl Judgement {
 
 /// Append `note` to a record's note, after `; ` when it already has one. A
 /// blank previous note is kept as written.
-pub(in crate::application::review::gate) fn extend_note(slot: &mut Option<String>, note: String) {
+pub(in crate::app::review::gate) fn extend_note(slot: &mut Option<String>, note: String) {
     *slot = Some(match slot.take() {
         Some(previous) => format!("{previous}; {note}"),
         None => note,

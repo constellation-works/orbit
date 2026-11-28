@@ -5,8 +5,8 @@ use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::json;
 
 use crate::OrbitRuntime;
-use crate::application::review::gate::context::GateContext;
-use crate::application::review::gate::judgement::{Delivery, verdict_comment, write_artifact};
+use crate::app::review::gate::context::GateContext;
+use crate::app::review::gate::judgement::{Delivery, verdict_comment, write_artifact};
 use crate::application::task::TaskUpdateParams;
 
 /// Give every task the certificate artifact and verdict comment, writing

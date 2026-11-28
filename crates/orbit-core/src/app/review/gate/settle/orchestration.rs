@@ -17,18 +17,18 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::review::REVIEW_AUDIT;
-use crate::application::review::gate::admit::reviewer_identity;
-use crate::application::review::gate::baseline;
-use crate::application::review::gate::context::GateContext;
-use crate::application::review::gate::host_gates::admitted_host_gates;
-use crate::application::review::gate::judgement::{
+use crate::app::review::gate::admit::reviewer_identity;
+use crate::app::review::gate::baseline;
+use crate::app::review::gate::context::GateContext;
+use crate::app::review::gate::host_gates::admitted_host_gates;
+use crate::app::review::gate::judgement::{
     Judgement, SettlementInputs, repair_author_label, write_artifact,
 };
-use crate::application::review::gate::owed::{
+use crate::app::review::gate::owed::{
     BubblewrapReach, defers_linux_codeql, owed_evidence, owed_hold_received, split_owner_owed,
 };
-use crate::application::review::gate::release::release_review_attempt;
+use crate::app::review::gate::release::release_review_attempt;
+use crate::application::review::REVIEW_AUDIT;
 
 use super::model::Settled;
 use super::{candidate, output, publication};
@@ -416,7 +416,7 @@ fn settle(
             for synthesized in judgement.synthesized_bubblewrap_requirements(
                 &owed,
                 &reach,
-                &crate::application::review::cargo_target::CargoOwners::at(
+                &crate::application::review::CargoOwners::at(
                     &context.workspace_path,
                     &final_candidate.tree,
                 ),
@@ -488,10 +488,8 @@ fn settle(
         &final_candidate.commit,
         repair.as_ref(),
     )?;
-    let owners = crate::application::review::cargo_target::CargoOwners::at(
-        &context.workspace_path,
-        &final_candidate.tree,
-    );
+    let owners =
+        crate::application::review::CargoOwners::at(&context.workspace_path, &final_candidate.tree);
     judgement.reconcile_verdict(
         repair.as_ref(),
         &validation_scope,
@@ -577,7 +575,7 @@ fn settle(
         resumed_hold_attempt: held.map(|(hold, _)| hold.attempt_id),
         issued_at: now,
     };
-    let owners = crate::application::review::cargo_target::CargoOwners::at(
+    let owners = crate::application::review::CargoOwners::at(
         &context.workspace_path,
         &certificate.final_candidate.tree,
     );

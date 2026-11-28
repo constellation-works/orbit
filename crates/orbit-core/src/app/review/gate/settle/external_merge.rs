@@ -1,8 +1,8 @@
 use orbit_types::task::Task;
 
 use crate::OrbitRuntime;
-use crate::application::review::gate::context::GateContext;
-use crate::application::review::gate::judgement::ExternalMerge;
+use crate::app::review::gate::context::GateContext;
+use crate::app::review::gate::judgement::ExternalMerge;
 
 /// [ORB-26599] The merge of the PR a before-landing review judged, when it
 /// merged outside Orbit before the review settled. `None` when the task has

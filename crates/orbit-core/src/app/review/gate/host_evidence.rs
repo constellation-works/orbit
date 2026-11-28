@@ -51,14 +51,14 @@ use serde_json::json;
 
 use crate::OrbitRuntime;
 use crate::application::contracts::EngineHostPort;
-use crate::application::review::cargo_target::CargoOwners;
+use crate::application::review::CargoOwners;
 
-use super::super::evidence::{
-    canonical_requirements, covers_deferral, satisfied_external_evidence,
-};
-use super::super::fulfilment::fulfilment_artifact_paths;
 use super::context::GateContext;
 use super::judgement::{Judgement, write_artifact};
+use crate::application::review::evidence::{
+    canonical_requirements, covers_deferral, satisfied_external_evidence,
+};
+use crate::application::review::fulfilment_artifact_paths;
 
 impl Judgement {
     /// Run each `host_sandbox_test` requirement this settlement's host can

@@ -59,28 +59,28 @@ impl ReviewGate for EngineHost<'_> {
         &self,
         request: &orbit_engine::ReviewReleaseRequest,
     ) -> Result<(), OrbitError> {
-        crate::application::review::release_review_attempt(self.runtime, request)
+        crate::app::review::gate::release_review_attempt(self.runtime, request)
     }
 
     fn record_reviewer_invocation(
         &self,
         request: &orbit_engine::ReviewerInvocationRequest,
     ) -> Result<Option<u64>, OrbitError> {
-        crate::application::review::record_reviewer_invocation(self.runtime, request)
+        crate::app::review::gate::record_reviewer_invocation(self.runtime, request)
     }
 
     fn review_report_correction(
         &self,
         request: &orbit_engine::ReviewReportCorrectionRequest,
     ) -> Result<Option<String>, OrbitError> {
-        crate::application::review::review_report_correction(self.runtime, request)
+        crate::app::review::gate::review_report_correction(self.runtime, request)
     }
 
     fn review_report_evidence_hold(
         &self,
         request: &orbit_engine::ReviewReportCorrectionRequest,
     ) -> Result<Option<String>, OrbitError> {
-        crate::application::review::review_report_evidence_hold(self.runtime, request)
+        crate::app::review::gate::review_report_evidence_hold(self.runtime, request)
     }
 
     fn handoff_landing_context(

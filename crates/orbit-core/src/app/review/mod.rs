@@ -8,6 +8,8 @@
 
 mod dashboard;
 
+pub(crate) mod gate;
+
 use std::path::PathBuf;
 
 use orbit_common::OrbitError;

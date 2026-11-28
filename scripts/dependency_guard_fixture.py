@@ -24,6 +24,7 @@ VCS = "crates/orbit-engine/src/executor/automation/vcs"
 SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/agent",
     "crates/orbit-core/src/app/experiment",
+    "crates/orbit-core/src/app/review/gate",
     f"{CORE_APPLICATION}/contracts",
     f"{CORE_APPLICATION}/task",
     f"{CORE_APPLICATION}/job",

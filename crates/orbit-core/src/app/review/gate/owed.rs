@@ -55,9 +55,11 @@ use orbit_types::workflow::{
     owed_requirements,
 };
 
-use super::super::evidence::{RecordedCargoScope, deferred_test, recorded_cargo_scope};
-use super::super::fulfilment::fulfilment_artifact_paths;
-use crate::application::review::cargo_target::CargoOwners;
+use crate::application::review::CargoOwners;
+use crate::application::review::evidence::{
+    RecordedCargoScope, deferred_test, recorded_cargo_scope,
+};
+use crate::application::review::fulfilment_artifact_paths;
 
 use crate::OrbitRuntime;
 
@@ -723,7 +725,7 @@ pub(super) fn owed_hold_received(
     let [task_id] = context.task_ids.as_slice() else {
         return Ok(None);
     };
-    let Some(hold) = super::super::evidence::evidence_hold(runtime, task_id)? else {
+    let Some(hold) = crate::application::review::evidence::evidence_hold(runtime, task_id)? else {
         return Ok(None);
     };
     let Some(certificate) = runtime
@@ -753,7 +755,7 @@ pub(super) fn owed_hold_received(
             &hold.requirements,
             &CargoOwners::at(&context.workspace_path, &certificate.final_candidate.tree),
         )
-        && super::super::evidence::evidence_ready(runtime, task_id, &hold)?;
+        && crate::application::review::evidence::evidence_ready(runtime, task_id, &hold)?;
     Ok(received.then_some((hold, certificate)))
 }
 

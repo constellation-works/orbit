@@ -64,7 +64,7 @@ impl OrbitRuntime {
     }
 
     /// Read the task tags from their authoritative records.
-    pub(super) fn delivery_requires_security_state_review<'a>(
+    pub(crate) fn delivery_requires_security_state_review<'a>(
         &self,
         task_ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<bool, OrbitError> {
@@ -268,7 +268,11 @@ impl ReviewAdmissionHook for OrbitRuntime {
         run_id: &str,
         finished_at: chrono::DateTime<chrono::Utc>,
     ) {
-        self.best_effort_release_run_review_attempts(run_id, finished_at);
+        crate::app::review::gate::best_effort_release_run_review_attempts(
+            self,
+            run_id,
+            finished_at,
+        );
     }
 
     fn upgrade_resume_review_mismatch(
@@ -373,7 +377,7 @@ fn install_review_admission(
 }
 
 /// Retain the configured layer, adding before-landing review when it is off.
-pub(super) fn apply_security_state_review(admission: &mut ReviewAdmission) {
+pub(crate) fn apply_security_state_review(admission: &mut ReviewAdmission) {
     if !admission.gates_merge() {
         admission.timing = ReviewTiming::BeforeLanding;
     }

@@ -807,16 +807,16 @@ class RelativeImportTests(unittest.TestCase):
         # accepted its reintroduction. Exercise each detector independently.
         for rows in (
             [("review/admission.rs", "use crate::app::codebase::Probe;\n"),
-             ("review/gate/context.rs",
+             ("../app/review/gate/context.rs",
               "fn probe() { crate::app::codebase::probe(); }\n")],
             [("review/admission.rs", "use crate::app::{codebase::Probe};\n"),
-             ("review/gate/context.rs",
+             ("../app/review/gate/context.rs",
               "use crate::app::{port::{Other}, codebase::{Probe}};\n")],
             [("review/mod.rs", "use super::super::{app::codebase::Probe};\n"),
              ("review/admission.rs", "use super::super::super::app::codebase::Probe;\n"),
-             ("review/gate/context.rs",
+             ("../app/review/gate/context.rs",
               "use super::{super::{super::{super::{app::codebase::Probe}}}};\n"),
-             ("review/gate/admit/context.rs",
+             ("../app/review/gate/admit/context.rs",
               "use super::super::super::super::super::{app::codebase::Probe};\n")],
         ):
             with self.subTest(rows=rows):
@@ -828,7 +828,7 @@ class RelativeImportTests(unittest.TestCase):
              "    let risk_model = crate::app::codebase::task_riskiness_model(runtime)?;\n}\n"),
         ], rejected=True)
         self.check_rows([
-            ("review/gate/admit/reviewer.rs",
+            ("../app/review/gate/admit/reviewer.rs",
              "fn probe(runtime: &OrbitRuntime) {\n"
              "    crate::app::port::ReviewCandidateSize { rt: runtime }.review_candidate_size();\n}\n"),
         ], rejected=False)

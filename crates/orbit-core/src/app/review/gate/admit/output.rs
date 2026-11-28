@@ -8,16 +8,16 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{ReviewGateAdmissionOutput, ReviewGateRefusal, ReviewTiming};
 use serde_json::{Value, json};
 
-use super::super::super::REVIEW_AUDIT;
 use super::super::host_gates::HOST_VALIDATION_STEP_INPUT;
 use super::holds::SKIP_REVIEW_REASON;
 use super::{admission, holds, reviewer};
 use crate::OrbitRuntime;
-use crate::application::review::admission::{apply_security_state_review, run_review_admission};
-use crate::application::review::gate::context::{
+use crate::app::review::gate::context::{
     GateContext, admitted_run_id, completed_task_ids, not_applicable,
     reconcile_claimed_review_admission,
 };
+use crate::application::review::REVIEW_AUDIT;
+use crate::application::review::{apply_security_state_review, run_review_admission};
 
 /// Admit a reviewer for the committed, base-synchronized candidate.
 ///
