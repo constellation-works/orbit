@@ -2,13 +2,8 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_store::contract::{
-    AdmissionIdentity, AdmissionRequest, AdmissionRunContext, AdmissionShipContract,
-    DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA, ExecutionLocation,
-};
 use orbit_types::workflow::{JobRunState, ResourceThrottle};
 
-use super::contract::owner_binary_version;
 use crate::OrbitRuntime;
 use crate::application::contracts::{DrainEntryPoint, PULL_DRAIN_JOB};
 use crate::runtime::host_resource::ResourceAdmission;
@@ -85,35 +80,6 @@ impl DrainEntryRefusal {
 /// One shared admission decision, whatever surface asked for it.
 #[derive(Debug, Clone)]
 pub struct DrainEntryAdmission {
-    #[cfg_attr(
-        not(feature = "test-support"),
-        allow(dead_code, reason = "inspected by test-support callers")
-    )]
-    pub entry_point: DrainEntryPoint,
-    /// The single capacity reading legacy dispatch and pull both allocate
-    /// against.
-    #[cfg_attr(
-        not(feature = "test-support"),
-        allow(dead_code, reason = "inspected by test-support callers")
-    )]
-    pub occupancy: orbit_store::contract::DrainLeafOccupancy,
-    /// Whether the owner's `review.timing` is `before_pr`. With it on, every claimed PR leaf runs
-    /// the before-PR review its claim captures [ORB-13908], which is why it
-    /// is reported on every decision rather than left for each surface to
-    /// look up. After-landing review never affects admission.
-    #[cfg_attr(
-        not(feature = "test-support"),
-        allow(dead_code, reason = "inspected by test-support callers")
-    )]
-    pub before_pr: bool,
-    /// Whether the claim contract would admit this workspace at all — the
-    /// same ordered ladder `orbit.task.pull` applies, so a preflight and a
-    /// retained entry cannot disagree about it.
-    #[cfg_attr(
-        not(feature = "test-support"),
-        allow(dead_code, reason = "inspected by test-support callers")
-    )]
-    pub claim_admission_refusal: Option<String>,
     /// The host shutdown pending when the decision was taken, however far
     /// away it is. Inside the 180-minute hold the entry is
     /// admitted with a warning; a later schedule is reported and does not
@@ -158,13 +124,9 @@ pub fn drain_entry_admission(
     entry_point: DrainEntryPoint,
     task_ids: &[String],
 ) -> Result<DrainEntryAdmission, OrbitError> {
-    let ship = super::contract::owner_ship_contract(rt);
-    let occupancy = rt.stores().jobs().drain_leaf_occupancy()?;
+    // Preserve the store error boundary before deciding any admission refusal.
+    let _ = rt.stores().jobs().drain_leaf_occupancy()?;
     let mut decision = DrainEntryAdmission {
-        entry_point,
-        occupancy,
-        before_pr: ship.before_pr,
-        claim_admission_refusal: claim_contract_refusal(rt, &ship),
         host_shutdown: rt.scheduled_host_shutdown(),
         resource_throttle: None,
         refusal: None,
@@ -300,43 +262,4 @@ fn live_drain_resource_throttle(rt: &OrbitRuntime) -> Option<ResourceThrottle> {
         })
         .filter(|pass| pass.recorded_at >= cutoff)
         .find_map(|pass| pass.resource_throttle)
-}
-
-/// Whether the claim contract would admit this workspace, by the spec's
-/// own ordered ladder. Reported rather than raised: a workspace the claim
-/// contract refuses — `review.timing = before_pr` on a local ship mode, say —
-/// still ships through its legacy leaf, and saying so is what keeps the
-/// two facts from being confused.
-fn claim_contract_refusal(rt: &OrbitRuntime, ship: &AdmissionShipContract) -> Option<String> {
-    let identity = AdmissionIdentity::trusted_local(ExecutionLocation {
-        machine_id: rt
-            .automation_machine_identity()
-            .map(ToOwned::to_owned)
-            .unwrap_or_else(|| "local".to_string()),
-        machine_name: None,
-    });
-    let request = AdmissionRequest {
-        request_id: "entry-point".to_string(),
-        caller_version: owner_binary_version().to_string(),
-        caller_schema: DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
-        caller_fingerprint: None,
-        caller_before_pr: ship.before_pr,
-        // This binary's claimed PR leaves run the before-PR gate.
-        review_gate: true,
-        selective_review: false,
-        visual_resolution: 0,
-        run_context: AdmissionRunContext {
-            run_id: "entry-point".to_string(),
-            job_name: "entry-point".to_string(),
-            machine_name: None,
-        },
-        ship: ship.clone(),
-        crews: None,
-        os: None,
-        browser_kit: false,
-        labels: Vec::new(),
-        admissible: None,
-    };
-    orbit_store::admission_refusal(&identity, &request, owner_binary_version())
-        .map(|refusal| refusal.as_str().to_string())
 }
