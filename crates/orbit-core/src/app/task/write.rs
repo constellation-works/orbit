@@ -18,13 +18,14 @@ use orbit_common::protocol::tool_input::{
 };
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
-    ExternalRef, TaskHoldInput, TaskHoldText, TaskPriority, TaskStatus,
+    ExternalRef, Task, TaskHoldInput, TaskHoldText, TaskPriority, TaskStatus,
     is_task_show_projection_field, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
 
 use crate::OrbitRuntime;
 use crate::app::resident::ResidentActionTicket;
+use crate::application::job::{TaskPilotRefusal, TaskPilotSubmitError};
 use crate::application::task::{
     ContextCreationAuthorization, ScreenedTaskWrite, TaskAddParams, TaskFieldProjection,
     TaskUpdateAuthority, TaskUpdateIdentity, TaskUpdateParams, TaskWriteResponsePolicy,
@@ -344,25 +345,66 @@ fn update_tool_task(
         .stores()
         .tasks()
         .with_task_write_lock(&id, &mut || {
-            // The same stable refusal codes as `orbit task repilot`.
-            runtime
-                .check_explicit_task_pilot(&id)
-                .map_err(OrbitError::from)?;
+            // A meaning edit can land while a pilot holds the task. Its edit
+            // history makes it stale for the next automatic preparation pass
+            // after this run releases the hold, so do not refuse the edit or
+            // submit a duplicate run here.
+            let pilot_check = runtime.check_explicit_task_pilot(&id);
+            let defer_to_next_pass = match &pilot_check {
+                Err(TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { .. })) => {
+                    let task = runtime.get_task(&id)?;
+                    task_pilot_meaning_changed(&task, input)?
+                }
+                _ => false,
+            };
+            if !defer_to_next_pass {
+                pilot_check.map_err(OrbitError::from)?;
+            }
             let caller = caller
                 .take()
                 .ok_or_else(|| OrbitError::Execution("repilot update repeated its write".into()))?;
             let written = update_without_repilot(runtime, caller, input, operator)?;
-            runtime
-                .submit_explicit_task_pilot(&id, None, trigger.clone())
-                .map_err(|error| {
-                    OrbitError::Execution(format!(
-                        "Task edits were saved, but the pilot request failed: {error}"
-                    ))
-                })?;
+            if !defer_to_next_pass {
+                runtime
+                    .submit_explicit_task_pilot(&id, None, trigger.clone())
+                    .map_err(|error| {
+                        OrbitError::Execution(format!(
+                            "Task edits were saved, but the pilot request failed: {error}"
+                        ))
+                    })?;
+            }
             output = Some(written);
             Ok(())
         })?;
     output.ok_or_else(|| OrbitError::Execution("repilot update did not run".into()))
+}
+
+fn task_pilot_meaning_changed(task: &Task, input: &Value) -> Result<bool, OrbitError> {
+    let description_changed = input
+        .get("description")
+        .map(|value| {
+            value.as_str().map(ToOwned::to_owned).ok_or_else(|| {
+                OrbitError::InvalidInput("`description` must be a string".to_string())
+            })
+        })
+        .transpose()?
+        .is_some_and(|description| description.trim() != task.description.trim());
+    let criteria_changed = optional_string_list_alias(input, &["acceptance_criteria"])?
+        .is_some_and(|criteria| criteria != task.acceptance_criteria);
+    let context_files_changed = optional_csv_or_string_list_alias(input, &["context_files"])?
+        .is_some_and(|context_files| {
+            let requested: BTreeSet<_> = context_files
+                .into_iter()
+                .map(|selector| selector.trim().to_string())
+                .collect();
+            let current: BTreeSet<_> = task
+                .context_files
+                .iter()
+                .map(|selector| selector.trim().to_string())
+                .collect();
+            requested != current
+        });
+    Ok(description_changed || criteria_changed || context_files_changed)
 }
 
 fn update_without_repilot(

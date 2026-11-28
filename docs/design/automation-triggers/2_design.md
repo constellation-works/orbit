@@ -2,8 +2,8 @@
 title: Automation Triggers — Design
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-11-16
-last_validated: 2026-11-16
+updated_date: 2026-11-28
+last_validated: 2026-11-28
 status: Draft
 feature: automation-triggers
 doc_role: design
@@ -393,6 +393,12 @@ holder, and prepare the free tasks; an all-held selection succeeds without
 agent work. A claimed member whose material changed between its claim and
 prepare is set aside as superseded on its own and claimed afresh, while its
 batch siblings are piloted.
+An operator may combine `repilot: true` with a meaningful `orbit.task.update`
+while a pilot run holds the task. The update saves a changed description,
+acceptance criteria or context files without submitting a duplicate run; freshness
+discovery selects the stale task after the current pilot finishes. A no-op or
+metadata-only update still reaches the explicit-pilot refusal, and a direct
+`orbit.task.repilot` request remains unavailable while the run holds the task.
 At pilot apply, a companion status-neutral fingerprint
 allows one fresh read and retry when only the task's status or a dependency's
 status changed. A dependency-only status change may then apply; a task that
@@ -434,7 +440,8 @@ unresolved failed attempt, need an explicit operator request:
 `orbit task repilot <id>`, tool `orbit.task.recover` action `repilot`, task update `repilot: true`,
 or a decision option action `re_pilot`. The explicit legacy command
 `orbit run task-pilot <id>` remains supported. Pending/live pilot and delivery
-holders and owner authority guard explicit submission.
+holders and owner authority guard explicit submission, subject to the deferred
+meaning-edit behavior above.
 
 Description or acceptance-criteria edits invalidate the assessment for delivery.
 Shared admission fails closed (`pilot_assessment_stale`) and names its remedies:
