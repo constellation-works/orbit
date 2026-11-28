@@ -357,6 +357,7 @@ pub(super) fn write(
 /// Relation types and `regression_from` attribution are not repeated on the
 /// wire schema; they live in the installed Orbit skill `references/task-fields-*.md` references.
 pub(super) fn extend_create_schema(value: &mut Value) {
+    add_hold_schema(value);
     value["allOf"] = json!([{
         "if":{"required":["request_id"]},
         "then":{"required":["workspace","description","acceptance_criteria"],"propertyNames":{"enum":["workspace","request_id","title","description","acceptance_criteria","priority","crew"]},"properties":{"acceptance_criteria":{"type":"array","items":{"type":"string"}},"crew":{"type":["string","null"]}}},
@@ -372,6 +373,7 @@ pub(super) fn extend_create_schema(value: &mut Value) {
 /// in the installed Orbit skill `references/task-fields-*.md` references; the host still
 /// validates the object.
 pub(super) fn extend_update_schema(value: &mut Value) {
+    add_hold_schema(value);
     value["properties"]["verdict"] = json!({
         "type": "object",
         "description": "Review verdict."
@@ -384,4 +386,14 @@ pub(super) fn extend_update_schema(value: &mut Value) {
             {"propertyNames":{"enum":["workspace","request_id","id","expected_revision","status","title","description","acceptance_criteria","priority","crew"]},"properties":{"acceptance_criteria":{"type":"array","items":{"type":"string"}}}}
         ]}
     }]);
+}
+
+/// The wire schema names only the hold object. The host checks its fields
+/// (`TaskHoldText` rejects unknown fields and validates length and text) and
+/// reads `{}` as a release, so the operator `tools/list` stays within its byte
+/// budget. The fields are documented in the installed Orbit skill references.
+fn add_hold_schema(value: &mut Value) {
+    let hold = &mut value["properties"]["hold"];
+    let description = hold["description"].take();
+    *hold = json!({"type": "object", "description": description});
 }

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use chrono::Utc;
 use orbit_types::task::{
-    ExecutorOsLimit, NO_DRAIN_TAG, ReadinessGap, ReadinessStage, Task, TaskHistoryEntry,
+    ExecutorOsLimit, NO_DRAIN_TAG, ReadinessGap, ReadinessStage, Task, TaskHistoryEntry, TaskHold,
     browser_kit_wait, readiness_gaps, requires_browser_kit,
 };
 
@@ -110,17 +110,24 @@ pub(super) fn browser_kit_exclusion(
 /// The exclusion for a task carrying the reserved `no-drain` tag. Automatic
 /// selection only: the explicit ship override in `listing.rs` deliberately
 /// does not apply it, so `orbit run ship <id>` still runs the task.
-pub(crate) fn no_drain_exclusion(task: &Task) -> Option<BacklogTaskExclusion> {
+pub(crate) fn no_drain_exclusion(
+    task: &Task,
+    hold: Option<&TaskHold>,
+) -> Option<BacklogTaskExclusion> {
     if !task.tags.iter().any(|tag| tag == NO_DRAIN_TAG) {
         return None;
     }
+    let hold_detail = hold.map_or_else(
+        || "no hold recorded".to_string(),
+        |hold| format!("hold: {}; release when {}", hold.reason, hold.until),
+    );
     Some(BacklogTaskExclusion {
         id: task.id.clone(),
         reason: BacklogTaskExclusionReason::NoDrainTag,
         conflicts: Vec::new(),
         crew: None,
         detail: Some(format!(
-            "tagged `{NO_DRAIN_TAG}`: no automatic drain or follower admits it; \
+            "tagged `{NO_DRAIN_TAG}` ({hold_detail}): no automatic drain or follower admits it; \
              run it explicitly with `orbit run ship <id>`, claim it interactively, \
              or remove the tag to make it eligible again"
         )),

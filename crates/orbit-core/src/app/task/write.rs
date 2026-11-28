@@ -18,8 +18,8 @@ use orbit_common::protocol::tool_input::{
 };
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
-    ExternalRef, TaskPriority, TaskStatus, is_task_show_projection_field,
-    unknown_task_show_field_message,
+    ExternalRef, TaskHoldInput, TaskHoldText, TaskPriority, TaskStatus,
+    is_task_show_projection_field, unknown_task_show_field_message,
 };
 use serde_json::{Map, Value};
 
@@ -154,6 +154,19 @@ pub(super) fn add(
     let filed_by = caller.session_context.worker_invocation.as_ref();
     let empty = Value::Object(Map::new());
     let options = cli.unwrap_or(&empty);
+    let tags = optional_csv_or_string_list_alias(input, &["tags"])?;
+    let (tags, hold) = match parse_hold(input)? {
+        Some(TaskHoldInput::Set(text)) => {
+            let tags = TaskHoldInput::Set(text.clone()).resolve_tags(tags, &[])?;
+            (tags, Some(text))
+        }
+        Some(TaskHoldInput::Release) => {
+            return Err(OrbitError::InvalidInput(
+                "hold must supply reason and until when creating a task".into(),
+            ));
+        }
+        None => (tags, None),
+    };
     let written = runtime.add_task_screened(
         TaskAddParams {
             parent_id: optional_string(options, "parent_id")?,
@@ -164,7 +177,8 @@ pub(super) fn add(
             dependencies: optional_csv_or_string_list_alias(input, &["dependencies"])?
                 .unwrap_or_default(),
             relations: parse_relations(input)?.unwrap_or_default(),
-            tags: optional_csv_or_string_list_alias(input, &["tags"])?.unwrap_or_default(),
+            tags: tags.unwrap_or_default(),
+            hold,
             required_tools: optional_csv_or_string_list_alias(input, &["required_tools"])?
                 .unwrap_or_default(),
             // Reaching here with a grant means the tool chokepoint admitted
@@ -655,6 +669,22 @@ fn optional_plan(input: &Value) -> Result<Option<String>, OrbitError> {
     }
 }
 
+fn parse_hold(input: &Value) -> Result<Option<TaskHoldInput>, OrbitError> {
+    let Some(hold) = input.get("hold") else {
+        return Ok(None);
+    };
+    if hold.as_object().is_some_and(Map::is_empty) {
+        return Ok(Some(TaskHoldInput::Release));
+    }
+    let text: TaskHoldText = serde_json::from_value(hold.clone()).map_err(|_| {
+        OrbitError::InvalidInput(
+            "hold must be an object with string fields reason and until".into(),
+        )
+    })?;
+    text.validate()?;
+    Ok(Some(TaskHoldInput::Set(text)))
+}
+
 fn task_update_params_from_input(
     input: &Value,
     status: Option<TaskStatus>,
@@ -674,6 +704,7 @@ fn task_update_params_from_input(
         dependencies: optional_csv_or_string_list_alias(input, &["dependencies"])?,
         relations: parse_relations(input)?,
         tags: optional_csv_or_string_list_alias(input, &["tags"])?,
+        hold: parse_hold(input)?,
         granted_tools: optional_csv_or_string_list_alias(input, &["granted_tools"])?,
         requires_labels: optional_csv_or_string_list_alias(input, &["requires_labels"])?,
         not_before: parse_optional_not_before(input)?,

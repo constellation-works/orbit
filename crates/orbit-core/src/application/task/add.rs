@@ -239,7 +239,16 @@ impl OrbitRuntime {
         }
         params.comment = params.comment.map(|comment| redact_all(&comment));
 
-        let normalized_tags = normalize_task_tags(params.tags.clone());
+        let mut normalized_tags = normalize_task_tags(params.tags.clone());
+        if let Some(hold) = &mut params.hold {
+            hold.validate()?;
+            hold.reason = redact_all(&hold.reason);
+            hold.until = redact_all(&hold.until);
+            let tag = orbit_types::task::NO_DRAIN_TAG;
+            if !normalized_tags.iter().any(|value| value == tag) {
+                normalized_tags.push(tag.into());
+            }
+        }
         validate_os_tags(&normalized_tags)?;
         super::readiness_waiver::refuse_filed_readiness_waiver(&normalized_tags)?;
         // A label requirement no registered serving host carries is refused
@@ -358,6 +367,7 @@ impl OrbitRuntime {
                 dependencies: dependencies.clone(),
                 relations: params.relations.clone(),
                 tags: normalized_tags.clone(),
+                hold: params.hold.clone(),
                 required_tools: normalize_required_tools(params.required_tools.clone()),
                 granted_tools: normalize_required_tools(params.granted_tools.clone()),
                 requires_labels: requires_labels.clone(),

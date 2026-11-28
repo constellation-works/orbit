@@ -125,6 +125,7 @@ impl Owner {
                 dependencies: Vec::new(),
                 relations: Vec::new(),
                 tags: Vec::new(),
+                hold: None,
                 required_tools: Vec::new(),
                 granted_tools: Vec::new(),
                 requires_labels: Vec::new(),

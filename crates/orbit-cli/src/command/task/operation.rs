@@ -103,6 +103,7 @@ fn prepare(
                 }
             }
             super::support::shape_not_before_flags(input)?;
+            shape_hold_flags(input)?;
             input.insert(TASK_CLI_OPTIONS_PARAM.to_string(), Value::Object(options));
             insert_env_model(input, env);
             Ok(ListView::default())
@@ -120,6 +121,7 @@ fn prepare(
                 options.insert("artifacts".to_string(), artifact_entries(&artifacts)?);
             }
             super::support::shape_not_before_flags(input)?;
+            shape_hold_flags(input)?;
             if options.is_empty()
                 && input
                     .keys()
@@ -222,6 +224,29 @@ fn take_switch(input: &mut Map<String, Value>, name: &str) -> bool {
     input.shift_remove(name) == Some(Value::Bool(true))
 }
 
+fn shape_hold_flags(input: &mut Map<String, Value>) -> Result<(), OrbitError> {
+    let reason = input.shift_remove("hold_reason");
+    let until = input.shift_remove("hold_until");
+    let release = take_switch(input, "release_hold");
+    let hold = match (reason, until, release) {
+        (None, None, false) => return Ok(()),
+        (None, None, true) => json!({}),
+        (Some(reason), Some(until), false) => json!({"reason": reason, "until": until}),
+        (_, _, true) => {
+            return Err(OrbitError::InvalidInput(
+                "release-hold cannot be combined with hold-reason or hold-until".into(),
+            ));
+        }
+        _ => {
+            return Err(OrbitError::InvalidInput(
+                "hold-reason and hold-until must be supplied together".into(),
+            ));
+        }
+    };
+    input.insert("hold".into(), hold);
+    Ok(())
+}
+
 /// Attribute a write without `--model` to the agent the environment names,
 /// as every other CLI write does.
 fn insert_env_model(input: &mut Map<String, Value>, env: &Env) {
@@ -282,6 +307,7 @@ pub(crate) fn remote_update_input(
         .map(|(field, value)| (field.clone(), value.clone()))
         .collect::<Map<_, _>>();
     super::support::shape_not_before_flags(&mut remote)?;
+    shape_hold_flags(&mut remote)?;
     if remote.len() == 1 {
         return Err(OrbitError::InvalidInput(
             "nothing to update: pass at least one field flag, e.g. `--status` or `--title` (see `orbit task update --help`)"

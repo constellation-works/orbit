@@ -13,7 +13,8 @@ use orbit_cmd::task_owner::WorkspaceIdentity;
 use orbit_common::OrbitError;
 use orbit_core::app::task::{Outcome, Shown};
 use orbit_types::task::{
-    GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskComment, TaskHistoryEntry, history_note_summary,
+    GITHUB_PR_EXTERNAL_REF_SYSTEM, NO_DRAIN_TAG, TaskComment, TaskHistoryEntry,
+    history_note_summary,
 };
 use orbit_types::workflow::JobRun;
 use serde_json::{Map, Value};
@@ -208,6 +209,11 @@ fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
     let tags = list("tags");
     if !tags.is_empty() {
         let _ = writeln!(out, "{} {}", bold("Tags:"), tags.join(", "));
+    }
+    if let Some(hold) = task.get("hold").and_then(hold_text) {
+        let _ = writeln!(out, "{} {hold}", bold("Hold:"));
+    } else if tags.contains(&NO_DRAIN_TAG) {
+        let _ = writeln!(out, "{} No hold recorded", bold("Hold:"));
     }
     if let Some(os) = task.get("os_requirement").filter(|value| value.is_object()) {
         let invalid = os.get("invalid").map(strings).unwrap_or_default();
@@ -539,6 +545,11 @@ fn write_field(value: &Value, field: &str, text: &mut String) -> Result<(), Orbi
                 text.push_str(&readiness);
             }
         }
+        "hold" => {
+            if let Some(hold) = hold_text(value) {
+                text.push_str(&hold);
+            }
+        }
         "artifacts" => {
             for (index, artifact) in value
                 .as_array()
@@ -561,6 +572,17 @@ fn write_field(value: &Value, field: &str, text: &mut String) -> Result<(), Orbi
         },
     }
     Ok(())
+}
+
+fn hold_text(value: &Value) -> Option<String> {
+    let field = |name| value.get(name)?.as_str();
+    Some(format!(
+        "{} — release when {} (set by {} at {})",
+        field("reason")?,
+        field("until")?,
+        field("set_by")?,
+        field("set_at")?,
+    ))
 }
 
 /// The human readiness readout of a `proposed` or `backlog` task: `ready` or

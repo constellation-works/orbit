@@ -63,6 +63,7 @@ pub(super) fn create_params(title: &str, status: TaskStatus) -> TaskCreateParams
         dependencies: Vec::new(),
         relations: Vec::new(),
         tags: vec!["task-artifacts".to_string(), "v2".to_string()],
+        hold: None,
         required_tools: Vec::new(),
         granted_tools: Vec::new(),
         requires_labels: Vec::new(),

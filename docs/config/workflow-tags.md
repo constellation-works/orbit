@@ -161,9 +161,18 @@ Each label must start with a lower-case ASCII letter (`a-z`), use only lower-cas
 
 Tag a task `no-drain` when an interactive session owns it and no drain should pick it up. It is a reserved task tag, not a config key; there is no `workflow.drain_exclude_tags` setting.
 
+To record why, pass `hold: {"reason":"My session owns this task","until":"My session closes"}`
+to `orbit.task.add` or `orbit.task.update`, or use both `--hold-reason` and
+`--hold-until` with the task CLI. Each value takes 1 to 240 characters of single-line text.
+The write adds the tag and records the writer and time. If you also supply a replacement
+tag list, include `no-drain`. Tag-only writes still work. `orbit task show`,
+`orbit.task.show` and `orbit.task.list` with `fields` containing `hold` expose the record.
+Orbit leaves the hold in place until a writer releases it. Use `not_before` to schedule
+a date and dependencies to wait for other tasks.
+
 - **Excluded from automatic backlog dispatch.** `orbit run auto` drains and pull-drain followers skip a backlog task carrying `no-drain`. `orbit run readiness` and the backlog-exclusion listing report it with reason `no_drain_tag`.
 - **Excluded from scheduled backlog pilots.** A task-pilot routine skips a `no-drain` backlog task so it is available for manual start. An operator can still request an explicit pilot.
 - **Implies `no-auto-approve`.** Drain-window auto-approval (`select_proposed_approvals`) never approves a proposed `no-drain` task, even with a clean pilot assessment (held as `no-drain`). Task-pilot may still assess it.
 - **Outside resident held promotion.** The `promote_held` right applies to eligible `no-auto-approve` proposals. A `no-drain` proposal stays outside that right.
 - **Explicit dispatch still works.** `orbit run ship <id>` runs it, and an agent or human can claim it to `in-progress` and deliver it by hand.
-- **Removable.** Removing the tag with `orbit.task.update` (send the full tag list without `no-drain`) makes it eligible on the next admission pass.
+- **Removable.** Send `hold: {}` on update, use `orbit task update --release-hold`, or send the full tag list without `no-drain`. All three clear the record and remove the exclusion on the next admission pass.

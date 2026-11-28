@@ -307,7 +307,7 @@ pub(super) fn assemble_forecast_simulation(
         // Running work is already admitted. The frozen admission snapshot
         // has resolved operator schedule overrides for pending work.
         if !item.in_progress {
-            item.drain_hold = no_drain_exclusion(task)
+            item.drain_hold = no_drain_exclusion(task, task.hold.as_ref())
                 .map(DrainHold::Excluded)
                 .or_else(|| {
                     admission

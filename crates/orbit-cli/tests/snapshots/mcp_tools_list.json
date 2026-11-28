@@ -360,6 +360,10 @@
           },
           "description": "Tags."
         },
+        "hold": {
+          "type": "object",
+          "description": "Set a hold and add no-drain."
+        },
         "required_tools": {
           "type": "array",
           "items": {
@@ -878,6 +882,10 @@
             "type": "string"
           },
           "description": "New tags."
+        },
+        "hold": {
+          "type": "object",
+          "description": "Hold; {} releases."
         },
         "granted_tools": {
           "type": "array",

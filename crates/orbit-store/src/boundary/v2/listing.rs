@@ -738,17 +738,17 @@ impl TaskV2Store {
             .into_iter()
             .map(super::sidecars::task_comment_from_row)
             .collect();
-        let history = super::sidecars::task_history_from_events(std::mem::take(&mut bundle.events));
         let mut artifacts = bundle
             .artifact_manifest
             .take()
             .map(|manifest| manifest.files)
             .unwrap_or_default();
         artifacts.sort_by(|a, b| a.path.cmp(&b.path));
+        let (task, events) = super::task_and_events_from_bundle(bundle);
         Ok(TaskRow {
-            task: super::task_from_bundle(bundle),
+            task,
             comments,
-            history,
+            history: super::sidecars::task_history_from_events(events),
             artifacts,
         })
     }

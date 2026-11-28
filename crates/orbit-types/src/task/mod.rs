@@ -10,6 +10,8 @@ mod granted_tools;
 
 mod history_note;
 
+mod hold;
+
 mod host_labels;
 mod light_delivery;
 mod model;
@@ -30,6 +32,7 @@ mod tags_changed;
 mod ui_requirement;
 mod work_class;
 pub use error::TaskError;
+pub use hold::{HOLD_RELEASED_EVENT, HOLD_SET_EVENT, TaskHold, TaskHoldInput, TaskHoldText};
 pub use resolves::{
     RESOLVES_SIDE_EFFECT_PENDING_EVENT, RESOLVES_TARGET_NOTE_PREFIX, ResolvesSideEffectRecord,
     ResolvesSideEffectState, named_friction_targets, pending_resolves_entries,

@@ -126,6 +126,14 @@ impl OrbitRuntime {
             })?;
             params.dependencies = Some(normalized_dependencies);
         }
+        if let Some(hold) = &mut params.hold {
+            if let orbit_types::task::TaskHoldInput::Set(text) = hold {
+                text.validate()?;
+                text.reason = orbit_common::security::redaction::redact_all(&text.reason);
+                text.until = orbit_common::security::redaction::redact_all(&text.until);
+            }
+            params.tags = hold.resolve_tags(params.tags.take(), &task.tags)?;
+        }
         if let Some(tags) = params.tags.take() {
             let tags = normalize_task_tags(tags);
             validate_os_tags(&tags)?;

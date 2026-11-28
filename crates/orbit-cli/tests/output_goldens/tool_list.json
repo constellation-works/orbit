@@ -2721,6 +2721,12 @@
         "required": false
       },
       {
+        "name": "hold",
+        "description": "Set a hold and add no-drain.",
+        "param_type": "object",
+        "required": false
+      },
+      {
         "name": "required_tools",
         "description": "Added baseline tool names.",
         "param_type": "string_list",
@@ -3591,6 +3597,12 @@
         "name": "tags",
         "description": "New tags.",
         "param_type": "string_list",
+        "required": false
+      },
+      {
+        "name": "hold",
+        "description": "Hold; {} releases.",
+        "param_type": "object",
         "required": false
       },
       {

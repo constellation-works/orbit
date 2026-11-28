@@ -286,6 +286,7 @@ impl TaskRecordService<'_> {
                     dependencies: params.dependencies.clone(),
                     relations: params.relations.clone(),
                     tags: params.tags.clone(),
+                    hold: params.hold.clone(),
                     granted_tools: params.granted_tools.clone(),
                     requires_labels: params.requires_labels.clone(),
                     not_before: params.not_before,

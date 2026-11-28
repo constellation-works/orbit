@@ -137,7 +137,12 @@ impl TaskV2Store {
         // The one choke point every creation path reaches — CLI, MCP,
         // dashboard, auto-task mint, import — so the reserved `os:` namespace
         // cannot be bypassed by any of them.
-        validate_os_tags(&normalize_task_tags(params.tags.clone()))?;
+        let tags = normalize_task_tags(params.tags.clone());
+        validate_os_tags(&tags)?;
+        if let Some(hold) = &params.hold {
+            hold.validate()?;
+            super::updates::require_hold_tag(&tags)?;
+        }
         let requires_labels = orbit_types::task::normalize_host_labels(
             params.requires_labels.clone(),
             orbit_types::task::REQUIRES_LABELS_FIELD,
@@ -197,6 +202,15 @@ impl TaskV2Store {
             surface: None,
             caller: None,
         }];
+        if let Some(hold) = &params.hold {
+            events.push(super::updates::event_row(
+                next_event_id(&events),
+                now,
+                &params.actor,
+                orbit_types::task::HOLD_SET_EVENT,
+                Some(hold.event_note()),
+            ));
+        }
         // The initial grant is part of the bundle the create publishes, so a
         // task never exists without the creation intent its writer declared.
         let mut context_creation_sealed_at = None;
@@ -273,7 +287,7 @@ impl TaskV2Store {
                 origin: params.origin,
                 rule_fingerprint: params.rule_fingerprint,
                 relations,
-                tags: normalize_task_tags(params.tags),
+                tags,
                 required_tools: orbit_types::task::normalize_required_tools(params.required_tools),
                 granted_tools,
                 requires_labels,
