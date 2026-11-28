@@ -211,6 +211,11 @@ workspace and marks it due when:
 and in every case only when the **cadence floor** has elapsed since the last cycle started (default:
 the heartbeat; minimum 5 min) and no cycle is live.
 
+A heartbeat makes a mandate due for a scheduling check; it does not promise to start a model
+cycle. When heartbeat is the only due reason and the watched baseline is unchanged, the cycle
+entry point can record an `unchanged` checkpoint and return without starting a model cycle.
+The configured heartbeat is not a maximum interval between model cycles.
+
 The wake digest is a hash over the facts that can change what a cycle should do:
 
 | Event | Observed from |
@@ -238,16 +243,19 @@ observation rule, not an expression. Workspaces may still add condition-triggere
 ### 4.3 Cadence floor
 
 The floor bounds cost when there is something to react to. It defaults to the heartbeat
-([ORB-25105]), so an unprompted mandate runs once per heartbeat whatever happens, and a manager sets
-a lower floor only when the operator asks for faster reaction. The floor cannot go below the clock
-cadence or 5 min. A busy mandate whose qualifying changes arrive on every tick runs once per floor
-interval and sees all accumulated changes together.
+([ORB-25105]), so the heartbeat makes a mandate due for a check at that interval even when nothing
+changed. A heartbeat-only check with an unchanged watched baseline can record an `unchanged`
+checkpoint without starting a model cycle. A manager sets a lower floor only when the operator asks
+for faster reaction. The floor cannot go below the clock cadence or 5 min. A busy mandate whose
+qualifying changes arrive on every tick starts one model cycle per floor interval and sees all
+accumulated changes together.
 
-Expected cycles per hour at steady state (STD-08 R1): a mandate with a 20-minute heartbeat and no
-qualifying change runs 3 cycles an hour (60 / heartbeat), however busy the workspace is, because
-drain churn on the tasks it acted on is not a qualifying change; a planned next wake can bring the
-next cycle forward to the floor, so with an explicit 5-minute floor the ceiling is 12 an hour, and
-only while the resident keeps planning early wakes or qualifying changes keep arriving.
+Heartbeat-only due checks per hour at steady state (STD-08 R1): with a 20-minute heartbeat and an
+unchanged watched baseline, a mandate may record 3 unchanged checkpoints an hour (60 / heartbeat),
+without starting model cycles. Drain churn on tasks it acted on is not a qualifying change. A planned
+next wake or a qualifying change can start a model cycle sooner, subject to the floor; with an
+explicit 5-minute floor the ceiling is 12 model cycles an hour, only while the resident keeps
+planning early wakes or qualifying changes keep arriving.
 
 ### 4.4 Ending
 
@@ -926,8 +934,10 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
   ([notice-authority](../fleet-notices/specs/notice-authority.md) records the same limit).
 - **The wake digest can miss a relevant change.** Anything outside the watched set (an unrelated task
   that starts touching the same files, say), and any change that keeps a task it acted on in the same
-  state class, shows up only at the planned wake or the heartbeat. A short heartbeat costs cycles; a
-  long one costs latency. Workspaces can add condition-triggered wakes.
+  state class, does not change the wake digest. A heartbeat-only due check with an unchanged watched
+  baseline may write an unchanged checkpoint without starting a model cycle, so the heartbeat does
+  not guarantee those changes are examined. A shorter heartbeat adds due-check and checkpoint work;
+  a longer one delays the next due check. Workspaces can add condition-triggered wakes.
 - **The escalation rubric is a heuristic.** Its numbers are guesses until the pilot measures them. The
   fixed classes carry the safety; the rubric only trades question load against rework.
 - **Self-reported costs.** Cost events are what the agent says it spent. The pass ranks by recurrence
@@ -936,9 +946,11 @@ Slices 1–9 have landed (slice 3 as [§5.1](#51-slice-3-as-implemented) describ
   stepping in is recorded whether or not the resident noticed.
 - **Same-owner restriction.** v1 residents cover only workspaces owned by their own host. Cross-owner
   mandates wait for federated writes.
-- **More automation on the owner host.** Each active resident costs one agent run per change or
-  heartbeat. Ten residents at a 2 h heartbeat cost at least 120 runs a day, before change-driven
-  cycles. The cadence floor and observe-only cycles bound it, and the cost is visible in the metrics.
+- **More automation on the owner host.** Each active resident's heartbeat can produce a due check.
+  When heartbeat is the only due reason and the watched baseline is unchanged, the check can write an
+  unchanged checkpoint without starting a model cycle. Ten residents with unchanged watched
+  baselines at a 2 h heartbeat can write up to 120 such checkpoints a day; qualifying changes may
+  start model cycles subject to the cadence floor. Cycle costs are visible in the metrics.
 - **Checkpoint comments grow the assignment's history.** A long mandate accumulates hundreds of
   checkpoints. The brief includes only the latest full checkpoint and four summaries, but the
   dashboard's comment view gets noisy. A collapsed rendering is a dashboard follow-up.

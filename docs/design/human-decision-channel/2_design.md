@@ -1719,9 +1719,12 @@ The channel delivers a notice when all of these hold:
 The proposed 60-minute `notice_after` default is elapsed wall-clock time, not a resident
 cycle. The dashboard's resident form currently prefills `heartbeat_minutes` with 60; that
 form default is separate from the `heartbeat_minutes` each saved mandate configures. The
-mandate's value sets the maximum time without a cycle. If `notice_after` elapses before the
-next cycle is due, the notice can be delivered before that cycle; the threshold promises no
-extra resident cycle.
+mandate's value makes it due for a heartbeat check after that interval. When heartbeat is
+the only due reason and the watched baseline is unchanged, the resident can record an
+unchanged checkpoint without starting a model cycle. The heartbeat is therefore not a
+maximum interval without a model cycle. `notice_after` stays independent of resident
+cadence: if it elapses between heartbeat checks, the notice can be delivered before the
+next check, without adding a resident cycle.
 
 `incident`, `maintenance` and `info` notices inform agents and ask nothing of the human, so
 they are not delivered. A resident's status line is an `info` notice and is never delivered.

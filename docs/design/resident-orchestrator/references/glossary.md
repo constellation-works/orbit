@@ -29,9 +29,9 @@ where they are used.
 | Escalation | A question the resident must not decide, raised as a decision request ([2_design.md §8](../2_design.md#8-escalation)) |
 | Evolution pass | The scheduled routine that turned evolution records above threshold into `proposed` tasks; removed in [ORB-22844] ([evolution-ledger](../specs/evolution-ledger.md#evolution-pass-removed)) |
 | Evolution record | Per-signature record of a recurring capability gap, separate from friction ([evolution-ledger](../specs/evolution-ledger.md#evolution-record)) |
-| Fire | The clock tick at which a mandate is due and a cycle starts ([2_design.md §4.2](../2_design.md#42-fires)) |
+| Fire | The clock tick at which the due routine starts a resident-cycle attempt ([2_design.md §4.2](../2_design.md#42-fires)) |
 | Grant request | A `resident_authority` decision request raised when a non-operator asks to widen authority ([mandate-and-authority](../specs/mandate-and-authority.md#widening)) |
-| Heartbeat | Maximum interval without a cycle, even when nothing changed ([2_design.md §4.2](../2_design.md#42-fires)) |
+| Heartbeat | Interval after which an active mandate can be due for a check; an unchanged heartbeat-only check can record an unchanged checkpoint without a model cycle ([2_design.md §4.2](../2_design.md#42-fires)) |
 | Manager | The human's single conversational front door; holds no loop and no state ([2_design.md §1](../2_design.md#1-roles)) |
 | Mandate | The assignment task a resident works for, tagged `resident`, with `resident/mandate.json` ([mandate-and-authority](../specs/mandate-and-authority.md#mandate-artifact)) |
 | Narrowing | Any change that reduces what a resident may do; open to any writer of the mandate ([mandate-and-authority](../specs/mandate-and-authority.md#narrowing)) |
