@@ -76,3 +76,41 @@ fn conformance_case_names_do_not_classify_failures() {
         FailureClass::Deferred
     );
 }
+
+#[test]
+fn delivery_decisions_are_expected_but_faults_remain_unexpected() {
+    let expected = [
+        "deterministic action `review_gate_settle` refused: review_gate_blocked: verdict reject (findings); 1 finding(s) recorded",
+        "deterministic action review_gate_settle refused: review_gate_blocked: verdict incomplete (missing evidence)",
+        "deterministic action `pr_complete` refused: pr_complete: timed out after 3600s waiting for pull request #11877 to merge (budget 3600s); the task stays in review",
+        "deterministic action `pr_complete` refused: delivery_evidence_stale: pull request #42 did not report headRefOid; the task stays in review",
+        "deterministic action `pr_complete` refused: pr_complete: pull request #42 cannot be merged (the branch has merge conflicts); no authorized conflict repair is admitted, so the task stays in review",
+        "deterministic action `pr_complete` refused: pr_complete: pull request #42 was closed without being merged; the task stays in review",
+        "deterministic action `pr_complete` refused: pr_complete: pull request #42 head abc has no workflow run and no run of any required check 300s after its one check re-trigger; the task stays in review",
+    ];
+    let unexpected = [
+        "deterministic action `pr_complete` refused: delivery_forge_observation_unavailable: forge read failed; the task stays in review",
+        "deterministic action `pr_complete` refused: quota exhausted; the task stays in review",
+        "deterministic action `pr_complete` failed: merge API returned 500; the task stays in review",
+        "deterministic action `pr_complete` failed: executor crashed",
+        "deterministic action `review_gate_settle` refused: review_gate_blocked: verdict rejected_by_executor",
+        "deterministic action `other` refused: review_gate_blocked: verdict reject",
+        "deterministic action `other` refused: delivery_evidence_stale: failed",
+    ];
+    for (messages, class) in [
+        (expected.as_slice(), FailureClass::Expected),
+        (unexpected.as_slice(), FailureClass::Unexpected),
+    ] {
+        for message in messages {
+            assert_eq!(
+                classify_failure(
+                    "job run-pipeline-worker",
+                    AuditEventStatus::Failure,
+                    Some(message)
+                ),
+                class,
+                "{message}"
+            );
+        }
+    }
+}
