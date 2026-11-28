@@ -734,6 +734,25 @@ function buildReadinessWaiver(task, readiness, context) {
   return wrap;
 }
 
+// `no_drain_exclusion` appends this sentence after the hold parenthetical.
+// The CLI readiness string stays that full detail; the task detail's Hold
+// field already shows the reason, release condition or missing-record state.
+const NO_DRAIN_ADMISSION =
+  "no automatic drain or follower admits it; run it explicitly with `orbit run ship <id>`, claim it interactively, or remove the tag to make it eligible again";
+
+// Drop the repeated hold clause when this detail already shows the Hold field.
+// Any other readiness line, including a detail that does not match the
+// exclusion sentence, is left unchanged.
+function readinessMessageForDetail(task, text) {
+  const tagged = task && Array.isArray(task.tags) && task.tags.includes("no-drain");
+  const prefix = "tagged `no-drain` (";
+  const marker = `): ${NO_DRAIN_ADMISSION}`;
+  if (!tagged || !text.startsWith(prefix)) return text;
+  const end = text.lastIndexOf(marker);
+  if (end < prefix.length || end + marker.length !== text.length) return text;
+  return `tagged \`no-drain\`: ${NO_DRAIN_ADMISSION}`;
+}
+
 // The Readiness card leads with the pool, then links every reported blocker.
 // Without an entry it says whether a read is pending, failed or found nothing,
 // and never claims a pool.
@@ -786,7 +805,9 @@ function buildDrainReadiness(drain, workspace, task, context) {
   for (const selector of badge.selectors) {
     wrap.appendChild(line("Overlap", [el("span", { class: "mono", text: `${selector.requested}${selector.held ? ` overlaps ${selector.held}` : ""}` })]));
   }
-  for (const text of badge.detail.split("\n").filter(Boolean)) wrap.appendChild(el("div", { class: "readiness-message", text }));
+  for (const text of badge.detail.split("\n").filter(Boolean)) {
+    wrap.appendChild(el("div", { class: "readiness-message", text: readinessMessageForDetail(task, text) }));
+  }
   if (drainReason(entry) === HOST_OPERATIONAL_REASON) wrap.appendChild(buildHostOperationalRemedy(task, context));
   else if (pilotHeld(task, entry)) wrap.appendChild(buildSkipPilot(task, context));
   return wrap;

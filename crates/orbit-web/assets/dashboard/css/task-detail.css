@@ -1296,9 +1296,35 @@ input.field-editor-input {
   -webkit-mask-image: linear-gradient(to bottom, #000 65%, transparent);
   mask-image: linear-gradient(to bottom, #000 65%, transparent);
 }
+.task-hold-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+}
+.task-hold { max-width: 100%; }
+.task-hold-text { width: 100%; min-width: 0; max-width: 100%; }
+.task-hold-text.clamped { overflow: hidden; }
+.task-hold-line,
+.task-hold-missing {
+  margin: 0;
+  color: var(--fg-soft);
+  font-size: var(--text-md);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.task-hold-text.clamped .task-hold-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.task-hold .muted { margin: 0; }
 .description-toggle,
 .ac-toggle,
-.why-stuck-toggle {
+.why-stuck-toggle,
+.task-hold-toggle {
   margin-top: var(--space-8);
   min-height: 28px;
   padding: 0;
@@ -1313,12 +1339,15 @@ input.field-editor-input {
 }
 /* The fade already separates the toggle from the clamped note. */
 .why-stuck-toggle { display: block; margin-top: 0; }
+.task-hold-toggle { margin-top: 0; }
 .description-toggle:hover,
 .ac-toggle:hover,
-.why-stuck-toggle:hover { color: var(--fg-strong); text-decoration: underline; }
+.why-stuck-toggle:hover,
+.task-hold-toggle:hover { color: var(--fg-strong); text-decoration: underline; }
 .description-toggle:focus-visible,
 .ac-toggle:focus-visible,
-.why-stuck-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-2xs); }
+.why-stuck-toggle:focus-visible,
+.task-hold-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-2xs); }
 .task-detail[data-editing*="description"] .description-toggle,
 .task-detail[data-editing*="acceptance_criteria"] .ac-toggle { display: none; }
 .row-detail .file-list {
