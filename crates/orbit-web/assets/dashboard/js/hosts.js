@@ -1,7 +1,7 @@
 // Observe › Fleet: serving-host registry, probes and guarded registry mutations.
 import { captureFocus, el, escCloseButton, fetchJson, getHost, onWorkspaceChange, pinnedInfoHint, setRegisteredHosts, requestJson, requestPanel } from './common.js';
 import { fetchHostResourcePayloadFor } from './host-resources.js';
-import { fleetButton, fleetFacts, fleetHostCards, fleetDrainSection, fleetProviderSection, fleetRemoteAccessSections } from './fleet-view.js';
+import { fleetButton, fleetFacts, fleetHostCards, fleetDrainSection, fleetRemoteAccessSections } from './fleet-view.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -204,7 +204,6 @@ function view(payload) {
   if (notice) nodes.push(el("div", { class: "host-notice", role: "status" }, [notice, fleetButton("Dismiss", "Dismiss this registry result", () => { notice = ""; render(); })]));
   nodes.push(fleetHostCards(hosts, health, id => { selectedHost = id; renderDialog(); }));
   nodes.push(fleetDrainSection(hosts, health, selectScope));
-  nodes.push(fleetProviderSection(hosts, health));
   const local = hosts.find(row => row.local);
   const selected = getHost() || local?.name || "the serving host";
   nodes.push(...fleetRemoteAccessSections(remoteAccess?.host === getHost() ? remoteAccess : null, selected));

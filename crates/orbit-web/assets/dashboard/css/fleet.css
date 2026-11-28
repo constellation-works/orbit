@@ -1,4 +1,4 @@
-/* Observe Fleet follows the approved host cards, work list and account rows. */
+/* Observe Fleet follows the host cards, work list and remote access rows. */
 .fleet-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space-24); padding: var(--space-24); min-width: 0; width: 100%; box-sizing: border-box; }
 .fleet-page-head, .fleet-section-head { display: flex; align-items: center; gap: var(--space-10); min-width: 0; flex-wrap: nowrap; }
 .fleet-page-head h1 { font: 500 var(--text-2xl) var(--font-sans); margin: 0; }
@@ -30,23 +30,13 @@
 .fleet-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .fleet-card-health { color: var(--fg-mute); font: 400 var(--text-sm)/1.5 var(--font-sans); overflow-wrap: anywhere; }
 .fleet-card-health.warn { color: var(--warn-fg); }
-.fleet-work-list, .fleet-account-list { overflow: clip; }
+.fleet-work-list { overflow: clip; }
 .fleet-work-row.settings-btn, .fleet-work-row { height: auto; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto; align-items: center; gap: var(--space-8) var(--space-16); width: 100%; min-width: 0; padding: var(--space-14); border: 0; border-radius: 0; white-space: normal; text-align: left; font: 400 var(--text-sm)/1.5 var(--font-sans); background: transparent; color: var(--fg); box-sizing: border-box; }
-.fleet-work-row + .fleet-work-row, .fleet-account + .fleet-account { border-top: 1px solid var(--hair); }
+.fleet-work-row + .fleet-work-row { border-top: 1px solid var(--hair); }
 .fleet-work-row.settings-btn:hover { background: var(--bg-control); }
 .fleet-work-row > *, .fleet-primary { min-width: 0; overflow-wrap: anywhere; }
 .fleet-primary { display: grid; gap: var(--space-4); }
 .fleet-work-detail { grid-column: 1 / -1; color: var(--fg-dim); }
-/* The name sizes to its text. Meters take the rest as equal tracks, so a short
-   last row stays the same width. Subgrid rows put every bar in a row on one
-   line however the window name wraps, and the percentage stays beside it. */
-.fleet-account { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-16); padding: var(--space-14); font: 400 var(--text-sm)/1.5 var(--font-sans); min-width: 0; }
-.fleet-account-windows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); column-gap: var(--space-12); row-gap: var(--space-6); min-width: 0; }
-.fleet-quota { display: grid; grid-template-rows: subgrid; grid-row: span 3; min-width: 0; }
-.fleet-quota > span:first-child { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--space-6); min-width: 0; }
-.fleet-quota > span:first-child > .mono { white-space: nowrap; }
-.fleet-quota > .muted { min-width: 0; overflow-wrap: break-word; padding-bottom: var(--space-6); }
-.fleet-account-windows > .muted { grid-column: 1 / -1; }
 .fleet-work-list > p, .fleet-remote-list > p { margin: 0; padding: var(--space-14); }
 .fleet-section-summary { margin-left: auto; font: 400 var(--text-sm) var(--font-sans); white-space: nowrap; }
 .fleet-remote-card { display: grid; gap: var(--space-12); min-width: 0; }
@@ -80,8 +70,6 @@
   .fleet-work-row.settings-btn, .fleet-work-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-8); }
   .fleet-work-row > span:nth-child(2) { grid-column: 1; grid-row: 2; color: var(--fg-mute); }
   .fleet-work-row > .fleet-state { grid-column: 2; grid-row: 1; }
-  .fleet-account { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-12); }
-  .fleet-account-windows { grid-column: 1 / -1; grid-row: 2; }
   .fleet-remote-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-12); }
   .fleet-remote-row > :nth-child(2) { grid-column: 1; grid-row: 2; color: var(--fg-mute); }
   .fleet-remote-row > :nth-child(3) { grid-column: 2; grid-row: 1; }
@@ -102,5 +90,3 @@
 .fleet-state.held, .fleet-state.winding_down { color: var(--warn-fg); }
 .fleet-more { margin-top: var(--space-12); font-size: var(--text-sm); }
 .fleet-more > summary { color: var(--accent); cursor: pointer; margin-bottom: var(--space-12); }
-
-.fleet-account-unavailable { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }

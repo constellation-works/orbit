@@ -197,7 +197,7 @@ Confirm the selected workspace before you act.
 | **[Automation](#automation)** | **Routines** (with the host scheduler clock), **Auto-tasks**, and **Scripts**. |
 | **Knowledge** | **Frictions** (friction records). |
 | **[Plugins](#plugins)** | Installed plugins, their panels, and declared local pages. |
-| **[Fleet](#fleet)** | Registered hosts with their health, drains, and provider capacity. |
+| **[Fleet](#fleet)** | Registered hosts with their health and drains. |
 | **[Settings](#settings)** | Workflow, Execution, Review, Crews, Machine, and Other. |
 
 The rail also carries counts. **Jobs** counts the job runs pending or running
@@ -984,9 +984,9 @@ state and prints the error on the card:
 ## Fleet
 
 **Observe › Fleet** (`#fleet`) shows the serving machine's registry from
-[`hosts.toml`](/reference/config/#host-registry), with each host's health,
-drains, and provider capacity. Through `orbit web connect`, that is the remote
-machine's registry. The workspace selection does not filter Fleet.
+[`hosts.toml`](/reference/config/#host-registry), with each host's health and
+drains. Through `orbit web connect`, that is the remote machine's registry.
+The workspace selection does not filter Fleet.
 
 ![Fleet: a local demo host and an unreachable remote shown as cards with health readings.](../../../assets/dashboard/dashboard-hosts.png)
 
@@ -1004,9 +1004,6 @@ while any host reading is still pending. Once reads settle, `No live drains.`
 appears if no live drain was reported; unavailable readings are omitted, so
 this empty state can appear even when some drain reads failed or a host was
 unreachable.
-**Provider capacity** lists the usage windows each host reports for its
-accounts.
-
 Select a card to open that host's dialog, which shows facts (identity,
 reachability, protocol fingerprint, compatibility, workspaces),
 plain-language probe failure details with cause, and drain diagnostics.
