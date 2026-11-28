@@ -133,7 +133,7 @@ twelve keys are required, and an unknown key is refused.
   "schema": 1,
   "mandate": "TASK-1",
   "cycle": "rcy-example",
-  "id": "q1",
+  "id": "export-column",
   "decision_request": "DR-example",
   "task": "TASK-2",
   "class": "product_scope",
@@ -148,10 +148,18 @@ twelve keys are required, and an unknown key is refused.
 - `mandate` is this assignment's own task id, the task the comment is written
   on. Any other id is refused.
 - `cycle` is the live cycle id from the brief. A stale cycle is refused.
-- `id` labels the question within the cycle, such as `q1`. The checkpoint
-  entry below repeats it.
+- `id` is the stable resident request ID for the question: unique within the
+  assignment, not the cycle, and chosen when the question is first raised (for
+  example `export-column`). Repeat the same value in each later cycle while the
+  question stays open, and on the checkpoint entry below. Never reuse a bare
+  cycle label such as `q1` for another question: answers are matched to
+  requests by this `id` across the assignment's history, so a reused `id`
+  attaches a prior human quote to the new question.
 - `decision_request` is the id the `orbit.decision` raise returned, copied
-  verbatim, including when `deduplicated` is true. Never invent one.
+  verbatim, including when `deduplicated` is true. Never invent one. A relay
+  that answers this question can pass this id as its `request_id`, which names
+  exactly one request. Prefer it to the short `id`, which another request may
+  share.
 - `task` is the human-crew task that holds the decision, not the repair.
 - `class` is one of the eight values below.
 - `question` and `recommended` match the raise: the same question, and the
@@ -185,8 +193,13 @@ Add the same question to the checkpoint's `requests[]` with the same `id`,
 `decision_request` and `task`:
 
 ```json
-{"id": "q1", "decision_request": "DR-example", "task": "TASK-2", "blocking": false}
+{"id": "export-column", "decision_request": "DR-example", "task": "TASK-2", "blocking": false}
 ```
+
+Across cycles, the same open question keeps `export-column` in each cycle's
+`requests[]`. A different question raised in a later cycle, such as which export
+format to ship, takes a new `id` that no earlier request on this assignment used
+(`export-format`), not `export-column` or a bare cycle label such as `q1`.
 
 The decision request stays the answer surface. The operator answers it there,
 not in this comment. The comment and the checkpoint entry only index that id,
