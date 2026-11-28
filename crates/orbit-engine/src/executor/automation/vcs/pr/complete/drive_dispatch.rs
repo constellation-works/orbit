@@ -30,6 +30,7 @@ use super::conflict::{
 };
 use super::drive::{DeliveredMerge, Delivery};
 use super::drive_phases::{DispatchFlow, ObservedPoll, PollDriver, RedBaseStep};
+use super::merge_quota::merge_request_failure;
 use super::mutation::{observation_failure, request_merge, resolved_capabilities};
 use super::reviewed::{ensure_pr_head_is_reviewed, merge_condition_sha};
 
@@ -578,11 +579,13 @@ impl<H: ?Sized> PollDriver<'_, H> {
                 condition,
             )
             .map_err(|error| {
-                OrbitError::Execution(format!(
-                    "pr_complete: could not request {} merge on pull request \
-                             #{pr_number}: {error}; the task stays in review",
-                    capabilities.strategy.as_str()
-                ))
+                merge_request_failure(
+                    error,
+                    format!(
+                        "pr_complete: could not request {} merge on pull request #{pr_number}",
+                        capabilities.strategy.as_str()
+                    ),
+                )
             })? {
                 ReviewedMergeOutcome::InProgress { diagnostic } => {
                     return self.poll_in_progress_merge(&status, &diagnostic);
@@ -766,11 +769,13 @@ impl<H: ?Sized> PollDriver<'_, H> {
                     None,
                 )
                 .map_err(|error| {
-                    OrbitError::Execution(format!(
-                        "pr_complete: could not enable auto-merge using {} on pull request \
-                                 #{pr_number}: {error}; the task stays in review",
-                        capabilities.strategy.as_str()
-                    ))
+                    merge_request_failure(
+                        error,
+                        format!(
+                            "pr_complete: could not enable auto-merge using {} on pull request #{pr_number}",
+                            capabilities.strategy.as_str()
+                        ),
+                    )
                 })?;
                 self.auto_merge_requested = true;
             }

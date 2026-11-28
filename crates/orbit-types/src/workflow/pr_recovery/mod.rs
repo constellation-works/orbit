@@ -28,7 +28,11 @@ pub use base_update::{
     PrBaseUpdateRefusal, PrBaseUpdateReservation, decide_pr_base_update,
     pr_base_update_reservations,
 };
-pub use completion::{PR_COMPLETION_MUTATION_STARTED_EVENT, pr_completion_has_mutation_provenance};
+pub use completion::{
+    PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT,
+    PrCompletionMutationUnsent, pr_completion_has_merge_provenance,
+    pr_completion_has_mutation_provenance, pr_completion_mutation_attempts,
+};
 pub use delivery_refresh::{
     DeliveryRefreshRequest, PR_BASE_INHERITED_REFRESH_CAUSE, PullRequestRefreshOutcome,
 };

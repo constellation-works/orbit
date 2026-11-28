@@ -5,9 +5,13 @@ use orbit_core::app::resident;
 use orbit_core::runtime::JobRuns;
 use orbit_engine::PluginBrokerHandle;
 use orbit_store::contract::{JobRunStepParams, KeyedJobRunAdmission, TaskHistoryUpdateParams};
-use orbit_types::task::{DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest};
+use orbit_types::task::{
+    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, TaskHistoryEntry,
+};
 use orbit_types::workflow::{
-    DeliveryRefusal, JobTargetType, REVIEW_GATE_ARTIFACT, TASK_PR_PIPELINE_JOB,
+    DeliveryRefusal, JobTargetType, PR_COMPLETION_MUTATION_STARTED_EVENT,
+    PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent, REVIEW_GATE_ARTIFACT,
+    TASK_PR_PIPELINE_JOB,
 };
 
 use super::*;
@@ -45,6 +49,7 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
     let host = orbit_core::test_support::EngineHost::new(&f.runtime);
     let account = orbit_tools::github_quota::inherited_account_key(&env);
     let now = u64::try_from(Utc::now().timestamp()).unwrap();
+    let refusal;
     if exercise_dispatch {
         use orbit_tools::github_quota::{self, GithubQuotaPolicy, GithubQuotaStore};
         let store = GithubQuotaStore::new(root.join("quota-records"));
@@ -71,7 +76,40 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
             ),
             "{result:?}"
         );
+        refusal = DeliveryRefusal::ForgeObservationUnavailable;
     } else {
+        refusal = DeliveryRefusal::MergeQuotaUnsent;
+        let proof = PrCompletionMutationUnsent {
+            attempt_id: "fixture-merge-attempt".into(),
+            run_id: f.source.run_id.clone(),
+            pr_number: "17".into(),
+            resource: "core".into(),
+            reset_epoch_seconds: now - 30,
+        };
+        let started_note = json!({
+            "operation": "merge",
+            "attempt_id": proof.attempt_id,
+            "run_id": proof.run_id,
+            "pr_number": proof.pr_number,
+        });
+        let started =
+            TaskHistoryEntry::new(Utc::now(), "system", PR_COMPLETION_MUTATION_STARTED_EVENT)
+                .with_note(Some(started_note.to_string()));
+        let unsent =
+            TaskHistoryEntry::new(Utc::now(), "system", PR_COMPLETION_MUTATION_UNSENT_EVENT)
+                .with_note(Some(serde_json::to_string(&proof).unwrap()));
+        f.runtime
+            .stores()
+            .task_history()
+            .update_task_history(
+                &f.task,
+                TaskHistoryUpdateParams {
+                    actor: "system".into(),
+                    append_history: vec![started, unsent],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         host.completion_deadline(&f.source.run_id, "17", (now - 10) * 1000)
             .unwrap();
         assert!(
@@ -80,8 +118,8 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
                 "complete_pr",
                 &GithubCoreQuotaHold {
                     account,
-                    reset_epoch_seconds: now - 30,
-                    fallback: None,
+                    reset_epoch_seconds: proof.reset_epoch_seconds,
+                    fallback: Some(refusal),
                 },
             )
             .unwrap(),
@@ -101,11 +139,7 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
             exit_code: None,
             lock_wait_ms: None,
             agent_response_json: None,
-            error_code: Some(
-                DeliveryRefusal::ForgeObservationUnavailable
-                    .error_code()
-                    .into(),
-            ),
+            error_code: Some(refusal.error_code().into()),
             error_message: Some("GitHub core quota fixture hold".into()),
         },
     )

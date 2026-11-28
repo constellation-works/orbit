@@ -1,4 +1,5 @@
 use orbit_common::OrbitError;
+use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
 use super::ResumePlan;
@@ -42,7 +43,16 @@ impl OrbitRuntime {
         claim_token: Option<&str>,
     ) -> Result<PipelineInvokeResult, OrbitError> {
         self.require_workspace_claim("orbit.workflow.run.resume", claim_token)?;
-        let plan = self.plan_job_run_resume(source_run_id)?;
+        let mut plan = self.plan_job_run_resume(source_run_id)?;
+        if crate::application::job::pr_repair::held_refusal(&plan.source)
+            == Some(DeliveryRefusal::MergeQuotaUnsent)
+            && let Some(state) = plan.resume_state.as_mut()
+            && let Some(pr_number) = state.pipeline["pr_open"]["pr_number"].as_str()
+        {
+            // Quota can outlast the stopped watch's deadline. The new watch
+            // checks the durable reset and reuses the original review pins.
+            state.completion_deadlines.remove(pr_number);
+        }
         self.submit_planned_resume(&plan, actor)
     }
 

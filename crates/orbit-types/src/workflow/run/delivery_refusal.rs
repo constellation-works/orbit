@@ -37,6 +37,8 @@ pub enum DeliveryRefusal {
     /// read-only observations and did not see the pinned head merged. The run
     /// holds and does not send another merge.
     MergeInProgress,
+    /// The local GitHub quota guard refused a merge or auto-merge before dispatch.
+    MergeQuotaUnsent,
     /// Completion followed a moving base as many times as one run permits.
     /// Keep its certified recovery and resume on the next authorized owner
     /// drain pass, with a fresh per-run chase budget.
@@ -109,6 +111,7 @@ impl DeliveryRefusal {
             Self::BaseChecksPending => "delivery_base_checks_pending",
             Self::CompletionBudgetExpired => "delivery_completion_budget_expired",
             Self::MergeInProgress => "delivery_merge_in_progress",
+            Self::MergeQuotaUnsent => "delivery_merge_quota_unsent",
             Self::BaseChaseExhausted => "base_chase_exhausted",
             Self::CheckEvidenceInconclusive => "delivery_check_evidence_inconclusive",
             Self::ForgeObservationUnavailable => "delivery_forge_observation_unavailable",
@@ -141,6 +144,7 @@ impl DeliveryRefusal {
             "delivery_base_checks_pending" => Some(Self::BaseChecksPending),
             "delivery_completion_budget_expired" => Some(Self::CompletionBudgetExpired),
             "delivery_merge_in_progress" => Some(Self::MergeInProgress),
+            "delivery_merge_quota_unsent" => Some(Self::MergeQuotaUnsent),
             "base_chase_exhausted" => Some(Self::BaseChaseExhausted),
             "delivery_check_evidence_inconclusive" => Some(Self::CheckEvidenceInconclusive),
             "delivery_forge_observation_unavailable" => Some(Self::ForgeObservationUnavailable),
@@ -159,8 +163,8 @@ impl DeliveryRefusal {
     }
 
     /// The operator's next step for this refusal, as the delivery-refusal
-    /// reference states it. `run_id` fills the resume command for a forge
-    /// observation hold; other refusals do not resume the held run.
+    /// reference states it. `run_id` fills the command for completion holds
+    /// that resume the held run.
     #[must_use]
     pub fn operator_next_step(self, run_id: &str) -> String {
         match self {
@@ -207,6 +211,9 @@ impl DeliveryRefusal {
                 "merge while the forge still reports one in progress."
             )
             .into(),
+            Self::MergeQuotaUnsent => format!(
+                "After GitHub quota resets and capacity is available, run `orbit job resume {run_id}` to recheck the pull request and its gates."
+            ),
             Self::BaseChaseExhausted => {
                 "Resume on the next authorized owner drain pass. This run keeps its certified recovery and a fresh per-run chase budget.".into()
             }

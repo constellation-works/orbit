@@ -47,7 +47,7 @@ pub fn bind_core_hold_credential(
 }
 
 /// Read fresh authenticated core capacity for the exact credential whose
-/// guarded delivery read was refused. The free probe is never read from the
+/// guarded delivery request was refused. The free probe is never read from the
 /// shared cache, and unknown evidence or a different credential fails closed.
 pub fn core_capacity_restored(
     env: &orbit_common::Env,

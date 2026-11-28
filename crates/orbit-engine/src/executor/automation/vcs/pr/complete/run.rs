@@ -19,6 +19,7 @@ use super::super::super::completion_hold::{
 use super::super::super::handoff::load_handoff_context;
 use super::super::auto_fix::AutoFix;
 use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
+use super::merge_quota::check_merge_quota_resume;
 use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
 use super::reviewed::reviewed_head_sha;
 
@@ -116,11 +117,12 @@ where
         }
         let workspace_path = context.workspace_path.to_string_lossy().into_owned();
         let pr_number = resolve_pr_number(input, &context.tasks)?;
+        let process_env = host.process_env();
         // [ORB-23322] Decide a hold on the files the pull request changes
         // before anything merges, so a held change waits for a person.
         if !hold_rules.is_empty() {
             let changed = pull_request_changed_paths(
-                &host.process_env(),
+                &process_env,
                 &context.workspace_path,
                 input_string_field(input, "base").as_deref(),
                 input_string_field(input, "base_sync").as_deref() == Some("local"),
@@ -142,6 +144,8 @@ where
             }
         }
         let auto_fix = AutoFix::from_input(host, input, &task_ids, &context.batch_id)?;
+        let resuming_unsent_merge = !auto_fix.as_ref().is_some_and(AutoFix::watch_only)
+            && check_merge_quota_resume(host, &process_env, &context, &pr_number)?;
         // [ORB-23445] The driver may adopt or publish a repaired head, or
         // refresh the candidate, after the check above evaluated the
         // originally published head. Carry the policy in so every actual
@@ -160,7 +164,7 @@ where
                 task_ids: &task_ids,
                 auto_fix: auto_fix.as_ref(),
                 hold_check: hold_check.as_ref(),
-                exact_review_required,
+                exact_review_required: exact_review_required || resuming_unsent_merge,
             },
         )? {
             Delivery::Held(hold) => {

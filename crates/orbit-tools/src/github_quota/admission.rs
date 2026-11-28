@@ -22,22 +22,24 @@ impl DecidedRefusal {
     /// The typed throttle for `request`, counting the refusal first when
     /// `counted`.
     fn deliver(self, request: &ExecRequest) -> OrbitError {
-        let local_core_hold = (self.refusal.caller == GithubCaller::Delivery
-            && self.refusal.reason == QuotaRefusalReason::Exhausted
+        let delivery_exhausted = self.refusal.caller == GithubCaller::Delivery
+            && self.refusal.reason == QuotaRefusalReason::Exhausted;
+        let merge_unsent = delivery_exhausted && is_merge_request(request);
+        let local_core_hold = (delivery_exhausted
             && self.refusal.resource == RESOURCE_CORE
-            && is_core_read(request))
-        .then(|| GithubCoreQuotaHold {
-            account: self.account.clone(),
-            reset_epoch_seconds: self.refusal.resume_epoch_seconds,
-            fallback: None,
-        });
+            && (is_core_read(request) || merge_unsent))
+            .then(|| GithubCoreQuotaHold {
+                account: self.account.clone(),
+                reset_epoch_seconds: self.refusal.resume_epoch_seconds,
+                fallback: None,
+            });
         self.store.record_refusal(
             &self.account,
             self.refusal.caller,
             &self.refusal.resource,
             self.now,
         );
-        refusal_error(&self.refusal, request, local_core_hold)
+        refusal_error(&self.refusal, request, local_core_hold, merge_unsent)
     }
 }
 
@@ -280,7 +282,7 @@ pub fn run_gh_request(
     Ok(result)
 }
 
-/// Only a GET can yield read-only completion recovery evidence.
+/// Only a GET can yield completion read-recovery evidence.
 fn is_core_read(request: &ExecRequest) -> bool {
     let args = request.args.iter().map(String::as_str).collect::<Vec<_>>();
     if args.first() != Some(&"api") {
@@ -295,12 +297,28 @@ fn is_core_read(request: &ExecRequest) -> bool {
     args.iter().skip(1).all(|arg| !arg.starts_with('-'))
 }
 
+/// The two mutation commands the delivery adapter uses to request a merge.
+fn is_merge_request(request: &ExecRequest) -> bool {
+    let mut args = request.args.iter().map(String::as_str);
+    match (args.next(), args.next()) {
+        (Some("pr"), Some("merge")) => true,
+        (Some("api"), Some(endpoint)) => {
+            endpoint.starts_with("repos/{owner}/{repo}/pulls/")
+                && endpoint.ends_with("/merge")
+                && args.next() == Some("--method")
+                && args.next() == Some("PUT")
+        }
+        _ => false,
+    }
+}
+
 /// The typed throttle a local refusal carries: the shape of GitHub's own
 /// answer, so a caller that waits for a reset keeps working.
 fn refusal_error(
     refusal: &QuotaRefusal,
     request: &ExecRequest,
     local_core_hold: Option<GithubCoreQuotaHold>,
+    merge_unsent: bool,
 ) -> OrbitError {
     let resume = store::rfc3339(refusal.resume_epoch_seconds)
         .unwrap_or_else(|| refusal.resume_epoch_seconds.to_string());
@@ -335,7 +353,11 @@ fn refusal_error(
             refusal.resource
         ),
         operation,
-        class: PrivateVcsFailureClass::Other,
+        class: if merge_unsent {
+            PrivateVcsFailureClass::LocalMergeQuotaRefused
+        } else {
+            PrivateVcsFailureClass::Other
+        },
         read_throttle: Some(ProviderReadThrottle {
             retry_after_seconds: Some(refusal.resume_epoch_seconds.saturating_sub(now)),
             reset_epoch_seconds: Some(refusal.resume_epoch_seconds),

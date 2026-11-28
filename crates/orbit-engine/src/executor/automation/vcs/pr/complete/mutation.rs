@@ -3,7 +3,8 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_COMPLETION_MUTATION_STARTED_EVENT, pr_completion_has_mutation_provenance,
+    DeliveryRefusal, PR_COMPLETION_MUTATION_STARTED_EVENT, pr_completion_has_merge_provenance,
+    pr_completion_has_mutation_provenance,
 };
 use serde_json::{Value, json};
 
@@ -15,6 +16,7 @@ use super::super::super::handoff::load_handoff_context;
 use super::super::super::operations;
 use super::super::answers::ReviewedMergeOutcome;
 use super::super::merge::{MergeStrategy, PermittedMerge, resolve_permitted_merge};
+use super::merge_quota::record_unsent_merge;
 
 /// What completion's durable task history allows a failed read to become.
 enum CompletionHistory {
@@ -123,24 +125,6 @@ pub(crate) fn forge_observation_hold_message(cause: &str) -> String {
     )
 }
 
-/// Whether a `pr_completion_mutation_started` entry records a merge or
-/// auto-merge (or lacks a parseable `"rebase"` operation so reconciliation
-/// stays fail-closed).
-fn is_merge_completion_mutation(entry: &orbit_types::task::TaskHistoryEntry) -> bool {
-    if entry.event != PR_COMPLETION_MUTATION_STARTED_EVENT {
-        return false;
-    }
-    !matches!(
-        entry
-            .note
-            .as_deref()
-            .and_then(|note| serde_json::from_str::<Value>(note).ok())
-            .as_ref()
-            .and_then(|value| value.get("operation").and_then(Value::as_str)),
-        Some("rebase")
-    )
-}
-
 /// Read reservations after pre-observation repair adoption/publication as well
 /// as after polling. `ReadOnly` is only eligibility: the host still
 /// authenticates the exact original publication, native receipts and current
@@ -153,7 +137,7 @@ fn completion_history<H: RunLifecycle + ?Sized>(
     let mut answer = CompletionHistory::ReadOnly;
     for task in context.tasks {
         let history = host.get_task_history(&task.id)?;
-        if history.iter().any(is_merge_completion_mutation) {
+        if pr_completion_has_merge_provenance(&history) {
             return Ok(CompletionHistory::Mutated);
         }
         if pr_completion_has_mutation_provenance(&history) {
@@ -171,21 +155,30 @@ pub(super) fn record_completion_mutation<H: RunLifecycle + ?Sized>(
     operation: &str,
 ) -> Result<(), OrbitError> {
     let context = load_handoff_context(host, input, "pr_complete")?;
-    for task in context.tasks {
+    append_completion_history(
+        host,
+        &context.tasks,
+        PR_COMPLETION_MUTATION_STARTED_EVENT,
+        json!({"run_id":context.batch_id,"operation":operation,
+            "pr_number":input["pr_number"],"head_sha":input["published_head_sha"]})
+        .to_string(),
+    )
+}
+
+pub(super) fn append_completion_history<H: RunLifecycle + ?Sized>(
+    host: &H,
+    tasks: &[Task],
+    event: &str,
+    note: String,
+) -> Result<(), OrbitError> {
+    let at = chrono::Utc::now();
+    for task in tasks {
         host.apply_task_automation_update(
             &task.id,
             crate::context::TaskAutomationUpdate {
                 append_history: vec![
-                    orbit_types::task::TaskHistoryEntry::new(
-                        chrono::Utc::now(),
-                        "system",
-                        PR_COMPLETION_MUTATION_STARTED_EVENT,
-                    )
-                    .with_note(Some(
-                        json!({"run_id":context.batch_id,"operation":operation,
-                        "pr_number":input["pr_number"],"head_sha":input["published_head_sha"]})
-                        .to_string(),
-                    )),
+                    orbit_types::task::TaskHistoryEntry::new(at, "system", event)
+                        .with_note(Some(note.clone())),
                 ],
                 ..Default::default()
             },
@@ -205,7 +198,21 @@ pub(super) fn request_merge<
     auto: bool,
     reviewed_head_sha: Option<&str>,
 ) -> Result<ReviewedMergeOutcome, OrbitError> {
-    record_completion_mutation(host, input, if auto { "auto_merge" } else { "merge" })?;
+    let context = load_handoff_context(host, input, "pr_complete")?;
+    let attempt_id = orbit_common::security::token::random_hex(16)?;
+    append_completion_history(
+        host,
+        &context.tasks,
+        PR_COMPLETION_MUTATION_STARTED_EVENT,
+        json!({
+            "run_id": context.batch_id,
+            "attempt_id": attempt_id,
+            "operation": if auto { "auto_merge" } else { "merge" },
+            "pr_number": pr_number,
+            "head_sha": reviewed_head_sha.or_else(|| input["published_head_sha"].as_str()),
+        })
+        .to_string(),
+    )?;
     let mut request = json!({
         "pr": pr_number,
         "strategy": strategy.as_str(),
@@ -229,7 +236,14 @@ pub(super) fn request_merge<
             pr_number,
         )?);
     }
-    let response = host.run_private_vcs_operation(operations::PR_MERGE, request)?;
+    let response = match host.run_private_vcs_operation(operations::PR_MERGE, request) {
+        Ok(response) => response,
+        Err(error) => {
+            return Err(record_unsent_merge(
+                host, &context, attempt_id, pr_number, error,
+            ));
+        }
+    };
     Ok(ReviewedMergeOutcome::from_response(&response))
 }
 

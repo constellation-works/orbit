@@ -223,6 +223,8 @@ impl OrbitRuntime {
                 .last()
                 .and_then(|step| step.error_code.as_deref())
                 == Some(DeliveryRefusal::CheckEvidenceInconclusive.error_code());
+        let merge_quota_held = crate::application::job::pr_repair::held_refusal(&source)
+            == Some(DeliveryRefusal::MergeQuotaUnsent);
         // A moving-base yield is resumable through the same certified
         // checkpoints; recovery attempts are scoped to the new run.
         let base_chase_held = source.state == JobRunState::Held
@@ -273,6 +275,7 @@ impl OrbitRuntime {
         );
         if !forge_held
             && !check_evidence_held
+            && !merge_quota_held
             && !base_chase_held
             && !review_budget_held
             && !review_handoff
@@ -289,7 +292,8 @@ impl OrbitRuntime {
             return Err(OrbitError::JobValidation(format!(
                 "job run '{}' is {} — resume requires an interrupted, failed, or timed-out run, \
                  one held because the host manager stopped its worker, or one held because the \
-                 forge refused its push, could not be read, check evidence was inconclusive, \
+                 forge refused its push, could not be read, a merge was held on local quota, \
+                 check evidence was inconclusive, \
                  the base chase exhausted, review admission exhausted its budget, an auto-fix \
                  stop's pull request now reports green required checks, or an unrepaired check \
                  repair is handed back for another attempt",
@@ -348,6 +352,15 @@ impl OrbitRuntime {
                     .values()
                     .any(|step_state| *step_state == JobRunState::Success)
         });
+        if merge_quota_held
+            && resume_state
+                .as_ref()
+                .is_none_or(|state| state.pipeline["pr_open"]["pr_number"].as_str().is_none())
+        {
+            return Err(OrbitError::JobValidation(format!(
+                "job run '{source_run_id}' is missing the published pull request checkpoint required to resume its merge quota hold"
+            )));
+        }
         // [ORB-13559] A direct-YAML run already pinned its definition. Requiring
         // a catalog asset here would refuse a resume after the source file is
         // gone, and a later catalog submission would let a different same-name
