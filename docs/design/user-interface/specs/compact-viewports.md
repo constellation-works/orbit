@@ -102,8 +102,10 @@ provider usage, spacer, search, New task, Notify.
   search becomes an icon button.
 - **Small.** All five steps apply and Notify is not shown. Background-tab notifications are
   a desktop use; the phone gets no replacement. The row is 48px: mark, host, workspace,
-  search, New task. Icon buttons are 40px wide and 44px tall. New task shows on Tasks only,
-  as today.
+  search, New task. The host and workspace selects and the icon buttons are drawn 34px tall
+  (icon buttons 34px wide), one height across the row, with about 6px above and below. Each keeps a
+  44px-tall touch target that overhangs that space without adding any (STD-07 R6, R40). New
+  task shows on Tasks only, as today.
 - **Search at small.** The icon opens the search field over the header row, with an `esc`
   button at its right (R44). It does not push the page (R5). Results use today's popover.
 
