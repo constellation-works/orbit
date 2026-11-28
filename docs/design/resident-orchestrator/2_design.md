@@ -139,7 +139,9 @@ not the prompt.
 ### 3.1 Recover a preserved delivery
 
 With `recover`, the cycle calls `orbit.task.recover` action `resume_delivery` for a blocked
-task and its exact stopped, failed or held delivery run. The host authenticates the published
+task and its exact stopped, failed or held delivery run. A task still in review is admitted
+too when the forge reports that run's published pull request conflicting with its base on the
+exact published head; waiting never clears a conflict, and the leaf reconciles it. The host authenticates the published
 candidate, records the cycle's action key, and admits a separate recovery leaf when the
 workspace requires before-PR or before-landing review. The leaf continues the preserved
 changes on the current base, makes all source changes it needs, and updates the same PR through

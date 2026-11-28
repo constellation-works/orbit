@@ -172,7 +172,11 @@ credentials.
 
 `orbit.task.recover` action `resume_delivery` goes through the authenticated cycle
 broker. It accepts a blocked task and the exact failed or held delivery run, in the
-mandate's own workspace or another covered workspace on the same host. It records
+mandate's own workspace or another covered workspace on the same host. It also
+accepts a task still in `review` when that stopped run's published pull request
+conflicts with its base: the forge must report the conflict on exactly the
+authenticated published head. A review task whose pull request does not conflict,
+or whose head moved, stays refused. It records
 the action key on the home mandate and uses that key for the source-repair
 reservation. The workspace must require before-PR or before-landing review.
 Security tasks and publications requiring separate operator rework consent stay

@@ -125,7 +125,11 @@ spec:
       calling that tool again.
 
     Delivery recovery. With `recover`, use `orbit.task.recover` action
-    `resume_delivery` for a blocked task's exact stopped failed or held run.
+    `resume_delivery` for a blocked task's exact stopped failed or held run,
+    or for a task still in `review` whose stopped run's pull request
+    conflicts with its base on the published head. The leaf reconciles the
+    conflict. A review task whose pull request does not conflict or whose
+    head moved is refused.
     An open decision on that task stops recovery, except a `block_triage`
     request that final recovery raised when it has no human action, its risk
     tier and every answer's risk tier are `routine` or `reversible`, and no

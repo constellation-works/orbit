@@ -74,12 +74,15 @@ impl OrbitRuntime {
                     return Ok(());
                 }
                 self.check_resident_delivery_recovery(task_id, action_key)?;
-                let (source, _, binding) =
+                let (source, task, binding) =
                     self.observe_source_repair(source_id, task_id, false, false)?;
                 if !matches!(source.state, JobRunState::Failed | JobRunState::Held) {
                     return Err(refuse(
                         "resident recovery requires a failed or held delivery run",
                     ));
+                }
+                if task.status == TaskStatus::Review {
+                    self.require_resident_review_conflict(&binding)?;
                 }
                 // Do not mint the additional operator consent needed to rework an
                 // already successful publication or a kept inline handoff.

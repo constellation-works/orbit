@@ -109,7 +109,7 @@ friction between workspaces stays with the operator and the curation pass.
 | `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"` |
 | `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done` |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
-| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead
+| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead
 | `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers, the request or any answer has risk outside routine or reversible, it asks for a human action, an answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
@@ -189,6 +189,8 @@ when only conflict-free base refresh merges follow the reviewed head, while
 To continue a blocked delivery with source changes, call `orbit.task.recover`
 action `resume_delivery` with `id`, `run_id`, `workspace` and `diagnosis`.
 Use the stopped failed or held run that preserved the published candidate.
+A task still in `review` qualifies only when that run's pull request conflicts
+with its base on the published head; the leaf gets the conflict to reconcile.
 Describe the failure and the work still needed. Recovery requires before-PR or
 before-landing review policy. The leaf continues the candidate on the current
 base and makes all source changes it needs (the cycle itself makes none). It

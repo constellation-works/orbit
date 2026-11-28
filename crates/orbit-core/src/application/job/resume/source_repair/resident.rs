@@ -193,8 +193,14 @@ impl OrbitRuntime {
         action_key: &str,
     ) -> Result<(), OrbitError> {
         let task = self.get_task(task_id)?;
-        if task.status != TaskStatus::Blocked {
-            return Err(refuse("resident recovery requires a blocked task"));
+        // A review task is admitted here only provisionally: the caller must
+        // still prove its published pull request conflicts with its base
+        // ([`Self::require_resident_review_conflict`]).
+        if !matches!(task.status, TaskStatus::Blocked | TaskStatus::Review) {
+            return Err(refuse(
+                "resident recovery requires a blocked task, or a task in review whose published \
+                 pull request conflicts with its base",
+            ));
         }
         if task
             .tags
@@ -220,6 +226,44 @@ impl OrbitRuntime {
             ));
         }
         self.refuse_open_resident_decisions(&task, &entries, now, permits_resident_recovery)
+    }
+
+    /// A resident may repair a delivery that is still in review only when the
+    /// forge reports its published pull request conflicting with its base at
+    /// exactly the head the binding authenticated. Waiting never clears a
+    /// conflict, so this is the one review-state stop a resident can resume;
+    /// every other review-state stop stays the operator's.
+    pub(super) fn require_resident_review_conflict(
+        &self,
+        binding: &orbit_types::workflow::SourceRepairBinding,
+    ) -> Result<(), OrbitError> {
+        let number = binding
+            .pull_request
+            .parse::<u64>()
+            .map_err(|_| refuse("published pull request number is not exact"))?;
+        let blockers = self
+            .task_pr_forge()
+            .pull_request_blockers(&self.paths().repo_root, number)
+            .map_err(|error| refuse(format!("pull request conflict state unreadable: {error}")))?
+            .ok_or_else(|| {
+                refuse(format!(
+                    "pull request #{number} is not open, or the forge cannot report whether it \
+                     conflicts with its base"
+                ))
+            })?;
+        if blockers.head_sha != binding.head_sha {
+            return Err(refuse(format!(
+                "the forge reports pull request #{number} at head {}, not the recorded head {}",
+                blockers.head_sha, binding.head_sha
+            )));
+        }
+        if !blockers.conflicting {
+            return Err(refuse(format!(
+                "resident recovery of a task in review requires its pull request to conflict \
+                 with its base, and pull request #{number} does not"
+            )));
+        }
+        Ok(())
     }
 
     fn refuse_open_resident_decisions(
