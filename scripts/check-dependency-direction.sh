@@ -2013,8 +2013,14 @@ fi
 # `app::codebase` exception, and reads candidate size only through
 # `ReviewCandidateSizePort`, which `app::codebase` implements on `ReviewPort`
 # and binds in `app::port`.
-if ! super_chains_into "$app_src" review 'crate::app::codebase' named-path ||
-  ! super_chains_into "$core_src" app/review/gate 'crate::app::codebase' named-path; then
+review_codebase_violation=0
+if ! super_chains_into "$app_src" review 'crate::app::codebase' named-path; then
+  review_codebase_violation=1
+fi
+if ! super_chains_into "$core_src" app/review/gate 'crate::app::codebase' named-path; then
+  review_codebase_violation=1
+fi
+if [[ "$review_codebase_violation" == 1 ]]; then
   echo "orbit-core review must not name app::codebase; read candidate size through review::ReviewCandidateSizePort bound in app::port"
   fail=1
 fi
