@@ -45,6 +45,10 @@ pub enum DrainEntryRefusal {
 impl DrainEntryRefusal {
     /// A stable code a surface can branch on.
     #[must_use]
+    #[cfg_attr(
+        not(feature = "test-support"),
+        allow(dead_code, reason = "used by test-support callers")
+    )]
     pub fn code(&self) -> &'static str {
         match self {
             DrainEntryRefusal::Replica { .. } => "replica_checkout",
@@ -81,18 +85,34 @@ impl DrainEntryRefusal {
 /// One shared admission decision, whatever surface asked for it.
 #[derive(Debug, Clone)]
 pub struct DrainEntryAdmission {
+    #[cfg_attr(
+        not(feature = "test-support"),
+        allow(dead_code, reason = "inspected by test-support callers")
+    )]
     pub entry_point: DrainEntryPoint,
     /// The single capacity reading legacy dispatch and pull both allocate
     /// against.
+    #[cfg_attr(
+        not(feature = "test-support"),
+        allow(dead_code, reason = "inspected by test-support callers")
+    )]
     pub occupancy: orbit_store::contract::DrainLeafOccupancy,
     /// Whether the owner's `review.timing` is `before_pr`. With it on, every claimed PR leaf runs
     /// the before-PR review its claim captures [ORB-13908], which is why it
     /// is reported on every decision rather than left for each surface to
     /// look up. After-landing review never affects admission.
+    #[cfg_attr(
+        not(feature = "test-support"),
+        allow(dead_code, reason = "inspected by test-support callers")
+    )]
     pub before_pr: bool,
     /// Whether the claim contract would admit this workspace at all — the
     /// same ordered ladder `orbit.task.pull` applies, so a preflight and a
     /// retained entry cannot disagree about it.
+    #[cfg_attr(
+        not(feature = "test-support"),
+        allow(dead_code, reason = "inspected by test-support callers")
+    )]
     pub claim_admission_refusal: Option<String>,
     /// The host shutdown pending when the decision was taken, however far
     /// away it is. Inside the 180-minute hold the entry is
