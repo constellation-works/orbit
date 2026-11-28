@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use orbit_core::application::task::{DecisionSubmitCaller, DecisionSubmitParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::EngineHost;
@@ -731,7 +732,11 @@ case "$ORBIT_TOOL_NAME" in
   *.apply)
     cat >>"$st/applied"
     printf '\n' >>"$st/applied"
-    if [ -e "$st/slow" ]; then
+    if [ -p "$st/ready" ]; then
+      printf 'ready\n' >"$st/ready"
+      read -r release <"$st/release"
+      printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
+    elif [ -e "$st/slow" ]; then
       sleep 10
     elif [ -e "$st/fail" ]; then
       printf '{"ok":false,"error":{"code":"stale_revision","message":"the result moved on"}}\n'
@@ -751,7 +756,7 @@ esac
         .expect("chmod backend");
     std::fs::write(
         source.join("plugin.yaml"),
-        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: settler\n  version: 0.1.0\n  description: Plugin decision apply fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.decision.plugin_raise]\n    fs:\n      read: [\"{{plugin_state}}\"]\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n    timeout_ms: 5000\n  tools:\n    - name: ask\n      description: Raise a fixture decision.\n      execution_kind: mutating\n      mcp_scope: none\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n",
+        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: settler\n  version: 0.1.0\n  description: Plugin decision apply fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.decision.plugin_raise]\n    fs:\n      read: [\"{{plugin_state}}\"]\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n    timeout_ms: 120000\n  tools:\n    - name: ask\n      description: Raise a fixture decision.\n      execution_kind: mutating\n      mcp_scope: none\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n",
     )
     .expect("plugin manifest");
     host.ok(&[
@@ -847,9 +852,96 @@ esac
     assert!(applied_calls().is_empty(), "a refused answer runs nothing");
 
     host.ok(&["decision", "apply-tool", "allow", "settler.apply"]);
-    let answered = answer(&first);
-    assert!(answered.status.success(), "{}", text(&answered));
-    let answered: Value = serde_json::from_slice(&answered.stdout).expect("answer JSON");
+    // Park the real apply backend after its answer commits. A FIFO handshake
+    // makes the interleaving independent of scheduler timing.
+    let workspace: Value =
+        serde_json::from_slice(&host.ok(&["workspace", "show", "--format", "json"]).stdout)
+            .expect("workspace JSON");
+    let runtime = OrbitRuntime::from_roots(
+        &host.home.join(".orbit"),
+        Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
+    )
+    .expect("runtime")
+    .with_actor(ActorIdentity::human("fixture-operator"));
+    runtime
+        .register_decision_channel("channel-a", "fixture-operator", "settler", vec![])
+        .unwrap();
+    runtime
+        .register_decision_channel("channel-b", "fixture-operator", "settler", vec![])
+        .unwrap();
+    let token = runtime.mint_decision_token("channel-a", &first).unwrap();
+    let params = DecisionSubmitParams {
+        channel: "channel-a".into(),
+        request_id: first.clone(),
+        answer_id: "accept".into(),
+        note: None,
+        token,
+        sender: None,
+        auth_results: None,
+        raw_message: None,
+        caller: DecisionSubmitCaller::Operator,
+    };
+    let ready = state.join("ready");
+    let release = state.join("release");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&ready)
+            .arg(&release)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let ready_reader = ready.clone();
+    let ready_thread = std::thread::spawn(move || {
+        let result = std::fs::read_to_string(ready_reader);
+        let _ = ready_tx.send(result);
+    });
+    let submit_runtime = runtime.clone();
+    let submit_params = params.clone();
+    let submit =
+        std::thread::spawn(move || submit_runtime.submit_decision_via_channel(submit_params));
+    let reached = ready_rx.recv_timeout(Duration::from_secs(25)).is_ok();
+    if !reached {
+        std::fs::write(&ready, "failed\n").expect("unblock checkpoint reader");
+        ready_thread.join().expect("ready thread");
+        let result = submit.join().expect("submit thread");
+        panic!("backend did not reach the checkpoint: {result:?}");
+    }
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let other_runtime = runtime.clone();
+    let other = std::thread::spawn(move || {
+        let result = other_runtime.revoke_decision_channel("channel-b");
+        let _ = done_tx.send(result);
+    });
+    let (replay_tx, replay_rx) = std::sync::mpsc::channel();
+    let replay_runtime = runtime.clone();
+    let replay = std::thread::spawn(move || {
+        let _ = replay_tx.send(replay_runtime.submit_decision_via_channel(params));
+    });
+    let other_before_release = done_rx.recv_timeout(Duration::from_secs(3));
+    let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(3));
+    std::fs::write(&release, "release\n").expect("release backend");
+    let answered = submit
+        .join()
+        .expect("submit thread")
+        .expect("channel answer");
+    other.join().expect("other channel thread");
+    replay.join().expect("replay thread");
+    ready_thread.join().expect("ready thread");
+    assert!(reached, "backend did not reach the checkpoint");
+    assert!(
+        other_before_release
+            .expect("other channel waited for backend")
+            .is_ok()
+    );
+    let error = replay_before_release
+        .expect("replay waited for backend")
+        .expect_err("replay must be refused");
+    assert_eq!(error.wire_code(), "token_consumed");
+    std::fs::remove_file(state.join("ready")).unwrap();
+    std::fs::remove_file(release).unwrap();
+    let answered = serde_json::to_value(answered).expect("answer JSON");
     assert_eq!(answered["state"], "answered", "{answered}");
     let apply = &answered["resolution"]["apply"];
     assert_eq!(apply["state"], "applied", "{answered}");
@@ -882,7 +974,13 @@ esac
         .iter()
         .find(|row| row["decision"]["request_id"] == first.as_str())
         .unwrap_or_else(|| panic!("no audit row carries the decision: {audited}"));
-    assert_eq!(row["decision"]["via"], "cli", "{row}");
+    assert!(
+        row["decision"]["via"]
+            .as_str()
+            .unwrap()
+            .starts_with("decision-channel channel-a"),
+        "{row}"
+    );
     assert_eq!(row["plugin"]["name"], "settler", "{row}");
 
     // The answer is final: a second answer is refused and runs nothing.
