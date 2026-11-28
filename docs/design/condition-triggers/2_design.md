@@ -964,23 +964,23 @@ policy: {timeout_minutes: 30, overlap: forbid}
 
 What is missing:
 
-- **Notice delivery.** `notify` needs a no-answer *notice* record in the decision
-  channel, and a transport to deliver it. The `orbit-decision-mail` transport is
-  implemented for decision requests and digests, behind the default-off decision channel
-  ([human decision channel](../human-decision-channel/2_design.md), phases 4 and 5). It
-  does not by itself deliver `notify` notices: the no-answer notice record and its
-  integration are still missing. Until they ship, notices appear in the dashboard
-  Automation view, in `orbit automation explain` and in the clock log.
+- **Notice delivery.** `notify` currently appears in the dashboard Automation view, in
+  `orbit automation explain` and in the clock log. The existing `orbit-decision-mail`
+  transport handles decision requests and digests behind the default-off decision channel
+  ([human decision channel](../human-decision-channel/2_design.md), phases 4 and 5); it
+  does not yet deliver these notices. The selected route is described in
   [Human-decision-channel §13](../human-decision-channel/2_design.md#137-condition-triggers-notify)
-  proposes the route ([ORB-29992]): `notify` posts a `warn` fleet notice and the channel
-  delivers it, so no separate notice record is needed. A system author for that notice
-  and its wait remain this phase's to settle.
+  and recorded in [The channel's notice is the fleet notice](../human-decision-channel/4_decisions.md#the-channels-notice-is-the-fleet-notice):
+  `notify` posts a `warn` fleet notice for the channel to deliver. This reuses the
+  fleet-notice record, with no separate decision-store record or transport. That route is
+  still proposed work; this phase must settle a system author for a notice no agent or
+  operator posted and whether it waits `notice_after` or is sent at once.
 - **Other mounts.** Reading a mount other than the three sampled paths needs a declared
   extra path.
 - **Follower hosts.** dk-server-1's worktrees are where the disk fills. Adding
   `hosts: [dk-server-2, dk-server-1]` makes each host evaluate its own disk (§4). On
   the follower only the GC job may run, so the follower variant drops `notify`
-  until notices can travel from a follower to the owner's decision channel (phase 6).
+  until a follower can route its fleet notice to the owner's channel (phase 6).
 
 ### D. File added → job
 
