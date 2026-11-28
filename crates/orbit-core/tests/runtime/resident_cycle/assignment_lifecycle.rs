@@ -108,9 +108,22 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     let fx = fixture();
     let watched = fx.task("Watched work");
     let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["dispatch"]);
     let run = fx.cycle_run(&mandate, "handoff-cycle");
     let brief = resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
     assert_eq!(brief["cycle_count"], 1, "{brief}");
+    let status_post = fx
+        .as_cycle_agent(&run, || {
+            fx.agent_call(
+                "orbit.notice.post",
+                json!({
+                    "kind": "info",
+                    "title": "Watching work",
+                    "dedupe_key": orbit_types::record::resident_status_notice_key(&mandate),
+                }),
+            )
+        })
+        .unwrap();
 
     // The agent cannot make the move itself, and the refusal names the route.
     let refused = fx
@@ -142,6 +155,21 @@ fn a_handoff_checkpoint_moves_the_assignment_to_review_and_ends_the_cycles() {
     assert_eq!(
         resident::show_resident_mandate(&fx.runtime, &mandate).unwrap()["state"],
         "handed_off"
+    );
+    let status_notice = call(
+        &fx.runtime,
+        "orbit.notice.show",
+        json!({"id": status_post["notice"]["id"]}),
+        McpCapability::Operator,
+    )
+    .unwrap();
+    assert_eq!(
+        status_notice["notice"]["status"], "closed",
+        "{status_notice}"
+    );
+    assert_eq!(
+        status_notice["notice"]["closed"]["cause"], "resident_mandate_ended",
+        "{status_notice}"
     );
 
     // Nothing is due and no further cycle starts, even past its heartbeat.
@@ -223,4 +251,68 @@ fn a_stop_settles_an_assignment_from_any_open_status() {
         .unwrap();
     assert_eq!(stop(&fx, &blocked)["handoff"], "review");
     assert_eq!(status(&fx, &blocked), TaskStatus::Review);
+}
+
+#[test]
+fn stopping_a_resident_closes_its_status_notice_and_keeps_task_warnings_open() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::assignment_lifecycle::stopping_a_resident_closes_its_status_notice_and_keeps_task_warnings_open",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let (watched, mandate) = fx.watched_mandate("Resident stop notices");
+    fx.grant(&mandate, &["dispatch"]);
+    let run = fx.cycle_run(&mandate, "stop-notice-close");
+    let brief = fx.begin_cycle(&run, Utc::now());
+    let status_post = fx
+        .as_cycle_agent(&run, || {
+            fx.agent_call(
+                "orbit.notice.post",
+                json!({
+                    "kind": "info",
+                    "title": "Watching work",
+                    "dedupe_key": orbit_types::record::resident_status_notice_key(&mandate),
+                }),
+            )
+        })
+        .unwrap();
+    let warning_post = fx
+        .as_cycle_agent(&run, || {
+            fx.agent_call(
+                "orbit.notice.post",
+                json!({
+                    "kind": "warn",
+                    "title": "Waiting on watched task",
+                    "dedupe_key": format!(
+                        "{}watched-task",
+                        orbit_types::record::resident_notice_key_prefix(&mandate)
+                    ),
+                    "linked_task": watched,
+                }),
+            )
+        })
+        .unwrap();
+    fx.checkpoint(&brief, &run);
+    let stopped = stop(&fx, &mandate);
+    assert_eq!(stopped["handoff"], "cycle_live", "{stopped}");
+    assert_eq!(status(&fx, &mandate), TaskStatus::InProgress);
+    for (post, expected) in [(&status_post, "closed"), (&warning_post, "open")] {
+        let shown = call(
+            &fx.runtime,
+            "orbit.notice.show",
+            json!({"id": post["notice"]["id"]}),
+            McpCapability::Operator,
+        )
+        .unwrap();
+        assert_eq!(shown["notice"]["status"], expected, "{shown}");
+        if expected == "closed" {
+            assert_eq!(
+                shown["notice"]["closed"]["cause"], "resident_mandate_ended",
+                "{shown}"
+            );
+        }
+    }
+    fx.finish_cycle(&run);
+    assert_eq!(status(&fx, &mandate), TaskStatus::Review);
 }

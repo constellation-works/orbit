@@ -24,9 +24,80 @@ const MAX_CLOSE_REASON_CHARS: usize = 240;
 /// Adapter binding [`TaskNoticePort`] to the notice app's closure materializer.
 pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
 
+impl TaskPort<'_> {
+    /// Persist closure of the open status line for an ended resident mandate.
+    /// Warn notices use other keys and are intentionally left in force.
+    fn close_resident_status_line(&self, task_id: &str) {
+        if let Err(error) = self.materialize_resident_status_line_closure(task_id) {
+            tracing::warn!(
+                task = task_id,
+                %error,
+                "resident status line close failed"
+            );
+        }
+    }
+
+    fn materialize_resident_status_line_closure(&self, task_id: &str) -> Result<(), OrbitError> {
+        let rt = self.0;
+        if rt.role().is_replica() {
+            return Ok(());
+        }
+        rt.ensure_coordination_task_write_permitted()?;
+        let workspace_id = rt.workspace_id()?;
+        let key = orbit_types::record::resident_status_notice_key(task_id);
+        let store = rt.sqlite_store()?;
+        let now = Utc::now();
+        let rows = store
+            .read()?
+            .notice()
+            .list(NoticeScopeFilter::Workspace(&workspace_id))?;
+        for row in rows
+            .into_iter()
+            .filter(|row| row.dedupe_key == key && row.closed_at.is_none() && now < row.expires_at)
+        {
+            let mut notice = parse_notice_row(&row)?;
+            notice.resolve_effective_status(now, None);
+            if notice.status != EffectiveStatus::Open {
+                continue;
+            }
+            notice.closed = Some(NoticeClosed {
+                at: now,
+                by: NoticeAuthor::system(),
+                reason: None,
+                cause: NoticeCloseCause::ResidentMandateEnded,
+            });
+            notice.status = EffectiveStatus::Closed;
+            let event = NoticeEventRow {
+                workspace_id: row.workspace_id.clone(),
+                notice_id: row.id.clone(),
+                at: now,
+                action: "resident_mandate_ended".into(),
+                poster_class: AuthorClass::System.as_str().to_string(),
+                poster_crew: None,
+                poster_task_id: None,
+                detail_json: serde_json::json!({ "task": task_id }).to_string(),
+            };
+            if commit_notice_close(&store, &notice_row(&notice)?, row.revision, &event)?.is_some() {
+                let mut audit = NoticeAudit::new("close", Some(row.id.clone()));
+                audit.poster = Some(AuthorClass::System);
+                audit.detail = serde_json::json!({
+                    "cause": "resident_mandate_ended",
+                    "task": task_id
+                });
+                audit.record(rt, &Ok(row.id));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl TaskNoticePort for TaskPort<'_> {
     fn close_linked_notices_for_done_transition(&self, task_id: &str) {
         materialize_notice_closures_for_done_task(self.0, task_id);
+    }
+
+    fn close_resident_status_line_for_ended_mandate(&self, task_id: &str) {
+        self.close_resident_status_line(task_id);
     }
 }
 

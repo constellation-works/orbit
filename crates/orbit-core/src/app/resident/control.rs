@@ -22,7 +22,9 @@ use super::cycle::live_cycle_from_history;
 use super::due::checkpoints;
 use super::{ResidentMandateState, resident_mandate_ended, resident_mandate_from_artifact};
 use crate::OrbitRuntime;
-use crate::application::task::{TaskRecordUpdateParams, TaskRecords, TaskUpdateParams};
+use crate::application::task::{
+    TaskNoticePort, TaskRecordUpdateParams, TaskRecords, TaskUpdateParams,
+};
 
 /// History event recording one control action on a mandate.
 pub(crate) const RESIDENT_CONTROL_EVENT: &str = "resident_control";
@@ -483,6 +485,9 @@ fn leave_resident_control_line(rt: &OrbitRuntime, task_id: &str, entry: &Residen
         crate::app::notice::post_resident_control_line(rt, task_id, &title, &body, lasting)
     {
         tracing::warn!(task = task_id, %error, "failed to leave the resident's status line");
+    }
+    if entry.action == A::Stop {
+        crate::app::port::TaskNotice(rt).close_resident_status_line_for_ended_mandate(task_id);
     }
 }
 

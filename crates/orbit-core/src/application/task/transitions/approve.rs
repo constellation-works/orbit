@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::task::TaskNoticePort;
 
 /// What an approval or a decision-answered rejection runs on other records
 /// once its task lock is released.
@@ -213,6 +214,8 @@ impl OrbitRuntime {
                 self.close_task_prs_after_transition(previous, &task, note.as_deref());
             }
             TaskStatus::Rejected => {
+                crate::app::port::TaskNotice(self)
+                    .close_resident_status_line_for_ended_mandate(task.id.as_str());
                 self.close_task_prs_after_transition(previous, &task, note.as_deref());
             }
             _ => {}

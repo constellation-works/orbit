@@ -23,6 +23,7 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskStatus, named_friction_targets, pending_resolves_entries,
     resolves_relation_targets,
 };
+use orbit_types::workflow::RESIDENT_TAG;
 use serde_json::Value;
 
 use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpdateParams};
@@ -62,6 +63,15 @@ impl OrbitRuntime {
     /// resolves nothing: without the landing evidence a target could only be
     /// dropped or resolved with less, and its committed pending entry keeps it.
     pub(crate) fn record_resolves_side_effects(&self, previous_status: TaskStatus, task: &Task) {
+        if task.tags.iter().any(|tag| tag == RESIDENT_TAG)
+            && matches!(
+                task.status,
+                TaskStatus::Review | TaskStatus::Done | TaskStatus::Archived | TaskStatus::Rejected
+            )
+        {
+            crate::app::port::TaskNotice(self)
+                .close_resident_status_line_for_ended_mandate(task.id.as_str());
+        }
         if task.status != TaskStatus::Done {
             return;
         }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::task::TaskNoticePort;
 use orbit_types::task::TaskHistoryEntry;
 
 /// The inputs `reject_task_recording` writes: the operator's note and optional
@@ -96,6 +97,8 @@ impl OrbitRuntime {
                 application_consent: false,
             },
         )?;
+        crate::app::port::TaskNotice(self)
+            .close_resident_status_line_for_ended_mandate(result.id.as_str());
         self.close_task_prs_after_transition(previous_status, &result, Some(&reason));
 
         Ok(result)
