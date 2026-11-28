@@ -7,6 +7,8 @@ mod queries;
 mod ready;
 mod retrigger;
 
+mod status_rollup;
+
 pub(super) use create::pr_create;
 pub(super) use edit_body::edit_pr_body;
 pub(super) use labels::add_labels;

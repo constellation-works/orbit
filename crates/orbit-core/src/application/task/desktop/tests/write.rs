@@ -53,6 +53,7 @@ fn provider_reports_pr_17() -> orbit_common::test_env::ScopedEnv {
         "headRefOid": PR_HEAD,
         "baseRefName": "main",
         "url": "https://github.com/owner/repository/pull/17",
+        "statusCheckRollup": [],
     });
     std::fs::write(
         &gh,

@@ -10,6 +10,19 @@ use super::super::process::execute_with_transient_retry;
 /// Upper bound on pull requests one listing of every open pull request reads.
 const PR_LIST_OPEN_LIMIT: &str = "500";
 
+/// Identity and merge-state fields `gh pr view` can answer without the rollup.
+///
+/// `statusCheckRollup` is not in this list. Asking for it makes `gh` send one
+/// GraphQL document that also selects `mergeable` and `mergeStateStatus`, and
+/// expands the rollup through `checkSuite.workflowRun`. On a head with many
+/// check runs GitHub fails that document with "Something went wrong while
+/// executing your query". [`super::status_rollup`] reads the checks afterwards.
+const PR_STATUS_VIEW_FIELDS: &str = concat!(
+    "number,state,isDraft,mergedAt,mergeable,mergeStateStatus,",
+    "reviewDecision,headRefName,headRefOid,baseRefName,",
+    "mergeCommit,url,autoMergeRequest",
+);
+
 /// The pull requests on one head branch in `state`.
 pub(in crate::executor::automation::vcs::operations) fn pr_list(
     process_env: &orbit_common::Env,
@@ -286,17 +299,17 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
 ) -> Result<Value, OrbitError> {
     let selector = required_string(input, "pr")?;
     let workspace_path = required_string(input, "workspace_path")?;
-    if !valid_pr_selector(selector) {
+    let Some(pr_number) = pr_number_from_selector(selector) else {
         return Err(OrbitError::InvalidInput(format!(
             "invalid private automation VCS PR selector '{selector}'; expected a number or GitHub PR URL"
         )));
-    }
+    };
     let args = vec![
         "pr".to_string(),
         "view".to_string(),
         selector.to_string(),
         "--json".to_string(),
-        "number,state,isDraft,mergedAt,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,headRefName,headRefOid,baseRefName,mergeCommit,url,autoMergeRequest".to_string(),
+        PR_STATUS_VIEW_FIELDS.to_string(),
     ];
     let result = if input.get("deadline_ms").is_some() {
         super::super::super::completion_deadline::Deadline::from_input(input)?.execute(
@@ -316,11 +329,18 @@ pub(in crate::executor::automation::vcs::operations) fn pr_status(
             "PR status",
         )?
     };
-    let pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
+    let mut pull_request: Value = serde_json::from_str(&result.stdout).map_err(|error| {
         OrbitError::Execution(format!(
             "private automation VCS PR status returned invalid JSON: {error}"
         ))
     })?;
+    super::status_rollup::attach_status_check_rollup(
+        process_env,
+        input,
+        Path::new(workspace_path),
+        pr_number,
+        &mut pull_request,
+    )?;
     Ok(json!({ "pull_request": pull_request }))
 }
 
