@@ -121,6 +121,15 @@ pub(super) fn dispatch(
         | DecisionVerb::ChannelRotateKey => Err(OrbitError::PolicyDenied(
             "decision channels are registered from the operator CLI: use `orbit decision channel register|list|revoke|rotate-key`".into(),
         )),
+        DecisionVerb::ApplyToolAllow
+        | DecisionVerb::ApplyToolRevoke
+        | DecisionVerb::ApplyToolList => Err(OrbitError::PolicyDenied(
+            concat!(
+                "decision apply tools are allowed from the operator CLI: ",
+                "use `orbit decision apply-tool allow|revoke|list`"
+            )
+            .into(),
+        )),
     }
 }
 

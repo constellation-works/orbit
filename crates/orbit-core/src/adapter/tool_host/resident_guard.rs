@@ -161,7 +161,8 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             DecisionVerb::List | DecisionVerb::Show | DecisionVerb::Digest => Read,
             DecisionVerb::ChannelList => Read,
             DecisionVerb::Raise => Open,
-            // Answers, reversals and channel administration are the human's.
+            // Answers, reversals, channel administration and apply-tool
+            // consent are the human's.
             DecisionVerb::Answer
             | DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
@@ -170,7 +171,10 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             | DecisionVerb::PluginRaise
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelRevoke
-            | DecisionVerb::ChannelRotateKey => Refused,
+            | DecisionVerb::ChannelRotateKey
+            | DecisionVerb::ApplyToolAllow
+            | DecisionVerb::ApplyToolRevoke
+            | DecisionVerb::ApplyToolList => Refused,
         },
         OrbitBuiltinAction::Memory(verb) => match verb {
             MemoryVerb::Show => Read,

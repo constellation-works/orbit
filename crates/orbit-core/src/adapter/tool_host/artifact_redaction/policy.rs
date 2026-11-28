@@ -290,7 +290,10 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelList
             | DecisionVerb::ChannelRevoke
-            | DecisionVerb::ChannelRotateKey => ActionPolicy {
+            | DecisionVerb::ChannelRotateKey
+            | DecisionVerb::ApplyToolAllow
+            | DecisionVerb::ApplyToolRevoke
+            | DecisionVerb::ApplyToolList => ActionPolicy {
                 declared: verb.spec().params,
                 ..NO_REDACTION
             },

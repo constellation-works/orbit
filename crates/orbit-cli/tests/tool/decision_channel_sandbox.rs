@@ -428,7 +428,9 @@ fn a_confined_bound_plugin_runs_the_digest_and_submission_end_to_end() {
 
 /// A task-form plugin request retires an already-open generic approval before
 /// the callback returns, so a previously issued approval cannot still be
-/// answered alongside the plugin's decision.
+/// answered alongside the plugin's decision. The raise is refused until the
+/// operator allows its apply tool, again once an upgrade suspends that
+/// consent, and after a revoke; the confined child cannot read the allowlist.
 #[test]
 fn a_plugin_request_retires_an_open_task_approval() {
     let probe = orbit_exec::probe_landlock();
@@ -448,19 +450,28 @@ fn a_plugin_request_retires_an_open_task_approval() {
         r#"#!/bin/sh
 cat >/dev/null
 st="$ORBIT_PLUGIN_STATE"
-orbit tool run orbit.decision.plugin_raise --input-file "$st/raise.json" >"$st/out" 2>"$st/err"
-printf '%s\n' "$?" >"$st/status"
+case "$ORBIT_TOOL_NAME" in
+  *.probe)
+    seen=readable
+    cat "$HOME/.orbit/state/decision-channels/apply-tools.json" >/dev/null 2>&1 || seen=denied
+    ls "$HOME/.orbit/state/decision-channels" >/dev/null 2>&1 && seen="$seen,listed"
+    echo "$seen" >"$st/status" ;;
+  *)
+    orbit tool run orbit.decision.plugin_raise --input-file "$st/raise.json" >"$st/out" 2>"$st/err"
+    printf '%s\n' "$?" >"$st/status" ;;
+esac
 printf '{"ok":true,"output":{}}\n'
 "#,
     )
     .expect("plugin backend");
     std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
         .expect("chmod backend");
-    std::fs::write(
-        source.join("plugin.yaml"),
-        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: requester\n  version: 0.1.0\n  description: Plugin decision retirement fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.decision.plugin_raise]\n    fs:\n      read: [\"{{plugin_state}}\"]\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n  tools:\n    - name: ask\n      description: Raise a fixture decision.\n      execution_kind: mutating\n      mcp_scope: none\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n",
-    )
-    .expect("plugin manifest");
+    let manifest = |version: &str| {
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: requester\n  version: {version}\n  description: Plugin decision retirement fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.decision.plugin_raise]\n    fs:\n      read: [\"{{{{plugin_state}}}}\"]\n      write: [\"{{{{plugin_state}}}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n  tools:\n    - name: ask\n      description: Raise a fixture decision.\n      execution_kind: mutating\n      mcp_scope: none\n    - name: probe\n      description: Probe the apply-tool allowlist.\n      execution_kind: read_only\n      mcp_scope: none\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n"
+        )
+    };
+    std::fs::write(source.join("plugin.yaml"), manifest("0.1.0")).expect("plugin manifest");
     let source_arg = source.to_str().expect("utf8 plugin source");
     host.ok(&[
         "plugin",
@@ -548,20 +559,85 @@ printf '{"ok":true,"output":{}}\n'
         .to_string(),
     )
     .expect("plugin input");
-    let callback = host.run(
-        &["tool", "run", "requester.ask", "--input", "{}"],
+    let ask = || {
+        let callback = host.run(
+            &["tool", "run", "requester.ask", "--input", "{}"],
+            &[("ORBIT_OPERATOR", "1")],
+        );
+        assert!(callback.status.success(), "{}", text(&callback));
+        let read = |file: &str| std::fs::read_to_string(state.join(file)).unwrap_or_default();
+        (read("status").trim().to_string(), read("out"), read("err"))
+    };
+    let allowlist = host
+        .home
+        .join(".orbit/state/decision-channels/apply-tools.json");
+
+    // No allowlist yet: the raise is refused and writes nothing.
+    let (status, _, err) = ask();
+    assert_ne!(
+        status, "0",
+        "an unallowed apply tool must be refused: {err}"
+    );
+    assert!(err.contains("\"code\":\"caller_not_allowed\""), "{err}");
+    let still_open: Value = serde_json::from_slice(
+        &host
+            .ok(&["decision", "show", &approval_id, "--json"])
+            .stdout,
+    )
+    .expect("approval JSON");
+    assert_eq!(
+        still_open["state"], "open",
+        "a refused raise retires nothing"
+    );
+
+    // Consent is the operator's: an agent envelope is refused and writes nothing.
+    let agent = host.run(
+        &["decision", "apply-tool", "allow", "requester.apply"],
+        &[("ORBIT_AGENT_NAME", "claude")],
+    );
+    assert!(!agent.status.success(), "{}", text(&agent));
+    assert!(!allowlist.exists(), "a refused allow writes no allowlist");
+
+    host.ok(&["decision", "apply-tool", "allow", "requester.apply"]);
+    assert_eq!(
+        std::fs::metadata(&allowlist)
+            .expect("allowlist")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600,
+        "the allowlist is owner-only"
+    );
+    let listed: Value = serde_json::from_slice(
+        &host
+            .ok(&["decision", "apply-tool", "list", "--json"])
+            .stdout,
+    )
+    .expect("allowlist JSON");
+    assert_eq!(listed[0]["tool"], "requester.apply", "{listed}");
+    assert_eq!(listed[0]["state"], "allowed", "{listed}");
+    assert!(
+        listed[0]["allowed_by"]
+            .as_str()
+            .is_some_and(|by| !by.is_empty()),
+        "{listed}"
+    );
+
+    // The confined child neither reads nor lists the allowlist beside the channel store.
+    let probe = host.run(
+        &["tool", "run", "requester.probe", "--input", "{}"],
         &[("ORBIT_OPERATOR", "1")],
     );
-    assert!(callback.status.success(), "{}", text(&callback));
+    assert!(probe.status.success(), "{}", text(&probe));
     assert_eq!(
         std::fs::read_to_string(state.join("status"))
-            .expect("callback status")
+            .expect("probe status")
             .trim(),
-        "0",
-        "{}{}",
-        std::fs::read_to_string(state.join("out")).unwrap_or_default(),
-        std::fs::read_to_string(state.join("err")).unwrap_or_default()
+        "denied"
     );
+
+    let (status, out, err) = ask();
+    assert_eq!(status, "0", "{out}{err}");
 
     let retired: Value = serde_json::from_slice(
         &host
@@ -587,4 +663,42 @@ printf '{"ok":true,"output":{}}\n'
     let refusal: Value = serde_json::from_slice(&answer.stderr).expect("refusal JSON");
     assert_eq!(refusal["code"], "request_superseded", "{refusal}");
     assert_eq!(host.task_status(&task_id), "proposed");
+
+    // An upgrade changes the manifest digest and suspends the entry until
+    // the operator allows the tool again.
+    std::fs::write(source.join("plugin.yaml"), manifest("0.1.1")).expect("upgraded manifest");
+    host.ok(&[
+        "plugin",
+        "upgrade",
+        "requester",
+        source_arg,
+        "--grant",
+        "fs,orbit_tools",
+    ]);
+    let listed: Value = serde_json::from_slice(
+        &host
+            .ok(&["decision", "apply-tool", "list", "--json"])
+            .stdout,
+    )
+    .expect("allowlist JSON");
+    assert_eq!(listed[0]["state"], "suspended", "{listed}");
+    let (status, _, err) = ask();
+    assert_ne!(status, "0", "a suspended apply tool must be refused: {err}");
+    assert!(err.contains("\"code\":\"plugin_unavailable\""), "{err}");
+
+    host.ok(&["decision", "apply-tool", "allow", "requester.apply"]);
+    let (status, out, err) = ask();
+    assert_eq!(status, "0", "re-allowed: {out}{err}");
+
+    host.ok(&["decision", "apply-tool", "revoke", "requester.apply"]);
+    let listed: Value = serde_json::from_slice(
+        &host
+            .ok(&["decision", "apply-tool", "list", "--json"])
+            .stdout,
+    )
+    .expect("allowlist JSON");
+    assert_eq!(listed, json!([]), "{listed}");
+    let (status, _, err) = ask();
+    assert_ne!(status, "0", "a revoked apply tool must be refused: {err}");
+    assert!(err.contains("\"code\":\"caller_not_allowed\""), "{err}");
 }

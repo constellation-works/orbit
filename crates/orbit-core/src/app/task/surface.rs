@@ -21,8 +21,8 @@ use crate::app::exec::Caller;
 use crate::app::exec::Operation;
 use crate::application::contracts::ToolInvocationPort;
 use crate::application::task::{
-    TaskWriteMetadata, TaskWriteResponsePolicy, task_write_response_from_tool_answer,
-    task_write_response_json, with_task_write_provenance,
+    ApplyToolAllowlist, TaskWriteMetadata, TaskWriteResponsePolicy,
+    task_write_response_from_tool_answer, task_write_response_json, with_task_write_provenance,
 };
 use crate::{Core, OrbitRuntime};
 
@@ -454,6 +454,33 @@ pub(super) fn decision_fields(
                 }
             }
             .map(Outcome::Channel)
+        }
+        DecisionVerb::ApplyToolAllow
+        | DecisionVerb::ApplyToolRevoke
+        | DecisionVerb::ApplyToolList => {
+            // Consent to run a plugin's effect at operator ceiling is the
+            // operator's alone (§12.5). A plugin callback never reaches a
+            // plain command: the CLI's pre-dispatch gate refuses it.
+            if agent_context_declared(runtime.env()) {
+                return Err(OrbitError::PolicyDenied(
+                    concat!(
+                        "allowing, revoking or listing decision apply tools is the operator's: ",
+                        "it is refused from an agent envelope"
+                    )
+                    .into(),
+                ));
+            }
+            let allowlist =
+                ApplyToolAllowlist::new(&runtime.global_root(), runtime.stores().host_store());
+            match verb {
+                DecisionVerb::ApplyToolList => allowlist.list().map(Outcome::ApplyTools),
+                DecisionVerb::ApplyToolRevoke => allowlist
+                    .revoke(&required("tool")?)
+                    .map(|tool| Outcome::ApplyTool(Box::new(tool))),
+                _ => allowlist
+                    .allow(&required("tool")?, &operator())
+                    .map(|tool| Outcome::ApplyTool(Box::new(tool))),
+            }
         }
     }
 }

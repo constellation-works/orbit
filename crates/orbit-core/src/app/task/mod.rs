@@ -64,17 +64,20 @@ use super::exec::{self, App, Operation, SessionAudit};
 use crate::Core;
 use crate::app::codebase::TaskRiskinessModel;
 use crate::app::resident::ResidentActionTicket;
-use crate::application::task::{DecisionChannelInfo, ScreenedTaskWrite, TaskPage, TaskRow};
+use crate::application::task::{
+    DecisionApplyTool, DecisionChannelInfo, ScreenedTaskWrite, TaskPage, TaskRow,
+};
 use crate::application::task_bundle::migration::{ExportOutcome, ImportOutcome, ReindexOutcome};
 use crate::application::task_bundle::publication::PublicationRestoreOutcome;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::task::{
-    CrewUsagePressure, ExternalMergeSettlement, ExternalMergeSettlementProfile, InfraBlockedTask,
-    LockContentionReport, PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput,
-    ProviderLimitReading, ProviderUsageStatus, TaskAddParams, TaskArtifactRead, TaskListFilter,
-    TaskListQuery, TaskListResultPolicy, TaskListResultProfile, TaskUpdateAuthority,
-    TaskUpdateParams, TransientInfraBlockedTask, artifact_put_result,
+    CrewUsagePressure, DecisionApplyToolState, ExternalMergeSettlement,
+    ExternalMergeSettlementProfile, InfraBlockedTask, LockContentionReport,
+    PostDeployOperatorRecord, PostDeployRecordRefusal, ProposedTaskInput, ProviderLimitReading,
+    ProviderUsageStatus, TaskAddParams, TaskArtifactRead, TaskListFilter, TaskListQuery,
+    TaskListResultPolicy, TaskListResultProfile, TaskUpdateAuthority, TaskUpdateParams,
+    TransientInfraBlockedTask, artifact_put_result,
 };
 pub use crate::application::task_bundle::migration::{
     ExportSelection, ImportAction, ImportConflictPolicy,
@@ -548,6 +551,10 @@ pub enum Outcome {
     Channel(DecisionChannelInfo),
     /// This host's decision channels.
     Channels(Vec<DecisionChannelInfo>),
+    /// A decision apply tool after an allow or revoke.
+    ApplyTool(Box<DecisionApplyTool>),
+    /// This host's allowed decision apply tools.
+    ApplyTools(Vec<DecisionApplyTool>),
     /// A dashboard write that answers the task.
     Screened(Box<ScreenedWrite>),
     /// A task after a record was written on it.
@@ -695,6 +702,10 @@ outcome_accessors! {
     into_channel => Channel(DecisionChannelInfo),
     /// The decision channels.
     into_channels => Channels(Vec<DecisionChannelInfo>),
+    /// The decision apply tool.
+    into_apply_tool => ApplyTool(Box<DecisionApplyTool>),
+    /// The decision apply tools.
+    into_apply_tools => ApplyTools(Vec<DecisionApplyTool>),
     /// The dashboard write and its record.
     into_screened => Screened(Box<ScreenedWrite>),
     /// The task.

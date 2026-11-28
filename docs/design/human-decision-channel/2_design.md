@@ -1278,6 +1278,14 @@ refuse plugin permissions and plugin enablement, a preset MUST NOT declare or gr
 `apply-tool` allowlist entries. A distribution's installer asks the operator to run
 `orbit decision apply-tool allow <ns>.<verb>` explicitly alongside `orbit plugin enable`.
 
+**As implemented ([ORB-29938], slice 2).** `allow` refuses a tool that no installed
+plugin declares in the §12.3 apply shape. At raise, a tool absent from the allowlist
+(including when `apply-tools.json` does not exist yet) is refused `caller_not_allowed`,
+per §12.9's "not allowlisted" row. An entry whose recorded digest differs from the
+installed manifest's is refused `plugin_unavailable`, the revoked-or-suspended code. A
+preset is refused when any key at any depth names `apply_tool` or `apply-tool`, in
+singular or plural.
+
 ### 12.6 Auto-answer policy: human-only (`authority` tier)
 
 A `plugin_request` is answered only by a human. This is structural, not a configurable
@@ -1521,6 +1529,7 @@ apply-tool consent and apply execution in slices 2 and 3.
 
 ## Task References
 
+- [ORB-29938] — implements the apply-tool allowlist and its CLI (§12.5, slice 2).
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback (§12).
 - [ORB-21835] — bounds decision-list scanning for the Tasks waiting count.
 - [ORB-21097] — implements category enablement, self-answer and the notification wait for precedent decisions.

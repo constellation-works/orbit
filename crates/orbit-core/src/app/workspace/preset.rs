@@ -7,7 +7,10 @@
 //! workspace (`[enable]`), and set workspace config keys (`[config]`) that
 //! `orbit config set` accepts. It never grants plugin permissions and never
 //! enables a plugin: that consent stays with `orbit plugin enable`, and a
-//! plugin still seeds its own definitions disabled.
+//! plugin still seeds its own definitions disabled. Nor does it declare or
+//! grant a decision apply tool: that consent stays with
+//! `orbit decision apply-tool allow`, a host-local operator store no preset
+//! key reaches.
 //!
 //! Everything is validated before anything is written: an unknown field, a
 //! grant or plugin-enable request, a key `orbit config set` refuses, a
@@ -126,6 +129,7 @@ impl WorkspacePreset {
             std::str::from_utf8(&bytes).map_err(|_| refuse("is not UTF-8 TOML".to_string()))?;
         let document: toml::Table =
             toml::from_str(text).map_err(|error| refuse(error.to_string()))?;
+        refuse_apply_tool_consent(&document, "").map_err(refuse)?;
         refuse_plugin_consent(&document).map_err(refuse)?;
         let parsed: PresetDocument = toml::Value::Table(document)
             .try_into()
@@ -791,6 +795,41 @@ fn refuse_plugin_consent(document: &toml::Table) -> Result<(), String> {
              with `orbit plugin enable`"
                 .to_string(),
         );
+    }
+    Ok(())
+}
+
+/// Refuse any key, at any depth, that names decision apply-tool consent
+/// (`apply_tool`, `apply-tools`, `[config.decision.apply_tools]`, …). That
+/// consent is the operator's, host-local and pinned to a manifest digest, so
+/// a preset may neither declare nor grant it (design
+/// `docs/design/human-decision-channel/2_design.md` §12.5).
+fn refuse_apply_tool_consent(table: &toml::Table, prefix: &str) -> Result<(), String> {
+    for (key, value) in table {
+        let path = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        if key
+            .to_ascii_lowercase()
+            .replace('-', "_")
+            .contains("apply_tool")
+        {
+            return Err(format!(
+                "`{path}` would grant a decision apply tool; a preset never grants apply-tool \
+                 consent, run `orbit decision apply-tool allow <ns>.<verb>` instead"
+            ));
+        }
+        match value {
+            toml::Value::Table(nested) => refuse_apply_tool_consent(nested, &path)?,
+            toml::Value::Array(items) => {
+                for nested in items.iter().filter_map(toml::Value::as_table) {
+                    refuse_apply_tool_consent(nested, &path)?;
+                }
+            }
+            _ => {}
+        }
     }
     Ok(())
 }

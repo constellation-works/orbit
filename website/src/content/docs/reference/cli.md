@@ -256,6 +256,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit decision submit <id> <answer> --channel <channel> --token <token>` | Submit a human's answer through a registered decision channel. |
 | `orbit decision digest --channel <channel>` | Raise any missing approval requests for a channel and show its decision digest. |
 | `orbit decision channel register <channel> --human <human> --plugin <plugin>` \| `list` \| `revoke\|rotate-key <channel>` | Register, list, revoke and rotate this host's decision channels. |
+| `orbit decision apply-tool allow\|revoke <ns>.<verb>` \| `list` | Allow, revoke and list the plugin tools a plugin decision answer may apply on this host. An entry is pinned to the plugin's manifest digest; an upgrade suspends it until you allow it again. |
 
 ### Experiments
 
