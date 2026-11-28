@@ -155,18 +155,40 @@ twelve keys are required, and an unknown key is refused.
   cycle label such as `q1` for another question: answers are matched to
   requests by this `id` across the assignment's history, so a reused `id`
   attaches a prior human quote to the new question.
-- `decision_request` is the id the `orbit.decision` raise returned, copied
-  verbatim, including when `deduplicated` is true. Never invent one. A relay
-  that answers this question can pass this id as its `request_id`, which names
-  exactly one request. Prefer it to the short `id`, which another request may
-  share.
+- Build the comment from the decision object returned by `orbit.decision`
+  raise, including when `deduplicated` is true. Set `decision_request` to its
+  `id`, and copy its `summary` into `question`. Set `recommended` to the
+  `label` in its `answers[]` entry whose `id` matches the returned
+  `recommended` answer id. Do not use the retry's submitted question or option
+  label for these fields: a deduplicated raise returns the original decision
+  unchanged. Never invent an id. A relay that answers this question can pass
+  `decision_request` as its `request_id`, which names exactly one request.
+  Prefer it to the short `id`, which another request may share.
 - `task` is the human-crew task that holds the decision, not the repair.
 - `class` is one of the eight values below.
-- `question` and `recommended` match the raise: the same question, and the
-  label of the option raised as recommended.
 - `blocking` is `true` only when the question must stop work the checkpoint
   lists. Escalations are non-blocking by default.
 - `blocks` lists the task ids that wait on the answer, or `[]` when none do.
+
+For example, the first raise returns these decision fields:
+
+```json
+{
+  "id": "DR-example",
+  "summary": "Drop the export column?",
+  "answers": [
+    {"id": "drop", "label": "Drop"},
+    {"id": "keep", "label": "Keep"}
+  ],
+  "recommended": "drop"
+}
+```
+
+A retry with the same normalized question and topic submits `Keep` as
+recommended, but returns the original decision with `deduplicated: true`. The
+comment still uses `decision_request: "DR-example"`,
+`question: "Drop the export column?"`, and `recommended: "Drop"`, taken from
+that returned decision.
 
 Accepted `class` values, one per escalation class in section 4:
 
