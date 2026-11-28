@@ -205,9 +205,9 @@ class LintAffectedSelectionTests(unittest.TestCase):
         self.assertEqual(
             cargo_calls,
             [
-                (["check", "-p", "orbit-core", "--lib", "--bins", "--message-format=json"], None),
-                (["check", "-p", "orbit-core", "--all-targets", "--message-format=json"], None),
-                (["doc", "--no-deps", "-p", "orbit-core", "--message-format=json"], "-D warnings"),
+                (["check", "-p", "orbit-core", "--lib", "--bins", "--message-format=json", "--quiet"], None),
+                (["check", "-p", "orbit-core", "--all-targets", "--message-format=json", "--quiet"], None),
+                (["doc", "--no-deps", "-p", "orbit-core", "--message-format=json", "--quiet"], "-D warnings"),
             ],
         )
 
@@ -224,9 +224,9 @@ class LintAffectedSelectionTests(unittest.TestCase):
         self.assertEqual(
             cargo_calls,
             [
-                ["check", "-p", "orbit-cli", "--bins", "--message-format=json"],
-                ["check", "-p", "orbit-cli", "--all-targets", "--message-format=json"],
-                ["doc", "--no-deps", "-p", "orbit-cli", "--message-format=json"],
+                ["check", "-p", "orbit-cli", "--bins", "--message-format=json", "--quiet"],
+                ["check", "-p", "orbit-cli", "--all-targets", "--message-format=json", "--quiet"],
+                ["doc", "--no-deps", "-p", "orbit-cli", "--message-format=json", "--quiet"],
             ],
         )
 
@@ -325,9 +325,9 @@ class LintAffectedSelectionTests(unittest.TestCase):
         self.assertEqual(
             self.lint_calls(),
             [
-                ["check", "-p", "orbit-tools", "--lib", "--bins", "--message-format=json"],
-                ["check", "-p", "orbit-tools", "--all-targets", "--message-format=json"],
-                ["doc", "--no-deps", "-p", "orbit-tools", "--message-format=json"],
+                ["check", "-p", "orbit-tools", "--lib", "--bins", "--message-format=json", "--quiet"],
+                ["check", "-p", "orbit-tools", "--all-targets", "--message-format=json", "--quiet"],
+                ["doc", "--no-deps", "-p", "orbit-tools", "--message-format=json", "--quiet"],
             ],
         )
         recorded = json.loads(summary.read_text())
@@ -511,7 +511,7 @@ class LintAffectedRealCargoTests(unittest.TestCase):
             cwd=self.root, env=self.env, check=True, capture_output=True,
         )
 
-    def test_warning_only_failure_prints_the_same_progress_lines_in_candidate_and_replay(self):
+    def test_warning_only_failure_prints_the_same_output_across_cargo_cache_states(self):
         # The same warning sits in crate-alpha's untouched lib.rs on the base and
         # the candidate. A warning has no located error identity, so Orbit
         # compares the complete output: the progress lines must not differ.
@@ -548,6 +548,11 @@ class LintAffectedRealCargoTests(unittest.TestCase):
             return [line for line in result.stderr.splitlines() if line.startswith("ci-lint-affected:")]
 
         self.assertEqual(progress(candidate), progress(replay))
+        # The candidate built cold; the replay reused its Cargo cache. Cargo's
+        # own build progress would differ between them, so none may be printed.
+        self.assertEqual(candidate.stderr.splitlines(), replay.stderr.splitlines())
+        for result in (candidate, replay):
+            self.assertNotRegex(result.stderr, r"(?m)^\s*(Checking|Compiling|Documenting|Finished) ")
         self.assertEqual(
             progress(candidate),
             [

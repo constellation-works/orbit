@@ -9,6 +9,23 @@ use regex::Regex;
 use super::super::base::claim::normalize_output;
 use super::super::required::command::VALIDATION_PATH_LINE;
 
+/// Cargo's build progress verbs. Whether a line such as `Checking <crate>`
+/// appears depends on the target directory's cache state, not on the code, so
+/// the same warning on a cold and a warm build must hash equal.
+const CARGO_PROGRESS_VERBS: [&str; 6] = [
+    "Checking",
+    "Compiling",
+    "Documenting",
+    "Finished",
+    "Fresh",
+    "Blocking",
+];
+
+fn is_cargo_progress(line: &str) -> bool {
+    line.split_once(' ')
+        .is_some_and(|(verb, _)| CARGO_PROGRESS_VERBS.contains(&verb))
+}
+
 /// Hash complete, normalized diagnostic lines. Keep this separate from parsed
 /// failures: a fingerprint can establish a hold, never test-only known red.
 pub(in super::super) fn diagnostic_fingerprint(output: &str, root: &Path) -> Option<String> {
@@ -28,7 +45,10 @@ pub(in super::super) fn diagnostic_fingerprint(output: &str, root: &Path) -> Opt
     let mut lines = Vec::new();
     for line in output.lines() {
         let line = normalize_output(line);
-        if line.starts_with(VALIDATION_PATH_LINE) || line.starts_with("PATH=") {
+        if line.starts_with(VALIDATION_PATH_LINE)
+            || line.starts_with("PATH=")
+            || is_cargo_progress(&line)
+        {
             continue;
         }
         let mut line = line.replace(root.as_ref(), "<workspace>");

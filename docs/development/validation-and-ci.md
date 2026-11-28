@@ -91,10 +91,12 @@ asks for it. Keep the brief's evidence artifacts and execution summary.
   ```bash
   make ci-lint-affected
   # equivalent per-crate commands:
-  scripts/build-budget.py -- scripts/with-test-build-lint.sh --check cargo check -p <crate> --lib --bins --message-format=json
-  scripts/build-budget.py -- scripts/with-test-build-lint.sh --check cargo check -p <crate> --all-targets --message-format=json
-  RUSTDOCFLAGS="-D warnings" scripts/build-budget.py -- scripts/with-test-build-lint.sh --check cargo doc --no-deps -p <crate> --message-format=json
+  scripts/build-budget.py -- scripts/with-test-build-lint.sh --check cargo check -p <crate> --lib --bins --message-format=json --quiet
+  scripts/build-budget.py -- scripts/with-test-build-lint.sh --check cargo check -p <crate> --all-targets --message-format=json --quiet
+  RUSTDOCFLAGS="-D warnings" scripts/build-budget.py -- scripts/with-test-build-lint.sh --check cargo doc --no-deps -p <crate> --message-format=json --quiet
   ```
+
+  `--quiet` drops Cargo's cache-dependent build progress, so a warning-only failure prints the same output on a cold and a warm target directory.
 
   Replace `<crate>` with the package name. For a crate with no library
   target (`orbit-cli`), `make ci-lint-affected` uses `--bins` in place of
