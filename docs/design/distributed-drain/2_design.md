@@ -124,7 +124,9 @@ ordinary entry using its own `context_files`, and sequencing is expressed with d
   (`awaiting_exclusive_slot`); the first such waiter reserves the tree, so lower-ranked editing
   work defers to it (`exclusive_reservation`). While it runs, other editing work is deferred
   (`unknown_footprint`) and `no-diff-expected` work still admits. Conflicts from undeclared
-  edits are handled at landing by rebase and conflict repair. Remote pull claims tagged
+  edits are handled at landing by rebase and conflict repair. Proposed, not built: when no
+  task pilot is enabled for the workspace, such a task is admitted beside other work with a
+  warning ([spec](../automation-triggers/specs/unprepared-admission.md)) [ORB-30077]. Remote pull claims tagged
   `no-diff-expected` work like any other: the claimed leaf hands off `NoDiff`
   ([task-pull](./specs/task-pull.md)). Work that must stay on the owner is pinned with an
   `os:` tag or a crew, not by this tag. Invalid declared selectors still fail canonicalization.
@@ -1975,6 +1977,7 @@ this table retains its requirements without claiming the entire matrix was execu
 - [ORB-24150] — carried the follower model with late effort reports.
 - [ORB-24206] — carried the follower crew with late effort reports.
 - [ORB-25084] — let an operator waive backlog readiness gaps without waiving declared locks.
+- [ORB-30077] — proposes admitting unprepared backlog work with a warning when no task pilot is enabled.
 - [ORB-21238] — made no-pilot an operator skip of ordinary pilot admission holds.
 - [ORB-21767] — kept current host-operational holds when no-pilot is added.
 

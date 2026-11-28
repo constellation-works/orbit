@@ -747,7 +747,9 @@ leaves the task without selectors ends the wait. An operator's `readiness-waived
 waives the rule and the complexity gate: the task is admitted like ready work
 without the whole-tree reservation, holding no file lock unless it declares selectors, and counts as editing
 work in its wave ([decision](4_decisions.md#readiness-waived-is-an-operator-waiver-of-readiness-gaps))
-[ORB-25084]. A live pilot's preparation
+[ORB-25084]. Proposed, not built: when no task pilot is enabled for the
+workspace, admission applies that waiver to every backlog task and warns
+([spec](specs/unprepared-admission.md)) [ORB-30077]. A live pilot's preparation
 reservation or successful checkpoint still holds its tasks until that run
 settles.
 Local automatic admission rejects any
@@ -918,6 +920,7 @@ to change; future implementation scope and changes to live defaults still requir
   still follow ordinary-failure handling.
 - [ORB-15191] — bounds how long multi-slot admission waits for a task pilot to prepare empty-context backlog work.
 - [ORB-25084] — lets an operator waive a backlog task's readiness gaps with the `readiness-waived` tag.
+- [ORB-30077] — proposes that a disabled task pilot waives backlog readiness for the workspace.
 - [ORB-11314] — designed the operation-mode presets for automated preparation and delivery; the mode concept was later removed.
 - [ORB-11316] — extended the operation-mode design with review timing and repair policy; the mode concept was later removed.
 - [ORB-21238] — let an operator skip a stale pilot with the `no-pilot` tag, which admission honors even when a receipt exists.

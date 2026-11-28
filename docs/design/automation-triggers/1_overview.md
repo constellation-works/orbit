@@ -2,8 +2,8 @@
 title: Automation Triggers — Overview
 owner: codex
 created_date: 2026-09-05
-updated_date: 2026-11-18
-last_validated: 2026-11-18
+updated_date: 2026-11-28
+last_validated: 2026-11-28
 status: Draft
 stage: shipped
 next: "—"
@@ -87,6 +87,7 @@ review coverage remains uncovered.
 | Alternatives, proposed YAML and future coordination | [Vision](./3_vision.md), [Design](./2_design.md) | [ORB-11315] authored the proposal (done) |
 | Review-policy relationship | [Review gate](../review-gate/2_design.md) | [ORB-11333] implemented coverage exclusions (done) |
 | Condition predicates | [Condition triggers](../condition-triggers/1_overview.md) | [ORB-19288] scoped the separate feature (done) |
+| Unprepared admission when the task pilot is off (proposal) | [specs/unprepared-admission.md](./specs/unprepared-admission.md) | [ORB-30077] proposed; nothing built |
 
 Execution waited until the OpenCode prerequisite [ORB-11295] landed as
 `8da5a925f` (PR 1382), an ancestor of the inspected checkout `c286142bce`.
@@ -97,6 +98,7 @@ state preparation have since shipped in [ORB-11330] and [ORB-11331].
 ## Task References
 
 - [ORB-11315] — formulates the shared trigger proposal.
+- [ORB-30077] — proposes unprepared admission when the task pilot is off.
 - [ORB-11330] — implements delivery triggers on the sweep clock with durable
   batches and coverage checkpoints.
 - [ORB-11331] — implements bounded state preparation and failure triage with
