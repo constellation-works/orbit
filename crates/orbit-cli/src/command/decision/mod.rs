@@ -13,8 +13,12 @@
 //! core refuses registering, revoking and rotating from an agent envelope,
 //! and the CLI's pre-dispatch gate already refuses every plain command to a
 //! plugin callback, so no running code can mint itself a human.
+//! `apply-tool …` records the operator's consent for a plugin decision's
+//! apply tool the same way, refused from agent envelopes in core.
 
 mod answer;
+
+mod apply_tool;
 mod channel_list;
 mod channel_register;
 mod channel_revoke;

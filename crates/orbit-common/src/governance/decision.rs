@@ -16,7 +16,8 @@
 //! the same way, raises the approval requests proposed and review tasks
 //! are missing, and returns them beside the requests nearing expiry.
 //! Registering, listing, revoking and rotating a channel are operator CLI
-//! verbs with no MCP scope, like answering.
+//! verbs with no MCP scope, like answering, and so are allowing, revoking
+//! and listing the plugin apply tools a plugin decision request may name.
 use crate::governance::operation::{
     CliArgKind, CliGroup, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec,
     ParamType, ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only, operation_registry,
@@ -32,11 +33,18 @@ pub const DECISION: NounSpec<DecisionVerb> = NounSpec {
     cli_about: "List, show and answer human decision requests on held work",
     audit_target_type: "decision_request",
     audit_target_param: "id",
-    cli_groups: &[CliGroup {
-        name: "channel",
-        cli_about: "Register, list, revoke and rotate this host's decision channels",
-        params: &[],
-    }],
+    cli_groups: &[
+        CliGroup {
+            name: "channel",
+            cli_about: "Register, list, revoke and rotate this host's decision channels",
+            params: &[],
+        },
+        CliGroup {
+            name: "apply-tool",
+            cli_about: "Allow, revoke and list the plugin tools a decision answer may apply",
+            params: &[],
+        },
+    ],
     operations: DECISION_OPERATIONS,
 };
 
@@ -539,6 +547,74 @@ const CHANNEL_ROTATE_KEY: OperationSpec<DecisionVerb> = OperationSpec {
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
+const APPLY_TOOL_NAME: &[ParamSpec] = &[required(both(
+    "tool",
+    ParamType::String,
+    "The plugin apply tool, `<ns>.<verb>`, as its plugin's manifest declares it.",
+    CliArgKind::Positional,
+    "The plugin apply tool, <ns>.<verb>",
+))];
+
+const APPLY_TOOL_ALLOW: OperationSpec<DecisionVerb> = OperationSpec {
+    verb: DecisionVerb::ApplyToolAllow,
+    cli_path: &["apply-tool", "allow"],
+    tool_name: "orbit.decision.apply_tool_allow",
+    tool_description: concat!(
+        "Allow a plugin apply tool for plugin decision requests on this host, pinned to the ",
+        "plugin's installed manifest digest (operator CLI only; inactive as an agent tool). ",
+        "A plugin upgrade suspends the entry until it is allowed again."
+    ),
+    cli_about: "Allow a plugin apply tool for plugin decision requests on this host",
+    cli_help: CliHelp::NONE,
+    effect: Effect::Write,
+    params: &[APPLY_TOOL_NAME],
+    at_least_one_of: &[],
+    retired_fields: &[],
+    unknown_fields: UnknownFields::Warn,
+    mcp_scope: None,
+    id_route: McpIdRouteDeclaration::Unspecified,
+};
+
+const APPLY_TOOL_REVOKE: OperationSpec<DecisionVerb> = OperationSpec {
+    verb: DecisionVerb::ApplyToolRevoke,
+    cli_path: &["apply-tool", "revoke"],
+    tool_name: "orbit.decision.apply_tool_revoke",
+    tool_description: concat!(
+        "Revoke a plugin apply tool on this host immediately (operator CLI only; inactive as ",
+        "an agent tool). Open requests naming it stay open but cannot be applied until it is ",
+        "allowed again."
+    ),
+    cli_about: "Revoke a plugin apply tool on this host",
+    cli_help: CliHelp::NONE,
+    effect: Effect::Write,
+    params: &[APPLY_TOOL_NAME],
+    at_least_one_of: &[],
+    retired_fields: &[],
+    unknown_fields: UnknownFields::Warn,
+    mcp_scope: None,
+    id_route: McpIdRouteDeclaration::Unspecified,
+};
+
+const APPLY_TOOL_LIST: OperationSpec<DecisionVerb> = OperationSpec {
+    verb: DecisionVerb::ApplyToolList,
+    cli_path: &["apply-tool", "list"],
+    tool_name: "orbit.decision.apply_tool_list",
+    tool_description: concat!(
+        "List this host's allowed plugin apply tools: tool, plugin, the manifest digest ",
+        "allowed, the operator and time, and whether a plugin upgrade suspended it (operator ",
+        "CLI only; inactive as an agent tool)."
+    ),
+    cli_about: "List this host's allowed plugin apply tools",
+    cli_help: CliHelp::NONE,
+    effect: Effect::Read,
+    params: &[],
+    at_least_one_of: &[],
+    retired_fields: &[],
+    unknown_fields: UnknownFields::Warn,
+    mcp_scope: None,
+    id_route: McpIdRouteDeclaration::Unspecified,
+};
+
 operation_registry! {
     noun: DECISION;
     /// The decision-request verbs.
@@ -574,5 +650,11 @@ operation_registry! {
         ChannelRevoke => CHANNEL_REVOKE,
         /// Rotate a decision channel's token key (operator CLI only).
         ChannelRotateKey => CHANNEL_ROTATE_KEY,
+        /// Allow a plugin apply tool on this host (operator CLI only).
+        ApplyToolAllow => APPLY_TOOL_ALLOW,
+        /// Revoke a plugin apply tool on this host (operator CLI only).
+        ApplyToolRevoke => APPLY_TOOL_REVOKE,
+        /// List this host's allowed plugin apply tools (operator CLI only).
+        ApplyToolList => APPLY_TOOL_LIST,
     }
 }

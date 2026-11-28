@@ -53,9 +53,7 @@ use orbit_common::{DecisionRefusalCode as Refusal, OrbitError};
 use orbit_tools::plugin::{
     CallbackResolution, PluginCallbackIdentity, resolve_plugin_callback_session,
 };
-use orbit_types::plugin::{
-    InstalledPlugin, PluginExecutionKind, PluginMcpScope, namespace_collides_with_tool,
-};
+use orbit_types::plugin::{InstalledPlugin, namespace_collides_with_tool};
 use orbit_types::task::{
     AgentDecisionOptionInput, DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT, DecisionBinding,
     DecisionGate, DecisionRequest, DecisionRequestState, PluginApply, Task, TaskHistoryEntry,
@@ -69,7 +67,9 @@ use super::plugin_raise::{
     is_plugin_decision_holder, matching_request, raised_json, refuse, validated_answers,
 };
 use crate::OrbitRuntime;
-use crate::application::task::{TaskAddParams, TaskRecordUpdateParams, TaskRecords};
+use crate::application::task::{
+    ApplyToolAllowlist, TaskAddParams, TaskRecordUpdateParams, TaskRecords,
+};
 
 /// Most open agent-raised decision requests one workspace holds.
 const MAX_OPEN_AGENT_DECISIONS_PER_WORKSPACE: usize = 20;
@@ -582,33 +582,11 @@ impl OrbitRuntime {
                 "the apply tool belongs to another plugin",
             ));
         }
-        crate::runtime::plugin::grants::verify_install_path(&self.global_root(), &installed)
-            .map_err(|_| {
-                refuse(
-                    Refusal::PluginUnavailable,
-                    "the recorded plugin install path is unavailable",
-                )
-            })?;
-        let manifest = crate::runtime::plugin::cache::load_installed_plugin(&installed)
-            .ok()
-            .filter(|manifest| manifest.manifest_digest == installed.manifest_digest)
-            .ok_or_else(|| {
-                refuse(
-                    Refusal::PluginUnavailable,
-                    "the installed plugin manifest is unavailable or has changed",
-                )
-            })?;
-        if !manifest.tools.iter().any(|tool| {
-            manifest.tool_name(&tool.verb, installed.first_party) == tool_name
-                && tool.execution_kind == PluginExecutionKind::Mutating
-                && !tool.agent_callable
-                && tool.mcp_scope == PluginMcpScope::None
-        }) {
-            return Err(refuse(
-                Refusal::AnswerNotApplicable,
-                "the apply tool must be declared mutating, agent_callable: false and mcp_scope: none",
-            ));
-        }
+        let allowlist = ApplyToolAllowlist::new(&self.global_root(), self.stores().host_store());
+        allowlist.verify_installed(&installed, tool_name)?;
+        // Operator consent (§12.5): only an allowlisted tool, allowed under
+        // this manifest digest, may be raised for.
+        allowlist.require_allowed(tool_name, &installed.manifest_digest)?;
         Ok(installed.manifest_digest)
     }
 

@@ -5,7 +5,8 @@
 //! Submitting through a registered channel and the digest that raises
 //! approval requests pass to the host, where core binds the caller to
 //! the registration and verifies the token; the channel-administration
-//! verbs are operator CLI only and refused here like answering.
+//! and apply-tool allowlist verbs are operator CLI only and refused here
+//! like answering.
 use super::operation::GuardedModes;
 use crate::ToolContext;
 use orbit_common::{
@@ -48,6 +49,15 @@ impl GuardedModes for DecisionVerb {
             | Self::ChannelRotateKey => Some(Err(OrbitError::PolicyDenied(
                 "decision channels are registered from the operator CLI: use `orbit decision channel register|list|revoke|rotate-key`".into(),
             ))),
+            Self::ApplyToolAllow | Self::ApplyToolRevoke | Self::ApplyToolList => {
+                Some(Err(OrbitError::PolicyDenied(
+                    concat!(
+                "decision apply tools are allowed from the operator CLI: ",
+                "use `orbit decision apply-tool allow|revoke|list`"
+            )
+            .into(),
+                )))
+            }
         }
     }
 
@@ -70,7 +80,10 @@ impl GuardedModes for DecisionVerb {
             | Self::ChannelRegister
             | Self::ChannelList
             | Self::ChannelRevoke
-            | Self::ChannelRotateKey => None,
+            | Self::ChannelRotateKey
+            | Self::ApplyToolAllow
+            | Self::ApplyToolRevoke
+            | Self::ApplyToolList => None,
         }
     }
 
@@ -89,7 +102,10 @@ impl GuardedModes for DecisionVerb {
             | Self::ChannelRegister
             | Self::ChannelList
             | Self::ChannelRevoke
-            | Self::ChannelRotateKey => Ok(()),
+            | Self::ChannelRotateKey
+            | Self::ApplyToolAllow
+            | Self::ApplyToolRevoke
+            | Self::ApplyToolList => Ok(()),
         }
     }
 
@@ -108,7 +124,10 @@ impl GuardedModes for DecisionVerb {
             | Self::ChannelRegister
             | Self::ChannelList
             | Self::ChannelRevoke
-            | Self::ChannelRotateKey => None,
+            | Self::ChannelRotateKey
+            | Self::ApplyToolAllow
+            | Self::ApplyToolRevoke
+            | Self::ApplyToolList => None,
         }
     }
 }

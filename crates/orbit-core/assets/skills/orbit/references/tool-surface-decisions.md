@@ -140,6 +140,25 @@ tool. Granting the callback does not expose it over MCP. The apply tool must
 belong to the plugin and declare `execution_kind: mutating`,
 `agent_callable: false` and `mcp_scope: none`.
 
+The apply tool must also be on this host's apply-tool allowlist. Only the
+operator can add it, from the interactive CLI; agent envelopes and plugin
+callbacks are refused:
+
+```
+orbit decision apply-tool allow <ns>.<verb>
+orbit decision apply-tool revoke <ns>.<verb>
+orbit decision apply-tool list [--json]
+```
+
+`allow` checks that the installed plugin declares the tool in that shape and
+records the plugin's manifest digest, the operator and the time. A raise for
+a tool that is not allowed, including before any tool has been allowed, is
+refused `caller_not_allowed` and writes nothing. When a plugin upgrade changes
+the manifest digest, the entry is suspended: `list` shows it as `suspended`,
+and raises are refused `plugin_unavailable` until the operator allows the tool
+again. `revoke` takes effect immediately. A workspace preset can never declare
+or grant an allowlist entry.
+
 Send `subject`, `summary`, `answers` and `apply`. Each answer has `id`, `label`
 and `consequence`. Supply two to four unique ids matching
 `[a-z][a-z0-9_]{0,31}`, with a one-line label and consequence of up to 240
@@ -165,6 +184,6 @@ existing task item when one is present. A standalone item starts at low
 severity. An approve-proposed drain holds the task as `decision_pending`
 while its plugin request is open.
 
-This release records and displays plugin decisions. Executing an answer
-awaits support for apply-tool consent and execution. Older Orbit binaries
+This release records and displays plugin decisions and enforces apply-tool
+consent. Executing an answer awaits apply execution. Older Orbit binaries
 do not list plugin requests in mixed-version fleets.

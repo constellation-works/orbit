@@ -115,11 +115,13 @@ pub use decision::DecisionListProfile;
 #[cfg(feature = "test-support")]
 pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
 pub(crate) use decision::{decision_request_json, is_plugin_decision_holder};
+pub(crate) use decision_channel::ApplyToolAllowlist;
 pub use decision_channel::dkim::DkimTxtResolver;
 #[cfg(feature = "test-support")]
 pub use decision_channel::dkim::test_support::with_decision_dkim_resolver;
 pub use decision_channel::{
-    DecisionChannelInfo, DecisionDigest, DecisionSubmitCaller, DecisionSubmitParams,
+    DecisionApplyTool, DecisionApplyToolState, DecisionChannelInfo, DecisionDigest,
+    DecisionSubmitCaller, DecisionSubmitParams,
 };
 pub use decision_raise::AgentDecisionRaise;
 #[cfg(feature = "test-support")]

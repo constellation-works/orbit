@@ -51,6 +51,10 @@ fn the_tool_call_entry_points_are_the_only_ones_a_plugin_backend_may_use() {
         &["orbit", "plugin", "secret", "set", "graph", "token"][..],
         &["orbit", "plugin", "secret", "list", "graph"][..],
         &["orbit", "plugin", "secret", "rm", "graph", "token"][..],
+        // Apply-tool consent is the operator's, like channel registration.
+        &["orbit", "decision", "apply-tool", "allow", "graph.apply"][..],
+        &["orbit", "decision", "apply-tool", "revoke", "graph.apply"][..],
+        &["orbit", "decision", "apply-tool", "list"][..],
         // Replacing the host binary is emphatically not a callback.
         &["orbit", "update"][..],
     ] {

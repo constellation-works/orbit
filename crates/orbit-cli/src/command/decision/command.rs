@@ -5,8 +5,8 @@ use orbit_core::app::task::{self, Command, Input};
 use serde_json::Value;
 
 use super::{
-    answer, channel_list, channel_register, channel_revoke, channel_rotate_key, consolidate,
-    digest, list, raise, reverse, rule_auto, show, submit,
+    answer, apply_tool, channel_list, channel_register, channel_revoke, channel_rotate_key,
+    consolidate, digest, list, raise, reverse, rule_auto, show, submit,
 };
 use crate::command::operation_args::Invocation;
 use crate::command::{CommandOut, ExecuteCore};
@@ -41,6 +41,9 @@ impl ExecuteCore for DecisionCommand {
             DecisionVerb::ChannelList => channel_list::render(outcome),
             DecisionVerb::ChannelRevoke => channel_revoke::render(outcome),
             DecisionVerb::ChannelRotateKey => channel_rotate_key::render(outcome),
+            DecisionVerb::ApplyToolAllow => apply_tool::render_allow(outcome),
+            DecisionVerb::ApplyToolRevoke => apply_tool::render_revoke(outcome),
+            DecisionVerb::ApplyToolList => apply_tool::render_list(outcome),
         }
     }
 }
