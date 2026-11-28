@@ -1,0 +1,271 @@
+---
+type: design
+summary: "Spec (proposal): closed decision requests listed under the dashboard's Knowledge tab, the bounded read contract that serves them, and a `decision` kind in `orbit.search`"
+last_validated: 2026-11-28
+title: Spec — Decision history
+owner: claude
+status: Draft
+feature: human-decision-channel
+tags: [human-decision-channel, spec, dashboard, orbit-search]
+related_features: [human-decision-channel, user-interface, orbit-search, workspace-agent-corpus]
+related_artifacts: [ORB-30021]
+last_updated: 2026-11-28
+---
+
+# Spec: Decision history
+
+Status: proposal ([ORB-30021]). Nothing here is built, and no build task is filed until the
+operator approves this spec.
+
+A closed decision request stays readable after its task card stops showing it. The
+dashboard lists closed requests under **Knowledge › Decisions**, `orbit.search` finds them
+with kind `decision`, and one bounded read contract serves both. Every surface here is
+read-only: it shows what was asked and what was answered, and gives that answer no
+authority over a later request.
+
+## Why This Exists
+
+A request is visible only while it is open. The dashboard draws the open card on its task
+(`crates/orbit-web/assets/dashboard/js/task-decision.js`) and `orbit attention` counts it.
+Once it is answered, the question, the options and the chosen answer are readable only as
+`decision_requested` and `decision_answered` entries in that one task's history
+([2_design.md §2.3](../2_design.md#23-storage)).
+
+Measured on ws_orbit on 2026-11-28, from `orbit.decision` action `list` with
+`include_closed`:
+
+| Gate | Requests | Answered |
+|---|---|---|
+| `block_triage` | 206 | 61 |
+| `agent_request` | 26 | 22 |
+| `resident_authority` | 9 | 8 |
+| `proposed_approval` | 3 | 2 |
+| Total | 244 | 93 |
+
+- The other 151 requests are superseded. None is open or expired.
+- Seven answers chose an option other than the recommended one: three agent requests and
+  four block triages. Nothing lists them.
+- That listing is 531 KB, of which block triage is 465 KB. It is larger than an MCP result
+  may be, so an agent that asks for closed requests receives a file path, not the list.
+- `orbit.search` accepts the kinds `task` and `friction`
+  (`crates/orbit-common/src/governance/search.rs`). An agent can filter the list by an
+  exact `topic`, and by nothing else.
+- The reviewed decision corpus does not fill the gap. `docs/agents/corpus/decisions/orbit-requests.md`
+  has held no entry since it was seeded on 2026-11-01
+  ([workspace-agent-corpus §4](../../workspace-agent-corpus/2_design.md#4-deterministic-writes-and-reviewed-batches)).
+
+## 1. What "decision" means here
+
+A decision is a `DecisionRequest` ([2_design.md §2](../2_design.md#2-the-decision-request-record)):
+a question Orbit or an agent put to a human on a task, with its offered answers and its
+resolution. Three neighbours share the word and are not shown:
+
+- A design decision is a titled entry in a feature's `4_decisions.md`. Its store, dashboard
+  view and search index were retired by [ORB-10726].
+- A curated decision rule lives in the reviewed corpus and is the only thing that may be
+  cited as precedent or answer a request
+  ([workspace-agent-corpus §5](../../workspace-agent-corpus/2_design.md#5-curated-decision-rules)).
+- A direction the operator gives in a chat session is not a request and is recorded
+  outside Orbit.
+
+## 2. The read contract
+
+The shared `decision.list` operation
+(`crates/orbit-core/src/application/task/decision/listing.rs::list_decision_requests_projected`)
+gains the parameters below. The CLI, the MCP tool and `GET /api/decisions` all take them.
+A call that passes none of them returns exactly what it returns today.
+
+| Parameter | Values | Meaning |
+|---|---|---|
+| `state` | `open`, `answered`, `superseded`, `expired`; repeatable | Only requests in these effective states. Absent: `open`, or every state with `include_closed` |
+| `gate` | A gate name; repeatable | Only these gates. One value is today's behaviour |
+| `q` | Text | Every whitespace-separated term must appear, case-insensitively, in the request's searchable text (§2.2) |
+| `projection` | `full` (default), `summary` | `summary` returns the row in §2.1 in place of the whole record |
+| `limit`, `offset` | `limit` 1 to 200 | A page of the matching requests. The envelope reports the count of all matches and `truncated` when more remain |
+
+Invariants:
+
+- **A listing that includes a closed state is bounded.** With `include_closed`, or any
+  `state` other than `open`, an absent `limit` is 50. An open-only listing stays unbounded,
+  as it is today, because the waiting count and the digest read all of it.
+- **Order.** An open-only listing is oldest first, as today. Any other listing is newest
+  first by `answered_at`, and by `raised_at` for a request with no answer. Supersession and
+  expiry are derived when read and write no closing time.
+- **States are effective states.** `state` filters on the state derived at read time
+  ([2_design.md §2.2](../2_design.md#22-states)), never on a stored field.
+- **No bundle read for an unchanged closed task.** The history listing is served from the
+  closed-request projections the registry already keeps per bundle stamp
+  ([2_design.md §2.3](../2_design.md#23-storage)). The summary row and the searchable text
+  are part of that projection. Adding them changes the projection key, so the first listing
+  after an upgrade reads each bundle once.
+- **Partial results say so.** Corrupt bundles are omitted and reported in `warnings`, as
+  the listing does today. `limit` applies to the readable matches.
+- **Refusals.** An unknown `state`, `gate` or `projection`, or a `limit` outside 1 to 200,
+  is refused as invalid input before any bundle is read.
+
+### 2.1 The summary row
+
+| Field | Meaning |
+|---|---|
+| `id`, `task_id`, `gate`, `state` | As on the record |
+| `summary` | The question |
+| `topic`, `filer` | Present on agent-raised requests |
+| `risk_tier` | As on the record |
+| `raised_at`, `raised_by` | As on the record |
+| `recommended` | The recommended answer id, when the request marked one |
+| `answer` | On `answered`: the chosen answer's `id` and `label` |
+| `answered_by`, `provenance`, `answered_at` | On `answered`: from the resolution |
+| `has_note` | Whether the resolution carries note text |
+| `off_recommendation` | `true` when `recommended` is present and the chosen answer differs |
+
+A row carries no option list, consequence text, binding or note. Those are read with the
+single-request read (§2.3).
+
+### 2.2 Searchable text
+
+The text `q` and search (§4) match against is: the question, the topic, each offered
+answer's label and consequence, the resolution's note, the request id and the task id. It
+holds no text the record's own read does not return.
+
+### 2.3 Reading one request
+
+`GET /api/decisions/{id}` serves what `orbit.decision` action `show` serves: the whole
+record, its effective state and its resolution. It resolves the id through the
+request-owner index and falls back to discovery. An unknown id is `not_found`. The route is
+read-only and takes no operator session.
+
+## 3. Knowledge › Decisions
+
+The Knowledge tab gets its sub-tab bar back with two entries, **Frictions** and
+**Decisions**. The route is `#knowledge/decisions` and `#knowledge/decisions/<request id>`.
+The rail count on Knowledge stays the friction count: a closed request needs nobody's
+attention, and an open one is already counted on Tasks.
+
+The view lists closed requests of one workspace. Open requests are not listed: they are
+answered on their task, and showing them here would put the same card in two places.
+
+**Filters**
+
+| Filter | Values | Default |
+|---|---|---|
+| State | Answered; Superseded or expired; All closed | Answered |
+| Kind | Questions and grants; Task handling; All | Questions and grants |
+| Text | Free text, sent as `q` | Empty |
+
+- *Questions and grants* is the gates `agent_request`, `plugin_request`,
+  `resident_authority` and `script_grant`: a question with its own options, or a right the
+  operator granted.
+- *Task handling* is `block_triage`, `pilot_admission`, `proposed_approval`,
+  `review_approval` and `model_answer_review`: what to do with one held task.
+- The default shows 30 requests on ws_orbit today. Task handling is where the other 63
+  answered requests are.
+
+**Row.** The question as the title, the chosen answer's label, the topic when present, the
+gate's label, the task id and the answer date. A row whose `off_recommendation` is true
+says "Not the recommended option". The list uses the Frictions list's card, page size and
+pager.
+
+**Detail pane.** Laid out as the friction detail is, with no control other than links and
+copy buttons:
+
+- Head: the copyable request id, the question, the state, the gate, the topic and the risk
+  tier.
+- Metadata: the task as a link, who raised it and when, who answered, through which
+  surface (`dashboard`, `cli`, or the channel's name) and when.
+- Options: every offered answer with its label and consequence. The chosen one and the
+  recommended one are each marked, so a difference between them is visible.
+- Note: the resolution's note text, when there is one.
+- Same topic: when the request has a topic, the other closed requests with exactly that
+  topic, newest first, each with its chosen answer. This is the only aid for seeing that a
+  later answer went another way.
+
+**Behaviour**
+
+- A linked id that the current filters exclude widens the filters to that request's state
+  and kind, as a friction link does.
+- A linked id of an open request shows the detail with a line "Open: answer it on its
+  task" and the task link. The pane has no answer buttons.
+- An id that is not in the workspace shows "No decision `<id>` in this workspace".
+- A partial listing shows the `warnings` count above the list.
+- In **All workspaces** the sub-tab behaves as Frictions does there.
+- The view never reads the corpus and never shows a rule.
+
+## 4. Search
+
+`orbit.search` gains the kind `decision`; `all` includes it.
+
+- **Match.** The `q` match of §2 over the searchable text of §2.2. It is not ranked by
+  relevance: hits are newest first.
+- **Statuses.** A query matches `answered` requests by default. `all` adds `open`,
+  `superseded` and `expired`, and a `decision:<state>` status token names one, as the
+  per-kind tokens of the other kinds do.
+- **Hit.** `kind: decision`, `id` the request id, `title` the question, `status` the
+  effective state, `summary` the task id, the chosen answer's label and the answer date,
+  and `snippet` the matched text.
+- **No index.** The kind scans the projections of §2, as the friction kind scans its
+  store. It adds no FTS rows, and `orbit search reindex` does not touch it.
+- **Federation.** Workspace fan-out and its per-workspace report apply to this kind as to
+  the others.
+- **Dashboard.** A decision hit in global search opens `#knowledge/decisions/<id>` in the
+  hit's workspace.
+
+The Orbit skill's search reference gains one instruction: before raising a question, an
+agent searches decisions for the subject, and when it finds an earlier answer it cites the
+request id in the new question and recommends the same option. It still raises the
+question.
+
+## 5. Authority
+
+- The view, the read route and the search kind are read-only. None of them can answer,
+  reverse or re-open a request.
+- An earlier answer is evidence. It is not a rule, it is never injected into an activity,
+  and it never answers a request. Those remain the corpus rule path's alone
+  ([workspace-agent-corpus §6](../../workspace-agent-corpus/2_design.md#6-authority-and-library-boundary)).
+- The surfaces read task history. They do not read or write the corpus, and they write no
+  history entry.
+
+## 6. Implementation slices
+
+Each is a ws_orbit task, filed after the operator approves this spec.
+
+1. **Read contract.** The `decision.list` parameters and invariants of §2, the summary
+   row, the searchable text in the closed projection, and `GET /api/decisions/{id}`. CLI
+   help and MCP text change, so the goldens are regenerated.
+2. **Knowledge › Decisions.** The sub-tab bar, the route, the list and the detail pane of
+   §3. Depends on slice 1. UI review and screenshots under STD-07.
+3. **Search kind.** The `decision` kind of §4, the global-search link and the skill
+   reference line. Depends on slice 1.
+
+## 7. Concerns & Honest Limitations
+
+- **Chat decisions are not here.** A direction the operator gives in a session never
+  becomes a request. F2026-11-581 carries one in its body ("Let it race; fix forward") and
+  its curation note leaves the rest as an operator decision nobody raised. This view will
+  not show either.
+- **Nothing marks an answer as current.** A later answer that goes the other way does not
+  change the earlier row. The Same topic list is the only aid, and only 26 of the 244
+  requests carry a topic.
+- **Most rows cannot say who answered.** Of the 93 answers, 57 are labelled `human`, 33
+  `operator` and 3 `human:daniel`. The view shows the label it has.
+- **The view and the corpus can disagree.** The view shows every human answer; the corpus
+  shows what a reviewed batch published, which on ws_orbit is nothing so far. This spec
+  does not repair that.
+- **Block triage is hidden by default, not removed.** It is 84% of the requests and holds
+  four of the seven answers that left the recommendation.
+- **Search is a scan.** It is adequate at hundreds of requests. A workspace with tens of
+  thousands needs an index, which this spec does not design.
+- **Superseded and expired requests have no closing time.** They sort by when they were
+  raised.
+- **The name collides.** "Decisions" also names design decisions and the retired decision
+  store ([ORB-10726]). The sub-tab's empty state and this spec's §1 say which is meant.
+- **Knowledge has lost views before.** The learning panels ([ORB-10736]) and the crew
+  memory sub-tab (2026-11-21) were removed. This view adds no store and no write surface,
+  so removing it later costs one view and three parameters.
+
+## Task References
+
+- [ORB-30021] — proposes the decision history view, its read contract and the search kind.
+- [ORB-10726] — retired the design-decision store and its dashboard and search surfaces.
+- [ORB-10736] — removed the native learning curation surface.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

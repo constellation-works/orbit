@@ -28,6 +28,10 @@ claim-backed evidence writes and rebuilds are
 Ranked candidates, partial-match labels, workspace fan-out and the CLI/MCP declaration are
 mapped to their sources in [1_overview.md §3](./1_overview.md#3-at-a-glance).
 
+Proposed ([ORB-30021]): a `decision` kind that finds decision requests by a scan of their
+closed projections, with no rows in the FTS index
+([decision history §4](../human-decision-channel/specs/decision-history.md#4-search)).
+
 ## 3. Concerns & Honest Limitations
 
 - Task search is lexical. SQLite FTS5 BM25 ranks indexed task chunks containing all query
@@ -44,6 +48,6 @@ mapped to their sources in [1_overview.md §3](./1_overview.md#3-at-a-glance).
 
 ## Task References
 
-- None cited here; the cited sections carry their own task references.
+- [ORB-30021] — proposes the `decision` search kind.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

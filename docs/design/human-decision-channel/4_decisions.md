@@ -8,7 +8,7 @@ status: Draft
 feature: human-decision-channel
 doc_role: decisions
 type: design
-summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, and plugin-raised requests are human-only by construction"
+summary: "Decisions: a decision's effect runs on the host that owns its request, a plugin's effect is never written under the human's label, plugin-raised requests are human-only by construction, the channel's notice is the fleet notice, and a surface that shows past answers gives them no authority"
 tags: [human-decision-channel, plugins, distributions]
 paths: ["crates/orbit-core/src/application/task/decision/**", "crates/orbit-types/src/task/decision/request/**", "crates/orbit-web/src/api/decisions.rs"]
 related_features: [plugins, distributions, operator-attention, application-approvals, state-compatibility]
@@ -155,8 +155,39 @@ new producer of such messages posts a notice; it does not add a record type or a
   `DecisionRequested`; a producer that is neither an agent nor an operator needs a system
   author in notice authority; and no single listing shows everything the channel has sent.
 
+## A surface that shows past answers gives them no authority
+
+**Recorded:** 2026-11-28 · [ORB-30021]
+
+### Context
+
+Closed requests become listable and searchable
+([decision history](./specs/decision-history.md)). The reviewed corpus already says raw
+answer history is not a rule, and that only a current curated rule may be cited or answer
+a request. The alternative was to make the history itself useful to automation: publish
+every human answer into the corpus and render the corpus, or let a matching earlier answer
+pre-select the option on a new request.
+
+### Decision
+
+Any surface that shows, lists or finds earlier answers reads task history and is
+read-only. It never answers, pre-selects, injects or blocks a request. An agent that finds
+an earlier answer cites it in a new question and still asks. Reuse without a human goes
+through a curated rule the operator set to `auto`, and through nothing else. This applies
+to every later surface that shows past answers, a digest section or a brief block
+included.
+
+### Consequences
+
+- The history view needs no review step and no publication, so it is complete the moment
+  an answer is recorded.
+- Cost: the operator can be asked a question that was already answered, and the view can
+  show an answer the corpus has never published or a rule has since replaced, with nothing
+  marking which one stands.
+
 ## Task References
 
+- [ORB-30021] — proposed the decision history view and this rule.
 - [ORB-29992] — proposed sending standing notices through the channel as fleet notices.
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback and proposed these rules.
 

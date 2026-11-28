@@ -142,10 +142,12 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Precedent-answered decisions | [2_design.md §11](./2_design.md#11-precedent-answered-decisions) | [ORB-17979] |
 | Plugin-raised requests: shipped core path and remaining delivery slices | [2_design.md §12](./2_design.md#12-plugin-raised-decision-requests-with-an-apply-callback) | [ORB-22824] |
 | Standing `warn` notices through the channel (proposal) | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29992] |
+| Closed requests under Knowledge and in search (proposal) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
 ## Task References
 
+- [ORB-30021] — proposes listing closed requests under Knowledge and a `decision` search kind.
 - [ORB-29992] — proposes sending standing `warn` notices through the channel.
 - [ORB-22824] — initially designed plugin-raised decision requests with an apply callback.
 - [ORB-17979] — designed the email channel for human decisions on held Orbit work (this folder).
