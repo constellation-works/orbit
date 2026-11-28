@@ -77,7 +77,11 @@ fn held_delivery_leaves_are_handed_back_to_completion() {
 
     // A drain started without `--auto-fix` hands back no held leaf.
     let plain = fx.pass(&drain, "done", false);
-    assert!(plain.get("auto_fix").is_none(), "{plain}");
+    assert_eq!(plain["auto_fix"]["started"], json!([]), "{plain}");
+    assert_eq!(
+        plain["auto_fix"]["hold_reason"], "auto_fix_not_granted",
+        "{plain}"
+    );
     for (_, leaf) in &leaves {
         assert!(fx.retries(&leaf.run).is_empty(), "{plain}");
     }

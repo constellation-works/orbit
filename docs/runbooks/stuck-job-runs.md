@@ -2412,9 +2412,17 @@ and at most 3 times per pull request, head and code. Other holds, such as
 `delivery_landing_repair_requeue` or `base_chase_exhausted`, keep their own next
 step; the pass does not list them.
 
+A task in `review` whose newest leaf succeeded without `--complete` is handed
+back the same way, so a pull request that goes red or conflicting after its
+run ended is repaired without an operator. The drain adopts it only while the
+pull request still carries the head that leaf published (or an Orbit-audited
+clean refresh of it); a head that moved on is listed as
+`publication_identity_changed` and left alone.
+
 A write-free pass reports `hold_reason: "write_free"` and does not scan or
 persist candidates. A stopped drain or a host shutdown hold also starts no
-scan. A drain without `--auto-fix` never repairs out of run. To repair one
+scan. A drain without `--auto-fix` never repairs out of run and reports
+`hold_reason: "auto_fix_not_granted"` under `auto_fix`. To repair one
 task's pull request without starting a drain, use **Fix PR** in the dashboard
 (below). Otherwise repair the pull request yourself, or requeue the task.
 

@@ -21,7 +21,13 @@ impl OrbitRuntime {
         budget: usize,
     ) -> Value {
         if !authority.auto_fix {
-            return json!({ "started": [], "skipped": [] });
+            return json!({
+                "started": [],
+                "skipped": [],
+                "hold_reason": "auto_fix_not_granted",
+                "detail": "this drain was not started with --auto-fix, so it repairs no pull \
+                           request out of run",
+            });
         }
         if self.is_write_free() {
             return json!({ "started": [], "skipped": [], "hold_reason": "write_free" });
@@ -34,7 +40,7 @@ impl OrbitRuntime {
         };
         let tasks = {
             let _span = tracing::debug_span!("pr_repair_candidates").entered();
-            // A repair needs a stopped or held delivery. Project task IDs
+            // A repair needs a stopped, held or review-ended delivery. Project task IDs
             // from all such leaves before reading envelopes, so unrelated task history
             // costs no reads and old stopped leaves remain discoverable. This
             // projection is fresh on each pass, with no age window or cache.
@@ -48,6 +54,10 @@ impl OrbitRuntime {
                         JobRunState::Timeout,
                         JobRunState::Interrupted,
                         JobRunState::Held,
+                        // A leaf that succeeded at review left its pull
+                        // request unwatched; the task-status intersection
+                        // below drops every delivered one.
+                        JobRunState::Success,
                     ],
                     include_steps: false,
                     ..Default::default()

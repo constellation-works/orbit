@@ -52,6 +52,9 @@ struct LocalLeaf {
     status: TaskStatus,
     history: Vec<TaskHistoryEntry>,
     held: HeldLeaf,
+    /// The leaf succeeded at review without `completion: done`, so no step
+    /// watches its pull request.
+    ended_at_review: bool,
 }
 
 /// The forge's answer for a candidate's pull request, with the checkpoint
@@ -136,12 +139,11 @@ impl OrbitRuntime {
         }
         let input = run.input.clone().unwrap_or(Value::Null);
         // [ORB-23003] A leaf that succeeded without `completion: done` ended
-        // at review with its pull request open and unwatched. An operator's
-        // Fix PR (no drain) hands it back like a stopped one; a drain pass
-        // still repairs only stopped leaves. A succeeded `--complete` leaf
-        // merged.
-        let ended_at_review = authority.drain_run_id.is_none()
-            && run.state == JobRunState::Success
+        // at review with its pull request open and unwatched, so its pull
+        // request can go red or conflicting with no run to repair it. An
+        // operator's Fix PR and an `--auto-fix` drain pass both hand it back
+        // like a stopped one. A succeeded `--complete` leaf merged.
+        let ended_at_review = run.state == JobRunState::Success
             && input.get("completion").and_then(Value::as_str) != Some("done");
         let held = self.read_held_leaf(run, task_id, observation)?;
         observation.hold_code = held.hold_code;
@@ -322,6 +324,7 @@ impl OrbitRuntime {
             status: task.status,
             history,
             held,
+            ended_at_review,
         })
     }
 
@@ -563,6 +566,7 @@ impl OrbitRuntime {
             status,
             history,
             held,
+            ended_at_review,
             ..
         } = leaf;
         let ObservedPull {
@@ -593,7 +597,12 @@ impl OrbitRuntime {
         // blocker still reaches the repair ledger.
         let check_runs_absent_hold =
             held.hold_code == Some(DeliveryRefusal::CheckRunsAbsent.error_code());
-        let identity_guarded = held.auto_fix_hold
+        // A drain pass adopts a leaf that ended at review only while the pull
+        // request still carries the head that leaf published; an operator's
+        // Fix PR names the task and takes the head as it is.
+        let unwatched_review = ended_at_review && authority.drain_run_id.is_some();
+        let identity_guarded = unwatched_review
+            || held.auto_fix_hold
             || held.unrepaired_repair_hold
             || check_runs_absent_hold
             || held.stale_check_hold;
@@ -627,7 +636,7 @@ impl OrbitRuntime {
                 Ok(_) => {
                     return skip(
                         "publication_identity_changed",
-                        format!("#{number} no longer matches the held run's published head"),
+                        format!("#{number} no longer matches the run's published head"),
                     );
                 }
                 Err(error) => {

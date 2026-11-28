@@ -22,10 +22,12 @@
 //!
 //! - its newest `task_pr_pipeline` run carries only that task, ended
 //!   `failed`, `timeout` or `interrupted` (a dead worker), and is not a
-//!   claimed execution. For an operator's single-task Fix PR only, a leaf
-//!   that succeeded without `--complete`, and so left its pull request in
-//!   review with nothing to repair it [ORB-23003], qualifies too. A leaf that
-//!   merged or was cancelled is not resumed;
+//!   claimed execution. A leaf that succeeded without `--complete`, and so
+//!   left its pull request in review with nothing to repair it [ORB-23003],
+//!   qualifies too; a drain pass adopts it only while the pull request still
+//!   carries the head the leaf published (or an Orbit-audited clean refresh
+//!   of it), and otherwise reports `publication_identity_changed`. A leaf
+//!   that merged or was cancelled is not resumed;
 //! - the task is in `review`, or in `blocked` or `backlog` because that run's
 //!   lineage blocked or requeued it (a delivery failure handoff, an
 //!   interruption or a final-recovery escalation or requeue). An operator's
