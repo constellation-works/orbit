@@ -229,6 +229,7 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
             let log = fixture.join("calls");
             let fields = fixture.join("fields");
             let queries = fixture.join("queries");
+            let documents = fixture.join("documents");
             let view_path = fixture.join("view.json");
             let page1 = fixture.join("page1.json");
             let page2 = fixture.join("page2.json");
@@ -244,6 +245,7 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                      log={log}\n\
                      fields={fields}\n\
                      queries={queries}\n\
+                     documents={documents}\n\
                      view={view}\n\
                      page1={page1}\n\
                      page2={page2}\n\
@@ -258,6 +260,7 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                      elif [ \"$1 $2\" = \"api graphql\" ]; then\n\
                        kind=graphql\n\
                        printf '%s\\n' \"$*\" >> \"$queries\"\n\
+                       for arg in \"$@\"; do case \"$arg\" in query=*) printf '%s\\n' \"${{arg#query=}}\" >> \"$documents\" ;; esac; done\n\
                      elif [ \"$1\" = api ]; then\n\
                        case \"$2\" in\n\
                          *actions/runs*) kind=actions ;;\n\
@@ -279,6 +282,7 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                     log = shell_quote(&log),
                     fields = shell_quote(&fields),
                     queries = shell_quote(&queries),
+                    documents = shell_quote(&documents),
                     view = shell_quote(&view_path),
                     page1 = shell_quote(&page1),
                     page2 = shell_quote(&page2),
@@ -397,7 +401,7 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                 },
                 {"__typename": "StatusContext", "context": "lint", "state": "PENDING"},
             ]);
-            let traces = [&log, &fields, &queries, &fail];
+            let traces = [&log, &fields, &queries, &documents, &fail];
 
             write_json(&view_path, open_view.clone());
             let build = check("build", "Build");
@@ -430,6 +434,14 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
                 "pr view must not request the rollup: {requested}"
             );
             assert!(requested.contains("mergeStateStatus"), "{requested}");
+            let submitted = fs::read_to_string(&documents).expect("recorded query documents");
+            let submitted: Vec<_> = submitted.lines().collect();
+            assert_eq!(submitted.len(), 2, "{submitted:?}");
+            for document in &submitted {
+                if let Err(fault) = graphql_syntax_fault(document) {
+                    panic!("submitted query is not valid GraphQL ({fault}): {document}");
+                }
+            }
             let recorded = fs::read_to_string(&queries).expect("recorded graphql");
             let recorded: Vec<_> = recorded.lines().collect();
             assert_eq!(recorded.len(), 2, "{recorded:?}");
@@ -574,4 +586,77 @@ fn pr_status_reads_the_rollup_apart_from_the_pr_view_document() {
             assert_eq!(count(&calls(&log), "check-runs"), 1);
         },
     );
+}
+
+/// Reject a GraphQL document with unbalanced or empty delimiters, an unclosed
+/// string, or a missing operation. It checks syntax only: names and types are
+/// the provider's concern.
+fn graphql_syntax_fault(document: &str) -> Result<(), String> {
+    let mut stack: Vec<char> = Vec::new();
+    let mut chars = document.chars().peekable();
+    let mut previous_significant: Option<char> = None;
+    let mut selections = 0usize;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '#' => {
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            '"' => loop {
+                match chars.next() {
+                    Some('\\') => {
+                        chars.next();
+                    }
+                    Some('"') => break,
+                    Some(_) => {}
+                    None => return Err("unterminated string".to_string()),
+                }
+            },
+            '{' => {
+                if previous_significant == Some('{') {
+                    return Err("selection set opens without a field".to_string());
+                }
+                stack.push('}');
+                selections += 1;
+            }
+            '(' => stack.push(')'),
+            '[' => stack.push(']'),
+            '}' | ')' | ']' => {
+                if ch == '}' && previous_significant == Some('{') {
+                    return Err("empty selection set".to_string());
+                }
+                match stack.pop() {
+                    Some(expected) if expected == ch => {}
+                    Some(expected) => return Err(format!("expected `{expected}`, found `{ch}`")),
+                    None => return Err(format!("unmatched `{ch}`")),
+                }
+            }
+            _ => {}
+        }
+        if !ch.is_whitespace() && ch != ',' {
+            previous_significant = Some(ch);
+        }
+    }
+    if let Some(expected) = stack.last() {
+        return Err(format!("document ends before closing `{expected}`"));
+    }
+    if selections == 0 {
+        return Err("no selection set".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn graphql_syntax_check_rejects_incomplete_documents() {
+    assert!(graphql_syntax_fault("query q($a:Int!){a(x:$a){b c{d}}}").is_ok());
+    assert!(graphql_syntax_fault("query q{a{b}").is_err());
+    assert!(graphql_syntax_fault("query q{a{b}}}").is_err());
+    assert!(graphql_syntax_fault("query q(a:Int{a}").is_err());
+    assert!(graphql_syntax_fault("query q{a{}}").is_err());
+    assert!(graphql_syntax_fault("query q").is_err());
+    assert!(graphql_syntax_fault("query q{a(x:\"{\"){b}}").is_ok());
 }
