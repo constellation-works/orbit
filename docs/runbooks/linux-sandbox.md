@@ -211,7 +211,7 @@ On Linux, the `linux_sandbox::` module in the `sandbox` integration-test target
 includes live children through `spawn_under_linux_bwrap` and checks
 credential masking, worktree writes, protected `.env` paths, Orbit store
 exceptions and Git metadata integrity. Tests that cannot create the namespace
-print `DEFERRED: bubblewrap unavailable:` and return early; the ignored ones fail
+print `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` and return early; the ignored ones fail
 instead. The `linux_runtime_ipc::` fixture creates host Unix sockets and checks
 that the runtime mask hides them while a control socket remains reachable. It
 also checks inherited children, explicit bus-address queries and refusal of

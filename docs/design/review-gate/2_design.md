@@ -877,7 +877,7 @@ that executed the path, such as owner fulfilment below, stands in for the
 record and clears its notices.
 
 When a passing verdict with no open finding rests on such a record and a
-notice is a Bubblewrap deferral (`DEFERRED: bubblewrap unavailable:`),
+notice is a Bubblewrap deferral (`DEFERRED: agent lane sandbox cannot nest Bubblewrap:`),
 settlement itself routes it to the host-owed run [ORB-24656], whether or
 not the reviewer named it: it derives a Linux `host_sandbox_test`
 requirement for the test the notice names — from a reviewer-named Linux
@@ -898,7 +898,7 @@ independent requirement uses a matching locator or derived-log alias (such as
 disjoint suffixed locator (`...-<suffix>.json`) so that canonical requirement
 reservation succeeds without collision. A Bubblewrap notice no such command can name
 stays on its record and keeps blocking, as does an `incomplete` report's
-uncovered deferral.
+uncovered deferral. Older recorded evidence may carry the legacy `DEFERRED: bubblewrap unavailable:` spelling.
 
 Synthesis owes the run only for a deferred test the candidate can reach
 [ORB-25096] (`BubblewrapReach`). The rule is conservative: the candidate
