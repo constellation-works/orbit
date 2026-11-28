@@ -13,6 +13,9 @@ mod external_tool_lockdown;
 mod github_log_cache;
 #[cfg(unix)]
 mod github_quota;
+
+#[cfg(unix)]
+mod github_quota_attribution;
 mod mcp_definitions;
 #[cfg(unix)]
 mod plugin_environment;

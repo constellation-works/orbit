@@ -1,5 +1,5 @@
 use super::guard::active_guard;
-use super::{request, store, *};
+use super::{consumer, request, store, *};
 use orbit_common::{
     GithubCoreQuotaHold, OrbitError, PrivateVcsFailure, PrivateVcsFailureClass,
     ProviderReadThrottle,
@@ -144,7 +144,9 @@ fn admit_by_deadline(
         return Ok(());
     };
     let account = request::request_account(env, request);
-    let store = store.bounded_by(deadline);
+    let store = store
+        .bounded_by(deadline)
+        .for_consumer(consumer::request_consumer(caller, request));
     let probe = || request::read_rate_limit(env, request, deadline);
     let now = now_epoch_seconds();
     store

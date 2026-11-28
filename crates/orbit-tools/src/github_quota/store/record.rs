@@ -8,6 +8,13 @@ const FALLBACK_WINDOW_SECONDS: u64 = 3600;
 /// The longest refresh diagnostic the record keeps.
 const MAX_ERROR_CHARS: usize = 240;
 
+/// The most consumer labels one window counts apart; later ones share
+/// [`OTHER_CONSUMERS`].
+const MAX_CONSUMERS: usize = 48;
+
+/// The label for calls past [`MAX_CONSUMERS`].
+pub(super) const OTHER_CONSUMERS: &str = "other";
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct QuotaRecord {
     #[serde(default)]
@@ -116,6 +123,17 @@ pub(super) struct ResourceRecord {
     /// yet committed by [`apply_answer`].
     #[serde(default)]
     pub(super) in_flight_debits: u64,
+    /// Calls per consumer label in the current window.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) consumers: BTreeMap<String, u64>,
+    /// The current window ran the bucket out: an empty answer or a primary
+    /// rate-limit answer set a hold in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) window_exhausted: bool,
+    /// The spend of the latest window that ran the bucket out, kept until
+    /// another window does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) last_exhausted_window: Option<SpendWindow>,
 }
 
 impl ResourceRecord {
@@ -133,11 +151,67 @@ impl ResourceRecord {
         self.held_until.filter(|until| *until > now)
     }
 
+    /// Calls GitHub counted in the current window that no guarded call on this
+    /// host made: other hosts or processes on the same account, or `gh` run
+    /// outside the guard. Known only while the window is GitHub's own (it ends
+    /// at the observed reset).
+    pub(super) fn untracked_calls(&self) -> Option<u64> {
+        let (limit, remaining, reset) = (self.limit?, self.remaining?, self.reset_epoch_seconds?);
+        (self.window_ends_at == Some(reset)).then(|| {
+            limit
+                .saturating_sub(remaining)
+                .saturating_sub(self.calls.total())
+        })
+    }
+
+    /// Whether the counting window ended by `now`.
+    pub(super) fn window_ended(&self, now: u64) -> bool {
+        self.window_ends_at.is_some_and(|end| now >= end)
+    }
+
+    /// Count one admitted call by `caller`, under `consumer` when it is named.
+    pub(super) fn count_call(&mut self, caller: GithubCaller, consumer: Option<&str>) {
+        self.calls.bump(caller);
+        if let Some(consumer) = consumer {
+            let label =
+                if self.consumers.contains_key(consumer) || self.consumers.len() < MAX_CONSUMERS {
+                    consumer
+                } else {
+                    OTHER_CONSUMERS
+                };
+            let count = self.consumers.entry(label.to_string()).or_default();
+            *count = count.saturating_add(1);
+        }
+    }
+
+    /// Hold every read until `until` and mark the window exhausted.
+    pub(super) fn hold_until(&mut self, until: u64) {
+        self.held_until = Some(self.held_until.map_or(until, |held| held.max(until)));
+        self.window_exhausted = true;
+    }
+
+    /// Empty the counts for a new window, keeping an exhausted window's spend
+    /// as [`Self::last_exhausted_window`].
+    pub(super) fn close_window(&mut self, now: u64) {
+        if self.window_exhausted {
+            self.last_exhausted_window = Some(SpendWindow {
+                ended_at: self.window_ends_at.unwrap_or(now),
+                calls: self.calls,
+                refused: self.refused,
+                untracked_calls: self.untracked_calls(),
+                consumers: std::mem::take(&mut self.consumers),
+            });
+        }
+        self.calls = CallCounts::default();
+        self.refused = CallCounts::default();
+        self.consumers.clear();
+        self.window_exhausted = false;
+    }
+
     /// Start a new counting window once the current one ended.
     pub(super) fn roll_window(&mut self, now: u64) {
         if self.window_ends_at.is_none_or(|end| now >= end) {
-            self.calls = CallCounts::default();
-            self.refused = CallCounts::default();
+            self.close_window(now);
             self.window_ends_at = Some(
                 self.reset_epoch_seconds
                     .filter(|reset| *reset > now)
@@ -178,6 +252,21 @@ impl ResourceRecord {
             reserve,
         })
     }
+}
+
+/// What one ended counting window spent.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct SpendWindow {
+    #[serde(default)]
+    pub(super) ended_at: u64,
+    #[serde(default)]
+    pub(super) calls: CallCounts,
+    #[serde(default)]
+    pub(super) refused: CallCounts,
+    #[serde(default)]
+    pub(super) untracked_calls: Option<u64>,
+    #[serde(default)]
+    pub(super) consumers: BTreeMap<String, u64>,
 }
 
 pub(super) fn bounded_error(reason: &str) -> String {
@@ -225,9 +314,8 @@ pub(super) fn apply_answer(
         let debits = std::mem::take(&mut entry.in_flight_debits);
         match observed.get(name) {
             Some(quota) => {
-                if entry.window_ends_at.is_some_and(|end| now >= end) {
-                    entry.calls = CallCounts::default();
-                    entry.refused = CallCounts::default();
+                if entry.window_ended(now) {
+                    entry.close_window(now);
                 }
                 if quota.reset_epoch_seconds > now {
                     entry.window_ends_at = Some(quota.reset_epoch_seconds);
@@ -245,10 +333,7 @@ pub(super) fn apply_answer(
                 entry.reset_epoch_seconds = Some(quota.reset_epoch_seconds);
                 entry.observed_at = Some(now);
                 if quota.remaining == 0 && quota.reset_epoch_seconds > now {
-                    entry.held_until =
-                        Some(entry.held_until.map_or(quota.reset_epoch_seconds, |held| {
-                            held.max(quota.reset_epoch_seconds)
-                        }));
+                    entry.hold_until(quota.reset_epoch_seconds);
                 }
             }
             None => {

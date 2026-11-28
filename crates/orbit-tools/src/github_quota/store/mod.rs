@@ -3,7 +3,8 @@
 //! One JSON file per GitHub account under the store directory holds, per
 //! resource (`core`, `graphql`), what GitHub's rate-limit endpoint last
 //! reported, a local hold after an authenticated primary rate-limit answer,
-//! and the calls each caller class made in the current window. Every change
+//! the calls each caller class and each consumer made in the current window,
+//! and the spend of the latest window that ran the bucket out. Every change
 //! is a read-modify-write under an exclusive file lock beside the record and
 //! lands through a staging file and an atomic rename, so concurrent writers in
 //! any number of processes never leave a torn record.
@@ -31,10 +32,10 @@ pub(super) use clock::{budget_spent, monotonic_now};
 pub use quota_store::GithubQuotaStore;
 pub(super) use record::rfc3339;
 pub use types::{
-    CallCounts, DEFAULT_AGENT_RESERVE_PERCENT, DEFAULT_BACKGROUND_RESERVE_PERCENT,
+    CallCounts, ConsumerCalls, DEFAULT_AGENT_RESERVE_PERCENT, DEFAULT_BACKGROUND_RESERVE_PERCENT,
     DEFAULT_REFRESH_INTERVAL, GithubCaller, GithubQuotaPolicy, GithubQuotaStatus,
-    GithubResourceStatus, ObservedQuota, QuotaRefusal, QuotaRefusalReason, RESOURCE_CORE,
-    RESOURCE_GRAPHQL, RateLimitAnswer,
+    GithubResourceStatus, GithubSpendWindow, ObservedQuota, QuotaRefusal, QuotaRefusalReason,
+    RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer,
 };
 
 #[cfg(any(test, feature = "test-support"))]
