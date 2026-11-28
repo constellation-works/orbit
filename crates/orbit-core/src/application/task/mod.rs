@@ -46,6 +46,8 @@ mod os_readout;
 mod params;
 mod paths;
 pub(crate) mod pilot;
+
+mod plugin_apply_port;
 mod post_deploy;
 mod pr_closure;
 mod proposed;
@@ -179,6 +181,7 @@ pub(crate) use pilot::{
     PilotAdmissionHold, VerifiedNoDiff, normalize_pilot_self_blockers,
     operator_validation_requirements, pilot_blocker_task_ids, warning_hold_findings,
 };
+pub(crate) use plugin_apply_port::TaskPluginApplyPort;
 pub(crate) use post_deploy::owed_criteria_json;
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
 pub use provider_limit::{

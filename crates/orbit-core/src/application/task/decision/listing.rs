@@ -361,9 +361,11 @@ impl OrbitRuntime {
 }
 
 /// JSON for one request as the decision surfaces serve it: the stored
-/// record with its effective (derived) state.
+/// record with its effective (derived) state. An answered plugin request
+/// also carries its derived `apply_state`, with the plugin's `apply_code`
+/// and `apply_summary` once the apply step recorded them.
 pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
-    serde_json::to_value(request).unwrap_or_else(|_| {
+    let mut value = serde_json::to_value(request).unwrap_or_else(|_| {
         json!({
             "id": request.id,
             "task_id": request.task_id,
@@ -372,7 +374,17 @@ pub(crate) fn decision_request_json(request: &DecisionRequest) -> Value {
             "category": request.category,
             "state": request.state.as_str(),
         })
-    })
+    });
+    if let (Some(apply), Some(fields)) = (request.apply(), value.as_object_mut()) {
+        fields.insert("apply_state".into(), json!(apply.state.as_str()));
+        if let Some(code) = &apply.code {
+            fields.insert("apply_code".into(), json!(code));
+        }
+        if let Some(summary) = &apply.summary {
+            fields.insert("apply_summary".into(), json!(summary));
+        }
+    }
+    value
 }
 
 /// The compact `open_decisions[]` entry `orbit.task.show` carries: the

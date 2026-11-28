@@ -702,3 +702,254 @@ printf '{"ok":true,"output":{}}\n'
     assert_ne!(status, "0", "a revoked apply tool must be refused: {err}");
     assert!(err.contains("\"code\":\"caller_not_allowed\""), "{err}");
 }
+
+/// Answering a plugin request applies it in two phases: the answer is
+/// recorded first, then the plugin's apply tool runs once with the pinned
+/// input plus the reserved `decision` object, and the plugin's own error
+/// code is kept verbatim when it fails. A revoked apply tool refuses
+/// `plugin_unavailable` and leaves the request open, and an answered
+/// request refuses a second answer.
+#[test]
+fn an_answered_plugin_request_runs_its_apply_tool_once() {
+    let probe = orbit_exec::probe_landlock();
+    if !probe.available {
+        #[allow(clippy::print_stdout)]
+        {
+            println!("skipping the native Landlock run: {}", probe.detail);
+        }
+        return;
+    }
+    let host = Host::new();
+    let source = host.root.join("sources/settler/.orbit-plugin");
+    std::fs::create_dir_all(source.join("bin")).expect("plugin source");
+    let backend = source.join("bin/backend.sh");
+    std::fs::write(
+        &backend,
+        r#"#!/bin/sh
+st="$ORBIT_PLUGIN_STATE"
+case "$ORBIT_TOOL_NAME" in
+  *.apply)
+    cat >>"$st/applied"
+    printf '\n' >>"$st/applied"
+    if [ -e "$st/slow" ]; then
+      sleep 10
+    elif [ -e "$st/fail" ]; then
+      printf '{"ok":false,"error":{"code":"stale_revision","message":"the result moved on"}}\n'
+    else
+      printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
+    fi ;;
+  *)
+    cat >/dev/null
+    orbit tool run orbit.decision.plugin_raise --input-file "$st/raise.json" >"$st/out" 2>"$st/err"
+    printf '%s\n' "$?" >"$st/status"
+    printf '{"ok":true,"output":{}}\n' ;;
+esac
+"#,
+    )
+    .expect("plugin backend");
+    std::fs::set_permissions(&backend, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod backend");
+    std::fs::write(
+        source.join("plugin.yaml"),
+        "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: settler\n  version: 0.1.0\n  description: Plugin decision apply fixture.\nspec:\n  permissions:\n    orbit_tools: [orbit.decision.plugin_raise]\n    fs:\n      read: [\"{{plugin_state}}\"]\n      write: [\"{{plugin_state}}\"]\n  backend:\n    type: exec\n    command: bin/backend.sh\n    timeout_ms: 5000\n  tools:\n    - name: ask\n      description: Raise a fixture decision.\n      execution_kind: mutating\n      mcp_scope: none\n    - name: apply\n      description: Fixture apply tool.\n      execution_kind: mutating\n      agent_callable: false\n      mcp_scope: none\n",
+    )
+    .expect("plugin manifest");
+    host.ok(&[
+        "plugin",
+        "add",
+        source.to_str().expect("utf8 plugin source"),
+        "--enable",
+        "--grant",
+        "fs,orbit_tools",
+    ]);
+    host.ok(&["decision", "apply-tool", "allow", "settler.apply"]);
+    let added: Value = serde_json::from_slice(
+        &host
+            .ok(&[
+                "task",
+                "add",
+                "--title",
+                "Settle a plugin result",
+                "--description",
+                "A plugin decision applies through its tool.",
+                "--complexity",
+                "low",
+                "--acceptance-criteria",
+                "[\"result is settled\"]",
+                "--json",
+            ])
+            .stdout,
+    )
+    .expect("task JSON");
+    let task_id = added["id"].as_str().expect("task id").to_string();
+    let state = host.state("settler");
+    std::fs::create_dir_all(&state).expect("plugin state");
+    let raise = |subject: &str| -> String {
+        std::fs::write(
+            state.join("raise.json"),
+            json!({
+                "task_id": task_id,
+                "subject": subject,
+                "summary": "Accept the plugin result?",
+                "answers": [
+                    {"id": "accept", "label": "Accept", "consequence": "Settle the result."},
+                    {"id": "reject", "label": "Reject", "consequence": "Discard the result."}
+                ],
+                "apply": {
+                    "tool": "settler.apply",
+                    "revision": "rev-1",
+                    "input": {"result": subject}
+                }
+            })
+            .to_string(),
+        )
+        .expect("raise input");
+        let callback = host.run(
+            &["tool", "run", "settler.ask", "--input", "{}"],
+            &[("ORBIT_OPERATOR", "1")],
+        );
+        assert!(callback.status.success(), "{}", text(&callback));
+        let out = std::fs::read_to_string(state.join("out")).unwrap_or_default();
+        let raised: Value = serde_json::from_str(&out).unwrap_or_else(|_| {
+            panic!(
+                "raise: {out}{}",
+                std::fs::read_to_string(state.join("err")).unwrap_or_default()
+            )
+        });
+        raised["id"].as_str().expect("request id").to_string()
+    };
+    let answer = |id: &str| {
+        host.run(
+            &["decision", "answer", id, "accept", "--json"],
+            &[("ORBIT_OPERATOR", "1")],
+        )
+    };
+    let applied_calls = || {
+        std::fs::read_to_string(state.join("applied"))
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str::<Value>(line).expect("apply envelope"))
+            .collect::<Vec<_>>()
+    };
+
+    let first = raise("result-1");
+    // A revoked apply tool refuses before anything is written.
+    host.ok(&["decision", "apply-tool", "revoke", "settler.apply"]);
+    let refused = answer(&first);
+    assert!(!refused.status.success(), "{}", text(&refused));
+    let refusal: Value = serde_json::from_slice(&refused.stderr).expect("refusal JSON");
+    assert_eq!(refusal["code"], "plugin_unavailable", "{refusal}");
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &first, "--json"]).stdout)
+            .expect("show JSON");
+    assert_eq!(shown["state"], "open", "{shown}");
+    assert!(applied_calls().is_empty(), "a refused answer runs nothing");
+
+    host.ok(&["decision", "apply-tool", "allow", "settler.apply"]);
+    let answered = answer(&first);
+    assert!(answered.status.success(), "{}", text(&answered));
+    let answered: Value = serde_json::from_slice(&answered.stdout).expect("answer JSON");
+    assert_eq!(answered["state"], "answered", "{answered}");
+    let apply = &answered["resolution"]["apply"];
+    assert_eq!(apply["state"], "applied", "{answered}");
+    assert_eq!(apply["summary"], "settled result-1", "{answered}");
+    let calls = applied_calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let input = &calls[0]["input"];
+    assert_eq!(input["result"], "result-1", "{input}");
+    assert_eq!(input["decision"]["request_id"], first.as_str(), "{input}");
+    assert_eq!(input["decision"]["answer"], "accept", "{input}");
+    assert_eq!(input["decision"]["revision"], "rev-1", "{input}");
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &first, "--json"]).stdout)
+            .expect("show JSON");
+    assert_eq!(shown["apply_state"], "applied", "{shown}");
+    // The apply call's audit row carries the decision it applies and the
+    // plugin's provenance, never the human as the plugin's writer.
+    let audited: Value = serde_json::from_slice(
+        &host
+            .ok(&["audit", "list", "--tool", "settler.apply", "--json"])
+            .stdout,
+    )
+    .expect("audit JSON");
+    let rows = audited
+        .as_array()
+        .or_else(|| audited["events"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let row = rows
+        .iter()
+        .find(|row| row["decision"]["request_id"] == first.as_str())
+        .unwrap_or_else(|| panic!("no audit row carries the decision: {audited}"));
+    assert_eq!(row["decision"]["via"], "cli", "{row}");
+    assert_eq!(row["plugin"]["name"], "settler", "{row}");
+
+    // The answer is final: a second answer is refused and runs nothing.
+    let again = answer(&first);
+    assert!(!again.status.success(), "{}", text(&again));
+    let refusal: Value = serde_json::from_slice(&again.stderr).expect("refusal JSON");
+    assert_eq!(refusal["code"], "request_superseded", "{refusal}");
+    assert_eq!(applied_calls().len(), 1);
+
+    // A failed apply keeps the plugin's own code; the answer stands.
+    let second = raise("result-2");
+    // Neither precedent nor automation answers a plugin request.
+    {
+        let _authority = test_env::unset(test_env::INHERITED_AUTHORITY_ENV.iter().copied());
+        let workspace: Value =
+            serde_json::from_slice(&host.ok(&["workspace", "show", "--format", "json"]).stdout)
+                .expect("workspace JSON");
+        let runtime = OrbitRuntime::from_roots(
+            &host.home.join(".orbit"),
+            Path::new(workspace["orbit_root"].as_str().expect("orbit root")),
+        )
+        .expect("runtime")
+        .with_actor(ActorIdentity::human("fixture-operator"));
+        for writer in ["precedent", "system", "claude"] {
+            let refused = runtime
+                .answer_decision_request_as_human(&second, "accept", None, writer.into(), None)
+                .expect_err(writer);
+            assert!(
+                refused.to_string().contains("caller_not_allowed")
+                    || refused.wire_code() == "caller_not_allowed",
+                "{writer}: {refused}"
+            );
+        }
+    }
+    assert_eq!(applied_calls().len(), 1, "a refused writer runs nothing");
+    std::fs::write(state.join("fail"), "").expect("fail flag");
+    let failed = answer(&second);
+    assert!(failed.status.success(), "{}", text(&failed));
+    let failed: Value = serde_json::from_slice(&failed.stdout).expect("answer JSON");
+    assert_eq!(failed["state"], "answered", "{failed}");
+    assert_eq!(failed["resolution"]["apply"]["state"], "failed", "{failed}");
+    assert_eq!(
+        failed["resolution"]["apply"]["code"], "stale_revision",
+        "{failed}"
+    );
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &second, "--json"]).stdout)
+            .expect("show JSON");
+    assert_eq!(shown["apply_state"], "failed", "{shown}");
+    assert_eq!(shown["apply_code"], "stale_revision", "{shown}");
+    assert_eq!(applied_calls().len(), 2);
+
+    // A timed-out call records no outcome: it reads `unknown`, and stays so
+    // once the answering process is gone. Nothing retries it.
+    let third = raise("result-3");
+    std::fs::write(state.join("slow"), "").expect("slow flag");
+    let timed_out = answer(&third);
+    assert!(timed_out.status.success(), "{}", text(&timed_out));
+    let timed_out: Value = serde_json::from_slice(&timed_out.stdout).expect("answer JSON");
+    assert_eq!(timed_out["state"], "answered", "{timed_out}");
+    assert_eq!(
+        timed_out["resolution"]["apply"]["state"], "unknown",
+        "{timed_out}"
+    );
+    let shown: Value =
+        serde_json::from_slice(&host.ok(&["decision", "show", &third, "--json"]).stdout)
+            .expect("show JSON");
+    assert_eq!(shown["apply_state"], "unknown", "{shown}");
+    assert!(shown.get("apply_code").is_none(), "{shown}");
+}

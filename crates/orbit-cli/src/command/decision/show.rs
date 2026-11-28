@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use orbit_core::app::task::Outcome;
 use serde_json::Value;
 
-use super::support::text;
+use super::support::{apply_line, text};
 use crate::command::{CommandOut, Payload};
 use crate::output::common::payload::Block;
 
@@ -64,6 +64,9 @@ fn show_blocks(value: &Value) -> Vec<Block> {
         );
         if let Some(note) = resolution["note"].as_str() {
             let _ = write!(out, "\nnote: {note}");
+        }
+        if let Some(line) = apply_line(value) {
+            let _ = write!(out, "\n{line}");
         }
         if let Some(model) = resolution.get("model").filter(|value| !value.is_null()) {
             let _ = write!(

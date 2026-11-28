@@ -173,6 +173,10 @@ pub struct AuditEvent {
     /// column existed.
     #[serde(default)]
     pub session_model: Option<String>,
+    /// The human answer a plugin decision request's apply call, and every
+    /// callback it made, ran under. `None` for every other row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<crate::task::DecisionApplyProvenance>,
 }
 
 impl AuditEvent {
@@ -202,7 +206,7 @@ pub struct AuditStats {
 /// surface appends only the keys it alone carries, so the shared keys keep one
 /// order and one encoding across the CLI and the dashboard API.
 pub fn audit_event_base_json(event: &AuditEvent) -> Value {
-    json!({
+    let mut value = json!({
         "id": event.id,
         "execution_id": event.execution_id,
         "timestamp": event.timestamp.to_rfc3339(),
@@ -241,5 +245,9 @@ pub fn audit_event_base_json(event: &AuditEvent) -> Value {
         "activity_id": event.activity_id,
         "step_index": event.step_index,
         "session_model": event.session_model,
-    })
+    });
+    if let Some(decision) = &event.decision {
+        value["decision"] = json!(decision);
+    }
+    value
 }

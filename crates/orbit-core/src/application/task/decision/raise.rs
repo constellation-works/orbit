@@ -49,16 +49,17 @@ pub(crate) mod raise_checkpoint {
 }
 
 use orbit_common::fs::io::with_exclusive_file_lock;
+use orbit_common::process::identity::process_is_alive;
 use orbit_common::{DecisionRefusalCode as Refusal, OrbitError};
 use orbit_tools::plugin::{
     CallbackResolution, PluginCallbackIdentity, resolve_plugin_callback_session,
 };
 use orbit_types::plugin::{InstalledPlugin, namespace_collides_with_tool};
 use orbit_types::task::{
-    AgentDecisionOptionInput, DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT, DecisionBinding,
-    DecisionGate, DecisionRequest, DecisionRequestState, PluginApply, Task, TaskHistoryEntry,
-    TaskStatus, agent_decision_answers, decision_requests_from_history,
-    normalize_agent_decision_topic,
+    AgentDecisionOptionInput, DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT,
+    DecisionApplyState, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
+    PluginApply, Task, TaskHistoryEntry, TaskStatus, agent_decision_answers,
+    decision_requests_from_history, normalize_agent_decision_topic,
 };
 use serde_json::{Value, json};
 
@@ -397,6 +398,22 @@ impl OrbitRuntime {
                 .is_some_and(|digest| digest != manifest_digest)
             {
                 request.state = DecisionRequestState::Superseded;
+            }
+        }
+        // A pending apply whose process is gone never recorded an outcome
+        // and never will; it cannot say whether its effect happened (§12.4).
+        let current = std::process::id();
+        for apply in requests
+            .iter_mut()
+            .filter_map(|request| request.resolution.as_mut())
+            .filter_map(|resolution| resolution.apply.as_mut())
+            .filter(|apply| apply.state == DecisionApplyState::Pending)
+        {
+            if apply
+                .writer_pid
+                .is_some_and(|pid| pid != current && !process_is_alive(pid))
+            {
+                apply.state = DecisionApplyState::Unknown;
             }
         }
         Ok(())

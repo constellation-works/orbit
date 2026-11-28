@@ -14,6 +14,7 @@ mod execute;
 pub use audit::{audit_role_label, audit_role_label_for_entry_point, trusted_mcp_audit_context};
 #[cfg(unix)]
 pub(crate) use brokered::RunDispatch;
+pub(crate) use callback::with_decision_apply_attribution;
 pub use callback::{refuse_plugin_child_cli_command, refuse_plugin_child_remote_callback};
 #[cfg(unix)]
 pub use claimed::{

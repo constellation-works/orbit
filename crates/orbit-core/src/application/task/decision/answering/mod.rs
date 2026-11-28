@@ -8,6 +8,9 @@ mod record;
 
 use crate::application::task::TriageTarget;
 
+use orbit_types::task::{DecisionApplyProvenance, DecisionApplyRecord};
+use serde_json::Value;
+
 use crate::application::task::transitions::DeferredApprovalEffects;
 
 pub(in crate::application::task) use admission::{decision_comment, ensure_request_answerable};
@@ -21,6 +24,21 @@ const CANDIDATE_DISCARDED_NOTE: &str = "\nCandidate discarded: the rewrite chang
 struct DecisionAnswerEffects {
     deferred_approval: Option<DeferredApprovalEffects>,
     requirements_rewritten: bool,
+    /// A plugin request's apply call, admitted under the task lock and run
+    /// once that lock is released.
+    plugin_apply: Option<PluginApplyCall>,
+}
+
+/// One admitted apply call of an answered plugin request.
+struct PluginApplyCall {
+    task_id: String,
+    request_id: String,
+    tool: String,
+    /// The pinned input with the reserved `decision` object added.
+    input: Value,
+    /// The `pending` block the answer records.
+    record: DecisionApplyRecord,
+    decision: DecisionApplyProvenance,
 }
 
 /// One triage option's edit to the held task.

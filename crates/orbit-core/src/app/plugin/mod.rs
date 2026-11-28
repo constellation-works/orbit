@@ -21,6 +21,8 @@ mod conformance;
 
 mod dashboard;
 
+mod decision_apply;
+
 mod inspect;
 
 mod install;
@@ -61,6 +63,7 @@ use crate::runtime::tool_exec::CapabilityEnforcement;
 pub(crate) use crate::runtime::plugin::definitions::{
     load_plugin_definitions, read_definition_provenance, shipped_job_names,
 };
+pub(crate) use decision_apply::TaskPort;
 pub(crate) use inspect::{
     PluginDoctorResult, PluginValidationReport, validate_plugin_dir,
     validate_plugin_dir_for_workspace,

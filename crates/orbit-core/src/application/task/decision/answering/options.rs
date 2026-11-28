@@ -272,6 +272,7 @@ impl OrbitRuntime {
         Ok(DecisionAnswerEffects {
             deferred_approval,
             requirements_rewritten: rewrites && !explicit_pilot,
+            ..Default::default()
         })
     }
 

@@ -21,6 +21,15 @@ pub const DECISION_SUPERSEDED_EVENT: &str = "decision_superseded";
 
 /// History event that records an applied answer to a [`DecisionRequest`].
 pub const DECISION_ANSWERED_EVENT: &str = "decision_answered";
+
+/// History event that records what a plugin request's apply tool did once
+/// its answer was recorded. The note is a [`DecisionApplied`] record.
+pub const DECISION_APPLIED_EVENT: &str = "decision_applied";
+
+/// Grace past the apply tool's timeout before a still-pending apply reads
+/// `unknown`, in seconds.
+pub const DECISION_APPLY_UNKNOWN_GRACE_SECS: i64 = 60;
+
 /// History event that re-opens a precedent answer. A later human answer
 /// clears it. Restoring status without this event does not reopen a request.
 pub const DECISION_REOPENED_EVENT: &str = "decision_reopened";
@@ -222,6 +231,11 @@ pub struct DecisionResolution {
     /// answer itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation: Option<ModelAnswerConfirmation>,
+    /// The apply step a [`DecisionGate::PluginRequest`] answer started,
+    /// written `pending` with the answer. Its outcome fields are derived on
+    /// read from a later [`DECISION_APPLIED_EVENT`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apply: Option<DecisionApplyRecord>,
 }
 
 impl DecisionResolution {
@@ -231,6 +245,111 @@ impl DecisionResolution {
         let actor = self.answered_by.trim();
         actor == PRECEDENT_ACTOR || crate::identity::is_automation_actor(actor)
     }
+}
+
+/// Effective state of a plugin request's apply step, derived on read. It
+/// never feeds [`DecisionRequestState`], which keeps its four values.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionApplyState {
+    /// The answer is recorded and no outcome yet.
+    Pending,
+    /// The apply tool returned success.
+    Applied,
+    /// The apply tool failed or refused; `code` is the plugin's own.
+    Failed,
+    /// Still pending past the tool's timeout plus a grace, or its writer
+    /// process is gone. Never retried.
+    Unknown,
+}
+
+impl DecisionApplyState {
+    /// Stable state name.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Applied => "applied",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl From<DecisionApplyOutcome> for DecisionApplyState {
+    fn from(outcome: DecisionApplyOutcome) -> Self {
+        match outcome {
+            DecisionApplyOutcome::Applied => Self::Applied,
+            DecisionApplyOutcome::Failed => Self::Failed,
+        }
+    }
+}
+
+/// Outcome a [`DECISION_APPLIED_EVENT`] records.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionApplyOutcome {
+    /// The apply tool returned success.
+    Applied,
+    /// The apply tool returned an error.
+    Failed,
+}
+
+/// The `apply` block of a plugin request's `decision_answered` entry.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DecisionApplyRecord {
+    /// The apply tool that runs once.
+    pub tool: String,
+    /// SHA-256 of the pinned input, before the reserved `decision` key.
+    pub input_sha256: String,
+    /// The plugin's revision the answer commits to.
+    pub revision: String,
+    /// `pending` as written; the effective state on read.
+    pub state: DecisionApplyState,
+    /// The backend timeout the call ran under, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Process that wrote the pending entry and runs the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_pid: Option<u32>,
+    /// The plugin's error code, verbatim, from the outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// One-line outcome summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// When the outcome was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The human answer a plugin request's apply call runs under. The apply
+/// call's audit row and every callback it makes carry it beside the plugin's
+/// own provenance; it is never the writer label of those writes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DecisionApplyProvenance {
+    /// The answered plugin request.
+    pub request_id: String,
+    /// The human who answered it.
+    pub answered_by: String,
+    /// The surface the answer arrived through.
+    pub via: String,
+}
+
+/// Note body of a [`DECISION_APPLIED_EVENT`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DecisionApplied {
+    /// The answered plugin request.
+    pub request_id: String,
+    /// What the apply tool returned.
+    pub outcome: DecisionApplyOutcome,
+    /// The plugin's error code, verbatim, when it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// One-line outcome summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    /// When the call returned.
+    pub finished_at: chrono::DateTime<chrono::Utc>,
 }
 
 /// Immutable apply metadata recorded when a plugin raises a decision.
@@ -512,6 +631,11 @@ impl DecisionRequest {
             return None;
         }
         Some(request)
+    }
+
+    /// The apply step of an answered plugin request, as last derived.
+    pub fn apply(&self) -> Option<&DecisionApplyRecord> {
+        self.resolution.as_ref()?.apply.as_ref()
     }
 
     /// Whether `answer_id` is one of this request's allowed answers.

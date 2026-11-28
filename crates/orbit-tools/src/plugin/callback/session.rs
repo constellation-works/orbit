@@ -83,6 +83,10 @@ pub struct PluginCallbackIdentity {
     pub workspace_id: Option<String>,
     /// Writer label of the spawning caller, for provenance only.
     pub requested_by: Option<String>,
+    /// The human answer this child applies, when the host spawned it for a
+    /// plugin decision request's apply step. Provenance only: it grants
+    /// nothing and is never the writer label of the child's callbacks.
+    pub decision: Option<orbit_types::task::DecisionApplyProvenance>,
     /// The host actually spawned this backend without filesystem confinement.
     pub unconfined: bool,
     /// Application authority minted by the host for this child, if any.
@@ -114,6 +118,8 @@ pub(super) struct SpawningCaller {
     pub(super) workspace_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) requested_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) decision: Option<orbit_types::task::DecisionApplyProvenance>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -163,10 +169,12 @@ impl PluginCallbackSession {
     ) -> Result<(), OrbitError> {
         let workspace_id = ctx.session_context.workspace_id.clone();
         let requested_by = Self::spawning_writer(ctx);
-        if workspace_id.is_some() || requested_by.is_some() {
+        let decision = ctx.decision_apply.clone();
+        if workspace_id.is_some() || requested_by.is_some() || decision.is_some() {
             self.record.spawning_caller = Some(Box::new(SpawningCaller {
                 workspace_id,
                 requested_by,
+                decision,
             }));
         }
         self.bind_workspace_root(ctx.workspace_root.as_deref(), unconfined)

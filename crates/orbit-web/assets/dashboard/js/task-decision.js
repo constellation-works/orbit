@@ -131,6 +131,18 @@ export function retireClosedDecisionCards(container, task) {
   }
 }
 
+// A plugin request's apply outcome beside its answer: the derived state,
+// the plugin's own code and its one-line summary; null for other gates.
+function applyLine(request) {
+  const apply = request.resolution?.apply;
+  const state = request.apply_state || apply?.state;
+  if (!state) return null;
+  const code = request.apply_code || apply?.code;
+  const summary = request.apply_summary || apply?.summary;
+  const text = `Apply: ${state}${code ? ` (${code})` : ""}${summary ? ` · ${summary}` : ""}`;
+  return el("span", { class: `decision-answered-apply decision-apply-${state}`, text });
+}
+
 // Answered decisions for a task, read from the closed-inclusive list:
 // the picked option label, who answered and when. Only a successful empty
 // read removes the enclosing block; failures keep an unavailable note and
@@ -158,6 +170,7 @@ export function buildAnsweredDecisions(task) {
           el("span", { class: "decision-answered-option", text: `Answered: ${label}` }),
           el("span", { class: "decision-answered-meta", text: `by ${res.answered_by || "unknown"}${when ? ` · ${when}` : ""}` }),
           res.note ? el("span", { class: "decision-answered-note", text: res.note }) : null,
+          applyLine(request),
         ]));
       }
     }).catch((error) => {

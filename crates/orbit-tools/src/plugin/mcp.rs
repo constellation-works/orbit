@@ -81,6 +81,9 @@ enum McpState {
 struct SessionKey {
     /// The writer label recorded on decisions a callback raises.
     requested_by: Option<String>,
+    /// A decision apply step's child carries that answer's provenance in its
+    /// session, so it never serves another caller.
+    decision: Option<(String, String, String)>,
     workspace_id: Option<String>,
     /// Never share a backend across application consents or exact scopes.
     application: Option<String>,
@@ -178,6 +181,13 @@ impl McpBackend {
             .flatten();
         Ok(SessionKey {
             requested_by,
+            decision: ctx.decision_apply.as_ref().map(|decision| {
+                (
+                    decision.request_id.clone(),
+                    decision.answered_by.clone(),
+                    decision.via.clone(),
+                )
+            }),
             workspace_id: ctx.session_context.workspace_id.clone(),
             application: ctx
                 .session_context
@@ -267,10 +277,18 @@ impl McpBackend {
                     // by a later call's id. Kill this context's child and let
                     // the next matching call respawn it.
                     self.retire(&key, &handle);
-                    Err(OrbitError::Execution(format!(
+                    let message = format!(
                         "plugin tool '{tool_name}': the plugin's mcp server {error}; it will be \
                          restarted on the next call"
-                    )))
+                    );
+                    if Instant::now() >= deadline {
+                        Err(OrbitError::ExecutionTimeout {
+                            timeout_ms: self.spec.timeout_ms(),
+                            message,
+                        })
+                    } else {
+                        Err(OrbitError::Execution(message))
+                    }
                 }
             };
         }

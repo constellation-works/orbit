@@ -117,6 +117,17 @@ pub(super) fn apply_audit_session_model(conn: &Connection) -> Result<(), OrbitEr
     add_column_if_missing(conn, "audit_events", "session_model", "TEXT")
 }
 
+/// v98 `audit_decision_provenance`: the human answer a plugin decision
+/// request's apply call and its callbacks ran under, as JSON
+/// (`docs/design/human-decision-channel/2_design.md` §12.4). Additive: an
+/// older binary ignores the column, and every other row reads NULL.
+pub(super) fn apply_audit_decision_provenance(conn: &Connection) -> Result<(), OrbitError> {
+    if !table_exists(conn, "audit_events")? {
+        return Ok(());
+    }
+    add_column_if_missing(conn, "audit_events", "decision_json", "TEXT")
+}
+
 /// v17 `audit_self_reported_actor` migration (ORB-10890): record the identity
 /// an unauthenticated caller claims for itself in a column of its own.
 ///

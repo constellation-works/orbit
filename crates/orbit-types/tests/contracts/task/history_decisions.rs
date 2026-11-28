@@ -334,6 +334,7 @@ fn invalidated_decision_bindings_preserve_answers_and_current_expiry() {
         precedent: None,
         model: None,
         confirmation: None,
+        apply: None,
     };
     history.push(entry(
         DECISION_ANSWERED_EVENT,
@@ -522,4 +523,117 @@ fn legacy_history_and_event_rows_without_surface_or_caller_load_and_omit_unset_f
         "auto-drain promotion must not stamp operator CLI provenance"
     );
     assert_eq!(drain_event.caller, None);
+}
+
+/// An answered plugin request's apply state is derived on read: `pending`
+/// until its `decision_applied` outcome, then `applied` or `failed` with the
+/// plugin's code kept verbatim, and `unknown` once a pending apply outlives
+/// its timeout plus the grace. The first recorded outcome stands.
+#[test]
+fn a_plugin_answer_derives_its_apply_state_from_history() {
+    use orbit_types::task::{
+        DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DecisionApplied, DecisionApplyOutcome,
+        DecisionApplyRecord, DecisionApplyState, DecisionBinding, DecisionGate, DecisionRequest,
+        DecisionRequestState, DecisionResolution, decision_requests_from_history,
+    };
+    let now = chrono::DateTime::parse_from_rfc3339("2026-11-28T00:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let task: orbit_types::task::Task = serde_json::from_value(json!({
+        "id": "ORB-1", "title": "Holds a plugin decision", "description": "Fixture.",
+        "context_files": [], "status": "backlog", "priority": "medium",
+        "task_type": "chore", "created_at": now, "updated_at": now,
+    }))
+    .unwrap();
+    let request = DecisionRequest::new(
+        "ORB-1".into(),
+        DecisionGate::PluginRequest,
+        vec![],
+        DecisionBinding::PluginObject {
+            plugin: "demo".into(),
+            subject: "result-1".into(),
+            revision: "r1".into(),
+            manifest_digest: "sha256:abc".into(),
+        },
+        "plugin".into(),
+        now,
+    );
+    let resolution = DecisionResolution {
+        request_id: request.id.clone(),
+        answer_id: "accept".into(),
+        answered_by: "daniel".into(),
+        provenance: Some("dashboard".into()),
+        note: None,
+        answered_at: now,
+        precedent: None,
+        model: None,
+        confirmation: None,
+        apply: Some(DecisionApplyRecord {
+            tool: "demo.settle".into(),
+            input_sha256: "0".repeat(64),
+            revision: "r1".into(),
+            state: DecisionApplyState::Pending,
+            timeout_ms: Some(1_000),
+            writer_pid: None,
+            code: None,
+            summary: None,
+            finished_at: None,
+        }),
+    };
+    let answered_history = vec![
+        request.history_entry("plugin:demo"),
+        entry(
+            DECISION_ANSWERED_EVENT,
+            serde_json::to_string(&resolution).unwrap(),
+            None,
+        ),
+    ];
+    let apply_at = |history: &[TaskHistoryEntry], at| {
+        let read = decision_requests_from_history(&task, history, None, at);
+        assert_eq!(read[0].state, DecisionRequestState::Answered);
+        read[0].apply().cloned().unwrap()
+    };
+    assert_eq!(
+        apply_at(&answered_history, now).state,
+        DecisionApplyState::Pending
+    );
+    assert_eq!(
+        apply_at(&answered_history, now + chrono::Duration::seconds(60)).state,
+        DecisionApplyState::Pending,
+        "within timeout plus the grace"
+    );
+    assert_eq!(
+        apply_at(&answered_history, now + chrono::Duration::seconds(62)).state,
+        DecisionApplyState::Unknown
+    );
+
+    let outcome = |outcome, code: Option<&str>| {
+        entry(
+            DECISION_APPLIED_EVENT,
+            serde_json::to_string(&DecisionApplied {
+                request_id: request.id.clone(),
+                outcome,
+                code: code.map(str::to_string),
+                summary: Some("stale revision".into()),
+                finished_at: now,
+            })
+            .unwrap(),
+            None,
+        )
+    };
+    let mut failed = answered_history.clone();
+    failed.push(outcome(
+        DecisionApplyOutcome::Failed,
+        Some("stale_revision"),
+    ));
+    failed.push(outcome(DecisionApplyOutcome::Applied, None));
+    let later = now + chrono::Duration::hours(1);
+    let apply = apply_at(&failed, later);
+    assert_eq!(apply.state, DecisionApplyState::Failed);
+    assert_eq!(apply.code.as_deref(), Some("stale_revision"));
+    assert_eq!(apply.summary.as_deref(), Some("stale revision"));
+
+    let mut applied = answered_history;
+    applied.push(outcome(DecisionApplyOutcome::Applied, None));
+    assert_eq!(apply_at(&applied, later).state, DecisionApplyState::Applied);
 }

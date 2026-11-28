@@ -10,9 +10,11 @@ use crate::workflow::resident_authority_revision;
 use super::binding::{self, DecisionBinding};
 use super::gates::DecisionGate;
 use super::model::{
-    DECISION_ANSWERED_EVENT, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
-    DECISION_SUPERSEDED_EVENT, DECISION_WITHDRAWN_EVENT, DecisionRequest, DecisionRequestState,
-    DecisionResolution, MODEL_ANSWER_ACTOR, ModelAnswerConfirmation, PRECEDENT_ACTOR,
+    DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
+    DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT, DECISION_SUPERSEDED_EVENT,
+    DECISION_WITHDRAWN_EVENT, DecisionApplied, DecisionApplyState, DecisionRequest,
+    DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, ModelAnswerConfirmation,
+    PRECEDENT_ACTOR,
 };
 
 /// Note body of a [`DECISION_REOPENED_EVENT`].
@@ -54,6 +56,7 @@ pub fn decision_requests_from_history(
     // answer. Anything else leaves the latest of the two in place.
     let mut folded: std::collections::BTreeMap<String, (DecisionResolution, bool)> =
         std::collections::BTreeMap::new();
+    let mut applied: BTreeMap<String, DecisionApplied> = BTreeMap::new();
     let mut withdrawn = BTreeSet::new();
     let mut superseded = BTreeSet::new();
     let mut last_close = None;
@@ -65,6 +68,15 @@ pub fn decision_requests_from_history(
             && let Some(id) = entry.note.as_deref()
         {
             withdrawn.insert(id);
+        }
+        // Only the first outcome counts: an apply runs once.
+        if entry.event == DECISION_APPLIED_EVENT
+            && let Some(outcome) = entry
+                .note
+                .as_deref()
+                .and_then(|note| serde_json::from_str::<DecisionApplied>(note).ok())
+        {
+            applied.entry(outcome.request_id.clone()).or_insert(outcome);
         }
         if entry.event == DECISION_SUPERSEDED_EVENT
             && let Some(id) = entry.note.as_deref()
@@ -244,7 +256,16 @@ pub fn decision_requests_from_history(
                 request.resolution = None;
             } else {
                 request.state = DecisionRequestState::Answered;
-                request.resolution = Some(resolution.clone());
+                let mut resolution = resolution.clone();
+                if let Some(apply) = resolution.apply.as_mut() {
+                    derive_apply_state(
+                        apply,
+                        applied.get(&request.id),
+                        resolution.answered_at,
+                        now,
+                    );
+                }
+                request.resolution = Some(resolution);
                 continue;
             }
         } else if request.resolution.is_some() || request.state == DecisionRequestState::Answered {
@@ -277,4 +298,32 @@ pub fn decision_requests_from_history(
         }
     }
     requests
+}
+
+/// Fold a plugin request's apply outcome into its `apply` block: the first
+/// [`DECISION_APPLIED_EVENT`] decides it, and a block still pending past the
+/// tool's timeout plus [`DECISION_APPLY_UNKNOWN_GRACE_SECS`] reads `unknown`.
+fn derive_apply_state(
+    apply: &mut super::model::DecisionApplyRecord,
+    outcome: Option<&DecisionApplied>,
+    answered_at: chrono::DateTime<chrono::Utc>,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    if let Some(outcome) = outcome {
+        apply.state = outcome.outcome.into();
+        apply.code = outcome.code.clone();
+        apply.summary = outcome.summary.clone();
+        apply.finished_at = Some(outcome.finished_at);
+        return;
+    }
+    apply.state = DecisionApplyState::Pending;
+    let timeout_ms = i64::try_from(apply.timeout_ms.unwrap_or(0)).unwrap_or(i64::MAX);
+    let deadline = answered_at
+        .checked_add_signed(chrono::Duration::milliseconds(timeout_ms))
+        .and_then(|at| {
+            at.checked_add_signed(chrono::Duration::seconds(DECISION_APPLY_UNKNOWN_GRACE_SECS))
+        });
+    if deadline.is_some_and(|deadline| now > deadline) {
+        apply.state = DecisionApplyState::Unknown;
+    }
 }
