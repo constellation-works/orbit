@@ -818,6 +818,10 @@ fn legacy_db_adopts_versioned_ledger() {
                 "migration.v0097".to_string(),
                 "plugin_page_digests".to_string()
             ),
+            (
+                "migration.v0098".to_string(),
+                "audit_decision_provenance".to_string()
+            ),
         ]
     );
 }

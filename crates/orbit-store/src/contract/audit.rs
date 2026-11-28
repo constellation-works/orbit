@@ -187,6 +187,9 @@ pub struct AuditInvocationFields<'a> {
     /// Server-derived model for this MCP tool call. `None` for every
     /// non-MCP producer and for an MCP call with no job, crew, or client name.
     pub session_model: Option<&'a str>,
+    /// The human answer a plugin decision request's apply call runs under,
+    /// on that call's row and on each callback it makes. `None` otherwise.
+    pub decision: Option<&'a orbit_types::task::DecisionApplyProvenance>,
 }
 
 /// Per-(actor, attribution) aggregate of audited tool calls [ORB-10890].

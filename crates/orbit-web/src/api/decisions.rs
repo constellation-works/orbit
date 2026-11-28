@@ -12,7 +12,9 @@ use crate::state::run_read;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
-use orbit_common::governance::authorization::{DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT};
+use orbit_common::governance::authorization::{
+    DASHBOARD_PLUGIN_PAGE_ACTION, DASHBOARD_RESIDENT_WRITE, DASHBOARD_SCRIPT_GRANT,
+};
 use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::task::{DashboardAction, Outcome};
 use orbit_types::task::DecisionGate;
@@ -76,7 +78,9 @@ pub(super) async fn list_decisions(
 /// `POST /api/decisions/:id/answer` — apply one allowed answer as the
 /// human operator. A `script_grant` answer writes a script grant and a
 /// `resident_authority` answer widens a resident, so each takes the same
-/// operator session as the Scripts or Residents view's own action.
+/// operator session as the Scripts or Residents view's own action. A
+/// `plugin_request` answer runs the plugin's apply tool at operator ceiling,
+/// so it takes the operator session a plugin page action does.
 pub(super) async fn answer_decision(
     State(state): State<DashboardState>,
     headers: axum::http::HeaderMap,
@@ -102,10 +106,13 @@ pub(super) async fn answer_decision(
         Err(response) => return *response,
     };
     // An answer that writes authority takes the operator session of the
-    // view that grants it: a script grant, or a resident's widening.
+    // view that grants it: a script grant, or a resident's widening. A
+    // plugin request's answer runs a plugin tool with the operator's
+    // authority, like a plugin page action.
     let governed = match gate {
         Some(DecisionGate::ScriptGrant) => Some(&DASHBOARD_SCRIPT_GRANT),
         Some(DecisionGate::ResidentAuthority) => Some(&DASHBOARD_RESIDENT_WRITE),
+        Some(DecisionGate::PluginRequest) => Some(&DASHBOARD_PLUGIN_PAGE_ACTION),
         _ => None,
     };
     if let Some(governed) = governed

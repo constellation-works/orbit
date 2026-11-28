@@ -12,6 +12,7 @@ use orbit_tools::plugin::{
     CallbackResolution, PluginCallbackIdentity, resolve_plugin_callback_session,
 };
 use orbit_types::plugin::{InstalledPlugin, PluginGrant, PluginProvenance};
+use orbit_types::task::DecisionApplyProvenance;
 use orbit_types::workflow::{ActivityToolDenyPolicy, ActivityToolPolicyMode};
 
 use crate::application::store_opener::StoreOpener;
@@ -19,8 +20,17 @@ use crate::runtime::plugin::cache::load_installed_plugin;
 use crate::runtime::plugin::grants::verify_install_path;
 
 thread_local! {
-    static CALLBACK_PLUGIN_PROVENANCE: RefCell<Option<PluginProvenance>> =
+    static CALLBACK_PLUGIN_PROVENANCE: RefCell<Option<CallbackAttribution>> =
         const { RefCell::new(None) };
+    static DECISION_APPLY_ATTRIBUTION: RefCell<Option<DecisionApplyProvenance>> =
+        const { RefCell::new(None) };
+}
+
+/// What a plugin callback's audit row is attributed to: the plugin, and the
+/// human answer its spawning apply step ran under, if any.
+pub(super) struct CallbackAttribution {
+    pub(super) plugin: PluginProvenance,
+    pub(super) decision: Option<DecisionApplyProvenance>,
 }
 
 /// A managed agent's activity tool policy, as its inherited envelope states it.
@@ -30,6 +40,27 @@ pub(crate) struct ActivityToolPolicyEnv {
     pub(crate) allowed_tools: Vec<String>,
     /// Deny-mode disallow list; `None` in allowlist mode.
     pub(crate) deny_policy: Option<ActivityToolDenyPolicy>,
+}
+
+/// Run `f`, a plugin decision request's apply call, with its audit row
+/// attributed to `decision`. The attribution this thread held before is
+/// restored after, so a call nested in another dispatch leaves that
+/// dispatch's attribution as it found it.
+pub(crate) fn with_decision_apply_attribution<T>(
+    decision: DecisionApplyProvenance,
+    f: impl FnOnce() -> T,
+) -> T {
+    let outer_callback = CALLBACK_PLUGIN_PROVENANCE.with(|cell| cell.replace(None));
+    let outer = DECISION_APPLY_ATTRIBUTION.with(|cell| cell.replace(Some(decision)));
+    let value = f();
+    DECISION_APPLY_ATTRIBUTION.with(|cell| *cell.borrow_mut() = outer);
+    CALLBACK_PLUGIN_PROVENANCE.with(|cell| *cell.borrow_mut() = outer_callback);
+    value
+}
+
+/// The decision apply step the current dispatch runs for, if any.
+pub(super) fn current_decision_apply_attribution() -> Option<DecisionApplyProvenance> {
+    DECISION_APPLY_ATTRIBUTION.with(|cell| cell.borrow().clone())
 }
 
 /// A process launched as a plugin backend reaches Orbit only through
@@ -284,11 +315,14 @@ fn stamp_callback_plugin_provenance(
         provenance.grants = installed.grants.clone();
     }
     CALLBACK_PLUGIN_PROVENANCE.with(|cell| {
-        *cell.borrow_mut() = Some(provenance);
+        *cell.borrow_mut() = Some(CallbackAttribution {
+            plugin: provenance,
+            decision: identity.decision.clone(),
+        });
     });
 }
 
-pub(super) fn take_callback_plugin_provenance() -> Option<PluginProvenance> {
+pub(super) fn take_callback_plugin_provenance() -> Option<CallbackAttribution> {
     CALLBACK_PLUGIN_PROVENANCE.with(|cell| cell.replace(None))
 }
 

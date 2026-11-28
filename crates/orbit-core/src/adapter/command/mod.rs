@@ -16,6 +16,7 @@ pub use orbit_tools::tool_suggestions;
 #[cfg(unix)]
 pub(crate) use dispatch::RunDispatch;
 pub(crate) use dispatch::mark_tool_audit_recorded;
+pub(crate) use dispatch::with_decision_apply_attribution;
 #[cfg(unix)]
 pub use dispatch::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_claimed_owner_call, owner_route_unavailable,

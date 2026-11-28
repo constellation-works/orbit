@@ -20,7 +20,7 @@ pub(crate) const AUDIT_EVENT_COLUMNS: &str = "id, execution_id, timestamp, comma
      job_run_id, activity_id, step_index, trace_id, caller_ip, \
      self_reported_actor, plugin_name, plugin_version, plugin_manifest_digest, \
      plugin_grants, plugin_secrets, plugin_secret_updates, brokered, peer_pid, \
-     application_json, session_model";
+     application_json, session_model, decision_json";
 
 pub(crate) fn audit_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditEvent> {
     let ts_raw: String = row.get(2)?;
@@ -106,6 +106,13 @@ pub(crate) fn audit_event_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<
         brokered: row.get::<_, Option<i64>>(43)?.is_some_and(|flag| flag != 0),
         peer_pid: row.get(44)?,
         session_model: row.get(46)?,
+        decision: row
+            .get::<_, Option<String>>(47)?
+            .map(|raw| {
+                serde_json::from_str(&raw)
+                    .map_err(|_| invalid_text(47, "", "invalid decision audit provenance"))
+            })
+            .transpose()?,
     })
 }
 

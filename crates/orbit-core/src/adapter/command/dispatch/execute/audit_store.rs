@@ -20,9 +20,11 @@ use super::super::audit::{
     AuditContext, audit_role_label_for_entry_point_with_env, mcp_audit_session_model,
     resolve_audit_context,
 };
-use super::super::callback::take_callback_plugin_provenance;
 use super::entry::{ToolEntryPoint, mark_tool_audit_recorded};
 use super::finalize::finalize_successful_dispatch;
+use crate::adapter::command::dispatch::callback::{
+    current_decision_apply_attribution, take_callback_plugin_provenance,
+};
 
 /// Largest serialized redacted argument payload an invalid-input refusal row
 /// stores. Past it the row keeps only the top-level key names that fit (see
@@ -172,7 +174,12 @@ where
     crate::runtime::host::application_consent::finish_application_dispatch();
     let plugin_secrets = take_delivered_plugin_secret_names();
     let plugin_secret_updates = take_plugin_secret_updates();
-    let plugin = take_callback_plugin_provenance().or(plugin);
+    let callback = take_callback_plugin_provenance();
+    let decision = match &callback {
+        Some(callback) => callback.decision.clone(),
+        None => current_decision_apply_attribution(),
+    };
+    let plugin = callback.map(|callback| callback.plugin).or(plugin);
     let duration_ms = (start.elapsed().as_millis() as i64).max(1);
 
     let (status, exit_code, error_message) = match &result {
@@ -319,6 +326,7 @@ where
         plugin_secret_updates: Some(&plugin_secret_updates),
         brokered_peer_pid,
         session_model: session_model.as_deref(),
+        decision: decision.as_ref(),
     };
     let mut audit_write = persist_audit(&params, invocation());
     // The tool's store and the global audit database are different files, so

@@ -3,7 +3,8 @@ use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::task::{
-    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, TaskStatus,
+    DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
+    PluginApply, TaskStatus,
 };
 use serde_json::json;
 
@@ -374,6 +375,82 @@ fn decision_listing_rereads_only_bundles_changed_since_a_clean_read() {
                     .status()
                     .is_success()
             );
+        },
+    );
+}
+
+/// A `plugin_request` answer runs the plugin's apply tool at operator
+/// ceiling, so the dashboard takes the operator session for it; with that
+/// session an uninstalled plugin refuses `plugin_unavailable` and the
+/// request stays open.
+#[test]
+fn plugin_request_answers_need_the_operator_session() {
+    isolated(
+        "decisions::plugin_request_answers_need_the_operator_session",
+        || {
+            let fixture = Fixture::new();
+            let runtime = &fixture.runtime;
+            let task = runtime
+                .add_task(TaskAddParams {
+                    title: "Holds a plugin decision".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            let digest = format!("sha256:{}", "a".repeat(64));
+            let mut request = DecisionRequest::new(
+                task.id.to_string(),
+                DecisionGate::PluginRequest,
+                vec![DecisionAnswer {
+                    risk_tier: Default::default(),
+                    id: "accept".into(),
+                    label: "Accept".into(),
+                    consequence: "The plugin records the acceptance".into(),
+                    option: None,
+                }],
+                DecisionBinding::PluginObject {
+                    plugin: "demo".into(),
+                    subject: "result-1".into(),
+                    revision: "r1".into(),
+                    manifest_digest: digest.clone(),
+                },
+                "plugin".into(),
+                chrono::Utc::now(),
+            );
+            request.plugin_apply = Some(Box::new(PluginApply {
+                plugin: "demo".into(),
+                subject: "result-1".into(),
+                tool: "demo.settle".into(),
+                manifest_digest: digest,
+                input: json!({"result": "result-1"}),
+                revision: "r1".into(),
+                requested_by: None,
+            }));
+            orbit_core::test_support::EngineHost::new(runtime)
+                .apply_task_automation_update(
+                    &task.id,
+                    TaskAutomationUpdate {
+                        append_history: vec![request.history_entry("plugin:demo")],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let path = format!("/api/decisions/{}/answer", request.id);
+            error_code(
+                fixture
+                    .server(false)
+                    .send("POST", &path, json!({"answer": "accept"})),
+                403,
+                "authorization_denied",
+            );
+            error_code(
+                fixture
+                    .server(true)
+                    .send("POST", &path, json!({"answer": "accept"})),
+                403,
+                "plugin_unavailable",
+            );
+            let open = runtime.get_task_decision_requests(&task.id).unwrap();
+            assert_eq!(open[0].state, DecisionRequestState::Open);
         },
     );
 }

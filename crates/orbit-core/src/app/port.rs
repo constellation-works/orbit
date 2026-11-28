@@ -14,6 +14,7 @@ pub(crate) use super::experiment::{
     TagInstructionPort as TagInstructionExperiment, TaskPort as TaskExperiment,
 };
 pub(crate) use super::notice::TaskPort as TaskNotice;
+pub(crate) use super::plugin::TaskPort as TaskPluginApply;
 pub(crate) use super::resident::TaskPort as TaskResident;
 pub(crate) use super::routine::ResidentRoutineStatus;
 use crate::app::resident::ResidentRoutineStatusPort;
@@ -29,7 +30,7 @@ use crate::application::review::{ReviewCandidateSizePort, ReviewLandingDispatchP
 use crate::application::tag_instructions::TagInstructionExperimentPort;
 use crate::application::task::{
     TaskCodebasePort, TaskCorpusPort, TaskEvolutionPort, TaskExperimentPort, TaskNoticePort,
-    TaskResidentPort, TaskSweepFilingPort, TaskWorkspaceAutoPort,
+    TaskPluginApplyPort, TaskResidentPort, TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
 pub(crate) use crate::unit::admission::{
     DistributedPort as DistributedAdmission, JobPort as JobAdmission,
@@ -53,12 +54,14 @@ const _: () = {
 const _: () = {
     const fn binds_task_evolution<T: TaskEvolutionPort>() {}
     const fn binds_task_notice<T: TaskNoticePort>() {}
+    const fn binds_task_plugin_apply<T: TaskPluginApplyPort>() {}
     const fn binds_task_resident<T: TaskResidentPort>() {}
     const fn binds_task_sweep_filing<T: TaskSweepFilingPort>() {}
     const fn binds_task_workspace_auto<T: TaskWorkspaceAutoPort>() {}
 
     binds_task_evolution::<TaskEvolution<'_>>();
     binds_task_notice::<TaskNotice<'_>>();
+    binds_task_plugin_apply::<TaskPluginApply<'_>>();
     binds_task_resident::<TaskResident<'_>>();
     binds_task_sweep_filing::<TaskSweepFiling<'_>>();
     binds_task_workspace_auto::<TaskWorkspaceAuto<'_>>();

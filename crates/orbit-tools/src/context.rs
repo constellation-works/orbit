@@ -162,6 +162,10 @@ pub struct ToolContext {
     pub brokered_caller: Option<crate::plugin::BrokeredCaller>,
     /// Session ownership and cancellation for a host-brokered call.
     pub broker_call: Option<crate::plugin::BrokerCall>,
+    /// The human answer a plugin decision request's apply call runs under.
+    /// Set only by the host's apply step; tool input cannot set it. A plugin
+    /// backend spawned for the call records it in its callback session.
+    pub decision_apply: Option<orbit_types::task::DecisionApplyProvenance>,
     /// Narrow Orbit application host used by Orbit builtins instead of respawning
     /// the Orbit CLI or carrying task-specific state in the generic tool context.
     pub orbit_host: Option<Arc<dyn OrbitToolHost>>,
@@ -202,6 +206,7 @@ impl std::fmt::Debug for ToolContext {
             .field("reservation_owner", &self.reservation_owner)
             .field("activity_binding", &self.activity_binding)
             .field("brokered_caller", &self.brokered_caller)
+            .field("decision_apply", &self.decision_apply)
             .field("has_orbit_host", &self.orbit_host.is_some())
             .finish()
     }

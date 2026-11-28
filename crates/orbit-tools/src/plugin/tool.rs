@@ -225,11 +225,16 @@ impl PluginTool {
             apply_secret_updates(spec, &self.name, secrets, response.get("secret_updates"));
         }
 
+        // Typed, so a caller that must not read an outcome into a timeout
+        // (a decision apply step) tells it apart without parsing the text.
         if output.timed_out {
-            return Err(OrbitError::Execution(format!(
-                "plugin tool '{}' timed out after {timeout_ms} ms",
-                self.name
-            )));
+            return Err(OrbitError::ExecutionTimeout {
+                timeout_ms,
+                message: format!(
+                    "plugin tool '{}' timed out after {timeout_ms} ms",
+                    self.name
+                ),
+            });
         }
         if !output.success {
             return Err(OrbitError::Execution(format!(

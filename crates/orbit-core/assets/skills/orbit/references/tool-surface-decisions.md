@@ -184,6 +184,27 @@ existing task item when one is present. A standalone item starts at low
 severity. An approve-proposed drain holds the task as `decision_pending`
 while its plugin request is open.
 
-This release records and displays plugin decisions and enforces apply-tool
-consent. Executing an answer awaits apply execution. Older Orbit binaries
+Only a human answers a plugin request, from `orbit decision answer`, a
+dashboard operator session or `orbit.decision.submit`. Precedent and
+automation writers are refused. Answering applies in two steps. First the
+answer is recorded with an `apply` block in state `pending`, and it is
+final. If the plugin is no longer installed and enabled, is turned off in
+this workspace, or its apply tool is revoked or suspended, the answer is
+refused `plugin_unavailable` and nothing is written. On a host that does
+not own the task it is refused `host_not_owner`. Then the apply tool runs
+once, with the operator's authority bounded by the plugin's grants. Its
+input is the pinned `input` plus a reserved `decision` object:
+`request_id`, `answer`, `revision`, `answered_by`, `via` and `note`. The
+plugin re-checks `revision` against its live object. Its writes and its
+audit rows keep the plugin's provenance, plus a `decision` field
+`{request_id, answered_by, via}`, and never the human's label.
+
+The answered request reports `apply_state`: `pending`, `applied`, `failed`
+(with the plugin's own error code as `apply_code`) or `unknown`. `unknown`
+means the call timed out, its process exited before recording an outcome,
+or it stayed pending past the plugin call ceiling plus one minute. The
+plugin's one-line `summary` output, or its error, is `apply_summary`.
+`show`, `list`, the CLI, the dashboard and the `orbit.decision.submit`
+response carry these fields. Nothing retries a `failed` or `unknown` apply:
+inspect it, and the plugin may raise a fresh request. Older Orbit binaries
 do not list plugin requests in mixed-version fleets.

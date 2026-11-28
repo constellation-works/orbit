@@ -911,12 +911,21 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         compat: MigrationCompatibility::Additive,
         apply: plugins::apply_plugin_page_digests,
     },
+    // Plugin decision requests: the human answer an apply call and its
+    // callbacks ran under, on their audit rows. A new nullable column, which
+    // an older binary ignores.
+    Migration {
+        version: 98,
+        name: "audit_decision_provenance",
+        compat: MigrationCompatibility::Additive,
+        apply: audit_events::apply_audit_decision_provenance,
+    },
 ];
 
 /// Highest schema version this binary knows how to produce. Public for
 /// the future `orbit migrate` surface (P3.4), alongside
 /// [`AppliedMigration`] and the `Store` version accessors.
-pub const SUPPORTED_SCHEMA_VERSION: u32 = 97;
+pub const SUPPORTED_SCHEMA_VERSION: u32 = 98;
 
 /// Registry metadata for one schema migration not yet recorded as applied,
 /// as surfaced by `orbit migrate --dry-run` (ORB-10012).

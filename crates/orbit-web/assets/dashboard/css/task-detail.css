@@ -2007,7 +2007,8 @@ input.field-editor-input {
 .decision-answered-list { display: grid; align-content: start; gap: var(--space-6); }
 .decision-answered { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-10); font-size: var(--text-sm); }
 .decision-answered-option { font-weight: 600; color: var(--fg-strong); }
-.decision-answered-meta, .decision-answered-note { color: var(--fg-dim); }
+.decision-answered-meta, .decision-answered-note, .decision-answered-apply { color: var(--fg-dim); }
+.decision-apply-failed, .decision-apply-unknown { color: var(--warn-fg); }
 @media (max-width: 480px) {
   .decision-option { grid-template-columns: minmax(0, 1fr); }
   .decision-option .decision-answer { grid-row: auto; justify-self: start; }

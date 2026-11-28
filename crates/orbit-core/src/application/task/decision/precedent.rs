@@ -128,6 +128,7 @@ impl OrbitRuntime {
             }),
             model: None,
             confirmation: None,
+            apply: None,
         };
         let entry = TaskHistoryEntry {
             at: now,

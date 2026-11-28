@@ -1,24 +1,35 @@
 //! The human answer entry and its per-gate apply transaction.
 
+use orbit_common::security::redaction::redact_sensitive_env_text;
+use orbit_common::security::release::sha256_hex;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{
-    DECISION_ANSWERED_EVENT, DecisionAction, DecisionGate, DecisionRequest, DecisionResolution,
-    PilotAdmissionOperatorRecord, PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
+    DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DecisionAction, DecisionApplied,
+    DecisionApplyOutcome, DecisionApplyProvenance, DecisionApplyRecord, DecisionApplyState,
+    DecisionGate, DecisionRequest, DecisionResolution, PilotAdmissionOperatorRecord,
+    PilotAdmissionVerdict, TaskHistoryEntry, TaskStatus,
 };
+use serde_json::{Value, json};
 
 #[cfg(feature = "test-support")]
 use super::answer_checkpoint;
 use super::{
-    CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, decision_comment, ensure_request_answerable,
+    CANDIDATE_DISCARDED_NOTE, DecisionAnswerEffects, PluginApplyCall, decision_comment,
+    ensure_request_answerable,
 };
 use crate::OrbitRuntime;
 use crate::application::task::TaskRecordUpdateParams;
+use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::application::task::lifecycle::is_application_consent_actor;
 use crate::application::task::params::TaskUpdateParams;
 use crate::application::task::{
-    PilotAdmissionHold, TaskCorpusPort, TaskJobPort, TaskRecords, TaskResidentPort, TriageTarget,
+    ApplyToolAllowlist, PilotAdmissionHold, TaskCorpusPort, TaskJobPort, TaskPluginApplyPort,
+    TaskRecords, TaskResidentPort, TriageTarget,
 };
+
+/// Longest one-line apply outcome summary a `decision_applied` entry keeps.
+const APPLY_SUMMARY_MAX_CHARS: usize = 300;
 
 impl OrbitRuntime {
     /// Apply `answer_id` to the open request `request_id` as the human
@@ -30,6 +41,13 @@ impl OrbitRuntime {
     /// human's. This is deliberately the one apply step: a delegated
     /// channel later submits through it after its own checks, and no
     /// surface re-implements what an answer means per gate.
+    ///
+    /// A `plugin_request` answer applies in two phases (design
+    /// `docs/design/human-decision-channel/2_design.md` §12.4): under the
+    /// task's write lock the answer is recorded with a `pending` apply
+    /// block, which makes it final; with the lock released the plugin's
+    /// apply tool runs once and its outcome is appended as
+    /// `decision_applied`. Nothing retries a failed or unknown apply.
     pub fn answer_decision_request_as_human(
         &self,
         request_id: &str,
@@ -38,7 +56,24 @@ impl OrbitRuntime {
         actor_label: String,
         provenance: Option<String>,
     ) -> Result<DecisionRequest, OrbitError> {
-        self.ensure_coordination_task_write_permitted()?;
+        if let Err(error) = self.ensure_coordination_task_write_permitted() {
+            // A plugin request's effect runs only where its task lives (§12.7).
+            let plugin_request = self
+                .get_decision_request(request_id)
+                .ok()
+                .flatten()
+                .is_some_and(|request| request.gate == DecisionGate::PluginRequest);
+            return Err(if plugin_request {
+                OrbitError::decision_refused(
+                    DecisionRefusalCode::HostNotOwner,
+                    format!(
+                        "decision request `{request_id}` is applied only on the host that owns its task: {error}"
+                    ),
+                )
+            } else {
+                error
+            });
+        }
         if is_automation_actor(&actor_label)
             || actor_label.trim() == orbit_types::task::PRECEDENT_ACTOR
         {
@@ -77,6 +112,7 @@ impl OrbitRuntime {
             .filter(|value| !value.is_empty());
         let mut answered = None;
         let mut deferred = None;
+        let mut plugin_apply = None;
         self.stores()
             .tasks()
             .with_task_write_lock(&task_id, &mut || {
@@ -99,7 +135,7 @@ impl OrbitRuntime {
                 let rejects_blocked = request.gate == DecisionGate::BlockTriage
                     && chosen_option
                         .is_some_and(|option| option.action == Some(DecisionAction::Reject));
-                let compose = || -> Result<_, OrbitError> {
+                let compose = |apply: Option<DecisionApplyRecord>| -> Result<_, OrbitError> {
                     let now = chrono::Utc::now();
                     let resolution = DecisionResolution {
                         request_id: request.id.clone(),
@@ -111,6 +147,7 @@ impl OrbitRuntime {
                         precedent: None,
                         model: None,
                         confirmation: None,
+                        apply,
                     };
                     let entry = TaskHistoryEntry {
                         at: now,
@@ -129,7 +166,7 @@ impl OrbitRuntime {
                     Ok((resolution, entry, corpus_append))
                 };
                 let early = if rejects_blocked {
-                    let (_, entry, corpus_append) = compose()?;
+                    let (_, entry, corpus_append) = compose(None)?;
                     Some(
                         std::iter::once(entry)
                             .chain(corpus_append)
@@ -151,8 +188,10 @@ impl OrbitRuntime {
                     )?
                 };
                 deferred = effects.deferred_approval;
+                plugin_apply = effects.plugin_apply;
                 if early.is_none() {
-                    let (resolution, entry, corpus_append) = compose()?;
+                    let apply = plugin_apply.as_ref().map(|call| call.record.clone());
+                    let (resolution, entry, corpus_append) = compose(apply)?;
                     if lands_handoff {
                         self.land_handoff_decision(&request, &resolution, entry, corpus_append)?;
                     } else {
@@ -181,6 +220,25 @@ impl OrbitRuntime {
         // task's lock is released.
         if let Some(effects) = deferred {
             self.run_deferred_approval_effects(effects);
+        }
+        if let Some(call) = plugin_apply {
+            let task_id = call.task_id.clone();
+            let recorded = self.run_plugin_decision_apply(call);
+            answered = self
+                .get_task_decision_requests(&task_id)?
+                .into_iter()
+                .find(|candidate| candidate.id == request_id);
+            // An apply whose outcome was not recorded, such as a timed-out
+            // call, cannot say whether its effect happened.
+            if !recorded
+                && let Some(apply) = answered
+                    .as_mut()
+                    .and_then(|request| request.resolution.as_mut())
+                    .and_then(|resolution| resolution.apply.as_mut())
+                && apply.state == DecisionApplyState::Pending
+            {
+                apply.state = DecisionApplyState::Unknown;
+            }
         }
         answered.ok_or_else(|| {
             OrbitError::Execution(format!(
@@ -433,14 +491,202 @@ impl OrbitRuntime {
                 )?;
                 Ok(DecisionAnswerEffects::default())
             }
-            DecisionGate::PluginRequest => Err(OrbitError::decision_refused(
-                DecisionRefusalCode::AnswerNotApplicable,
-                "applying answers to plugin decision requests is unavailable in this version",
-            )),
+            DecisionGate::PluginRequest => Ok(DecisionAnswerEffects {
+                plugin_apply: Some(self.admit_plugin_apply(
+                    request,
+                    answer_id,
+                    note,
+                    actor_label,
+                    via,
+                )?),
+                ..Default::default()
+            }),
             DecisionGate::ScriptGrant => {
                 self.answer_script_grant_decision(request, answer_id, actor_label, via)?;
                 Ok(DecisionAnswerEffects::default())
             }
         }
+    }
+
+    /// Phase 1 of a plugin request's apply step, under the task lock: the
+    /// plugin must still be installed, enabled here and in this workspace,
+    /// and its apply tool still allowed at the manifest digest the request
+    /// recorded (§12.5). Any of those failing refuses `plugin_unavailable`
+    /// and writes nothing, so the request stays open.
+    fn admit_plugin_apply(
+        &self,
+        request: &DecisionRequest,
+        answer_id: &str,
+        note: Option<&str>,
+        actor_label: &str,
+        via: &str,
+    ) -> Result<PluginApplyCall, OrbitError> {
+        let unavailable = |why: &str| {
+            OrbitError::decision_refused(
+                DecisionRefusalCode::PluginUnavailable,
+                format!(
+                    "decision request `{}` cannot be applied: {why}; nothing was applied and the request stays open",
+                    request.id
+                ),
+            )
+        };
+        let Some(apply) = request.plugin_apply.as_deref() else {
+            return Err(OrbitError::decision_refused(
+                DecisionRefusalCode::AnswerNotApplicable,
+                format!(
+                    "decision request `{}` names no apply tool; nothing was applied",
+                    request.id
+                ),
+            ));
+        };
+        let installed = self
+            .stores()
+            .host_store()
+            .read()?
+            .plugin()
+            .get(&apply.plugin)?
+            .filter(|row| row.enabled)
+            .ok_or_else(|| unavailable("its plugin is not installed and enabled on this host"))?;
+        if installed.manifest_digest != apply.manifest_digest {
+            return Err(unavailable(
+                "its plugin's installed manifest changed since the request was raised",
+            ));
+        }
+        if !self.plugin_load().is_active(&apply.plugin)
+            || !crate::app::port::TaskPluginApply(self)
+                .plugin_enabled_in_workspace(&apply.plugin)?
+            || !self.tool_registry().is_active(&apply.tool)
+        {
+            return Err(unavailable("its plugin is not enabled in this workspace"));
+        }
+        let allowlist = ApplyToolAllowlist::new(&self.global_root(), self.stores().host_store());
+        allowlist
+            .verify_installed(&installed, &apply.tool)
+            .and_then(|()| allowlist.require_allowed(&apply.tool, &apply.manifest_digest))
+            .map_err(|_| {
+                unavailable(
+                    "its apply tool is not allowed on this host at the manifest digest the request recorded",
+                )
+            })?;
+        let mut input = apply.input.clone();
+        let Some(fields) = input.as_object_mut() else {
+            return Err(unavailable("its pinned apply input is not a JSON object"));
+        };
+        fields.insert(
+            "decision".to_string(),
+            json!({
+                "request_id": request.id,
+                "answer": answer_id,
+                "revision": apply.revision,
+                "answered_by": actor_label,
+                "via": via,
+                "note": note,
+            }),
+        );
+        let pinned = serde_json::to_vec(&apply.input)
+            .map_err(|error| OrbitError::Execution(format!("serialize apply input: {error}")))?;
+        Ok(PluginApplyCall {
+            task_id: request.task_id.clone(),
+            request_id: request.id.clone(),
+            tool: apply.tool.clone(),
+            input,
+            record: DecisionApplyRecord {
+                tool: apply.tool.clone(),
+                input_sha256: sha256_hex(&pinned),
+                revision: apply.revision.clone(),
+                state: DecisionApplyState::Pending,
+                // No backend runs a call past this ceiling, so a pending
+                // apply older than it plus the grace never finished.
+                timeout_ms: Some(orbit_tools::plugin::PLUGIN_TIMEOUT_CEILING_MS),
+                writer_pid: Some(std::process::id()),
+                code: None,
+                summary: None,
+                finished_at: None,
+            },
+            decision: DecisionApplyProvenance {
+                request_id: request.id.clone(),
+                answered_by: actor_label.to_string(),
+                via: via.to_string(),
+            },
+        })
+    }
+
+    /// Phase 2, with the task lock released: run the apply tool once and
+    /// append its `decision_applied` outcome. Returns whether an outcome was
+    /// recorded; a timed-out call records none, so it reads `unknown`. The
+    /// answer stands either way, and nothing retries it.
+    fn run_plugin_decision_apply(&self, call: PluginApplyCall) -> bool {
+        let PluginApplyCall {
+            task_id,
+            request_id,
+            tool,
+            input,
+            decision,
+            ..
+        } = call;
+        let result =
+            crate::app::port::TaskPluginApply(self).run_decision_apply_tool(&tool, input, decision);
+        let (outcome, code, summary) = match result {
+            Ok(output) => (
+                DecisionApplyOutcome::Applied,
+                None,
+                output.get("summary").and_then(Value::as_str).map(one_line),
+            ),
+            Err(error) if error.is_timeout() => {
+                tracing::warn!(
+                    request = %request_id,
+                    tool = %tool,
+                    "decision apply tool timed out; its outcome is unknown and is not retried"
+                );
+                return false;
+            }
+            Err(error) => (
+                DecisionApplyOutcome::Failed,
+                Some(error.wire_code().to_string()),
+                Some(one_line(&redact_sensitive_env_text(&error.to_string()))),
+            ),
+        };
+        let finished_at = chrono::Utc::now();
+        let applied = DecisionApplied {
+            request_id: request_id.clone(),
+            outcome,
+            code,
+            summary,
+            finished_at,
+        };
+        let entry = TaskHistoryEntry::new(finished_at, SYSTEM_ACTOR_LABEL, DECISION_APPLIED_EVENT)
+            .with_note(serde_json::to_string(&applied).ok())
+            .with_operation_id(Some(request_id.clone()));
+        let written = self
+            .stores()
+            .tasks()
+            .with_task_write_lock(&task_id, &mut || {
+                self.stores().task_records().update(
+                    &task_id,
+                    TaskRecordUpdateParams {
+                        actor: SYSTEM_ACTOR_LABEL.to_string(),
+                        append_history: vec![entry.clone()],
+                        ..Default::default()
+                    },
+                )?;
+                Ok(())
+            });
+        if let Err(error) = written {
+            tracing::warn!(
+                request = %request_id,
+                "could not record the decision apply outcome: {error}"
+            );
+            return false;
+        }
+        true
+    }
+}
+
+/// `text` on one line, at most [`APPLY_SUMMARY_MAX_CHARS`] characters.
+fn one_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(APPLY_SUMMARY_MAX_CHARS) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
     }
 }

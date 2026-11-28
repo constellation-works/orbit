@@ -1252,6 +1252,18 @@ render `apply_state` (with `apply_code` and `apply_summary`) beside the answer. 
 submit response returns it, so `decision-mail`'s confirmation or refusal mail states what
 actually happened, not only that the answer was recorded.
 
+**As implemented.** No backend's own timeout is visible to core, so the `pending`
+block records the plugin call ceiling (`PLUGIN_TIMEOUT_CEILING_MS`, 300 s) as
+`timeout_ms`, plus the writer's process id as `writer_pid`. A pending apply whose writer
+process is gone reads `unknown` only on the host that wrote it. A plugin call that times
+out records no `decision_applied`; the answer response reports `unknown`. Exec and MCP
+backends report a timeout as a typed timeout error, so core can tell it from a failure.
+The apply call's audit row, and the rows of the callbacks it makes, store the `decision`
+provenance in a new `audit_events.decision_json` column (store migration v98). The
+answered request's JSON adds top-level `apply_state`, `apply_code` and `apply_summary`
+beside the `apply` block in its resolution. The dashboard authorizes a `plugin_request`
+answer with the same operator-only operation as a plugin page action (`plugin.page_action`).
+
 ### 12.5 Operator consent: the apply-tool allowlist
 
 A human answer is consent to one effect. It is not consent for a plugin to run tools at
