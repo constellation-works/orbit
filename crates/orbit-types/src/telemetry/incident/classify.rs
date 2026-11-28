@@ -92,6 +92,9 @@ pub fn classify_failure(
     if DENIAL_MARKERS.iter().any(|marker| message.contains(marker)) {
         return FailureClass::Denied;
     }
+    if is_delivery_outcome(&message) {
+        return FailureClass::Expected;
+    }
     if EXPECTED_FAILURE_MARKERS
         .iter()
         .any(|marker| message.contains(marker))
@@ -99,6 +102,44 @@ pub fn classify_failure(
         return FailureClass::Expected;
     }
     FailureClass::Unexpected
+}
+
+// Audit rows retain the action and message, but not the typed refusal. Match
+// known decision shapes within that action; a generic "stays in review" also
+// occurs on forge and executor faults and is not sufficient evidence.
+fn is_delivery_outcome(message: &str) -> bool {
+    fn refusal<'a>(message: &'a str, action: &str) -> Option<&'a str> {
+        [
+            format!("deterministic action `{action}` refused: "),
+            format!("deterministic action {action} refused: "),
+        ]
+        .iter()
+        .find_map(|prefix| message.split_once(prefix).map(|(_, reason)| reason))
+    }
+
+    if let Some(reason) = refusal(message, "review_gate_settle") {
+        return ["reject", "incomplete"].iter().any(|verdict| {
+            reason
+                .strip_prefix(&format!("review_gate_blocked: verdict {verdict}"))
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with([' ', ';', '(']))
+        });
+    }
+    let Some(reason) = refusal(message, "pr_complete") else {
+        return false;
+    };
+    if reason.starts_with("delivery_evidence_stale:") {
+        return true;
+    }
+    if !reason.contains("the task stays in review") || !reason.starts_with("pr_complete: ") {
+        return false;
+    }
+    (reason.starts_with("pr_complete: timed out after ")
+        && reason.contains(" waiting for pull request ")
+        && reason.contains(" to merge"))
+        || (reason.starts_with("pr_complete: pull request #")
+            && (reason.contains("no authorized conflict repair is admitted")
+                || reason.contains("was closed without being merged")
+                || reason.contains("has no workflow run and no run of any required check")))
 }
 
 fn is_conformance_failure_summary(message: &str) -> bool {
