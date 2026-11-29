@@ -117,11 +117,9 @@ impl OrbitRuntime {
                 ),
             })?;
         }
-        // Held from the registration read through the apply: a revoke or
-        // rotation cannot land between the check and the apply, and two
-        // presentations of one token must not both pass the single-use check.
-        // Nothing this path reaches takes the same lock.
-        let _submission = self.lock_decision_channel_store()?;
+        // Keep registration and token checks serialized through the durable
+        // answer. Release before post-commit effects can call a slow plugin.
+        let submission = self.lock_decision_channel_store()?;
         let registration = self.active_registration(&params.channel)?;
         check_transport_evidence(&params, &registration)?;
         if registration.require_dkim_verification
@@ -239,12 +237,13 @@ impl OrbitRuntime {
             "decision-channel {} (request {}, token sha256:{fingerprint})",
             registration.channel, request.id
         );
-        self.answer_decision_request_as_human(
+        self.answer_decision_request_as_human_with_commit_hook(
             &request.id,
             answer_id,
             note.map(str::to_string),
             registration.human.clone(),
             Some(provenance),
+            || drop(submission),
         )
     }
 
