@@ -15,8 +15,9 @@ use crate::runtime::engine::crew::{
 };
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
-use orbit_types::identity::Crew;
+use orbit_types::identity::{Crew, same_crew_family};
 use orbit_types::task::{CrewSource, Task, is_valid_orb_task_id};
+use orbit_types::workflow::CrewExclusionSource;
 use serde_json::Value;
 
 impl OrbitRuntime {
@@ -89,7 +90,7 @@ impl OrbitRuntime {
     ///
     /// An automatic assignment (a complexity, type or purpose pool, or the
     /// default) is drawn again from its own pool. An explicit crew or a legacy
-    /// pin is drawn again, from its complexity pool, only under
+    /// pin excluded by a provider usage limit is drawn again, from its complexity pool, only under
     /// `workflow.provider_limit_explicit_crews = "pool"`; under `wait` it
     /// keeps waiting. The pool is the configured one, narrowed by the
     /// executor's own window and host OS alone: this host's readings, holds
@@ -136,7 +137,15 @@ impl OrbitRuntime {
                 self.unheld_task_crew_candidates(&view, &pools, host)?
             }
             None if self.provider_limit_policy().explicit_crews
-                == ProviderLimitExplicitCrews::Pool =>
+                == ProviderLimitExplicitCrews::Pool
+                && crews.excluded.iter().any(|exclusion| {
+                    same_crew_family(&exclusion.crew, drawn)
+                        && exclusion.source == CrewExclusionSource::ProviderLimit
+                })
+                && !crews.excluded.iter().any(|exclusion| {
+                    same_crew_family(&exclusion.crew, drawn)
+                        && exclusion.source != CrewExclusionSource::ProviderLimit
+                }) =>
             {
                 match self.complexity_pool_candidates(task.complexity, &pools, host)? {
                     Some(pool) => pool,
