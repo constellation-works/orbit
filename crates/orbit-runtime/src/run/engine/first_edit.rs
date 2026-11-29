@@ -14,11 +14,10 @@
 //! capture holds only the calls of its surviving suffix, which a first edit
 //! there would misplace, so it has no score and is flagged incomplete instead.
 
-use std::collections::{HashMap, HashSet};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::InvocationQuery;
+use std::collections::{HashMap, HashSet};
 
 use crate::RuntimeKernel;
 use crate::run::cost::IMPLEMENT_INVOCATION_IDS;

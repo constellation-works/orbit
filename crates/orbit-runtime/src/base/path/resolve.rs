@@ -1,20 +1,18 @@
 //! Global and workspace Orbit root discovery (`resolve_global_root`, workspace root lookup); imports `paths`, `base::managed_env`, `orbit-common`, and `orbit-config`.
 
-use orbit_common::env_vars;
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
-use serde::Deserialize;
-
-use super::paths;
-use crate::base::managed_env::managed_dispatch_context_from_env;
-
+use orbit_common::env_vars;
 /// Registry locator emitted to children of an Orbit-managed run.
 ///
 /// Unlike `ORBIT_ROOT`, this selects only the host-global registry and never
 /// changes workspace root discovery or bootstrap ownership.
 use orbit_common::env_vars::ORBIT_REGISTRY_ROOT as ORBIT_REGISTRY_ROOT_ENV;
+use serde::Deserialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::paths;
+use crate::base::managed_env::managed_dispatch_context_from_env;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedOrbitRoots {

@@ -1,11 +1,5 @@
 //! Routine and machine clock operations for the dashboard [ORB-10875].
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -22,7 +16,6 @@ use orbit_common::governance::authorization::{
 };
 use orbit_core::Core;
 use orbit_core::app::DashboardOrigin;
-pub(super) use orbit_core::app::dashboard_authorize as authorized_caller;
 use orbit_core::app::routine::{
     self, ClockAction, ClockControl, ClockControlled, Command, DashboardWrite, DashboardWritten,
     ListedRoutine, Outcome,
@@ -33,11 +26,18 @@ use orbit_core::app::routine::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use super::{blocking, map_runtime_error};
+use crate::state::{DashboardState, WsCore};
+
+pub(super) use orbit_core::app::dashboard_authorize as authorized_caller;
 // Compatibility shim. Retirement: callers import `crate::runtime_memo::RoutineMemoKey`.
 pub(crate) use crate::runtime_memo::RoutineMemoKey;
-use crate::state::{DashboardState, WsCore};
 
 /// Freshness bound of a served routine health body. Sampled fires, pauses and
 /// definition or config edits change the memo key and recompute at once. Job

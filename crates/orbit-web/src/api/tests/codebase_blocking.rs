@@ -15,15 +15,14 @@
 //! shared by the miss and hit paths, so the warm pend covers both; the cold
 //! miss payload below locks that the miss path still answers correctly.
 
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use orbit_core::test_support::{FixtureRuntime, fixture_core};
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
-
-use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
-use orbit_core::test_support::{FixtureRuntime, fixture_core};
 use tokio::sync::oneshot;
 use tower::ServiceExt;
 

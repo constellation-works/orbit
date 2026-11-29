@@ -5,8 +5,6 @@
 #[path = "codebase/fixtures.rs"]
 mod fixtures;
 
-use std::fs;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::gc::test_support as gc;
@@ -19,10 +17,11 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
 use serde_json::{Value, json};
+use std::fs;
 
 use super::support::{Fixture, isolated, json_ok};
-
 use fixtures::*;
+
 pub(super) use fixtures::{
     TaskEventFixture, add, add_with_status, append_event, append_row, bundle_dir, init_repo, land,
     pilot_receipt, pilot_receipt_with, pilot_run, reserve, reserve_request, seed_pilot_run,

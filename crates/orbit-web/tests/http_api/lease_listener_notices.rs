@@ -3,9 +3,6 @@
 //! answer as on other routes, streams end with the listener, and an Orbit of
 //! another intake protocol version is refused.
 
-use std::path::Path;
-use std::time::Duration;
-
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
@@ -20,6 +17,8 @@ use orbit_web::lease_intake::{
 };
 use orbit_web::lease_listener::{lease_listener_router, serve_lease_listener_on};
 use serde_json::{Value, json};
+use std::path::Path;
+use std::time::Duration;
 use tokio::net::TcpStream;
 use tower::ServiceExt;
 

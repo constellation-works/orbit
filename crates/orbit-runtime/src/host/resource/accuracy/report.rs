@@ -1,11 +1,10 @@
 //! Pair forecasts with measured minutes and classify missing observations.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use orbit_store::contract::{
     AdmissionForecastRecord, DeliveryRunInterval, DeliveryRunResources, HostResourceMinute,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::attribution;
 use super::shadow::shadow_decisions;

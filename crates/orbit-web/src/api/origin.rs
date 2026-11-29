@@ -1,7 +1,3 @@
-use std::net::IpAddr;
-use std::str::FromStr;
-use std::sync::Arc;
-
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::uri::Authority;
@@ -9,6 +5,9 @@ use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Json, Response};
 use serde_json::json;
+use std::net::IpAddr;
+use std::str::FromStr;
+use std::sync::Arc;
 use url::Url;
 
 use crate::state::{AlreadyRecorded, RefusalReason, RemoteAccess, TrustedHosts};

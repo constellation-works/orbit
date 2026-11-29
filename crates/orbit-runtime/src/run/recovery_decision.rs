@@ -16,10 +16,6 @@
 //! nothing written before the allocation, or for another invocation, can
 //! carry it.
 
-use std::fs;
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::security::token;
 use orbit_engine::{
@@ -27,6 +23,9 @@ use orbit_engine::{
     StepRecoveryDecisionSlot, StepRecoveryVerdict,
 };
 use serde::Deserialize;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
 /// Directories from the worktree root to the slot directory.
 const SLOT_COMPONENTS: [&str; 3] = [".orbit", "tmp", "step-recovery"];

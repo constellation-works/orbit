@@ -13,15 +13,13 @@
 //! suffix of the invocation's calls, so it has no first-edit score either: it
 //! is counted as an incomplete trace, never as a measurement.
 
-use crate::state::run_read;
-use orbit_core::app::run::Command as RunCommand;
-use std::collections::{BTreeMap, HashMap};
-
 use axum::extract::{Query, State};
 use axum::response::Response;
 use orbit_core::Core;
+use orbit_core::app::run::Command as RunCommand;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
 
 use super::super::map_runtime_error;
 use super::metrics::DiagnosticsRange;
@@ -29,6 +27,7 @@ use super::trend::{
     CohortCell, CohortFilters, CohortSeriesMap, CohortWindowData, MIN_TASKS, available_tags_json,
     average, memoized_trend_response, trimmed_non_empty,
 };
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 #[derive(Deserialize, Default)]

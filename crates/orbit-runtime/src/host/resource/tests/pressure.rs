@@ -1,6 +1,7 @@
+use orbit_config::ConfigSnapshot;
+
 use super::super::pressure::ResourcePressureEvaluator;
 use super::fixtures::sample;
-use orbit_config::ConfigSnapshot;
 
 // Deterministic interleaving through the schema-1 shared file, without ambient
 // host pressure or sleeps. Each pass starts with a fresh evaluator, as separate

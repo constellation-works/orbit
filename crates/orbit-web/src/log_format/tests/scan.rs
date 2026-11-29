@@ -1,17 +1,16 @@
 // A Health › Incidents › Errors refresh bounds matches to its requested window.
+use chrono::{DateTime, Duration, Utc};
+use orbit_cmd::log_format::{Filters, LevelFilter};
+use serde_json::{Value, json};
 use std::cell::Cell;
 use std::fs;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use chrono::{DateTime, Duration, Utc};
-use serde_json::{Value, json};
-
 use super::super::scan::{
     VALUE_PARSES, parse_matching_event, read_recent_matching_events_across_segments_with,
 };
-use orbit_cmd::log_format::{Filters, LevelFilter};
 
 const BLOCK: usize = 64 * 1024;
 

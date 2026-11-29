@@ -1,10 +1,9 @@
 //! Path normalization, tilde/token expansion, and Git-root path helpers; imports `orbit-common` only.
 
-use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::git::run_git;
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 
 pub const ORBIT_ROOT_TOKEN: &str = "{{ORBIT_ROOT}}";
 

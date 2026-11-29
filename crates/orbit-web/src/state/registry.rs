@@ -1,7 +1,7 @@
-use super::*;
-
 use orbit_cmd::registry_runtime;
 use orbit_types::workspace::WorkspaceRegistry;
+
+use super::*;
 
 /// Where a refresh reloads the servable workspace set from. Present only in the
 /// registry-backed mode built by [`crate::serve::build_state`].

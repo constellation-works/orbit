@@ -11,15 +11,14 @@
 //! Bubblewrap gives the agent a private `/tmp`, and macOS agents can write the
 //! shared temporary roots.
 
-use std::fs;
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::process::ancestry::{ProcessStartKey, process_start_key};
 use orbit_common::security::token;
+use std::fs;
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
 
 /// The broker root, relative to the global root.
 pub(crate) const BROKER_DIR: &str = "state/plugin-broker";

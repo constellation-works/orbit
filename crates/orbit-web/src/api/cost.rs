@@ -1,9 +1,6 @@
 //! `GET /api/cost`: managed-execution cost and token usage for the dashboard
 //! Cost page.
 
-use crate::runtime_memo::{DASHBOARD_POLL_MEMO_TTL, Served};
-use crate::state::WsCore;
-use crate::state::{DashboardState, Ws};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -12,6 +9,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::map_runtime_error;
+use crate::runtime_memo::{DASHBOARD_POLL_MEMO_TTL, Served};
+use crate::state::WsCore;
+use crate::state::{DashboardState, Ws};
 
 /// Query-string shape for `GET /api/cost`.
 ///

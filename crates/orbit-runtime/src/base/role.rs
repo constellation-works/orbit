@@ -1,10 +1,9 @@
 //! The process's role, resolved once when [`Base`](super::Base) is built.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workspace::WorkspaceCheckoutRole;
+use std::sync::Arc;
 
 use super::binding::WorkspaceRuntimeBinding;
 use crate::RuntimeKernel;

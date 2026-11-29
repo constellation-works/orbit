@@ -8,7 +8,6 @@
 //! reading `answered`. A stale answer is refused by core and changes
 //! nothing.
 
-use crate::state::run_read;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
@@ -24,6 +23,7 @@ use serde_json::json;
 use super::routines::{authorization_denied, authorized_caller};
 use super::tasks::human_comment_author;
 use super::{bad_request, blocking, non_empty_string, server_error};
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws, WsCore};
 
 /// Body of `POST /api/decisions/:id/answer`.

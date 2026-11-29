@@ -1,12 +1,13 @@
 //! Lease listener configuration validation.
 
-use super::{LeaseListenerLimits, tls};
 use orbit_auth::client_address::{LeaseClientAddressPolicy, TrustedProxies};
 use orbit_common::OrbitError;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+
+use super::{LeaseListenerLimits, tls};
 
 /// The former `lease.listener.limits.failed_auth` default, fixed when the key
 /// was removed [ORB-22808].

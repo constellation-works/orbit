@@ -32,7 +32,6 @@ use orbit_store::contract::{
     WorkspaceClaimAcquireParams, WorkspaceClaimCheckParams, WorkspaceClaimHolder,
     WorkspaceClaimReleaseParams,
 };
-
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 

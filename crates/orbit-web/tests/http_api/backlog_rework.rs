@@ -1,9 +1,5 @@
 //! Regression costs must be visible at the public forecast boundary.
 
-use super::backlog_forecast::{
-    ENDPOINT, backlog_task, completed, forecast_tick, history, prediction,
-};
-use super::support::{Fixture, isolated, json_ok};
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::test_support::fixture_store;
 use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
@@ -13,6 +9,11 @@ use orbit_types::task::{
     TaskEnvelopeV2, TaskEventRowV2, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
 };
 use serde_json::{Value, json};
+
+use super::backlog_forecast::{
+    ENDPOINT, backlog_task, completed, forecast_tick, history, prediction,
+};
+use super::support::{Fixture, isolated, json_ok};
 
 const WIDE: [&str; 3] = ["file:risky.rs", "file:risky-a.rs", "file:risky-b.rs"];
 

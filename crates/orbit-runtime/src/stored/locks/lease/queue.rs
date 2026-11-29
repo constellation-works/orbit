@@ -11,14 +11,13 @@
 //! is how a task's settlement or a task reservation's release reaches the
 //! queue.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{
     LeaseExpandParams, LeaseMode, LeaseQueueGrant, LeaseQueueGrantParams, LeaseQueueKind,
 };
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
 use super::super::command::{

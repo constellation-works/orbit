@@ -1,10 +1,9 @@
 //! Host process and PID-namespace bindings for managed workers.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 #[cfg(unix)]
 use orbit_store::recovery_authority::RecoveryAuthorityReadOnly;
+use std::path::Path;
 
 use super::certificate::RecoveryAuthority;
 #[cfg(unix)]

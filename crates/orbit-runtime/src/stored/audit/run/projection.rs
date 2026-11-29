@@ -1,12 +1,11 @@
 //! Pure projections of a run's already-read v2 audit trail: steps, provider
 //! processes, recovery attempts, and invocation blob previews.
 
-use std::collections::{HashMap, HashSet};
-
 use chrono::{DateTime, Utc};
 use orbit_common::process::identity::{ProcessLiveness, probe_process_stopped};
 use orbit_common::security::redaction::redact_all;
 use orbit_common::storage::blob_store::BlobStore;
+use std::collections::{HashMap, HashSet};
 
 use super::body::{RunTrailBody, RunTrailEnvelope, RunTrailRow};
 use super::outcome::AuditStepOutcome;

@@ -1,7 +1,9 @@
 //! Fixed-time samples for the retained shared-pressure history fixtures.
-use super::super::{DiskSample, HostResourceSample};
+
 use chrono::{TimeZone, Utc};
 use std::path::PathBuf;
+
+use super::super::{DiskSample, HostResourceSample};
 
 pub(super) fn sample(
     second: i64,

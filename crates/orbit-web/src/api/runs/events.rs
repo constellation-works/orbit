@@ -1,7 +1,6 @@
 //! Run audit events, invocation logs, and bounded log previews, each read from
 //! the workspace that holds the run on this host ([`super::locate`]).
 
-use crate::state::DashboardState;
 use axum::extract::{Path, Query, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -14,6 +13,7 @@ use super::super::{
     map_runtime_error, validate_id,
 };
 use super::locate::{RunLookupFailure, requested_workspace, with_run};
+use crate::state::DashboardState;
 
 const RUN_EVENTS_DEFAULT_LIMIT: usize = 100;
 

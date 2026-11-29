@@ -15,11 +15,10 @@
 //! too: admission resumes on its own either way. Other platforms have no probe
 //! and report no schedule.
 
-use std::io;
-use std::sync::Arc;
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
+use std::io;
+use std::sync::Arc;
 
 pub use crate::base::config::HOST_SHUTDOWN_HOLD_MINUTES;
 

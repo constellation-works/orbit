@@ -2,13 +2,12 @@
 //! Each tick ends with a queue pass, so a hard lease waiting on a task that
 //! settled or a reservation that ended is granted within one tick.
 
-use std::time::Instant;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GitAncestry, git_ancestry};
 use orbit_store::contract::{LeaseRecord, LeaseReleaseParams, TaskReservationReleaseReason};
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::json;
+use std::time::Instant;
 
 use super::super::audit::{emit_expired_lease_events, record_lease_audit_event};
 use super::super::command::{workspace_orbit_dir, workspace_task_reservation_id};

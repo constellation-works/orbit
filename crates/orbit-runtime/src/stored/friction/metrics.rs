@@ -1,7 +1,5 @@
 //! Friction family and rate metrics for the stats projection.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{Datelike, TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_types::identity::{
@@ -9,6 +7,7 @@ use orbit_types::identity::{
 };
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::WorkspaceFrictions;
 

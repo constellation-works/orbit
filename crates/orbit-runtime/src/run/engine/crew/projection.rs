@@ -1,10 +1,11 @@
-use crate::RuntimeKernel;
 use orbit_common::OrbitError;
 use orbit_types::identity::{Crew, HumanCrew};
 use orbit_types::record::{CREW_DISCOVERY_SCHEMA_VERSION, CrewDiscoveryEntryV1, CrewDiscoveryV1};
 use orbit_types::task::Task;
 use serde::Serialize;
 use serde_json::Value;
+
+use crate::RuntimeKernel;
 
 /// Runtime crew registry projection for dashboard/API consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

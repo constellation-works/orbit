@@ -1,6 +1,5 @@
 //! Compact all-status task matches for the shared dashboard search.
 
-use crate::state::run_read;
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::run::Command as RunCommand;
@@ -10,6 +9,7 @@ use serde_json::json;
 
 use super::{bad_request, blocking_join, workspaces};
 use crate::state::DashboardState;
+use crate::state::run_read;
 
 const SEARCH_RESULT_LIMIT: usize = 8;
 

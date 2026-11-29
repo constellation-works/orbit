@@ -8,10 +8,9 @@ use orbit_store::V2AuditEventFilter;
 use orbit_types::workflow::activity_job::{ScriptExecutionRecord, V2_EVENT_TYPE_SCRIPT_EXECUTION};
 use serde_json::Value;
 
-use crate::RuntimeKernel;
-
 use super::body::{RunTrailBody, RunTrailRow, RunTrailScriptExecution};
 use super::trail::RunAuditEvent;
+use crate::RuntimeKernel;
 
 const SCRIPT_HISTORY_PAGE_SIZE: usize = 500;
 

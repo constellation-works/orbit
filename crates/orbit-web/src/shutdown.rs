@@ -1,8 +1,7 @@
 //! SIGINT and SIGTERM future the dashboard server awaits to begin graceful shutdown.
 
-use std::future::Future;
-
 use orbit_common::OrbitError;
+use std::future::Future;
 
 /// Prepare shutdown notification, installing Unix handlers before returning.
 pub(crate) fn shutdown_signal() -> Result<impl Future<Output = ()> + Send, OrbitError> {

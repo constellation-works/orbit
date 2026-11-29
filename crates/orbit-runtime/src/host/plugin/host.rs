@@ -7,12 +7,6 @@
 //! diagnostic and registered inactive; every built-in and every other plugin is
 //! untouched.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
-
-use serde_json::Value;
-
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_store::Store;
 use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
@@ -27,6 +21,10 @@ use orbit_types::plugin::{
 };
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::McpToolScope;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 
 use super::backend::{plugin_backend, plugin_tool};
 use super::cache::load_installed_plugin;

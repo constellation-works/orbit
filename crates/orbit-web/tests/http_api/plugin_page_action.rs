@@ -4,14 +4,13 @@
 //! issued for exactly that plugin, page, tool and input. Every run request,
 //! refused or run, is audited with the web session.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-
 use orbit_core::adapter::command::{PluginAddOptions, PluginEnableOptions};
 use orbit_core::app::plugin;
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
 use serde_json::{Value, json};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 use super::support::{Fixture, Server, isolated, json_ok};
 

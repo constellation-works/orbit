@@ -16,7 +16,6 @@ use axum::response::{IntoResponse, Json, Response};
 use orbit_common::OrbitError;
 use orbit_core::app::agent::{self as agent_app, Command, Outcome};
 use orbit_core::app::agent::{AgentFacts, AgentQuery, AgentRole, CiFailureQuery, RankQuery};
-
 use serde::Deserialize;
 
 use super::{bad_request, blocking, map_runtime_error};

@@ -1,7 +1,5 @@
 //! Auto-task inspection and definition controls for the dashboard.
 
-use std::sync::Arc;
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -20,6 +18,7 @@ use orbit_core::app::auto_task::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
 use super::map_runtime_error;
 use super::routines::{

@@ -3,16 +3,6 @@
 //! the failed-authentication limit and audit rows without secrets. Each test
 //! uses its own temporary token store and touches no Orbit state.
 
-use std::io::{self, Read, Write};
-use std::net::{Shutdown, SocketAddr};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
-
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -23,10 +13,18 @@ use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
 };
 use orbit_auth::store::LeaseTokenStore;
-use serde_json::{Value, json};
-use tower::ServiceExt;
-
 use orbit_web::lease_listener::{LeaseListenerConfig, lease_listener_router};
+use serde_json::{Value, json};
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use tower::ServiceExt;
 
 const PEER: &str = "192.0.2.10:50000";
 

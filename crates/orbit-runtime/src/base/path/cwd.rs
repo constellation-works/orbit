@@ -1,9 +1,8 @@
 //! Shared working-directory confinement for operator host tools.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::cwd::confine_workspace_cwd;
+use std::path::PathBuf;
 
 use crate::RuntimeKernel;
 use crate::UNBOUND_DATA_DIR_PARTITION_ID;

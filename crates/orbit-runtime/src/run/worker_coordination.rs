@@ -2,11 +2,10 @@
 //! becomes a claimed worker and how a worker process is recorded. What a worker
 //! sends its owner is in `run/transport.rs`.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_tools::OwnerCoordinator;
 use orbit_types::tool::WorkerInvocation;
+use std::sync::Arc;
 
 use crate::RuntimeKernel;
 

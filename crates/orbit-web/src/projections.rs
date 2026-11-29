@@ -2,14 +2,13 @@
 //! base the CLI shares (`orbit_types::telemetry::audit_event_base_json`), and
 //! the cached [`TaskRiskinessModel`] task reads lend the task app.
 
-use std::sync::Arc;
-
 use orbit_core::Core;
 use orbit_core::app::codebase::TaskRiskinessModel;
 use orbit_core::app::run::Command;
 use orbit_types::telemetry::AuditEvent;
 use orbit_types::telemetry::audit_event_base_json;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use crate::runtime_memo::{TASK_RISKINESS_STALE_LIMIT, TASK_RISKINESS_TTL};
 use crate::state::{DashboardState, run_read};

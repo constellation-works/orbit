@@ -1,9 +1,8 @@
 //! Which profile describes a delivery: its own key, or the fallback chain.
 
-use std::sync::Arc;
-
 use orbit_types::workflow::AUTO_TASK_TAG_PREFIX;
 use serde::Serialize;
+use std::sync::Arc;
 
 use super::{BaseClass, ProfileSet, ResourceProfile};
 

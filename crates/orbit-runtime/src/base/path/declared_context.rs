@@ -1,9 +1,8 @@
 //! Canonical declared context selectors of a task, resolved against a
 //! workspace root without consulting the filesystem.
 
-use std::path::Path;
-
 use orbit_common::fs::selector::canonical_selector_in_workspace;
+use std::path::Path;
 
 /// One task's declared context selectors, canonicalized against a workspace
 /// root without consulting the filesystem for the target's existence.

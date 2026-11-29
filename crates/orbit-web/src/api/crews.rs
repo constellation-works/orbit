@@ -1,11 +1,12 @@
 //! Crew registry handlers.
 
-use crate::state::run_read;
-use crate::state::{DashboardState, Ws};
 use axum::extract::{RawQuery, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::app::run::Command as RunCommand;
 use serde_json::json;
+
+use crate::state::run_read;
+use crate::state::{DashboardState, Ws};
 
 pub(super) async fn list_crews(Ws(runtime): Ws) -> Response {
     match run_read(&runtime, RunCommand::crew_registry()) {

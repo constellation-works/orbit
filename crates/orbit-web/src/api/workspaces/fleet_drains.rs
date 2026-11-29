@@ -1,16 +1,15 @@
 //! `GET /api/fleet/drains`: one readiness row per registered workspace.
 
-use crate::state::run_read;
-use orbit_core::app::run::Command as RunCommand;
-use std::collections::{BTreeMap, HashSet};
-
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::workspace::FleetReadinessFacts;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
 
 use super::super::blocking;
 use super::fan_out::fan_out;
+use crate::state::run_read;
 use crate::state::{DashboardState, Pinned};
 
 /// `GET /api/fleet/drains` — one observational readiness row per registered

@@ -13,11 +13,10 @@ pub use projection::{
     ConfiguredCrewProjection, ConfiguredCrewRegistryProjection, ResolvedCrewProjection,
     TaskCrewRead,
 };
+#[expect(unused_imports, reason = "preserve the crate-visible crew helper path")]
+pub(crate) use run_input::job_dispatches_agent;
 pub use run_input::{
     BundleCrews, ClaimedTaskSnapshot, TASK_PILOT_JOB, claimed_task_from_input, loaded_job_name,
     mixed_bundle_crew_error, normalized_task_crew, run_input_crew_override,
     task_ids_for_crew_resolution,
 };
-
-#[expect(unused_imports, reason = "preserve the crate-visible crew helper path")]
-pub(crate) use run_input::job_dispatches_agent;

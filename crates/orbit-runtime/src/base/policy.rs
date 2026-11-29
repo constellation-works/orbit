@@ -1,13 +1,12 @@
 //! Authorization policy data, caller capability resolution, and execution policy bundle.
 
-use std::collections::BTreeSet;
-
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, CallerProvenance,
 };
 use orbit_config::{CodexExecutionPolicy, ExecutionEnvPolicy};
 use orbit_policy::PolicyEngine;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
+use std::collections::BTreeSet;
 
 /// Canonical tool name of the delegated-human decision submission, named once for its admission.
 pub(crate) const DECISION_SUBMIT_OPERATION_ID: &str = "orbit.decision.submit";

@@ -1,8 +1,5 @@
 //! Detection and cleanup of stale task reservations.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{
     ActiveTaskReservation, ReleasedTaskReservation, TaskReservationReleaseByOwnerParams,
@@ -11,9 +8,10 @@ use orbit_store::contract::{
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRun;
 use serde_json::json;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::RuntimeKernel;
-
 use crate::stored::locks::{
     emit_expired_reservation_events, emit_task_lock_release_event, workspace_orbit_dir,
     workspace_task_reservation_id,

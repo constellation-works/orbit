@@ -1,4 +1,3 @@
-use super::support::{Fixture, Server, isolated};
 use axum::http::{HeaderValue, StatusCode, header};
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
@@ -13,6 +12,8 @@ use reqwest::blocking::Response;
 use serde_json::{Value, json};
 use std::io::Read;
 use std::sync::Arc;
+
+use super::support::{Fixture, Server, isolated};
 
 const SECRET_CONTENT: &str = "TOP-SECRET-OUTSIDE-ARTIFACT-ROOT";
 

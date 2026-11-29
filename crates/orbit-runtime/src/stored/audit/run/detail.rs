@@ -13,15 +13,12 @@
 //! so in [`BoundedRunDetail::complete`] rather than presenting a partial
 //! view as the whole history.
 
-use std::collections::{HashMap, HashSet};
-
 use orbit_common::OrbitError;
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::storage::blob_store::BlobStore;
-use orbit_store::{V2AuditEventRow, V2AuditRepository};
-
-use crate::RuntimeKernel;
 use orbit_store::{Snapshot, V2AuditEventFilter};
+use orbit_store::{V2AuditEventRow, V2AuditRepository};
+use std::collections::{HashMap, HashSet};
 
 use super::body::{RunTrailBody, RunTrailRow};
 use super::projection::{
@@ -32,6 +29,7 @@ use super::trail::{
     MAX_PROVIDER_PROCESSES, RunAuditEvent, RunAuditStep, RunCliInvocationRecord,
     RunExecutionProgress, STEP_LIFECYCLE_KINDS,
 };
+use crate::RuntimeKernel;
 
 const SOURCE: &str = "v2_envelope";
 /// Rows that decide which provider child a later row belongs to.

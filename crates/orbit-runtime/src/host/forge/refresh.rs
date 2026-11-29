@@ -3,10 +3,6 @@
 //! without touching the working tree or index) and GitHub's single-merge-commit
 //! `update-branch` request.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{GitAncestry, git_ancestry};
 use orbit_exec::{
@@ -14,6 +10,9 @@ use orbit_exec::{
 };
 use orbit_types::plugin::is_full_commit_id;
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::time::Duration;
 
 use super::{
     FORGE_QUOTA_CALLER, PullRequestRefreshOutcome, forge_refused_request, view_pull_request,

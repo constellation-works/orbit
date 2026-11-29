@@ -1,9 +1,8 @@
 //! The Fleet counters at their rolling-window cutoffs, with fixed timestamps.
 
+use chrono::{DateTime, Duration, TimeZone, Utc};
 use std::net::IpAddr;
 use std::sync::Arc;
-
-use chrono::{DateTime, Duration, TimeZone, Utc};
 
 use crate::state::remote_access::MAX_REFUSAL_KEYS;
 use crate::state::{RefusalReason, RemoteAccess};

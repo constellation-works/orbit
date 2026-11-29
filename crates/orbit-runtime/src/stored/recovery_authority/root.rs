@@ -1,10 +1,9 @@
 //! Trusted authority roots, symlink refusal and filesystem protections.
 
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::policy::ResolvedFsProfile;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use super::error::path_error;
 

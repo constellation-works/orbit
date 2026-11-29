@@ -20,8 +20,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Duration;
 
-#[cfg(feature = "test-support")]
-pub use forecast::with_host_load_sampling_wait;
 pub use monitor::HostResourceMonitor;
 pub use pressure::{ResourceAdmission, ResourcePressureEvaluator};
 pub use probe::{
@@ -29,6 +27,9 @@ pub use probe::{
     host_resource_probe_with_proc_root,
 };
 pub use usage::{HostUsageReading, RESOURCE_SAMPLE_INTERVAL, read_host_usage};
+
+#[cfg(feature = "test-support")]
+pub use forecast::with_host_load_sampling_wait;
 
 /// Native samples are reused for this interval, including failed observations.
 pub const RESOURCE_CACHE_TTL: Duration = Duration::from_secs(2);

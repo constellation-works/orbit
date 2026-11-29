@@ -1,22 +1,21 @@
 //! Clock-aligned trend windows and cohort scaffolding shared by the
 //! Analytics › Metrics series.
 
-use crate::state::run_read;
-use orbit_core::app::run::Command as RunCommand;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::Core;
+use orbit_core::app::run::Command as RunCommand;
 use orbit_types::task::{TaskStatus, UNSET_BUCKET, complexity_bucket_ord};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
 use crate::state::DashboardState;
+use crate::state::run_read;
 
 /// Complexities a request may name; `unassessed` is an alias of the unset
 /// bucket.

@@ -3,9 +3,6 @@
 //! constraint set. Admission of constrained scopes is a later slice; this
 //! module only decides what an operator may record.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use crate::RuntimeKernel;
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
@@ -19,7 +16,10 @@ use orbit_types::tool::{
     ApplicationOperation, ApplicationScope, ApplicationTaskPredicate,
 };
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+use crate::RuntimeKernel;
 
 /// Largest serialized operation a schema v2 consent may carry.
 const OPERATION_BUDGET_BYTES: usize = 8 * 1024;

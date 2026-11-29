@@ -4,14 +4,6 @@
 //! page loop, [`follow_notice_pages`], runs in Orbit Web for both: for its own
 //! streams, and on the intake socket for the listener's.
 
-use std::convert::Infallible;
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::task::{Context, Poll};
-use std::time::Duration;
-
 use axum::body::Body;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -21,6 +13,13 @@ use orbit_common::OrbitError;
 use orbit_core::app::lease::{self, Command, LeaseNoticeFeed, Outcome};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
+use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 
 use super::leases::{

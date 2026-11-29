@@ -1,16 +1,15 @@
 //! Process-local reuse of loaded plugin manifests and parsed definition sets
 //! across host load passes.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::SystemTime;
-
 use orbit_tools::plugin::{
     LoadedPlugin, PluginLoadError, load_plugin_dir_without_tests, manifest_digest,
     plugin_pages_unchanged, resolve_plugin_definitions,
 };
 use orbit_types::plugin::{InstalledPlugin, MANIFEST_FILE_NAME};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::SystemTime;
 
 use super::definitions::{
     PluginDefinitionSet, RecordedDefinitionRead, definition_file_stamp,

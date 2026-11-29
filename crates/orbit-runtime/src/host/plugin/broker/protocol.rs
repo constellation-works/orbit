@@ -5,11 +5,10 @@
 //! UTF-8 JSON. The length is checked against the cap before any body byte is
 //! read, so an oversized request is refused without being buffered.
 
-use std::io::{self, Read, Write};
-use std::path::PathBuf;
-
 use orbit_common::{NotFoundKind, OrbitError};
 use serde_json::{Value, json};
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
 
 /// Protocol version every frame carries.
 pub(crate) const SCHEMA_VERSION: u64 = 1;

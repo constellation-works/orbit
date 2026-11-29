@@ -4,13 +4,6 @@
 //! crate boundary; the listener's other guarantees are tested there
 //! (`tests/http_api/lease_listener.rs`).
 
-use std::io::Write;
-use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -23,6 +16,12 @@ use orbit_auth::scope::{
 use orbit_auth::store::LeaseTokenStore;
 use orbit_core::test_support::{FixtureRuntime, fixture_core};
 use serde_json::{Value, json};
+use std::io::Write;
+use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tower::ServiceExt;
 
 use crate::api::tests::test_support::enter_isolated_child;

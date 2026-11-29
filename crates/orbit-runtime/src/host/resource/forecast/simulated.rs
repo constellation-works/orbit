@@ -12,9 +12,8 @@
 //! a profile adds nothing, as no measured use exists for it. A simulated
 //! forecast holds no reservations.
 
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration, Utc};
+use std::sync::Arc;
 
 use super::build::{add_running, series};
 use super::{HostCapacity, HostLoad, HostLoadForecast, MemoryTerms, RunningDelivery};

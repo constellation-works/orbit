@@ -5,10 +5,9 @@
 //! host wrote lives elsewhere, so the fixture edits the *checkpoint* and
 //! asserts the record no longer matches.
 
-use std::path::Path;
-
 use orbit_engine::RebaseRecoveryAttemptScope;
 use serde_json::{Value, json};
+use std::path::Path;
 use tempfile::TempDir;
 
 use super::super::RecoveryAuthority;

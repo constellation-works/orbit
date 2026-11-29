@@ -1,20 +1,19 @@
 //! Friction add, update, re-home and resolve mutations.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
-use orbit_common::{NotFoundKind, OrbitError};
-use orbit_types::identity::validate_friction_id;
-use orbit_types::record::{FrictionRecord, FrictionStatus};
-
-use super::{WorkspaceFrictions, validate_workspace_id};
 use orbit_common::governance::friction::normalize_friction_tags as normalize_and_validate_tags;
+use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{
     FrictionAddParams, FrictionLandingOutcome, FrictionListFilter, FrictionRehomeOutcome,
     FrictionRehomeParams, FrictionUpdateParams, StoredFrictionRecord,
 };
 use orbit_store::friction_taxonomy::load_tag_taxonomy;
 use orbit_store::migrate::friction as submission;
+use orbit_types::identity::validate_friction_id;
+use orbit_types::record::{FrictionRecord, FrictionStatus};
+use std::collections::BTreeSet;
+
+use super::{WorkspaceFrictions, validate_workspace_id};
 
 impl WorkspaceFrictions {
     /// Submit a new report and announce it after commit.

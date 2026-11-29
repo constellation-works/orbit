@@ -1,12 +1,11 @@
 //! Native TLS at the listener settings boundary. All credentials are
 //! generated for the fixture; no certificate or private key is stored.
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-
 use orbit_web::lease_listener::{
     LeaseListenerConfig, LeaseListenerSettings, LeaseListenerTlsSettings,
 };
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 fn generate_pair(home: &Path) {
     let pair = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();

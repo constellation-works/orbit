@@ -1,4 +1,3 @@
-use super::job_runs::JobRuns;
 use orbit_search::LexicalIndex;
 use orbit_store::compose::WorkspaceTaskBackends;
 use orbit_store::{ExecutorDefDir, FileStore, PolicyDefDirs, Store};
@@ -8,6 +7,8 @@ use orbit_store::{
 };
 use orbit_store::{TaskCoordination, TaskV2Store};
 use std::sync::Arc;
+
+use super::job_runs::JobRuns;
 
 #[derive(Clone)]
 pub struct OrbitStores {

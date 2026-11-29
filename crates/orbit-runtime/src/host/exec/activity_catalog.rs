@@ -1,8 +1,7 @@
 //! The activity catalog a runtime resolves `target: activity:<name>` against.
 
-use std::path::{Path, PathBuf};
-
 use orbit_engine::activity_job::{CatalogDirectory, CatalogDirectoryList};
+use std::path::{Path, PathBuf};
 
 use crate::RuntimeKernel;
 use crate::host::exec::assets::DEFAULT_ACTIVITY_FILES;

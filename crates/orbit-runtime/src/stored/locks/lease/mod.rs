@@ -23,8 +23,6 @@ mod queue;
 mod request;
 mod response;
 
-#[cfg(feature = "test-support")]
-pub use crate::base::config::lease_policy::install_test_lease_policy;
 pub use crate::base::config::lease_policy::{
     LEASE_AGING_MINUTES, LEASE_DEFAULT_MODE, LEASE_HARD_ALLOWED_AGENT, LEASE_HARD_ALLOWED_HUMAN,
     LEASE_MAX_PRIORITY_AGENT, LEASE_MAX_PRIORITY_HUMAN, LeasePolicy, PATH_LEASES_ENABLED,
@@ -36,3 +34,6 @@ pub use operation::{check, list, notices, release, renew, renew_with_token, show
 pub use orbit_store::contract::{LeasePrincipalClass, LeasePriority};
 pub use queue::{prepare_expand, prepare_expand_with_token};
 pub use request::{prepare_request, prepare_request_with_token};
+
+#[cfg(feature = "test-support")]
+pub use crate::base::config::lease_policy::install_test_lease_policy;

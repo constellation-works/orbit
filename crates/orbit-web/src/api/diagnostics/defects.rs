@@ -4,7 +4,6 @@
 //! classified twice: by lineage (what its `regression_from` relations name as
 //! the cause) and by origin (the provenance tag of whatever filed it).
 
-use crate::state::run_read;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::Core;
@@ -17,6 +16,7 @@ use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use super::trend::{TrendWindow, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Lineage series, bottom of the stack first.

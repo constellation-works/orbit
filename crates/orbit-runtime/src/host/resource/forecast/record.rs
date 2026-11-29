@@ -6,10 +6,9 @@
 //! reservation counts: the host load the forecast expects given what
 //! admission did, which is what the measured minute can confirm or refute.
 
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{AdmissionForecastPoint, ForecastDelivery};
+use std::sync::Arc;
 
 use super::{HostLoadForecast, MemoryTerms};
 use crate::host::resource::profile::{ProfileLookup, ProfileSet};

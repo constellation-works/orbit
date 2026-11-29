@@ -1,9 +1,5 @@
 //! Audit event listing and summary tile aggregation.
 
-use std::collections::BTreeMap;
-use std::str::FromStr;
-
-use crate::state::{AuditSummaryWs, DashboardState, WsCore};
 use axum::extract::{Query, State};
 use axum::http::HeaderValue;
 use axum::response::{IntoResponse, Json, Response};
@@ -21,6 +17,8 @@ use orbit_types::telemetry::incident::{
 };
 use orbit_types::tool::{McpCapability, McpTransport};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::str::FromStr;
 
 use super::incidents::{ROLLUP_SCAN_LIMIT, failure_category_summaries};
 use super::{
@@ -30,6 +28,7 @@ use super::{
 use crate::parse::{parse_duration_seconds, parse_since};
 use crate::projections::audit_event_to_json;
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use crate::state::{AuditSummaryWs, DashboardState, WsCore};
 
 /// Default header-tile alert threshold for the denials counter. Surfaced via
 /// `?denial_threshold=` and echoed back in the response so the dashboard can

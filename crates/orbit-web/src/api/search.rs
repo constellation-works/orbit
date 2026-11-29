@@ -1,16 +1,14 @@
 //! Lexical search over the dashboard HTTP API.
 
-use crate::state::run_read;
-use orbit_core::app::run::Command as RunCommand;
-use std::str::FromStr;
-
 use axum::extract::RawQuery;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
-
-use crate::state::Ws;
+use std::str::FromStr;
 
 use super::{bad_request, blocking, non_empty_string};
+use crate::state::Ws;
+use crate::state::run_read;
 
 pub(super) async fn search(Ws(runtime): Ws, RawQuery(raw): RawQuery) -> Response {
     let request = match parse_search_query(raw.as_deref()) {

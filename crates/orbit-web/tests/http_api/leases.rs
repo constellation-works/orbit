@@ -1,8 +1,8 @@
 use orbit_core::runtime::stored::locks::lease;
+use orbit_core::runtime::stored::locks::lease::install_test_lease_policy;
 use serde_json::{Value, json};
 
 use super::support::{Fixture, error_code, isolated, json_ok, leases_enabled};
-use orbit_core::runtime::stored::locks::lease::install_test_lease_policy;
 
 macro_rules! probe_lease_verb {
     ($verb:ident) => {

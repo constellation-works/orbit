@@ -7,11 +7,10 @@
 //! load, which is the only point that can refuse *that plugin* and leave the
 //! runtime standing (§4.9).
 
-use std::collections::BTreeMap;
-
 use orbit_config::{PluginConfigSchema, register_plugin_config_schemas};
 use orbit_tools::plugin::{LoadedPlugin, PluginConfigSection};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The config contract one loaded plugin declares.
 pub fn plugin_config_schema(plugin: &LoadedPlugin) -> PluginConfigSchema {

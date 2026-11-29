@@ -3,9 +3,8 @@
 //! grants, bound to the digest it reviewed, or answers a `script_grant`
 //! request.
 
-use std::fs;
-
 use serde_json::json;
+use std::fs;
 
 use super::support::{Fixture, isolated, json_ok};
 

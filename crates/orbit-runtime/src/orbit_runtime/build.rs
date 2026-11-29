@@ -1,10 +1,9 @@
 //! Runtime construction and deterministic reconciliation hooks.
 
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::ShipMode;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use super::{HostLifetime, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel};
 use crate::base::Base;

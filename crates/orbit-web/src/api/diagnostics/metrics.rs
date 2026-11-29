@@ -1,6 +1,5 @@
 //! Metrics ranges and invocation row projection.
 
-use crate::state::run_read;
 use axum::extract::Query;
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
@@ -13,6 +12,7 @@ use super::super::{
     map_runtime_error, month_bounds_utc,
 };
 use crate::state::Ws;
+use crate::state::run_read;
 
 /// Time window selected by `month` or `since` for diagnostics queries.
 pub(super) struct DiagnosticsRange {

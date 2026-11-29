@@ -1,8 +1,7 @@
 //! Selection of the effective `config.toml` from a runtime's roots.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
+use std::path::{Path, PathBuf};
 
 use crate::RuntimeKernel;
 

@@ -1,12 +1,11 @@
 //! Binding the intake socket: resolving the intake peer user, and the
 //! socket's directory, ownership, mode and stale-file handling.
 
+use orbit_common::OrbitError;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
 
 use super::LEASE_INTAKE_SOCKET_PATH;
 

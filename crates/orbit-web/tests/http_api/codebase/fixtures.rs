@@ -1,9 +1,5 @@
 //! Shared codebase analytics task, history, audit and request fixtures.
 
-use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_core::application::task::TaskAddParams;
@@ -19,9 +15,11 @@ use orbit_types::task::{
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
 use super::super::support::{Fixture, Server, json_ok};
-
 use super::WS;
 
 /// Failure evidence used by the blocked-cause HTTP scenario.

@@ -1,8 +1,5 @@
 //! Lock surfaces, overlap lookup and conflict indexing.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_common::{NotFoundKind, OrbitError};
@@ -12,6 +9,8 @@ use orbit_types::task::{
     inherited_only_epic_roots,
 };
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::RuntimeKernel;
 use crate::base::config::unlocked::UnlockedContextPaths;

@@ -1,8 +1,5 @@
 //! Building profiles from the stored per-run minutes.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
 use orbit_config::AutoConcurrencySettings;
 use orbit_store::contract::{
@@ -10,6 +7,8 @@ use orbit_store::contract::{
     CPU_ACCOUNTING_MACOS_TREE_ONLY, DeliveryRunResources,
 };
 use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, auto_task_builds_by_design};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::{
     BUILD_LIKE_CORES, BUILD_LIKE_MINUTES, BaseClass, BuildLikeDelivery, ProfileCrew,

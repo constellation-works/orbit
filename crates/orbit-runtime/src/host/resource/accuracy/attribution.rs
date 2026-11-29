@@ -1,10 +1,9 @@
 //! Align worker minutes to host minutes once, then select only deliveries
 //! priced by each forecast. This uses raw measurements, not profile eligibility.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use orbit_store::contract::{AdmissionForecastRecord, DeliveryRunResources};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::host::resource::RESOURCE_SAMPLE_INTERVAL;
 

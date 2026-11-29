@@ -1,11 +1,10 @@
 //! The registry-neutral workspace binding a runtime is constructed with.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_store::workspace_id_for_orbit_dir;
 use orbit_types::workflow::{ShipMode, resolved_ship_mode};
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceCheckoutRole};
+use std::path::PathBuf;
 
 /// Registry-neutral metadata supplied by a higher-level workspace catalog.
 ///

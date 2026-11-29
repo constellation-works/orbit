@@ -7,9 +7,6 @@
 //! holds an operator session. Notice title and body are plain text on the
 //! wire; the dashboard renders them as text nodes.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -22,6 +19,8 @@ use orbit_types::record::{EffectiveStatus, Notice, NoticeKind};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::{bad_request, blocking};
 use crate::state::DashboardState;

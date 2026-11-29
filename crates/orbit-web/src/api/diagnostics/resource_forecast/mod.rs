@@ -10,7 +10,6 @@
 //! Read-only; profiles come from `/api/resource-profiles` and the live pass
 //! from drain readiness.
 
-use crate::state::run_read;
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
 use orbit_core::app::run::Command as RunCommand;
@@ -21,6 +20,7 @@ use orbit_core::app::run::{
 use serde::Serialize;
 
 use crate::state::Ws;
+use crate::state::run_read;
 
 #[derive(Serialize)]
 struct ResourceForecastBody<'a> {

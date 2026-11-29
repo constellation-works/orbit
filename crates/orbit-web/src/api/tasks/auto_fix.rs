@@ -1,7 +1,5 @@
 //! `/tasks/:id/auto-fix`: the details panel's "Fix PR" action.
 
-use crate::api::helpers;
-use crate::state::run_read;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -12,8 +10,10 @@ use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::run::TaskAutoFixError;
 use serde_json::json;
 
+use crate::api::helpers;
 use crate::api::routines::{authorization_denied, authorized_caller};
 use crate::api::{bad_request, blocking, map_runtime_error, validate_id};
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Whether Fix PR would start a repair of this task's pull request now

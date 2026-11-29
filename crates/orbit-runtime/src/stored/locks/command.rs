@@ -1,9 +1,5 @@
 //! Task reservation commands and input validation.
 
-use std::borrow::Borrow;
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{Selector, canonical_selector_in_workspace};
 use orbit_common::protocol::tool_input::{
@@ -16,6 +12,9 @@ use orbit_store::contract::{
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
+use std::borrow::Borrow;
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::audit::{emit_expired_reservation_events, first_task_id, record_task_lock_audit_event};
 use super::index::{

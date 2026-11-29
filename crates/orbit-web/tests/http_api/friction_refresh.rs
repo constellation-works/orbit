@@ -1,9 +1,8 @@
 //! One Frictions refresh (Open list, Triaged list, Stats) computes the
 //! workspace friction rates once and serves every response the same rates.
 
-use std::time::Duration;
-
 use serde_json::{Value, json};
+use std::time::Duration;
 
 use super::support::{Fixture, Server, isolated, json_ok};
 

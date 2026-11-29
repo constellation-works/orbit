@@ -1,6 +1,3 @@
-use std::sync::Arc;
-use std::time::Duration;
-
 use chrono::Utc;
 use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
@@ -11,6 +8,8 @@ use orbit_core::test_support::{FixtureRuntime, fixture_core};
 use orbit_types::task::TaskStatus;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
 use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::api::tests::test_support::enter_isolated_child;
 use crate::lease_intake::{

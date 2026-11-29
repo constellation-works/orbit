@@ -1,12 +1,11 @@
 //! `GET /api/doctor`: the `orbit doctor` report for the selected workspace,
 //! read-only and cached.
 
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
-
-use serde_json::{Value, json};
 
 use super::support::{Fixture, isolated, json_ok};
 
