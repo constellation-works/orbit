@@ -145,6 +145,10 @@ pub(super) fn assess_with(
     // promotion and the stored audit then agree.
     let lane = ImplementationLane::resolve(context.runtime);
     validation_tools::drop_false_artifact_warnings(&mut assessment, &lane, &current.required_tools);
+    crate::application::task::pilot::ui_qa::drop_false_manual_ui_qa_warnings(
+        &mut assessment,
+        &current,
+    );
     crate::application::task::pilot::corpus_mapping::drop_unestablished_mapping_warnings(
         &mut assessment,
         snapshot.agent_corpus_mapping.as_ref(),

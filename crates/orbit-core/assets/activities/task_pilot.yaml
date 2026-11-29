@@ -936,6 +936,15 @@ spec:
       not report a criterion that expects a refusal, or a tool named inside a
       quoted example. When `implementation_lane` is null, do not invent a tool
       set.
+    - **Manual dashboard QA.** Manual UI QA through the host's verified browser
+      kit is a supported implementer validation route, even though browser
+      interaction is not a registered tool in `implementation_lane.tools`.
+      When a criterion asks for manual dashboard QA, do not report missing
+      browser or UI interaction tools as a feasibility warning. The
+      implementer records the browser steps and attaches screenshots. Keep a
+      holding warning when a criterion explicitly requires a person to judge
+      visual quality or approve the UI by eye; the browser-kit route does not
+      satisfy that human judgment.
     - **Evidence reachability.** An implementing agent leaf runs on one host
       with only its granted authority. When a criterion requires owner-only or
       operator-only evidence the leaf cannot produce on its own host through
