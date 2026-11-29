@@ -50,7 +50,7 @@ extensions:
           "manual",
         ]
       - [
-          "orbit_core::application::job::run::definition::pipeline_worker_file_name",
+          "orbit_core::app::run::record::definition::pipeline_worker_file_name",
           "ReturnValue",
           "path-injection",
           "manual",

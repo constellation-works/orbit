@@ -46,6 +46,20 @@ CASES = [
 ]
 
 
+def defining_callable_path(function: str) -> str:
+    """Return the canonical `orbit_core` path of the one source file defining `function`."""
+    source = ROOT / "crates/orbit-core/src"
+    pattern = re.compile(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?fn\s+{re.escape(function)}\b", re.M)
+    found = [path for path in sorted(source.rglob("*.rs"))
+             if pattern.search(path.read_text(encoding="utf-8"))]
+    if len(found) != 1:
+        raise RuntimeError(f"expected one definition of {function}; got {found}")
+    parts = list(found[0].relative_to(source).with_suffix("").parts)
+    if parts[-1] in ("mod", "lib"):
+        parts.pop()
+    return "::".join(["orbit_core", *parts, function])
+
+
 def main() -> None:
     production_models = (ROOT / ".github/codeql/extensions/orbit-rust-path-validation"
                          / "path-validation.yaml").read_text(encoding="utf-8")
@@ -55,7 +69,7 @@ def main() -> None:
         production_models,
     )
     expected_worker_filename_model = (
-        "orbit_core::application::job::run::definition::pipeline_worker_file_name",
+        defining_callable_path("pipeline_worker_file_name"),
         "ReturnValue",
         "path-injection",
         "manual",
@@ -63,7 +77,8 @@ def main() -> None:
     if worker_filename_models != [expected_worker_filename_model]:
         raise RuntimeError(
             "worker filename model must name its defining module with the existing "
-            f"ReturnValue scope; got {worker_filename_models}"
+            f"ReturnValue scope; expected {[expected_worker_filename_model]}, "
+            f"got {worker_filename_models}"
         )
 
     scratch = ROOT / ".orbit/tmp"
