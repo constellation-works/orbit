@@ -858,13 +858,14 @@ function selectedRunHost() {
 
 // A dashboard address for `hash`, scoped by `host`, `workspace` (the reserved
 // `all` token for the aggregate view) and the time window.
-function scopedHref(hash, { host, workspace }) {
+function scopedHref(hash, { host, workspace, runState }) {
   const query = new URLSearchParams();
   if (host) query.set("host", host);
   if (workspace) query.set("workspace", workspace);
   else if (isAggregateView() || isAggregateLinked()) query.set("workspace", ALL_WORKSPACES_TOKEN);
   if (!workspace) for (const id of selectedWorkspaces) query.append("workspaces", id);
   query.set("window", currentWindow);
+  if (runState) query.set("run_state", runState);
   const search = query.toString();
   return `${search ? `?${search}` : ""}${hash}`;
 }
@@ -883,10 +884,11 @@ export function runHref(runId, { host = selectedRunHost(), workspace = currentWo
   return scopedHref(`#runs/${encodeURIComponent(runId)}`, { host, workspace });
 }
 
-/// The dashboard address of the run list on `host` in `workspace`, scoped like
-/// `runHref`.
-export function runsHref({ host = selectedRunHost(), workspace = currentWorkspace } = {}) {
-  return scopedHref("#runs", { host, workspace });
+/// The dashboard address of Jobs › History on `host` in `workspace`, scoped like
+/// `runHref`. History opens on Running unless `runState` names another filter
+/// (`all` lists ended runs too).
+export function runsHref({ host = selectedRunHost(), workspace = currentWorkspace, runState } = {}) {
+  return scopedHref("#jobs/history", { host, workspace, runState });
 }
 
 /// The dashboard address that selects task `taskId` on the Tasks tab,
