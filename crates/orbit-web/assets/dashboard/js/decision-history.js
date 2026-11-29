@@ -62,6 +62,9 @@ const view = {
   // The request on screen: { id, revision, status, request, same, sameStatus }.
   detail: null,
   detailSeq: 0,
+  // The last list read failed with no rows to show. A linked request still
+  // paints from its own read, and the list stays out of the way.
+  listFailed: false,
 };
 
 let ctx = {};
@@ -333,9 +336,18 @@ export function renderList() {
   enableRovingRows(body);
   const accordion = accordionMedia.matches;
   const portion = windowOf(view.items);
-  paintCount(portion);
-  paintPagination(portion);
-  paintWarnings();
+  const bare = view.listFailed && view.items.length === 0;
+  if (bare) {
+    // No rows were read: keep the panel's own error note and show no counts.
+    const nav = $("decisions-pagination");
+    if (nav) nav.hidden = true;
+    const warnings = $("decisions-warnings");
+    if (warnings) warnings.hidden = true;
+  } else {
+    paintCount(portion);
+    paintPagination(portion);
+    paintWarnings();
+  }
   const visible = portion.visible;
 
   // A request the list does not hold (an open one, or another filter's) stays
@@ -356,10 +368,12 @@ export function renderList() {
   }) : null;
 
   if (visible.length === 0) {
-    syncNodes(body, [...(linkedSection ? [linkedSection] : []), el("div", { class: "empty-state" }, [
+    // A failed list has no rows to call empty: the panel's error note speaks.
+    const empty = bare ? [] : [el("div", { class: "empty-state" }, [
       el("div", { class: "icon", text: "✧" }),
       el("div", { class: "text", text: emptyText() }),
-    ])]);
+    ])];
+    syncNodes(body, [...(linkedSection ? [linkedSection] : []), ...empty]);
     paintDetail(accordion);
     return;
   }
@@ -622,17 +636,35 @@ export async function fetchAndRenderDecisions() {
   }
   const scope = `${getWorkspaceRevision()}:${view.state}:${view.kind}:${view.q}`;
   const wanted = view.activeId;
-  await requestPanel("decisions-body", scope, () => fetchJson(listPath()), (payload) => {
-    if (scope !== view.scope) {
-      view.scope = scope;
-      view.page = 0;
+  try {
+    await requestPanel("decisions-body", scope, () => fetchJson(listPath()), (payload) => {
+      view.listFailed = false;
+      if (scope !== view.scope) {
+        view.scope = scope;
+        view.page = 0;
+      }
+      view.items = Array.isArray(payload && payload.items) ? payload.items : [];
+      view.total = Number(payload && payload.total) || view.items.length;
+      view.warnings = Array.isArray(payload && payload.warnings) ? payload.warnings.length : 0;
+      settlePending(view.items);
+      renderList();
+    });
+  } catch (error) {
+    // The panel shows why the list failed. A request the address names was
+    // read on its own, so it still paints: the one-column layout hosts it in
+    // the list body, which only a render mounts.
+    if (linked && view.pendingId === linked) {
+      if (scope !== view.scope) {
+        view.items = [];
+        view.total = 0;
+        view.warnings = 0;
+        view.page = 0;
+      }
+      view.listFailed = true;
+      renderList();
     }
-    view.items = Array.isArray(payload && payload.items) ? payload.items : [];
-    view.total = Number(payload && payload.total) || view.items.length;
-    view.warnings = Array.isArray(payload && payload.warnings) ? payload.warnings.length : 0;
-    settlePending(view.items);
-    renderList();
-  });
+    throw error;
+  }
   // A request chosen by the list, or still shown from the last read, reads once
   // the list has settled; a linked one was read above.
   const id = view.activeId;
@@ -663,6 +695,7 @@ onWorkspaceChange(() => {
   view.noDefault = Boolean(selected);
   view.detail = null;
   view.detailSeq += 1;
+  view.listFailed = false;
   renderList();
 });
 
