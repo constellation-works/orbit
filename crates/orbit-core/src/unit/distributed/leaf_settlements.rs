@@ -13,8 +13,8 @@ use orbit_store::contract::{
     ClaimInspection, ClaimSettlementKind, ExecutionClaimPhase, LeafRootCause, LeafRunEvidence,
 };
 use orbit_types::workflow::{
-    BASELINE_RED_HOLD_EVENT, ClaimFailureClass, DeliveryRefusal, OrbitBuild,
-    PROVIDER_LIMIT_ERROR_CODE, ReviewGateHistoryEvent,
+    AgentBlocker, BASELINE_RED_HOLD_EVENT, ClaimFailureClass, DeliveryRefusal, OrbitBuild,
+    PROVIDER_LIMIT_ERROR_CODE, ReviewGateHistoryEvent, TASK_BLOCKED_BY_AGENT_ERROR_CODE,
 };
 use serde::Serialize;
 
@@ -89,6 +89,8 @@ pub enum SettlementOutcome {
     /// claim still fails and blocks the task, and the pull request stays
     /// open and unmerged, but nothing broke.
     ReviewDecisionHold,
+    /// An implementer stopped for a policy decision, with recorded evidence.
+    PolicyDecisionHold,
     /// A review released for evidence its host could not produce.
     EvidenceHold,
     /// An operator cancelled the launched leaf.
@@ -211,6 +213,23 @@ impl SettlementAccounting {
                     Outcome::DeliveryHold,
                     DeliveryRefusal::StaleBranch.error_code(),
                 )
+            }
+            _ if settlement.kind == Some(ClaimSettlementKind::Fail)
+                && class == Some(ClaimFailureClass::Candidate)
+                && settlement
+                    .run_evidence
+                    .root_cause
+                    .as_ref()
+                    .is_some_and(|root| {
+                        root.code.as_deref() == Some(TASK_BLOCKED_BY_AGENT_ERROR_CODE)
+                            && root
+                                .message
+                                .as_deref()
+                                .and_then(AgentBlocker::from_step_failure_message)
+                                .is_some_and(|blocker| blocker.kind == "unresolved_policy_decision")
+                    }) =>
+            {
+                Self::of(Outcome::PolicyDecisionHold, "unresolved_policy_decision")
             }
             _ if settlement.kind.is_none() => Self::of(Outcome::Failure, "legacy_release_class"),
             _ if class == Some(ClaimFailureClass::Candidate) => {
