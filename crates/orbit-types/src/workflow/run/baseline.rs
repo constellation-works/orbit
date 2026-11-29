@@ -130,9 +130,10 @@ pub struct BaselineRedFailures {
     pub omitted: usize,
     /// The last non-blank output lines, at most 5, kept only when it names no
     /// failure. Trailing guard phase records and make's recipe-error footer
-    /// are omitted when another retained line is diagnostic. The footer stays
-    /// when it is the only diagnostic; GNU Make directory banners do not
-    /// count as diagnostics.
+    /// are omitted when another line in the five-line tail is diagnostic.
+    /// A colonless `FAIL` header counts as diagnostic; ordinary progress and
+    /// GNU Make directory banners do not. Otherwise the footer stays, taking
+    /// a slot in the five-line limit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tail: Vec<String>,
 }
@@ -408,11 +409,13 @@ fn is_tail_bookkeeping(line: &str) -> bool {
         .any(|prefix| line.starts_with(prefix))
 }
 
-/// Whether `line` reads as a diagnostic (`tool: message`, `path: message`)
+/// Whether `line` reads as a diagnostic (`tool: message`, `FAIL ...`)
 /// rather than progress text such as `checking prerequisites` or GNU Make's
 /// entering/leaving directory banners.
 fn is_tail_diagnostic(line: &str) -> bool {
-    line.contains(": ") && !is_make_directory_banner(line)
+    (line.contains(": ") && !is_make_directory_banner(line))
+        || line == "FAIL"
+        || line.starts_with("FAIL ")
 }
 
 /// Whether `line` is a GNU Make entering/leaving directory progress banner.
@@ -438,11 +441,10 @@ fn is_make_directory_banner(line: &str) -> bool {
 /// the trailing bookkeeping of [`TAIL_BOOKKEEPING_PREFIXES`], color codes
 /// dropped and each line bounded. Make's recipe-exit footer stays when no
 /// other kept line is a diagnostic, so a silent failed recipe still names its
-/// target and exit status. It never takes a slot from kept lines that already
-/// fill the bound, unless they are only directory banners: a colonless guard
-/// header is not a diagnostic by [`is_tail_diagnostic`] but outranks the
-/// footer. Output made only of bookkeeping keeps its
-/// unfiltered tail.
+/// target and exit status, taking one of the five slots even after progress or
+/// directory banners. A diagnostic in the last five findings, including a
+/// colonless `FAIL` header, outranks the footer. Output made only of
+/// bookkeeping keeps its unfiltered tail.
 fn output_tail(output: &str) -> Vec<String> {
     let all = output
         .lines()
@@ -454,10 +456,8 @@ fn output_tail(output: &str) -> Vec<String> {
         .filter(|line| !is_tail_bookkeeping(line))
         .cloned()
         .collect::<Vec<_>>();
-    let footer_fits = findings.len() < BASELINE_RED_TAIL_LINES
-        || findings.iter().all(|line| is_make_directory_banner(line));
-    if !findings.is_empty() && footer_fits && !findings.iter().any(|line| is_tail_diagnostic(line))
-    {
+    let retained = &findings[findings.len().saturating_sub(BASELINE_RED_TAIL_LINES)..];
+    if !findings.is_empty() && !retained.iter().any(|line| is_tail_diagnostic(line)) {
         findings = all
             .iter()
             .filter(|line| {
