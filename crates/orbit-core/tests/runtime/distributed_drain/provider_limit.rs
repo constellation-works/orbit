@@ -344,6 +344,26 @@ fn an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting() 
     );
 }
 
+/// A missing launcher is not a provider usage limit, so the pool policy
+/// leaves the explicit pin waiting even when another pool member can run.
+fn an_explicit_crew_failing_preflight_waits_under_the_pool_setting() {
+    let owner = POOL_CREWS.replacen(
+        "[workflow]\n",
+        "[workflow]\nprovider_limit_explicit_crews = \"pool\"\n",
+        1,
+    );
+    let pair = Pair::with_configs(&owner, POOL_CREWS, &[Some("sol")]);
+    pair.follower_cli("codex", "orbit-test-no-such-provider-cli");
+    let drain = pair.run_drain();
+    let pass = pair.pass(&drain);
+
+    let excluded = exclusions(&pass, "sol");
+    assert_eq!(excluded.len(), 1, "{pass:#}");
+    assert_eq!(excluded[0]["source"], "preflight", "{pass:#}");
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    assert_eq!(recorded_crew(&pair, &pair.tasks[0]).0, "sol");
+}
+
 /// With every member of the pool limited there is nothing to redraw to, so
 /// the task is not offered.
 fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
@@ -456,6 +476,7 @@ crate::scenario_table!(
     a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower,
     an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull,
     an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting,
+    an_explicit_crew_failing_preflight_waits_under_the_pool_setting,
     a_pool_drawn_task_waits_when_every_pool_member_is_limited,
     an_owners_limit_does_not_hold_an_unlimited_executor,
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses,
