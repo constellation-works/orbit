@@ -1205,27 +1205,33 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
         ),
     );
 
-    // Run every command that scaffold printed, word-for-word, while remaining
-    // in the repository root. This makes the advertised `add` command an e2e
-    // contract instead of a hand-maintained variant of it.
-    let printed_steps: Vec<_> = scaffold_stdout
+    // Paste every command scaffold printed into `/bin/sh`, as a user does, with
+    // `orbit` resolving to this build. The shell decides each argv, so the
+    // spaced source directory must reach `validate`, `add` and `test` as one
+    // argument. The fixture root always contains a space, so this stays honest.
+    assert!(root_arg.contains(' '), "{root_arg}");
+    let shim_dir = fixture._temp.path().join("bin");
+    std::fs::create_dir_all(&shim_dir).expect("shim directory");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_orbit"), shim_dir.join("orbit"))
+        .expect("link orbit onto PATH");
+    let path = format!(
+        "{}:{}",
+        shim_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let printed_steps: Vec<&str> = scaffold_stdout
         .lines()
-        .filter_map(|line| line.strip_prefix("  orbit "))
+        .filter(|line| line.starts_with("  orbit "))
+        .map(str::trim_start)
         .collect();
     assert_eq!(printed_steps.len(), 4, "{scaffold_stdout}");
     for step in printed_steps {
-        if step.starts_with("demo status") {
-            fixture.op(step).assert().success();
-        } else if let Some((before, after)) = step.split_once(&root_arg) {
-            fixture
-                .command(before.split_whitespace())
-                .arg(&root_arg)
-                .args(after.split_whitespace())
-                .assert()
-                .success();
-        } else {
-            fixture.run(step);
+        let mut command = fixture.pinned(assert_cmd::Command::new("/bin/sh"));
+        command.arg("-c").arg(step).env("PATH", &path);
+        if step.starts_with("orbit demo status") {
+            command.env("ORBIT_OPERATOR", "1");
         }
+        command.assert().success();
     }
 
     // The certification the passing run recorded is what `plugin show`
