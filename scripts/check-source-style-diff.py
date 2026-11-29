@@ -72,10 +72,10 @@ class GateError(Exception):
     """A condition that stops the gate before it can compare findings."""
 
 
-def git(*args, cwd=ROOT, data=None, text=True):
+def git(*args, cwd=ROOT, data=None, text=True, env=None):
     try:
         completed = subprocess.run(
-            ["git", *args], cwd=cwd, input=data, check=True, capture_output=True, text=text
+            ["git", *args], cwd=cwd, input=data, check=True, capture_output=True, text=text, env=env
         )
     except subprocess.CalledProcessError as error:
         detail = error.stderr.decode(errors="replace") if isinstance(error.stderr, bytes) else error.stderr
@@ -127,7 +127,30 @@ def resolve_base():
 
 def renamed_from(fork):
     """Maps each path renamed since the merge base to its path at the merge base."""
-    fields = git("diff", "--name-status", "-M", "-z", fork, "--").split("\0")
+    # Stage the delivery tree in isolated Git storage. This includes untracked,
+    # non-ignored paths without touching the worktree's index or object store.
+    scratch = ROOT / ".orbit/tmp"
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="source-style-index.", dir=scratch) as temp:
+        index_path = Path(temp) / "index"
+        real_index = Path(git("rev-parse", "--git-path", "index").strip())
+        if not real_index.is_absolute():
+            real_index = ROOT / real_index
+        if real_index.exists():
+            shutil.copyfile(real_index, index_path)
+        objects = Path(git("rev-parse", "--git-path", "objects").strip())
+        if not objects.is_absolute():
+            objects = ROOT / objects
+        isolated_objects = Path(temp) / "objects"
+        isolated_objects.mkdir()
+        alternates = [str(objects.resolve())]
+        if os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+            alternates.append(os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"])
+        env = dict(os.environ, GIT_INDEX_FILE=str(index_path),
+                   GIT_OBJECT_DIRECTORY=str(isolated_objects),
+                   GIT_ALTERNATE_OBJECT_DIRECTORIES=os.pathsep.join(alternates))
+        git("add", "-A", "--", env=env)
+        fields = git("diff", "--cached", "--name-status", "-M", "-z", fork, "--", env=env).split("\0")
     mapping = {}
     index = 0
     while index < len(fields):

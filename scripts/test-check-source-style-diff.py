@@ -202,9 +202,14 @@ def base_with_declaration(test):
 
 def gate(root, base):
     env = dict(ENV, CI_TEST_BASE=base)
-    return subprocess.run(
+    index = root / ".git/index"
+    before = index.read_bytes()
+    result = subprocess.run(
         [sys.executable, WRAPPER], cwd=root, env=env, capture_output=True, text=True
     )
+    if index.read_bytes() != before:
+        raise AssertionError("gate modified the real index")
+    return result
 
 
 def scratch_repo(test, files):
@@ -535,6 +540,46 @@ class SourceStyleDiffGate(unittest.TestCase):
         root, base = make_repo(self)
         run_git(root, "mv", "src/debt.rs", "src/ledger.rs")
         commit(root, {"src/lib.rs": LIB.replace("mod debt;", "mod ledger;")}, "rename the debt file")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+
+    def test_untracked_move_preserves_debt_and_index(self):
+        root, base = make_repo(self)
+        (root / "src/debt.rs").rename(root / "src/ledger.rs")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+        run_git(root, "add", "-A")
+        staged = gate(root, base)
+        self.assertEqual(staged.returncode, result.returncode, staged.stderr)
+
+    def test_untracked_move_with_edited_finding_fails(self):
+        root, base = make_repo(self)
+        (root / "src/debt.rs").rename(root / "src/ledger.rs")
+        write(root, {"src/ledger.rs": DEBT.replace("fn beta", "fn delta")})
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/ledger.rs:4: R12", result.stderr)
+
+    def test_untracked_file_without_deleted_counterpart_fails(self):
+        root, base = make_repo(self)
+        write(root, {"src/new.rs": DEBT})
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/new.rs:4: R12", result.stderr)
+
+    def test_untracked_move_with_edited_module_declaration_fails(self):
+        root, base = base_with_declaration(self)
+        (root / "src/outer.rs").rename(root / "src/ledger.rs")
+        write(root, {"src/ledger.rs": "pub(crate) mod items;\n\n" + OUTER})
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/ledger.rs:1: R1", result.stderr)
+
+    def test_ignored_file_is_excluded(self):
+        root, base = make_repo(self)
+        write(root, {".gitignore": ".orbit/\nsrc/ignored.rs\n", "src/ignored.rs": DEBT})
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new findings", result.stdout)
