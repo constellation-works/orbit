@@ -18,3 +18,4 @@ Version history of [STD-03](STD-03.md). Adopting repos pin the `version:` in its
 - **Editorial (2026-11-23, version unchanged):** the frontmatter drops `status`, which nothing read (ORB-27289).
 - **Editorial (2026-11-27, version unchanged):** R29's orphan-store exemplar points at `crates/orbit-core/src/app/doctor/task.rs`, where the Doctor check moved. No rule changed (ORB-29360).
 - **Editorial (2026-11-27, version unchanged):** R26's convergence exemplar points at `crates/orbit-core/src/app/update/converge.rs`, where it moved. No rule changed (ORB-29383).
+- **Editorial (2026-11-29, version unchanged):** `why.md` links the fork-storm runbook RB-12 by its constellation URL, so the link resolves in a vendored copy, where `../../runbooks/` is the adopting repository's own runbooks. No rule changed.
