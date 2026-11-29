@@ -1,8 +1,9 @@
 //! A claimed recovery agent's owner friction reaches the owner from every
 //! launch path the agent uses, over the run's real broker socket.
 //!
-//! The provider starts with the run's own broker locator ([`provider_env`]
-//! mirrors the engine's launch). Everything the agent runs inherits that
+//! The provider starts with the run's own broker locator, taken from the
+//! engine's provider launch ([`engine_provider_env`]); the fixture does not
+//! supply it. Everything the agent runs inherits that
 //! environment, except what a hop re-derives: the provider's own shell and
 //! `orbit tool run` from it, the provider's MCP server (Codex forwards only
 //! the managed binding names), and `proc.spawn`, whose child environment is
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 use super::broker::mask;
+use super::engine_launch::engine_provider_env;
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_claimed_owner_call,
 };
@@ -32,16 +34,11 @@ struct RecoveryLaunchPath<'a> {
     entry_point: ToolEntryPoint,
 }
 
-/// What the engine hands the recovery provider: the crew's allowlisted
-/// environment with any outer broker replaced by this run's own.
-fn provider_env(socket: &Path) -> Vec<(String, String)> {
-    let outer = Env::from_vars([
-        ("HOME", "/home/agent"),
-        ("PATH", "/usr/bin"),
-        (PLUGIN_BROKER_ENV, "/outer/stale/broker.sock"),
-    ]);
+/// A provider environment holding the run's broker, for the refusal checks
+/// below, which probe the bridge and not the launch.
+fn stand_in_env(socket: &Path) -> Vec<(String, String)> {
+    let outer = Env::from_vars([("HOME", "/home/agent"), ("PATH", "/usr/bin")]);
     let mut env = ExecutionEnvPolicy::new(&outer).crew_agent_subprocess_env(&[], &[]);
-    env.retain(|(key, _)| key != PLUGIN_BROKER_ENV);
     env.push((PLUGIN_BROKER_ENV.into(), socket.display().to_string()));
     env
 }
@@ -89,12 +86,26 @@ fn recovery_friction_reaches_the_owner_from_every_launch_path() {
     let fixture = Fixture::new();
     mask(&fixture);
     let broker = fixture.serve("step_failure_recovery");
-    let provider = provider_env(broker.socket_path());
+    // Without an agent sandbox the engine starts no broker; the launch defers.
+    let Some(provider) = engine_provider_env(
+        "recovery_friction_reaches_the_owner_from_every_launch_path",
+        Some(broker.socket_path()),
+    ) else {
+        return;
+    };
     assert!(
         provider.iter().any(
             |(key, value)| key == PLUGIN_BROKER_ENV && Path::new(value) == broker.socket_path()
         ),
-        "the provider holds this run's broker, not the outer one"
+        "the engine's launch hands the provider this run's broker, not the outer one"
+    );
+    // The control: a launch whose broker did not bind hands the provider no
+    // locator, so the capture above is what carries it, not the environment.
+    let unbound = engine_provider_env("recovery_friction_unbound_control", None)
+        .expect("the sandbox that hosted the first launch hosts this one");
+    assert!(
+        unbound.iter().all(|(key, _)| key != PLUGIN_BROKER_ENV),
+        "an unbound broker leaves the provider without {PLUGIN_BROKER_ENV}: {unbound:?}"
     );
     let codex_mcp: Vec<(String, String)> = provider
         .iter()
@@ -150,7 +161,7 @@ fn the_launch_paths_widen_nothing_the_bridge_refuses() {
     let fixture = Fixture::new();
     mask(&fixture);
     let broker = fixture.serve("step_failure_recovery");
-    let spawned = proc_spawn_env(&provider_env(broker.socket_path()));
+    let spawned = proc_spawn_env(&stand_in_env(broker.socket_path()));
     let env = Env::from_vars(spawned.iter().map(|(key, value)| (key.as_str(), value)));
     let call = |binding, machine, name: &str, input: &Value| {
         bridge_claimed_owner_call(
