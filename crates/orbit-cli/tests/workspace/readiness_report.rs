@@ -94,6 +94,15 @@ impl Fixture {
         state
     }
 
+    fn sidecars(&self) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for root in self.roots() {
+            sidecars(&root, &mut found);
+        }
+        found.sort();
+        found
+    }
+
     fn orbit(&self, args: &[&str]) -> std::process::Output {
         self.orbit_in(&self.repo, args)
     }
@@ -177,6 +186,24 @@ fn tree(path: &Path, state: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
     }
 }
 
+/// Every SQLite `-wal` and `-shm` sidecar under `path`. A run that cannot
+/// write must leave this set as found: a sidecar it created is a write.
+fn sidecars(path: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.is_dir() {
+        for entry in fs::read_dir(path).expect("read dir") {
+            sidecars(&entry.expect("dir entry").path(), found);
+        }
+    } else if path.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        name.ends_with("-wal") || name.ends_with("-shm")
+    }) {
+        found.push(path.to_path_buf());
+    }
+}
+
 /// The paths whose presence or bytes differ between `before` and `after`.
 fn changed(
     before: &BTreeMap<PathBuf, Option<Vec<u8>>>,
@@ -192,9 +219,10 @@ fn changed(
         .collect()
 }
 
-/// Make every entry under `path` read-only, or writable again.
+/// Make every entry under `path` read-only, or writable again. A read-only
+/// directory gets `read_only_dir_mode`.
 #[cfg(unix)]
-fn set_read_only(path: &Path, read_only: bool) {
+fn set_read_only(path: &Path, read_only: bool, read_only_dir_mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     let Ok(meta) = fs::symlink_metadata(path) else {
         return;
@@ -207,10 +235,15 @@ fn set_read_only(path: &Path, read_only: bool) {
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod dir");
         }
         for entry in fs::read_dir(path).expect("read dir") {
-            set_read_only(&entry.expect("dir entry").path(), read_only);
+            set_read_only(
+                &entry.expect("dir entry").path(),
+                read_only,
+                read_only_dir_mode,
+            );
         }
         if read_only {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o555)).expect("chmod dir");
+            fs::set_permissions(path, fs::Permissions::from_mode(read_only_dir_mode))
+                .expect("chmod dir");
         }
     } else {
         let mode = if read_only { 0o444 } else { 0o644 };
@@ -459,20 +492,22 @@ fn replica_readiness_creates_migrates_reconciles_and_audits_nothing() {
     );
 }
 
+/// Readiness on a replica whose directories are made unwritable with
+/// `dir_mode`, then restored.
 #[cfg(unix)]
-#[test]
-fn replica_readiness_answers_from_a_read_only_data_directory() {
+fn assert_readiness_answers_with_directories_at(dir_mode: u32) {
     let replica = Fixture::new(
         Some("https://github.com/example/readiness.git"),
         &["--role", "replica", "--owner", OWNER_MACHINE],
     );
     let before = replica.state();
+    let sidecars_before = replica.sidecars();
     for root in replica.roots() {
-        set_read_only(&root, true);
+        set_read_only(&root, true, dir_mode);
     }
     let output = replica.orbit(&["workspace", "readiness", "--json"]);
     for root in replica.roots() {
-        set_read_only(&root, false);
+        set_read_only(&root, false, dir_mode);
     }
     let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!(
@@ -489,6 +524,25 @@ fn replica_readiness_answers_from_a_read_only_data_directory() {
         .collect::<Vec<_>>();
     assert_eq!(names, ROWS, "{report}");
     assert_eq!(changed(&before, &replica.state()), Vec::<PathBuf>::new());
+    assert_eq!(
+        replica.sidecars(),
+        sidecars_before,
+        "a run that cannot write leaves the SQLite sidecar set as found"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn replica_readiness_answers_from_a_read_only_data_directory() {
+    assert_readiness_answers_with_directories_at(0o555);
+}
+
+/// The owner class is `r-x` but group and other keep their write bits, so the
+/// mode is not read-only while the executing identity still cannot write.
+#[cfg(unix)]
+#[test]
+fn replica_readiness_answers_where_the_identity_cannot_write_despite_write_bits() {
+    assert_readiness_answers_with_directories_at(0o557);
 }
 
 #[test]

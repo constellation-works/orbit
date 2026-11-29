@@ -500,6 +500,106 @@ fn observing_private_database_headers_creates_no_sidecars() {
     }
 }
 
+/// A cleanly checkpointed WAL-mode database with no sidecars, plus the path.
+fn clean_wal_database(directory: &std::path::Path) -> std::path::PathBuf {
+    let path = directory.join("inspected.db");
+    let writer = Connection::open(&path).expect("fixture writer");
+    writer
+        .pragma_update(None, "journal_mode", "wal")
+        .expect("journal mode");
+    writer
+        .execute_batch("CREATE TABLE fixture(value); INSERT INTO fixture VALUES(7);")
+        .expect("valid fixture");
+    drop(writer);
+    for suffix in ["-wal", "-shm"] {
+        assert!(
+            !std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists(),
+            "a cleanly closed fixture keeps no {suffix}"
+        );
+    }
+    path
+}
+
+fn sidecars(path: &std::path::Path) -> Vec<bool> {
+    ["-wal", "-shm"]
+        .iter()
+        .map(|suffix| std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists())
+        .collect()
+}
+
+fn fixture_value(connection: &Connection) -> i64 {
+    connection
+        .query_row("SELECT max(value) FROM fixture", [], |row| row.get(0))
+        .expect("read fixture")
+}
+
+/// A directory whose mode keeps write bits set but that the executing
+/// identity cannot write is read-only for inspection: the open answers from
+/// the clean database and creates no sidecar.
+#[cfg(unix)]
+#[test]
+fn inspecting_a_directory_the_identity_cannot_write_creates_no_sidecars() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = clean_wal_database(directory.path());
+    // Owner `r-x`, group and other `rwx`: some write bits stay set, and the
+    // owner's own class decides access.
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o577))
+        .expect("restrict directory");
+    let probe = directory.path().join("probe");
+    let privileged = std::fs::write(&probe, b"").is_ok();
+    let result = orbit_common::storage::sqlite::open_existing_read_only(&path)
+        .map(|connection| fixture_value(&connection));
+    let after = sidecars(&path);
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755))
+        .expect("restore directory");
+    if privileged {
+        // A privileged identity can write anywhere; nothing to assert.
+        return;
+    }
+    assert_eq!(result.expect("inspection open"), 7);
+    assert_eq!(after, [false, false]);
+}
+
+/// Committed frames that live only in the `-wal` are never dropped: an open
+/// beside a live writer and an open of a crashed writer's file set (no
+/// `-shm`) both read them.
+#[test]
+fn inspecting_a_database_with_committed_wal_frames_reads_them() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let path = clean_wal_database(directory.path());
+    let writer = Connection::open(&path).expect("live writer");
+    writer
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .expect("keep frames in the wal");
+    writer
+        .execute_batch("INSERT INTO fixture VALUES(8);")
+        .expect("committed frame");
+
+    let published = sidecars(&path);
+    assert_eq!(published, [true, true]);
+    let connection =
+        orbit_common::storage::sqlite::open_existing_read_only(&path).expect("inspection open");
+    assert_eq!(fixture_value(&connection), 8, "live writer's frame");
+    drop(connection);
+    assert_eq!(sidecars(&path), published, "the sidecar set is as found");
+
+    let crashed = tempfile::tempdir().expect("crashed copy");
+    let copy = crashed.path().join("inspected.db");
+    std::fs::copy(&path, &copy).expect("copy database");
+    std::fs::copy(
+        format!("{}-wal", path.display()),
+        format!("{}-wal", copy.display()),
+    )
+    .expect("copy wal");
+    assert_eq!(sidecars(&copy), [true, false]);
+    let connection =
+        orbit_common::storage::sqlite::open_existing_read_only(&copy).expect("inspection open");
+    assert_eq!(fixture_value(&connection), 8, "crashed writer's frame");
+    drop(writer);
+}
+
 /// Unsupported platforms must refuse an online repair instead of opening and
 /// closing an ordinary descriptor beside other SQLite users. Generic lock-file
 /// permission repair remains covered independently in the filesystem suite.
