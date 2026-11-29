@@ -51,8 +51,9 @@ A principle page is readable in one sitting, about 8,000 bytes at most, with thi
 | `## Applying it` | The question to ask of a new case, and one boundary where the rule does not apply. |
 
 Frontmatter is `type: context`, `summary`, `last_validated`, `tags` including `principle`, and
-`related_features`. The index generator reads `summary` for the Principles table. Files use
-lowercase, hyphenated names; this file is the one exception and is left out of the table.
+`related_features`. The index generator reads `summary` for the Principles table. Files use lowercase, hyphenated names prefixed with a two-digit number. Assign the next free
+number to a new page and never reuse a number. This file is the one exception and is left out
+of the table.
 
-Pages that predate these conventions (`positioning.md`, `optimistic-merging.md` and
-`data-handling.md`) keep their own headings and are not rewritten to match.
+Pages that predate these conventions (`01-positioning.md`, `03-optimistic-merging.md` and
+`02-data-handling.md`) keep their own headings and are not rewritten to match.

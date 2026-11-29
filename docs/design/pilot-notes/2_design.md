@@ -20,7 +20,7 @@ Read the [overview](./1_overview.md) first. The operator approved this design on
 ([ORB-29567]). [ORB-29586] adds the config table and prompt section; [ORB-29588] adds the notes in the assessment and their readouts. The design extends
 the [task pilot](../task-pilot/1_overview.md),
 whose assessment artifact and readout it reuses, and it borrows the file-reading rules of tag
-instructions ([`workflow.tag_instructions.<tag>`](../../config/workflow-tags.md#workflowtag_instructionstag--extra-instructions-for-tagged-tasks)).
+instructions ([`workflow.tag_instructions.<tag>`](../../config/04-workflow-tags.md#workflowtag_instructionstag--extra-instructions-for-tagged-tasks)).
 
 ## 1. Configuration
 

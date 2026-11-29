@@ -146,9 +146,9 @@ Two slices. The second depends on the first.
    footprint rule and the complexity gate reading the one waiver predicate, the backlog
    forecast, the two gap messages with `waived_by`, the task write warning and the
    `admitted_unprepared` history entry. The same change updates
-   [workflow configuration](../../../config/workflow.md),
-   [Declared footprints](../../../principles/declared-footprints.md),
-   [Pilot before promote](../../../principles/pilot-before-promote.md), this feature's design
+   [workflow configuration](../../../config/03-workflow.md),
+   [Declared footprints](../../../principles/04-declared-footprints.md),
+   [Pilot before promote](../../../principles/06-pilot-before-promote.md), this feature's design
    and the distributed-drain design.
 2. **The surfaces.** The drain readiness readout and its start line, the `orbit routine`
    notices, and the dashboard Readiness and Drain cards.

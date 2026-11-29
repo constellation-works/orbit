@@ -133,7 +133,7 @@ seeded `store_gc` routine is disabled by default,
 so cleanup happens only after an operator applies a GC command or enables that routine.
 `orbit doctor` warns when the store file exceeds 1 GiB and that routine is not
 enabled. Freed pages stay in the file until `VACUUM`.
-See [runtime configuration](../config/operations.md#housekeeping) for the retention settings.
+See [runtime configuration](../config/13-operations.md#housekeeping) for the retention settings.
 
 The cost of each retention setting:
 

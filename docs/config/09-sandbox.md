@@ -93,7 +93,7 @@ treat it as healthy, as zero findings, or as version drift.
 
 **Routes and resolution.** A verified Orbit code/default defect becomes an agent
 bug with file/function evidence quoted at the inspected commit. Host, credential,
-service-unit, OS and operator-only work goes to a configured [human crew](crews.md#human-crews).
+service-unit, OS and operator-only work goes to a configured [human crew](06-crews.md#human-crews).
 If no human crew can be selected, the pass files a proposed setup chore tagged
 `needs-operator` and `no-auto-approve`, requiring human assignment before any
 promotion. Tags alone do not prevent dispatch; keep these fallback chores

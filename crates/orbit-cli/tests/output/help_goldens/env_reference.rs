@@ -11,8 +11,8 @@ const END: &str = "<!-- END GENERATED ENVIRONMENT REFERENCE -->";
 
 #[test]
 fn config_environment_reference_matches_registry() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/config/environment.md");
-    let contents = fs::read_to_string(&path).expect("read docs/config/environment.md");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/config/01-environment.md");
+    let contents = fs::read_to_string(&path).expect("read docs/config/01-environment.md");
     let (before, remainder) = contents
         .split_once(BEGIN)
         .expect("start marker for the generated environment reference");
@@ -47,11 +47,11 @@ fn config_environment_reference_matches_registry() {
 
     if std::env::var(UPDATE_HELP_GOLDENS_ENV).as_deref() == Ok("1") && saved != table {
         fs::write(&path, format!("{before}{BEGIN}{table}{END}{after}"))
-            .expect("update the generated environment reference in docs/config/environment.md");
+            .expect("update the generated environment reference in docs/config/01-environment.md");
     } else {
         assert!(
             saved == table,
-            "docs/config/environment.md environment reference drifted from the registry. \
+            "docs/config/01-environment.md environment reference drifted from the registry. \
              Regenerate with make goldens UPDATE=1."
         );
     }

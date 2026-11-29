@@ -33,7 +33,7 @@ outcome.
 
 Each retired declaration is recognized, so it is either accepted as inert or
 refused with an actionable message. Nothing is silently reinterpreted; the
-reason is in [refuse, not degrade](../../../principles/refuse-not-degrade.md).
+reason is in [refuse, not degrade](../../../principles/07-refuse-not-degrade.md).
 
 | Declaration | `cli` | `http` / `auto` |
 |---|---|---|

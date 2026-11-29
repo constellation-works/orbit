@@ -624,7 +624,7 @@ pass = ["HOME", "PATH", "CODEX_HOME", "TMPDIR", "USER", "ORBIT_COMPILER_CACHE", 
 The `pass` list **replaces** the defaults. Preserve all names in your existing
 list; the example repeats the Linux defaults. On macOS also retain
 `__CF_USER_TEXT_ENCODING`. This is a workspace security setting; see
-[execution.env](../config/execution.md#executionenv--the-agent-subprocess-environment).
+[execution.env](../config/10-execution.md#executionenv--the-agent-subprocess-environment).
 
 Set the values in the process that launches Orbit workers (or its service
 environment), then launch new runs from that environment:
@@ -722,7 +722,7 @@ its incremental cache would be write-only. When a binding is configured, Orbit
 sets `CARGO_INCREMENTAL=0` on the validation child — required validation, host
 evidence, baseline reruns and recovery alike — replacing any inherited value.
 That is applied where the command is spawned
-([incremental compilation](../config/workflow-validation.md#incremental-compilation)),
+([incremental compilation](../config/05-workflow-validation.md#incremental-compilation)),
 not by this repository's Makefile, and has no opt-out: keeping incremental off
 lets sccache cache the rustc invocations this checkout's wrapper forwards. An incremental directory already
 in a target is not deleted. Baseline results are keyed by schema version,
@@ -1041,4 +1041,4 @@ directory writable and leaves `/tmp` private.
 
 - [Prepare a Linux Host for Sandboxed Dispatch](./RB-11-linux-sandbox.md)
 - [Policy & Sandboxing — Design](../design/policy-sandbox/2_design.md)
-- [Configuration](../config/execution.md#executionenv--the-agent-subprocess-environment) (`[execution.env].pass`)
+- [Configuration](../config/10-execution.md#executionenv--the-agent-subprocess-environment) (`[execution.env].pass`)

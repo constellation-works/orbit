@@ -55,7 +55,7 @@ only non-implementer activities (review, recovery, pilot — see
 [`activity_tool_requirements.rs`](../../../crates/orbit-core/src/application/job/activity_tool_requirements.rs))
 drop a covered requirement with a note instead. [ORB-15162] made "a
 requirement never overrides a disallow list" the rule; the reason is
-[operator admission](../../principles/operator-admission.md).
+[operator admission](../../principles/05-operator-admission.md).
 
 So the mechanism needed is not a stronger `required_tools`. It is a grant
 whose *authority* is different from the requirement's, and whose effect is

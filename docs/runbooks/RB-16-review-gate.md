@@ -129,7 +129,7 @@ as `review_gate_blocked`, `review_abandoned`, `review_timeout_incomplete` and
 
 A task filed with `skip-review`, or given it by an operator, gets no review at
 any timing while its candidate stays within `workflow.light_delivery_paths`
-([light delivery](../config/workflow-tags.md#light-delivery-skip-review-and-skip-validation)).
+([light delivery](../config/04-workflow-tags.md#light-delivery-skip-review-and-skip-validation)).
 Every path the candidate changes since its pinned base must match, and every
 task it delivers must carry the tag. A candidate that includes a
 `security-state-review` task still requires an approval of its exact head.
@@ -668,7 +668,7 @@ partial failures are never replayed on the base or accepted as known red.
 
 A confirmed claim whose candidate failures are all failed tests the base
 fails too is known red, by the rule required validation applies
-([configuration](../config/workflow-validation.md#a-red-base-is-held-not-blocked)): the candidate
+([configuration](../config/05-workflow-validation.md#a-red-base-is-held-not-blocked)): the candidate
 run completed without a timeout or supervisor stop, printed no sandbox
 deferral notice and names at least
 one failure. The candidate introduced none of them, so the task is not held.
@@ -1124,7 +1124,7 @@ handoff output must show acceptance for the same final candidate. For
 
 - [Review gate design](../design/review-gate/2_design.md) — verdicts, the
   two-commit shape, revalidation, budgets, and coverage.
-- [Review configuration](../config/review.md#review-and-operation--automatic-review) and [purpose crew pools](../config/crews.md#purpose-crew-pools).
+- [Review configuration](../config/11-review.md#review-and-operation--automatic-review) and [purpose crew pools](../config/06-crews.md#purpose-crew-pools).
 - [Claimed-review artifacts](./RB-03-claimed-review-artifacts.md) — the follower
   reviewer's coordinator route, its smoke procedure and rollout record.
 - [Recover stuck job runs](./RB-18-stuck-job-runs.md) — runs that never reached the
