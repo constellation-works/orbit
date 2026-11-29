@@ -79,11 +79,16 @@ flag and the leaf's recorded step code, never its reason:
   `operator_cancel`, `upgrade_paused` (a `transient` settlement whose leaf recorded
   `upgrade_quiesce`: an Orbit upgrade paused it), `delivery_hold` (an `environment`
   settlement whose leaf recorded `delivery_stale_branch`: `worktree_setup` left a
-  retained branch or the owner base checkout untouched for operator inspection), `baseline_red` or `unrecorded`,
+  retained branch or the owner base checkout untouched for operator inspection),
+  `provider_limit_hold` (a `release` with `failure_class: provider`,
+  `evidence: provider_unavailable` and recorded
+  `run_evidence.root_cause.code: provider_limit`), `baseline_red` or `unrecorded`,
 - with `counts_as_failure`
-  (true for `failure`, `baseline_red` and `unrecorded`) and
+  (true for `failure`, `baseline_red` and `unrecorded`; false for
+  `provider_limit_hold`) and
 - a `reason` token
   naming the deciding evidence, such as
+  `provider_limit` for `provider_limit_hold`, or
   `review_decision_pending_without_candidate_failure` for a flag on a settlement
   that cannot be that hold.
 
