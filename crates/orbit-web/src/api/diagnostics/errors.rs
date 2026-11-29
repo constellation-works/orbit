@@ -1,6 +1,5 @@
 //! Process-log and agent-stderr error rows with coverage.
 
-use crate::state::run_read;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
@@ -28,6 +27,7 @@ use crate::log_format::{
     resolve_log_path,
 };
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Most stderr blobs one `/api/diagnostics/errors` computation reads from

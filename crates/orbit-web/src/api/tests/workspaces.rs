@@ -1,5 +1,3 @@
-use super::test_support::{assert_isolated_child, enter_isolated_child};
-use crate::state::{DashboardState, RegistrySource};
 use chrono::Utc;
 use orbit_core::app::audit::ActorIdentity;
 use orbit_core::application::task::TaskAddParams;
@@ -9,6 +7,9 @@ use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, Wo
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
+
+use super::test_support::{assert_isolated_child, enter_isolated_child};
+use crate::state::{DashboardState, RegistrySource};
 
 /// Create an on-disk workspace under `base/<name>`, seed one in-progress task,
 /// and return `(orbit_dir, repo_root)`. The workspace persists after the

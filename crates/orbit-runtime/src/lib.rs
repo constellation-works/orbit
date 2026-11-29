@@ -65,15 +65,6 @@ pub mod context {
     pub use crate::stored::stores::OrbitStores;
 }
 
-#[cfg(feature = "test-support")]
-pub use host::resource::with_host_load_sampling_wait;
-#[cfg(feature = "test-support")]
-pub use run::worker_coordination::pipeline_poll_wait_override;
-#[cfg(feature = "test-support")]
-pub use run::worker_coordination::with_pipeline_poll_wait;
-#[cfg(feature = "test-support")]
-pub use stored::task_access::with_owner_read_retry_wait;
-
 // Compatibility module re-exports so callers outside this crate keep their
 // public paths until the wrapper is deleted.
 pub use base::event as event_bus;
@@ -86,36 +77,34 @@ pub use host::exec::git_sandbox;
 pub use host::exec::scripts;
 pub use host::exec::tool_exec;
 // Preserve the public forge path without exposing task runtime internals.
-pub use host::forge as task_pr_forge;
-pub use host::plugin;
-pub use host::resource as host_resource;
-pub use host::signal as host_signal;
-pub use run::engine;
-pub use run::recovery_decision;
-pub use run::run_input;
-pub use run::upgrade_handover;
-pub use stored::audit;
-pub use stored::recovery_authority;
-pub use stored::workspace;
-
 pub use base::Base;
 pub use base::binding::{WorkspaceRuntimeBinding, workspace_runtime_binding};
 pub use base::config::{CONFIG_TOML_FILE, existing_config_file_path};
 pub use base::managed_env::managed_workspace_selector_from_env;
+pub use base::path::resolve::{resolve_bootstrap_roots, resolve_initialize_roots};
 pub use base::role::Role;
 pub use host::Host;
+pub use host::forge as task_pr_forge;
+pub use host::plugin;
+pub use host::resource as host_resource;
+pub use host::signal as host_signal;
 pub use orbit_runtime::{
     AdmissionCrewSettings, HostLifetime, OrbitRuntimeRoots, RuntimeConfigLoader, RuntimeKernel,
     RuntimeOpenOptions,
 };
 pub use run::Run;
+pub use run::engine;
+pub use run::recovery_decision;
+pub use run::run_input;
 pub use run::transport::{
     check_worker_host_input, check_worker_search_scope, is_coordination_tool,
 };
+pub use run::upgrade_handover;
 pub use stored::Stored;
+pub use stored::audit;
 pub use stored::job_runs::JobRuns;
-
-pub use base::path::resolve::{resolve_bootstrap_roots, resolve_initialize_roots};
+pub use stored::recovery_authority;
+pub use stored::workspace;
 // `pub` for the runtime-less `orbit migrate --dry-run` inspection that moved
 // to `orbit-cmd` [ORB-10016].
 pub use base::path::resolve::{
@@ -136,6 +125,15 @@ pub use builder::UNBOUND_DATA_DIR_PARTITION_ID;
 /// Guard this process's `gh` reads with the host's GitHub quota record. Only
 /// the `orbit` binary calls it, so test and library processes stay unguarded.
 pub use orbit_tools::github_quota::enable_host_guard as enable_github_quota_guard;
+
+#[cfg(feature = "test-support")]
+pub use host::resource::with_host_load_sampling_wait;
+#[cfg(feature = "test-support")]
+pub use run::worker_coordination::pipeline_poll_wait_override;
+#[cfg(feature = "test-support")]
+pub use run::worker_coordination::with_pipeline_poll_wait;
+#[cfg(feature = "test-support")]
+pub use stored::task_access::with_owner_read_retry_wait;
 
 // A bare `cargo test` from a managed-run shell must match one from a clean shell.
 #[cfg(test)]

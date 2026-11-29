@@ -1,8 +1,9 @@
-use crate::RuntimeKernel;
 use orbit_common::OrbitError;
 use orbit_types::identity::{Crew, HumanCrew, find_human_crew, human_crew_refusal, resolve_crew};
 use orbit_types::task::Task;
 use orbit_types::workflow::activity_job::ProviderSource;
+
+use crate::RuntimeKernel;
 
 impl RuntimeKernel {
     pub fn validate_crew_name(&self, crew: Option<&str>) -> Result<(), OrbitError> {

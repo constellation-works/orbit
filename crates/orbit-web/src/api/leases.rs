@@ -6,9 +6,6 @@
 //! Notice polling and the SSE event stream share their handlers too
 //! ([`super::lease_notices`]), so both servers frame the same pages the same way.
 
-use crate::api::helpers;
-use std::sync::Arc;
-
 use axum::Router;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
@@ -20,10 +17,12 @@ use orbit_core::Core;
 use orbit_core::app::lease::{self, Command, Outcome};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use super::lease_notices;
 use super::{OptionalJson, bad_request, map_runtime_error};
+use crate::api::helpers;
 use crate::state::DashboardState;
 
 /// Caller attribution and workspace selection for a lease operation.

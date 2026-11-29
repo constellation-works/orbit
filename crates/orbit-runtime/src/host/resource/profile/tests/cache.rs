@@ -1,15 +1,14 @@
 //! The profile cache's hit path: a `no-diff-expected` tag edit reclassifies a
 //! cached template while no sampled run finishes.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{
     CPU_ACCOUNTING_LINUX, DeliveryRunResources, DeliveryRunsFreshness, ResourceMinuteLoad,
 };
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::super::cache::DeliveryRunSource;
 use super::super::{BaseClass, ProfileBounds, ProfileSet, ResourceProfileCache};

@@ -1,7 +1,5 @@
 //! `/metrics/*` parity endpoints for the retired CLI metrics views.
 
-use crate::state::run_read;
-use crate::state::{Ws, WsCore};
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -13,6 +11,8 @@ use serde::Deserialize;
 use super::{
     HISTORY_MAX_LIMIT, LimitQuery, blocking, bounded_limit, map_runtime_error, non_empty_string,
 };
+use crate::state::run_read;
+use crate::state::{Ws, WsCore};
 
 const INVOCATIONS_DEFAULT_LIMIT: usize = 20;
 

@@ -1,18 +1,17 @@
 //! `GET /api/workspaces` and the workspace ownership and path helpers the
 //! aggregate endpoints share.
 
-use crate::state::run_read;
-use orbit_core::app::run::Command as RunCommand;
-use std::path::Path;
-
 use axum::extract::State;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_core::app::run::Command as RunCommand;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::blocking;
 use super::fan_out::fan_out;
 use crate::state::DashboardState;
+use crate::state::run_read;
 
 /// `GET /api/workspaces` — list every workspace the dashboard can serve, with
 /// the currently-selected default flagged.

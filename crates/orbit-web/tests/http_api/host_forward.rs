@@ -3,17 +3,6 @@
 //! OpenSSH's `-L` argv contract whose forward lands on B's real port.
 //! Tunnel lifecycle (single flight, dead child, idle) is in the unit tests.
 
-use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::{Child, Command};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
-
 use chrono::{SecondsFormat, Utc};
 use orbit_common::process::ancestry::process_start_key;
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
@@ -27,6 +16,16 @@ use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workflow::JobRunState;
 use reqwest::blocking::Response;
 use serde_json::{Value, json};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::{Child, Command};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::audit::row as audit_row;
 use super::support::{Fixture, Server, error_code, isolated, json_ok, walk_audit_pages};

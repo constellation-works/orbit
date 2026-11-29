@@ -15,11 +15,6 @@
 //! random `version`: opaque, never reused, so a caller holding a version from
 //! before a `rm` and `set` cannot mistake the new value for the one it read.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockGuard, FileLockOptions, acquire_exclusive_file_lock, create_private_dir_all,
@@ -28,6 +23,10 @@ use orbit_common::fs::io::{
 use orbit_common::security::token;
 use orbit_types::plugin::{is_valid_namespace, is_valid_secret_name};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use super::paths::plugin_secret_store_dir;
 use super::sandbox_mask::{not_visible, tree_masked};

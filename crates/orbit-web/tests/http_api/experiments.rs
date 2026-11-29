@@ -3,10 +3,9 @@
 //! core's lifecycle function, so core's refusals come back with core's text
 //! and every write records one event with actor `dashboard` and the reason.
 
-use std::fs;
-
 use orbit_core::app::experiment;
 use serde_json::{Value, json};
+use std::fs;
 
 use super::support::{Fixture, error_code, isolated, json_ok};
 

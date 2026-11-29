@@ -13,8 +13,6 @@
 //! exports stay the authority on complete evidence; the preview never changes
 //! the grouped population or its denominators.
 
-use crate::api::helpers;
-use crate::state::run_read;
 use axum::extract::{Path, Query};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
@@ -32,8 +30,10 @@ use super::{
     DEFAULT_SUMMARY_WINDOW, HISTORY_MAX_LIMIT, bad_request, blocking, bounded_limit,
     map_runtime_error, message_excerpt, not_found, server_error,
 };
+use crate::api::helpers;
 use crate::parse::parse_since;
 use crate::state::Ws;
+use crate::state::run_read;
 
 /// Default number of incidents returned. Incidents are already a collapsed
 /// view, so a page this size covers far more raw evidence than the same number

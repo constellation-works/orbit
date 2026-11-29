@@ -1,10 +1,9 @@
 //! Selection and serialized forecast-accuracy report types.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_types::workflow::{DrainPassCounters, DrainPassOutcome};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// Recorded forecasts the default selection reads: the newest this many,
 /// whatever their age, so a break between drains never empties the report.

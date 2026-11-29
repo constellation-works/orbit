@@ -23,12 +23,11 @@
 //!   new image keeps the pid (and so the run's recorded owner identity) and
 //!   resumes the run from its checkpoints instead of claiming it afresh.
 
-use std::ffi::OsStr;
-use std::sync::OnceLock;
-
 use orbit_common::fs::generation::{
     ParticipantRole, PendingSwitch, pending_switch_for_this_process, process_participation,
 };
+use std::ffi::OsStr;
+use std::sync::OnceLock;
 
 /// Names the run a handed-over worker image adopts. Only honoured by the
 /// process already recorded as that run's owner.

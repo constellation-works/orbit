@@ -1,3 +1,6 @@
+use orbit_common::process::ancestry::process_start_key;
+use reqwest::blocking::Response;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -7,10 +10,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use orbit_common::process::ancestry::process_start_key;
-use reqwest::blocking::Response;
-use serde_json::{Value, json};
 
 use super::support::{Fixture, Server, isolated};
 

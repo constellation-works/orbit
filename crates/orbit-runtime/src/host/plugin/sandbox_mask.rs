@@ -17,10 +17,9 @@
 //! then never runs a plugin call in-process, and neither the secret store nor
 //! the decision-channel store reads a masked tree as "nothing set".
 
+use orbit_common::OrbitError;
 use std::io;
 use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
 
 use super::paths::{decision_channel_store_dir, plugin_secret_store_dir, plugin_state_root};
 

@@ -2,14 +2,13 @@
 //! template's `no-diff-expected` tag changes. A pass probes delivery
 //! freshness only when the store's change counter moved.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::Store;
 use orbit_store::contract::{DeliveryRunResources, DeliveryRunsFreshness, DeliveryRunsLoad};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use super::{ProfileBounds, ProfileSet, build_profiles, template_task_ids};
 

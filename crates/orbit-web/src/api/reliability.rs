@@ -15,7 +15,6 @@
 //!
 //! [`Ws`]: crate::state::Ws
 
-use super::workspaces::fan_out::{fan_out, read_opened};
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -28,6 +27,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::blocking;
+use super::workspaces::fan_out::{fan_out, read_opened};
 use crate::state::DashboardState;
 
 /// Window used when `?window=` is omitted. Long enough that the rates carry a

@@ -1,15 +1,14 @@
 // Admitted unit test: deterministic interleaving of expiry and single-flight
 // refresh through the production entry point, without exposing memo internals.
 
+use orbit_core::test_support::{FixtureRuntime, fixture_core};
+use serde_json::json;
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::Duration;
-
-use orbit_core::test_support::{FixtureRuntime, fixture_core};
-use serde_json::json;
 use tokio::sync::oneshot;
 
 use crate::runtime_memo::RuntimeMemo;

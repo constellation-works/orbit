@@ -1,14 +1,14 @@
 //! HTTP adapter for the shared backlog forecast and calibration service.
 
-use crate::state::run_read;
 use axum::extract::Query;
 use axum::response::{IntoResponse, Json, Response};
+use orbit_common::OrbitError;
 use orbit_core::app::run::Command as RunCommand;
+use orbit_core::app::task::BacklogForecastHistory;
 use serde::Deserialize;
 
 use crate::state::Ws;
-use orbit_common::OrbitError;
-use orbit_core::app::task::BacklogForecastHistory;
+use crate::state::run_read;
 
 #[derive(Deserialize, Default)]
 pub(in crate::api) struct BacklogForecastQuery {

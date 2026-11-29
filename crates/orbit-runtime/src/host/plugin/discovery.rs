@@ -1,15 +1,13 @@
 //! Read-only plugin discovery without a runtime: host-global MCP tools and
 //! CLI groups, plus plugin-only registries with optional workspace toggles.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
-use serde_json::Value;
-
 use orbit_common::OrbitError;
 use orbit_store::Store;
 use orbit_tools::ToolRegistry;
 use orbit_types::plugin::{PluginStatus, plugin_tool_name};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::host::{self, PluginHostLoad};
 

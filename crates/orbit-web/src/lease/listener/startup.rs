@@ -1,9 +1,10 @@
 //! Lease listener server startup.
 
-use super::router::build_listener_router;
-use super::{LeaseListenerConfig, transport};
 use orbit_auth::store::LeaseTokenStore;
 use orbit_common::OrbitError;
+
+use super::router::build_listener_router;
+use super::{LeaseListenerConfig, transport};
 
 /// Serve an already bound socket with the listener transport, router and peer
 /// addresses, until `shutdown` completes.

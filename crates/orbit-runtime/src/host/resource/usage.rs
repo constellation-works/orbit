@@ -5,11 +5,10 @@
 //! Mach CPU ticks and VM statistics. Memory uses the throttle's accounting
 //! on each platform, in bytes. Injected proc roots always read fixture files.
 
+use orbit_common::fs::io::open_read_only_no_follow;
 use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
-
-use orbit_common::fs::io::open_read_only_no_follow;
 
 /// How often a delivery worker samples its scope and the host. A run minute's
 /// `samples` count therefore bounds how much of the minute it covered.

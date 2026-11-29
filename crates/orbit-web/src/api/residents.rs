@@ -44,8 +44,6 @@
 //! row beside the history entry core writes. Turning the cycle routine on or off is the audited
 //! `POST /api/routines/toggle`.
 
-use std::sync::Arc;
-
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::Utc;
@@ -59,6 +57,7 @@ use orbit_core::app::resident::{
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
 use super::blocking;
 use super::routines::{action_capability, dashboard_caller, status_json};

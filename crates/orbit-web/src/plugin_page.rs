@@ -13,10 +13,6 @@
 //! text after HTML input preprocessing, so nothing else the page smuggles in
 //! can run.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
-
 use axum::body::Bytes;
 use axum::http::HeaderMap;
 use base64::Engine as _;
@@ -30,6 +26,9 @@ use orbit_types::plugin::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 /// Orbit's bridge script, version 1: compiled into the binary and written
 /// into a page that names `kit: 1`; never served as a file.

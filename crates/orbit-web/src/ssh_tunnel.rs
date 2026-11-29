@@ -26,6 +26,7 @@
 //! dashboard's host forward ([`crate::host_tunnels`]) runs it on the blocking
 //! pool with [`Unattended`] bounds.
 
+use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use std::io::Read;
 use std::net::{Ipv4Addr, TcpListener};
@@ -34,8 +35,6 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use orbit_common::OrbitError;
 
 /// Delay between readiness probes.
 pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(250);

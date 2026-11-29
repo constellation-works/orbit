@@ -1,10 +1,11 @@
-use super::super::log::{LOG_STREAM_MAX_RECORD_BYTES, LogLineBuffer, read_appended_log_events};
-use super::test_support::write_lines;
-use crate::log_format::Filters as LogFilters;
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
 use tempfile::tempdir;
+
+use super::super::log::{LOG_STREAM_MAX_RECORD_BYTES, LogLineBuffer, read_appended_log_events};
+use super::test_support::write_lines;
+use crate::log_format::Filters as LogFilters;
 
 fn log_line(step_id: &str) -> String {
     json!({

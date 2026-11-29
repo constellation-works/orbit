@@ -1,8 +1,7 @@
 //! Stored-layer accessors on [`RuntimeKernel`]: opened stores, definition stores, and workspace catalog.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
+use std::sync::Arc;
 
 use super::stores::OrbitStores;
 use super::workspace::catalog;

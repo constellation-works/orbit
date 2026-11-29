@@ -10,13 +10,12 @@
 //! window, so an event is never dropped before the window it is reported for
 //! has passed, and is kept at most one bucket width longer.
 
+use chrono::{DateTime, Utc};
+use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
-
-use chrono::{DateTime, Utc};
-use serde::Serialize;
 
 use super::TrustedHosts;
 

@@ -1,12 +1,5 @@
 //! Per-call admission, invocation audit, rate charging and credential witnesses.
 
-use super::admission::{
-    CallbackBindings, ConstrainedAdmission, ConstraintRefusal, admit_within_rate_limit,
-    evaluate_constrained,
-};
-use super::validation::OperationRole;
-use crate::RuntimeKernel;
-use crate::host::exec::tool_exec::CapabilityEnforcement;
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
@@ -19,6 +12,14 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::Path;
+
+use super::admission::{
+    CallbackBindings, ConstrainedAdmission, ConstraintRefusal, admit_within_rate_limit,
+    evaluate_constrained,
+};
+use super::validation::OperationRole;
+use crate::RuntimeKernel;
+use crate::host::exec::tool_exec::CapabilityEnforcement;
 
 thread_local! {
     static APPLICATION_AUDIT: RefCell<Option<ApplicationInvocation>> = const { RefCell::new(None) };

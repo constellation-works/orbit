@@ -1,8 +1,6 @@
 #[path = "runs/failure_diagnostic.rs"]
 mod failure_diagnostic;
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
@@ -13,6 +11,7 @@ use orbit_types::workflow::{
 };
 use orbit_types::workflow::{JobRun, JobRunState, JobTargetType};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::support::*;
 

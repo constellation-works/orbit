@@ -17,8 +17,6 @@
 //! (`orbit.script.grant` / `orbit.script.revoke`); the chokepoint refuses
 //! agent sessions and plugin callbacks before this code is reached.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_engine::activity_job::{ScriptAsset, V2ScriptCatalog};
@@ -30,6 +28,7 @@ use orbit_types::workflow::activity_job::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 
 use crate::RuntimeKernel;
 

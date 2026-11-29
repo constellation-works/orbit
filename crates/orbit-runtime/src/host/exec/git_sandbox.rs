@@ -1,13 +1,12 @@
 //! Host-owned Git write boundaries for macOS and Linux provider sandboxes.
 
+use orbit_common::OrbitError;
+use orbit_types::policy::ResolvedFsProfile;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
-use orbit_types::policy::ResolvedFsProfile;
 
 /// Most threads one object-store scan uses.
 const MAX_OBJECT_SCAN_THREADS: usize = 8;

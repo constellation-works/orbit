@@ -2,8 +2,6 @@
 //! the HTTP API, over fixture tasks with task-pilot receipts, landed commits,
 //! reservations, lock denials and priced implementation runs.
 
-use std::time::Duration as StdDuration;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::app::agent::{AgentQuery, AgentRole, agent_detail, agent_scorecard};
@@ -13,6 +11,7 @@ use orbit_types::task::TaskComplexity;
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::InvocationTrace;
 use serde_json::{Value, json};
+use std::time::Duration as StdDuration;
 
 use super::agents::implementation_run;
 use super::codebase::{

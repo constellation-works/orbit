@@ -9,9 +9,8 @@
 //! standalone runtime constructed without a catalog still works, and simply
 //! refuses any scope wider than its own workspace.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
+use std::path::PathBuf;
 
 use crate::RuntimeKernel;
 

@@ -1,8 +1,7 @@
 //! Base-layer accessors on [`RuntimeKernel`].
 
-use std::path::Path;
-
 use orbit_types::workspace::WorkspacePaths;
+use std::path::Path;
 
 use super::actor::ActorIdentity;
 use super::config::OrbitRuntimeSettings;

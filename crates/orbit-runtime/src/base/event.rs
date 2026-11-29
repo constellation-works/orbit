@@ -1,9 +1,8 @@
 //! Bounded in-process session `EventLog` ring buffer; imports `orbit-types` only.
 
+use orbit_types::record::OrbitEvent;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-
-use orbit_types::record::OrbitEvent;
 
 /// Maximum number of recent events retained by a session event log.
 pub const SESSION_EVENT_CAPACITY: usize = 1024;

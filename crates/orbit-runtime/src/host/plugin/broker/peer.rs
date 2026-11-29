@@ -17,15 +17,13 @@
 //!   `sandbox-exec` process spawned for this run. An orphan reparented to
 //!   `launchd` fails closed.
 
-use std::io;
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
-
 use orbit_common::OrbitError;
 use orbit_common::process::ancestry::{ProcessStartKey, process_start_key};
-
+use std::io;
+use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
 #[cfg(target_os = "linux")]
 use std::path::{Path, PathBuf};
 

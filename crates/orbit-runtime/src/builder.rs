@@ -1,10 +1,11 @@
 //! `RuntimeKernel` assembly wiring stores, policy, tools, plugins, and workspace bindings; imports `context`, `plugin`, `task`, and lower workspace crates.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
+use orbit_common::OrbitError;
+use orbit_config::ResolvedConfig;
+use orbit_engine::PrConfig;
 use orbit_policy::PolicyEngine;
 use orbit_search::LexicalIndex;
+use orbit_store::FileStore;
 use orbit_store::Store;
 use orbit_store::compose::{
     CoordinatedWorkspaceBackends, global_executor_def_store, global_policy_def_store,
@@ -15,14 +16,13 @@ use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, RegisterWorkspaceParams, TaskRegistryStore, WorkspaceConfig,
     read_workspace_config_optional, task_registry_path, write_workspace_config,
 };
-
-use orbit_common::OrbitError;
-use orbit_config::ResolvedConfig;
-use orbit_engine::PrConfig;
+use orbit_store::skill_store::SkillDirs;
 use orbit_tools::ToolRegistry;
 use orbit_tools::external::ExternalTool;
 use orbit_types::policy::DEFAULT_POLICY_NAME;
 use orbit_types::workspace::WorkspacePaths;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::base::actor::ActorIdentity;
 use crate::base::config::{
@@ -34,8 +34,6 @@ use crate::host::OrbitExecutionAssets;
 use crate::host::context::OrbitContext;
 use crate::stored::stores::OrbitStores;
 use crate::{HostLifetime, OrbitRuntimeRoots, WorkspaceRuntimeBinding};
-use orbit_store::FileStore;
-use orbit_store::skill_store::SkillDirs;
 
 /// Job-run partition used when an explicit `--root` data directory is opened
 /// without a selected checkout. Never written to `config.yaml` and never

@@ -1,10 +1,5 @@
 //! Regressions for unbounded listener requests at the public HTTP/settings APIs.
 
-use std::pin::Pin;
-use std::sync::Arc;
-use std::task::{Context, Poll};
-use std::time::Duration;
-
 use axum::body::{Body, Bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
@@ -15,6 +10,10 @@ use orbit_auth::scope::{
 };
 use orbit_web::lease_listener::{lease_listener_router, serve_lease_listener_on};
 use serde_json::json;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 

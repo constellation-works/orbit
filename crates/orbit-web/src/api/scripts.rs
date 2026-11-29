@@ -8,7 +8,6 @@
 //!   bound to the digest the operator reviewed. It answers the open request
 //!   when one exists, so the grant and the decision record agree.
 
-use crate::state::run_read;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::DASHBOARD_SCRIPT_GRANT;
@@ -19,6 +18,7 @@ use serde_json::{Value, json};
 use super::routines::{action_capability, dashboard_caller};
 use super::tasks::human_comment_author;
 use super::{bad_request, blocking, map_runtime_error, non_empty_string};
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws, WsCore};
 
 /// Body of `POST /api/scripts/:name/grant`.

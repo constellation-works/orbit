@@ -9,7 +9,6 @@ use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
 use super::support::Server;
-
 use super::support::{Fixture, isolated, json_ok};
 
 const WORKSPACE: &str = "?workspace=ws_http_fixture";

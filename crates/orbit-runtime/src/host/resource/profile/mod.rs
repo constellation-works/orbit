@@ -49,14 +49,13 @@ mod build;
 mod cache;
 mod lookup;
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::workflow::AUTO_TASK_TAG_PREFIX;
 use serde::Serialize;
 use serde_json::value::RawValue;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 pub(crate) use build::{ProfileBounds, build_profiles, template_task_ids};
 pub(crate) use cache::{ResourceProfileCache, build_uncached};

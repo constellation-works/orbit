@@ -1,10 +1,9 @@
 //! Where plugins live on this host, and the workspace's pin file.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::plugin::PluginPinFile;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 /// Where a plugin lives on this host: `<global>/plugins/<ns>/<version>`.
 pub fn plugin_install_root(global_root: &Path) -> PathBuf {

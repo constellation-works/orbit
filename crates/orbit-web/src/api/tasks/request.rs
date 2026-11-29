@@ -1,6 +1,5 @@
 //! Request bodies and partial-update deserialization.
 
-use crate::api::bad_request;
 use axum::response::Response;
 use orbit_types::task::{
     ExternalRef, TaskComplexity, TaskCreateStatus, TaskPriority, TaskStatus, TaskType,
@@ -8,6 +7,8 @@ use orbit_types::task::{
 use orbit_types::task::{TaskOrigin, TaskRelation};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
+
+use crate::api::bad_request;
 
 #[derive(Deserialize, Default)]
 pub(in crate::api) struct ApproveBody {

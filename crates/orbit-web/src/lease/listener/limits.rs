@@ -1,11 +1,10 @@
 //! Listener-only configuration and response-lifetime permits.
 
-use std::pin::Pin;
-use std::task::{Context, Poll};
-
 use axum::body::{Body, Bytes};
 use axum::response::Response;
 use hyper::body::Frame;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
 /// The former `lease.listener.limits.address_per_minute` default, fixed
 /// when the key was removed [ORB-22808].

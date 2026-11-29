@@ -7,14 +7,14 @@ mod validation_warning;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-pub use self::build::RuntimeOpenOptions;
-pub use crate::base::RuntimeConfigLoader;
-pub use crate::host::admission::AdmissionCrewSettings;
-
 use crate::base::Base;
 use crate::host::Host;
 use crate::run::Run;
 use crate::stored::Stored;
+
+pub use self::build::RuntimeOpenOptions;
+pub use crate::base::RuntimeConfigLoader;
+pub use crate::host::admission::AdmissionCrewSettings;
 
 /// One-shot callback for the next orphaned-leaf reconciliation on a runtime.
 type OrphanReconcileCallback = Box<dyn FnOnce() + Send>;

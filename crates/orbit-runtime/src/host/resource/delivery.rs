@@ -3,10 +3,11 @@
 //! and the forecast all agree on one key and one clock.
 
 use chrono::{DateTime, Utc};
-pub use orbit_types::task::work_class;
 use orbit_types::workflow;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+pub use orbit_types::task::work_class;
 
 /// Run-input key holding the delivery's [`DeliveryResourceClass`].
 pub const RESOURCE_CLASS_KEY: &str = "resource_class";

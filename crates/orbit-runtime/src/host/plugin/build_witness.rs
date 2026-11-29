@@ -8,12 +8,11 @@
 //! refuses a row whose record disagrees with that copy. As with grants, the
 //! copy holds because of the write boundary, not cryptography.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_types::plugin::{InstalledPlugin, PluginBuildRecord, is_valid_namespace};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 use super::grants::plugin_grant_witness_path;
 

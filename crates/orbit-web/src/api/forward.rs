@@ -15,12 +15,6 @@
 //! files are checked, and writes the document with its own kit and policy
 //! (plugin-pages design §5). Every other response gets the sandbox policy.
 
-use std::future::Future;
-use std::net::Ipv4Addr;
-use std::pin::Pin;
-use std::task::{Context, Poll};
-use std::time::Duration;
-
 use axum::body::{Body, Bytes};
 use axum::extract::{Path as UrlPath, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, header};
@@ -32,6 +26,11 @@ use orbit_registry::hosts::ResolvedHost;
 use orbit_types::task::inline_safe_artifact_media_type;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::future::Future;
+use std::net::Ipv4Addr;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::Duration;
 use tower::ServiceExt;
 
 use super::audit::AUDIT_NEXT_BEFORE_HEADER;

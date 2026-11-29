@@ -1,8 +1,7 @@
 //! Aggregate shadow and enforce decisions by drain.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_store::contract::AdmissionForecastRecord;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::DrainShadowDecisions;
 

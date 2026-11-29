@@ -3,10 +3,6 @@
 //! machine pulled another, a reviewer settled reviews and four regressions
 //! name their escapes.
 
-use std::fs;
-use std::io::Write as _;
-use std::path::PathBuf;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::app::agent::{AgentRole, Owner, Problem};
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
@@ -19,6 +15,9 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::fs;
+use std::io::Write as _;
+use std::path::PathBuf;
 
 use super::support::{Fixture, isolated, json_ok};
 

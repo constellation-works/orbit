@@ -1,7 +1,5 @@
 //! Operator consent, revocation and lifecycle audit.
 
-use super::validation::{OperationRole, validate_consent_request_v2};
-use crate::RuntimeKernel;
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
@@ -14,6 +12,9 @@ use orbit_types::tool::{
     ToolSessionContext,
 };
 use std::path::Path;
+
+use super::validation::{OperationRole, validate_consent_request_v2};
+use crate::RuntimeKernel;
 
 impl RuntimeKernel {
     /// File-backed CLI adapter. A provisioning failure revokes the unusable

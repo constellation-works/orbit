@@ -1,11 +1,10 @@
 //! Building the forecast from what the host admission lock read.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{AdmissionLoad, AdmissionRun};
 use orbit_types::workflow::AUTO_TASK_TAG_PREFIX;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::baseline::{CurrentUse, YoungDelivery, baseline};
 use super::{

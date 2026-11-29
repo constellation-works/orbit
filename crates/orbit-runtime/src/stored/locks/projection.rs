@@ -1,12 +1,11 @@
 //! Observational lock listing and contention using the admission surfaces.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_store::contract::{ActiveTaskReservation, TaskListFilter};
 use orbit_types::task::{TaskEnvelopeV2, TaskStatus};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::command::{workspace_orbit_dir, workspace_task_reservation_id};
 use super::index::{canonical_lock_surface, holds_context_lock, task_lock_status_rank};

@@ -1,7 +1,8 @@
-use super::super::{RecoveryAuthority, append_recovery_authority_denies};
-use super::fixtures::fixture;
 use orbit_types::policy::ResolvedFsProfile;
 use tempfile::TempDir;
+
+use super::super::{RecoveryAuthority, append_recovery_authority_denies};
+use super::fixtures::fixture;
 
 /// The regression this module exists for. A symlink standing in for a component
 /// *below* the trusted root used to be followed by `create_dir_all` and then

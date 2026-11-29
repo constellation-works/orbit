@@ -6,21 +6,20 @@
 //! every bucket and total, and `undated` / `previous_undated` count it instead
 //! when its last write leaves that window possible.
 
-use crate::state::run_read;
-use orbit_core::app::run::Command as RunCommand;
-use std::collections::HashMap;
-
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::Core;
+use orbit_core::app::run::Command as RunCommand;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use super::trend::{TrendWindow, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Complexities `done` reports on its own; the rest add up to `other`.

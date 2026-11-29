@@ -3,9 +3,8 @@
 use orbit_common::OrbitError;
 use orbit_store::contract::TaskReservationRecord;
 
-use crate::RuntimeKernel;
-
 use super::locks::{workspace_orbit_dir, workspace_task_reservation_id};
+use crate::RuntimeKernel;
 
 impl RuntimeKernel {
     /// Every file reservation this workspace recorded, active or released,

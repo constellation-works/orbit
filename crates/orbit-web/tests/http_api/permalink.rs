@@ -1,7 +1,6 @@
-use std::time::Duration;
-
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, Response};
+use std::time::Duration;
 
 use super::support::{Fixture, Server, isolated};
 

@@ -1,12 +1,6 @@
 //! The backend a plugin's tools share, and the registry tools built on it.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
-use serde_json::Value;
-
 use orbit_tools::plugin::{
     DeliveredPluginSecret, LoadedPlugin, McpBackend, McpExpectedTool, PluginBackend,
     PluginBackendSpec, PluginConfigSection, PluginSecretDelivery, PluginSecretRotation,
@@ -15,6 +9,10 @@ use orbit_tools::plugin::{
 use orbit_types::plugin::{
     InstalledPlugin, PluginBackendType, PluginGrantSet, PluginProvenance, parse_stored_grants,
 };
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::grants::recorded_program_paths;
 use super::paths::plugin_state_dir;

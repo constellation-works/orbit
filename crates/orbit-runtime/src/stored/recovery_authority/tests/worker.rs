@@ -1,6 +1,7 @@
-use super::super::{RecoveryAuthority, worker};
 use std::path::Path;
 use tempfile::TempDir;
+
+use super::super::{RecoveryAuthority, worker};
 
 #[cfg(target_os = "linux")]
 #[test]

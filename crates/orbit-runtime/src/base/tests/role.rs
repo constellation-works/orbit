@@ -1,13 +1,12 @@
 //! Sibling tests for `base/role.rs`.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::ShipMode;
 use orbit_types::workspace::WorkspaceCheckoutRole;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::super::binding::WorkspaceRuntimeBinding;
 use super::super::role::Role;

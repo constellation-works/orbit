@@ -1,9 +1,6 @@
 //! Policy and tool denial aggregation across the v2 audit envelope and the
 //! SQLite audit-events table.
 
-use std::collections::BTreeMap;
-
-use crate::state::WsCore;
 use axum::extract::Query;
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
@@ -12,9 +9,11 @@ use orbit_types::workflow::activity_job::{
     V2_EVENT_TYPE_FS_CALL_DENIED, V2_EVENT_TYPE_STEP_DENIED,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::{DEFAULT_SUMMARY_WINDOW, DenialsQuery, bad_request, map_runtime_error};
 use crate::parse::parse_since;
+use crate::state::WsCore;
 
 const SQLITE_DENIAL_SCAN_LIMIT: usize = 1000;
 pub(super) const SQLITE_FS_BOUNDARY_PROFILE: &str = "workspace-boundary";

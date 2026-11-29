@@ -8,11 +8,10 @@
 //! count. Nothing here takes a repair or `--deep`: an unrecognised parameter
 //! is refused rather than ignored, so a `fix_*` flag cannot look accepted.
 
-use std::collections::HashMap;
-
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 use super::bad_request;
 use crate::doctor_report::DoctorRead;

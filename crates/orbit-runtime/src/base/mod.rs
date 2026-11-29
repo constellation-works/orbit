@@ -19,13 +19,12 @@ pub mod role;
 #[cfg(test)]
 mod tests;
 
-use std::any::Any;
-use std::path::Path;
-use std::sync::Arc;
-
 use orbit_config::{CodexExecutionPolicy, ExecutionEnvPolicy, PersistenceConfig};
 use orbit_policy::PolicyEngine;
 use orbit_types::workspace::WorkspacePaths;
+use std::any::Any;
+use std::path::Path;
+use std::sync::Arc;
 
 use self::actor::ActorIdentity;
 use self::binding::WorkspaceRuntimeBinding;

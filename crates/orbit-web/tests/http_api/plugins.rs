@@ -1,12 +1,11 @@
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-
 use orbit_core::adapter::command::{
     PluginAddOptions, PluginEnableOptions, PluginSecretValue, PluginSummaryJsonProfile,
     plugin_summary_json,
 };
 use orbit_core::app::plugin;
 use serde_json::{Value, json};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 use super::support::{Fixture, error_code, isolated, json_ok, write_json};
 

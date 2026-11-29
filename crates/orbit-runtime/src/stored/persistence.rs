@@ -1,7 +1,5 @@
 //! Roots, persistence readiness, and audit stores.
 
-use std::path::PathBuf;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::{
@@ -11,6 +9,7 @@ use orbit_store::{Store, workspace_id_for_orbit_dir};
 use orbit_types::record::{Audit, OrbitEvent};
 use orbit_types::workflow::ShipMode;
 use serde_json::Value;
+use std::path::PathBuf;
 
 use crate::RuntimeKernel;
 use crate::base::binding::WorkspaceRuntimeBinding;

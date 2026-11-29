@@ -14,9 +14,9 @@ use std::path::PathBuf;
 
 use crate::RuntimeKernel;
 use crate::workspace::catalog::WorkspaceScope;
+use workspace::validate_workspace_id;
 
 pub use workspace::WorkspaceFrictions;
-use workspace::validate_workspace_id;
 
 impl RuntimeKernel {
     /// Permit resolution of a replica's existing host-local friction corpus.

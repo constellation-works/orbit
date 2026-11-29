@@ -2,14 +2,13 @@
 //! boundary. The broker owns authorization, backend execution, and dispatched
 //! audit rows; the caller audits listener refusals and unusable responses.
 
+use orbit_common::{OrbitError, RemoteToolCode};
+use serde_json::{Value, json};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
-
-use orbit_common::{OrbitError, RemoteToolCode};
-use serde_json::{Value, json};
 
 use super::protocol::{
     FrameError, MAX_REQUEST_BYTES, SCHEMA_VERSION, is_listener_code, read_frame, write_frame,

@@ -17,10 +17,6 @@ mod lifecycle;
 mod pull;
 mod state;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::{Component, Path};
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_store::Store;
 use orbit_store::contract::{
@@ -28,6 +24,9 @@ use orbit_store::contract::{
 };
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Component, Path};
+use std::sync::Arc;
 
 /// One workspace partition of the host store's job runs.
 ///

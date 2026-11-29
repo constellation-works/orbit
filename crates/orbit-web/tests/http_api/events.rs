@@ -2,16 +2,15 @@
 //! a separate process, so every write below, made through this test's own
 //! runtime as the CLI makes it, is another process's write to the server.
 
-use orbit_core::test_support::fixture_store;
-use std::io::{BufRead, BufReader};
-use std::time::{Duration, Instant};
-
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{ActivityCrewDraw, FINAL_RECOVERY_CREWS_KEY, PipelineState};
 use orbit_types::workflow::{JobRun, JobRunState};
 use reqwest::blocking::Response;
 use serde_json::{Value, json};
+use std::io::{BufRead, BufReader};
+use std::time::{Duration, Instant};
 
 use super::support::{Fixture, Server, isolated, json_ok};
 

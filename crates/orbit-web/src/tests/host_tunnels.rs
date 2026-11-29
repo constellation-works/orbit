@@ -9,6 +9,7 @@
 //! HTTP contract lives in `tests/http_api/host_forward.rs`; both use the same
 //! stub, a real executable with ssh's `-L` argv contract.
 
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
@@ -16,8 +17,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Barrier, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use serde_json::{Value, json};
 
 use crate::host_tunnels::{HostTarget, HostTunnels, TunnelConfig};
 

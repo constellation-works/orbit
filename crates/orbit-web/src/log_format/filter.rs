@@ -1,8 +1,9 @@
 //! Dashboard query parsing for shared process-log filters.
 
-use crate::parse::parse_since;
 use orbit_cmd::log_format::{Filters, LevelFilter};
 use orbit_common::OrbitError;
+
+use crate::parse::parse_since;
 
 pub(crate) fn filters_from_query_parts(
     target: Option<String>,

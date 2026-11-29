@@ -12,10 +12,6 @@
 //! the detailed form. Checks probe only workspaces the server actually has
 //! open (see `DashboardState::open_runtimes`).
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
@@ -23,6 +19,9 @@ use orbit_core::Core;
 use orbit_core::app::doctor;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::log_format::resolve_log_path;
 use crate::state::DashboardState;

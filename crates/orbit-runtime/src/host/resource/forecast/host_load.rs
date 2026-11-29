@@ -9,12 +9,11 @@
 //! 36 on 15 cores would otherwise show about 20 phantom cores of load that is
 //! not from tasks.
 
+use chrono::{DateTime, TimeDelta, Utc};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
-use chrono::{DateTime, TimeDelta, Utc};
 
 use super::{HostCapacity, HostLoad, SustainedCpu};
 use crate::host::resource::{HostUsageReading, read_host_usage};

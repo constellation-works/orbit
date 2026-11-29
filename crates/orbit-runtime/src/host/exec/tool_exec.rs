@@ -1,10 +1,6 @@
 //! Registered tool authorization, capability enforcement, filesystem policy
 //! context, and redaction helpers on [`RuntimeKernel`].
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::git::{git_common_dir, run_git};
 use orbit_common::governance::authorization::TASK_GRANT_TOOLS_OPERATION_ID;
@@ -12,6 +8,9 @@ use orbit_tools::ToolContext;
 use orbit_types::task::GRANTED_TOOLS_FIELD;
 use orbit_types::workflow::tool_allowed;
 use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::RuntimeKernel;
 

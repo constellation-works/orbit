@@ -1,4 +1,3 @@
-use super::support::{Fixture, error_code, isolated};
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
@@ -7,6 +6,8 @@ use orbit_types::task::{
     PluginApply, TaskStatus,
 };
 use serde_json::{Value, json};
+
+use super::support::{Fixture, error_code, isolated};
 
 #[test]
 fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {

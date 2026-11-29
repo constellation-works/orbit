@@ -28,9 +28,6 @@
 //! working-directory confinement, and the
 //! audit record naming what actually ran.
 
-use std::process::Command;
-use std::time::{Duration, Instant};
-
 use orbit_common::OrbitError;
 use orbit_common::process::{BoundedRunError, run_bounded_capped_typed};
 use orbit_common::security::child_env::allowlisted_child_env;
@@ -38,6 +35,8 @@ use orbit_common::security::redaction::argv_redactor;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ExecutionResult;
 use serde_json::json;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 use crate::RuntimeKernel;
 use crate::stored::audit::coordination::{

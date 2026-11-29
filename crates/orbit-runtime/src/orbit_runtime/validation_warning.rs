@@ -1,11 +1,10 @@
 //! Short-lived, advisory-only cache shared by readiness readers across processes.
 
+use orbit_common::fs::io::{atomic_write_text_volatile, open_read_only_no_follow};
+use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
-
-use orbit_common::fs::io::{atomic_write_text_volatile, open_read_only_no_follow};
-use serde::{Deserialize, Serialize};
 
 use super::RuntimeKernel;
 

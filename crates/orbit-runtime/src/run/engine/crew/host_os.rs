@@ -3,11 +3,10 @@
 //! An omitted declaration is unrestricted. A declared set is ordinary executor
 //! data: no provider is special-cased here.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_types::identity::Crew;
 use orbit_types::task::{ExecutorOsLimit, HostOs};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::RuntimeKernel;
 

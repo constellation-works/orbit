@@ -1,5 +1,3 @@
-use crate::RuntimeKernel;
-use crate::run::run_input::{non_empty, singular_task_id_from_input};
 use orbit_common::OrbitError;
 use orbit_types::identity::{
     CrewAssignment, all_agent_families, infer_agent_family_from_model, resolve_crew,
@@ -11,6 +9,9 @@ use orbit_types::workflow::activity_job::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
+
+use crate::RuntimeKernel;
+use crate::run::run_input::{non_empty, singular_task_id_from_input};
 
 /// The shipped task-pilot job. Its recorded run crew is the agent that
 /// assesses tasks, not the crew a task is assigned to.

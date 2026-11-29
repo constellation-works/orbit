@@ -1,7 +1,6 @@
-use std::collections::BTreeSet;
-
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::support::{Fixture, isolated};
 

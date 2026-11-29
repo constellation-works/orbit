@@ -8,23 +8,22 @@
 //! so the chart can switch between totals and a per-task view without a
 //! refetch.
 
-use crate::state::run_read;
-use orbit_core::app::run::Command as RunCommand;
-use std::collections::{BTreeMap, BTreeSet};
-
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_core::Core;
+use orbit_core::app::run::Command as RunCommand;
 use orbit_core::app::run::LandedDiffStats;
 use orbit_types::task::{UNSET_BUCKET, complexity_bucket, complexity_bucket_ord};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use super::trend::{TrendWindow, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// Complexities a request may name; `unassessed` is an alias of the unset

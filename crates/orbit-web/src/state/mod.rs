@@ -48,12 +48,6 @@ mod remote_access;
 mod request;
 mod trusted_hosts;
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
-
 use axum::extract::FromRequestParts;
 use axum::http::StatusCode;
 use axum::http::request::Parts;
@@ -64,16 +58,20 @@ use orbit_core::app::workspace::WorkspaceRuntimeBinding;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{WorkspaceCheckoutRole, WorkspaceStatus};
 use serde_json::json;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use crate::host_tunnels::{HostTunnels, TunnelConfig};
-
-pub(crate) use dashboard::DashboardState;
 use dashboard::StateInner;
 use hosts::HostFileState;
-pub(crate) use hosts::{PinnedHosts, host_error_code};
-
-pub(crate) use registry::RegistrySource;
 use registry::{CheckoutFingerprint, RegistryFingerprint, checkout_fingerprints};
+
+pub(crate) use dashboard::DashboardState;
+pub(crate) use hosts::{PinnedHosts, host_error_code};
+pub(crate) use registry::RegistrySource;
 pub(crate) use remote_access::{
     ACTIVE_WINDOW_MINUTES, AlreadyRecorded, REFUSAL_WINDOW_HOURS, RefusalReason, RemoteAccess,
     TailscaleReading,

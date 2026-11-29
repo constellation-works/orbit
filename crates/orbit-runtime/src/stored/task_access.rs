@@ -10,10 +10,6 @@
 mod metadata;
 mod owner;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::contract::{TaskCandidates, TaskLifecycleStamp, TaskListFilter, TaskRow};
@@ -26,6 +22,9 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskPriority, TaskStatus,
 };
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
 
 use super::Stored;
 use super::stores::OrbitStores;
@@ -34,9 +33,10 @@ use crate::base::role::{CoordinationAccess, Role};
 
 pub use self::metadata::{list_task_metadata_in, list_task_metadata_matching, metadata_task};
 pub(crate) use self::owner::OwnerRoute;
+pub(crate) use self::owner::worker_binding_missing;
+
 #[cfg(feature = "test-support")]
 pub use self::owner::with_owner_read_retry_wait;
-pub(crate) use self::owner::worker_binding_missing;
 
 /// The coordination access bound to the worker's actual owner route, if any.
 pub(crate) type TaskRoute = CoordinationAccess<OwnerRoute>;

@@ -49,7 +49,6 @@ pub use api::leases::{
 pub use connect::{ConnectArgs, connect};
 #[cfg(unix)]
 pub use lease::{intake as lease_intake, listener as lease_listener};
-
 pub use serve::{ServeArgs, serve, serve_from_env};
 
 #[cfg(test)]

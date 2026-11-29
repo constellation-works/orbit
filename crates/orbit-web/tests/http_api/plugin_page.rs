@@ -2,6 +2,11 @@
 //! §2–§3): one document under the frame policy, and the declared read-only
 //! tool calls a page makes, behind the unchanged origin guard.
 
+use base64::Engine as _;
+use orbit_core::adapter::command::{PluginAddOptions, PluginEnableOptions};
+use orbit_core::app::plugin;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -11,12 +16,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-
-use base64::Engine as _;
-use orbit_core::adapter::command::{PluginAddOptions, PluginEnableOptions};
-use orbit_core::app::plugin;
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::support::{Fixture, Server, error_code, isolated, json_ok};
 

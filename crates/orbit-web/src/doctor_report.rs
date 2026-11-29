@@ -9,10 +9,6 @@
 //! time bound, and the whole run under a budget below the forward's upstream
 //! timeout, so a wedged probe costs one row, not the panel.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::{Duration, Instant};
-
 use chrono::{DateTime, Utc};
 use orbit_common::Env;
 use orbit_core::Core;
@@ -21,6 +17,9 @@ use orbit_core::app::doctor::{
     doctor_row_json,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 /// Upper bound on one probe. The slowest probe on a large host, the
 /// state-directory permission walk, takes several seconds.

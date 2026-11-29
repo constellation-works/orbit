@@ -1,7 +1,5 @@
 //! Recovery attempt reservations and immutable certificates.
 
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::RebaseRecoveryAttemptScope;
@@ -9,6 +7,7 @@ use orbit_store::recovery_authority::{
     RecoveryAttemptRecord, RecoveryAuthorityStore, RecoveryCertificateRecord,
 };
 use serde_json::Value;
+use std::path::Path;
 
 use super::root::{
     AUTHORITY_DB, authority_root, refuse_symlinked_authority_files, restrict_permissions,

@@ -1,12 +1,13 @@
 //! Bounded workflow observation before re-requesting failed jobs.
 
+use orbit_common::OrbitError;
+use serde_json::Value;
 use std::path::Path;
+#[cfg(not(test))]
+use std::thread::sleep as workflow_rerun_sleep;
 use std::time::Duration;
 #[cfg(not(test))]
 use std::time::Instant;
-
-use orbit_common::OrbitError;
-use serde_json::Value;
 
 use super::CheckRerunOutcome;
 #[cfg(test)]
@@ -15,8 +16,6 @@ use super::tests::pr_forge_rerun as gh;
 use super::tests::pr_forge_rerun::{workflow_rerun_now, workflow_rerun_sleep};
 #[cfg(not(test))]
 use crate::host::forge as gh;
-#[cfg(not(test))]
-use std::thread::sleep as workflow_rerun_sleep;
 
 // A failed job can be visible before its workflow finishes. Allow the other
 // jobs to settle, but do not hold synchronous recovery indefinitely.

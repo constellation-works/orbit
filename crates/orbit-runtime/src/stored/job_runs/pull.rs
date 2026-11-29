@@ -5,8 +5,6 @@
 //! Receipt replay never creates a second leaf, including after the first leaf
 //! terminates.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::{
@@ -18,6 +16,7 @@ use orbit_types::workflow::{
     self, JobRun, JobRunState, PipelineState, REVIEW_ADMISSION_KEY, ReviewAdmission, ReviewTiming,
     RunIdRole,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::JobRuns;
 

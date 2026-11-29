@@ -1,9 +1,9 @@
 //! `RuntimeKernel` mutation wrappers that append session `OrbitEvent` entries; imports `orbit_runtime`, `orbit-common`, and `orbit-types`.
 
+use orbit_common::OrbitError;
 use orbit_types::record::OrbitEvent;
 
 use crate::RuntimeKernel;
-use orbit_common::OrbitError;
 
 impl RuntimeKernel {
     /// `pub` for the direct v2 activity runner in `orbit-cmd` [ORB-10016],

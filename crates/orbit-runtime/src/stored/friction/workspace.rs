@@ -1,13 +1,11 @@
 //! Workspace scope and read operations for friction records.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
-use orbit_types::identity::validate_friction_id;
-
 use orbit_store::Store;
 use orbit_store::contract::{FrictionListFilter, StoredFrictionRecord};
 use orbit_store::friction_taxonomy::{load_tag_taxonomy, load_tag_taxonomy_with_descriptions};
+use orbit_types::identity::validate_friction_id;
+use std::path::PathBuf;
 
 /// Application operations scoped to the workspace that owns the records.
 pub struct WorkspaceFrictions {

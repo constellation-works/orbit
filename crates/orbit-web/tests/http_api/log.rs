@@ -1,10 +1,9 @@
-use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
-
 use orbit_types::workflow::JobRunState;
 use reqwest::blocking::Response;
 use serde_json::{Value, json};
+use std::fs::{self, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
 
 use super::support::{Fixture, isolated, json_ok};
 

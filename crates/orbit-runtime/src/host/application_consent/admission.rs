@@ -5,9 +5,6 @@
 //! (`Stored::task`). A refusal names the scope, the field and the constraint kind
 //! that failed, never a value the call sent.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::APPLICATION_BACKLOG_TRANSITION_SOURCES;
@@ -17,6 +14,8 @@ use orbit_types::tool::{
     ApplicationTaskPredicate, ApplicationTextDigest,
 };
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::RuntimeKernel;
 

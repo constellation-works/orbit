@@ -15,13 +15,15 @@ mod protocol;
 mod server;
 mod socket;
 
+use orbit_common::OrbitError;
+use orbit_engine::PluginBrokerHandle;
+use serde_json::Value;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::sync::Arc;
 
-use orbit_common::OrbitError;
-use orbit_engine::PluginBrokerHandle;
-use serde_json::Value;
+use server::{AnchorSlot, BrokerServer};
+use socket::RunSocketDir;
 
 pub use client::{
     ForwardCallError, forward_call_with_status, refuse_unbrokered_call, refuse_unbrokered_host_read,
@@ -29,9 +31,6 @@ pub use client::{
 pub use peer::PeerAnchor;
 pub use protocol::{BrokerRequest, EntryPoint};
 pub use socket::sweep_orphaned;
-
-use server::{AnchorSlot, BrokerServer};
-use socket::RunSocketDir;
 
 /// One set of built-in tools a broker runs besides plugin tools (design §3):
 /// the read-only `github.*` discovery surface. The other is a claimed

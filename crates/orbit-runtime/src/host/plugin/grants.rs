@@ -75,9 +75,6 @@
 //! every action. Ordinary grants have their own digest and can survive a
 //! replacement that requires fresh page-action consent (STD-05 §R21).
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_tools::plugin::{
@@ -87,6 +84,8 @@ use orbit_types::identity::lower_hex;
 use orbit_types::plugin::{InstalledPlugin, is_valid_namespace};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::paths::{plugin_install_root, plugin_namespace_dir};
 
