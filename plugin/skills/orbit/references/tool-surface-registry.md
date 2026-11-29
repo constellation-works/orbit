@@ -302,14 +302,27 @@ require operator capability; agent sessions are refused. `show`, `list` and
   footprint, scope changed beyond a bounded edit, or the prior assessment is
   too old or was a re-check; `full` forces a full assessment.
 - `orbit.task.recover` action `resume_delivery` (`orbit.task.resume_delivery`)
-  starts a recovery leaf for a blocked task's preserved delivery
-  through an authenticated cycle with the `recover` right, continuing on the
-  current base; the leaf may edit the preserved candidate and submits it to
-  the normal PR pipeline with review as the completion target. Fresh
-  validation and review run where their gates apply, subject to normal
-  light-delivery exemptions (limit: one attempt per cycle, one per task per
-  24 hours; landing requires separate `merge` authority; handoff remains at
-  review).
+  continues a stopped delivery through an authenticated cycle with the
+  `recover` right. It has two routes, chosen by the task's state:
+  - Source repair starts a recovery leaf for a blocked task's preserved
+    delivery, or for a task in `review` whose stopped published pull request
+    conflicts with its base on the recorded head. The leaf continues the
+    preserved candidate on the current base and may edit it; it submits the
+    candidate to the normal PR pipeline with review as the completion target.
+    Fresh validation and review run where their gates apply, subject to normal
+    light-delivery exemptions. It requires before-PR or before-landing review
+    policy, handoff remains at review, and landing requires separate `merge`
+    authority. Limit: one resident recovery per task per rolling 24 hours,
+    across mandates.
+  - Quota resume applies only to a task already in `review` whose delivery run
+    is held on a GitHub core quota, once the quota has verifiably reset and the
+    original account has capacity. Pass the exact held `run_id`. Orbit continues
+    that run with the reviewed publication unchanged and completes it at `done`;
+    no source edits, no fresh validation or review, and no `land` call follows.
+    It refuses a security task, an open decision (including a `block_triage`
+    request), a run whose checkpoints changed, and a run that already has a
+    resumed run.
+  - The once-per-cycle limit covers both routes.
 - `orbit.task.recover` action `retry_handoff` (`orbit.task.retry_handoff`)
   retries a stopped or uncertain authorized handoff on its explicit owner
   workspace (operator only; managed runs refused). It compares the exact

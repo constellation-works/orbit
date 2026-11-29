@@ -272,7 +272,14 @@ pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
     verb: TaskVerb::ResumeDelivery,
     cli_path: &[],
     tool_name: "orbit.task.resume_delivery",
-    tool_description: "Start a recovery leaf for a blocked task's preserved delivery via a cycle with the `recover` right; the leaf may edit the candidate, targets review, and validates per normal gates. Rules: the orbit skill's tool-surface-registry.md reference, section `Artifact and recovery tools`.",
+    tool_description: concat!(
+        "Start a recovery leaf for a blocked task's preserved delivery, or for a review task ",
+        "whose stopped published PR conflicts with its base on the recorded head, via a cycle ",
+        "with the `recover` right; the leaf may edit the candidate, targets review, and ",
+        "validates per normal gates. A quota-held review task instead resumes its held run ",
+        "unchanged. Rules: the orbit skill's tool-surface-registry.md reference, section ",
+        "`Artifact and recovery tools`."
+    ),
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
