@@ -77,7 +77,9 @@ pub use orbit_runtime::{
 };
 pub use preset::WorkspacePreset;
 pub(crate) use product_profile::ProductProfile;
-pub use replica_report::{READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness};
+pub use replica_report::{
+    READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,
+};
 pub(crate) use sync::reconcile_workspace_catalog_copies;
 pub use sync::{
     ManagedArtifactOutcome, ManagedArtifactScope, ManagedArtifactSyncAction,
@@ -405,7 +407,13 @@ impl<'a> App for WorkspaceApp<'a> {
         let subcommand = match command {
             Command::List => "list",
             Command::Show => "show",
-            Command::Readiness { .. } => "readiness",
+            Command::Readiness { .. } => {
+                // A report leaves durable state unchanged (STD-01 §R31), so it
+                // writes no invocation row into the store it observes.
+                return Operation::command("workspace", "readiness")
+                    .target(Some("workspace"), None)
+                    .without_invocation_audit();
+            }
             Command::SourceRemoteShow => "source-remote-show",
             Command::SourceRemoteRebind { .. } => "source-remote-rebind",
             Command::ShipMode(_) => "ship-mode",

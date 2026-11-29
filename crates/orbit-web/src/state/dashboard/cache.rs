@@ -132,6 +132,39 @@ impl StateInner {
         Ok(self.publish_runtime(id, binding, orbit_dir, generation, config_stamp, runtime))
     }
 
+    /// The registered binding `snapshot` serves `id` under.
+    pub(in crate::state) fn binding_in(
+        &self,
+        snapshot: &Snapshot,
+        id: &str,
+    ) -> Result<WorkspaceRuntimeBinding, WsRejection> {
+        Self::snapshot_binding(snapshot, id).map(|(binding, _)| binding)
+    }
+
+    /// The runtime an inspection report (the replica readiness report) reads
+    /// `id` through: the cached runtime when it is current, otherwise a
+    /// write-free open that creates, migrates and reconciles nothing (STD-01
+    /// §R31). The cache never keeps that open: a later ordinary request still
+    /// builds the writable runtime.
+    pub(in crate::state) fn resolve_observational_runtime(
+        &self,
+        snapshot: &Snapshot,
+        id: &str,
+    ) -> Result<Arc<Core>, WsRejection> {
+        let (binding, orbit_dir) = Self::snapshot_binding(snapshot, id)?;
+        let config_stamp = ConfigLayerStamp::read(&self.global_root, &orbit_dir);
+        if let Some(runtime) = self.cached_matching(id, &binding, &orbit_dir, &config_stamp)? {
+            return Ok(runtime);
+        }
+        RegisteredRuntimeFactory::open_resolved_checkout_observational_core(
+            &self.global_root,
+            &orbit_dir,
+            binding,
+        )
+        .map(Arc::new)
+        .map_err(|error| WsRejection::build_failed(id, &error))
+    }
+
     /// Stale-tolerant resolver for `GET /api/config/file` only.
     ///
     /// The strict [`Self::resolve_runtime`] reports a broken layered config

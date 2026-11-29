@@ -274,6 +274,28 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
     })
 }
 
+/// Open an existing database for reads that write nothing.
+///
+/// On storage Orbit can write, this is an ordinary read-only connection,
+/// which stays current with later commits. A plain read-only connection to a
+/// WAL-mode database still creates its `-wal` and `-shm` sidecars, so where
+/// they cannot be created — a read-only filesystem, or a database whose
+/// directory is not writable — it opens through [`open_observational`]
+/// instead, and an inspection report still reads a read-only data directory
+/// (STD-01 §R31).
+pub fn open_existing_read_only(path: &Path) -> Result<Connection, OrbitError> {
+    let directory_read_only = path
+        .parent()
+        .and_then(|parent| fs::metadata(parent).ok())
+        .is_some_and(|metadata| metadata.permissions().readonly());
+    // A missing database fails the plain open below with SQLite's own error.
+    if path.is_file() && (directory_read_only || filesystem_is_read_only(path)?) {
+        return open_observational(path).map(|opened| opened.connection);
+    }
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(super::errors::sqlite_store_error)
+}
+
 /// Decide how `path` can be observed without writing to it, or explain why its
 /// current state cannot be read at all.
 ///

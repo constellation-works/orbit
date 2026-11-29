@@ -2,12 +2,17 @@
 //! checkout answers its eight rows in order, the same report as
 //! `orbit workspace readiness --json`, and an owner checkout is refused with
 //! a typed refusal naming its role.
+//!
+//! Both answers come from a cold runtime cache and change no durable state
+//! (STD-01 §R31) [ORB-30556]: the refusal opens nothing, and the report reads
+//! through a write-free open.
 
 use chrono::Utc;
 use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
 };
 use reqwest::StatusCode;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::support::{isolated, json_ok, spawn_server};
@@ -25,6 +30,68 @@ fn checkout(base: &Path, id: &str) -> PathBuf {
     )
     .expect("write workspace identity");
     repo_root
+}
+
+/// Every durable entry under `path`: a directory maps to `None`, a file to
+/// its bytes. Process bookkeeping is left out: logs, the host telemetry
+/// cache, the generation registration, SQLite's regenerable `-shm`
+/// wal-index, an empty `-wal` (no committed frame) and an empty lock file.
+fn tree(path: &Path, state: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let bookkeeping = name.starts_with(".generation")
+        || name.ends_with("-shm")
+        || (meta.is_file()
+            && meta.len() == 0
+            && (name.ends_with("-wal") || name.ends_with(".lock")))
+        || (meta.is_dir() && (name == "cache" || name == "logs"));
+    if bookkeeping {
+        return;
+    }
+    if meta.is_dir() {
+        state.insert(path.to_path_buf(), None);
+        let mut entries = std::fs::read_dir(path)
+            .expect("read dir")
+            .map(|entry| entry.expect("dir entry").path())
+            .collect::<Vec<_>>();
+        entries.sort();
+        for entry in entries {
+            tree(&entry, state);
+        }
+    } else {
+        state.insert(
+            path.to_path_buf(),
+            Some(std::fs::read(path).unwrap_or_default()),
+        );
+    }
+}
+
+fn state(roots: &[&Path]) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut state = BTreeMap::new();
+    for root in roots {
+        tree(root, &mut state);
+    }
+    state
+}
+
+/// The paths whose presence or bytes differ between `before` and `after`.
+fn changed(
+    before: &BTreeMap<PathBuf, Option<Vec<u8>>>,
+    after: &BTreeMap<PathBuf, Option<Vec<u8>>>,
+) -> Vec<PathBuf> {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn workspace(id: &str, owner: Option<&str>) -> Workspace {
@@ -75,12 +142,23 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
             );
             replica.role = Some(WorkspaceCheckoutRole::Replica);
             replica.owner_machine_id = Some(OWNER_MACHINE.to_string());
-            registry.checkouts.push(replica);
+            registry.checkouts.push(replica.clone());
             orbit_registry::workspace_registry::save_registry_to(
                 &registry,
                 &global.join("workspaces.json"),
             )
             .expect("save registry");
+            // The report reads an initialized replica: create its stores with
+            // the explicit writable open, before the dashboard starts. The
+            // owner checkout stays uninitialized.
+            drop(
+                orbit_cmd::test_support::open_registered_checkout(
+                    &global,
+                    &registry.workspaces[1],
+                    &replica,
+                )
+                .expect("initialize the replica's stores"),
+            );
             let server = spawn_server(
                 tmp.path(),
                 false,
@@ -90,6 +168,15 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 None,
                 &[],
             );
+
+            // Every runtime cache entry is cold: no request has opened a
+            // workspace yet.
+            let roots = [
+                global.as_path(),
+                &owner_repo.join(".orbit"),
+                &replica_repo.join(".orbit"),
+            ];
+            let before = state(&roots);
 
             let refused = server.get("/api/workspaces/fixture/replica-readiness");
             let status = refused.status();
@@ -128,6 +215,11 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 );
                 assert!(row["message"].is_string(), "{row}");
             }
+            assert_eq!(
+                changed(&before, &state(&roots)),
+                Vec::<PathBuf>::new(),
+                "a cold-cache refusal and report leave durable state as found"
+            );
         },
     );
 }

@@ -4,12 +4,18 @@
 //! a pull-request replica whose only remote is a local path) and a passing
 //! case (`forge` on one whose remote names a forge host), and an owner
 //! checkout is refused with its role.
+//!
+//! The report changes no durable state (STD-01 §R31) [ORB-30556]: a replica
+//! with a read-only data directory still answers, an ordinary run creates,
+//! migrates, reconciles and audits nothing, and the refusals of an owner and
+//! of an unregistered checkout leave their state as found.
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 const OWNER_MACHINE: &str = "hm_fixture_remote";
@@ -71,13 +77,31 @@ impl Fixture {
         fixture
     }
 
+    /// The durable state the report must leave as found: the host's and the
+    /// checkout's Orbit roots.
+    fn roots(&self) -> [PathBuf; 2] {
+        [self.home.join(".orbit"), self.repo.join(".orbit")]
+    }
+
+    fn state(&self) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+        let mut state = BTreeMap::new();
+        for root in self.roots() {
+            tree(&root, &mut state);
+        }
+        state
+    }
+
     fn orbit(&self, args: &[&str]) -> std::process::Output {
+        self.orbit_in(&self.repo, args)
+    }
+
+    fn orbit_in(&self, cwd: &Path, args: &[&str]) -> std::process::Output {
         let mut command = cargo_bin_cmd!("orbit");
         test_env::clear_inherited_authority(|name| {
             command.env_remove(name);
         });
         command
-            .current_dir(&self.repo)
+            .current_dir(cwd)
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env_remove("ORBIT_HOME")
@@ -111,6 +135,105 @@ impl Fixture {
         let doctor = self.json(&["doctor", "--json"]);
         (rows, doctor.as_array().expect("doctor rows").clone())
     }
+}
+
+/// Every durable entry under `path`: a directory maps to `None`, a file to
+/// its bytes. Process bookkeeping every command keeps is not the report's
+/// state, so it is left out: the tracing log, the host telemetry cache, the
+/// generation registration, SQLite's regenerable `-shm` wal-index, an empty
+/// `-wal` (no committed frame) and an empty lock file.
+fn tree(path: &Path, state: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let bookkeeping = name.starts_with(".generation")
+        || name.ends_with("-shm")
+        || (meta.is_file()
+            && meta.len() == 0
+            && (name.ends_with("-wal") || name.ends_with(".lock")))
+        || (meta.is_dir() && (name == "cache" || path.ends_with("state/logs")));
+    if bookkeeping {
+        return;
+    }
+    if meta.is_dir() {
+        state.insert(path.to_path_buf(), None);
+        let mut entries = fs::read_dir(path)
+            .expect("read dir")
+            .map(|entry| entry.expect("dir entry").path())
+            .collect::<Vec<_>>();
+        entries.sort();
+        for entry in entries {
+            tree(&entry, state);
+        }
+    } else {
+        state.insert(path.to_path_buf(), Some(fs::read(path).unwrap_or_default()));
+    }
+}
+
+/// The paths whose presence or bytes differ between `before` and `after`.
+fn changed(
+    before: &BTreeMap<PathBuf, Option<Vec<u8>>>,
+    after: &BTreeMap<PathBuf, Option<Vec<u8>>>,
+) -> Vec<PathBuf> {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .cloned()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// Make every entry under `path` read-only, or writable again.
+#[cfg(unix)]
+fn set_read_only(path: &Path, read_only: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_dir() {
+        if !read_only {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod dir");
+        }
+        for entry in fs::read_dir(path).expect("read dir") {
+            set_read_only(&entry.expect("dir entry").path(), read_only);
+        }
+        if read_only {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o555)).expect("chmod dir");
+        }
+    } else {
+        let mode = if read_only { 0o444 } else { 0o644 };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod file");
+    }
+}
+
+/// The typed refusal of a checkout that is not a replica, with its role.
+fn assert_refused_with_role(output: &std::process::Output, role: &str) {
+    assert!(!output.status.success());
+    let error: Value = serde_json::from_slice(&output.stderr)
+        .or_else(|_| serde_json::from_slice(&output.stdout))
+        .unwrap_or_else(|_| {
+            panic!(
+                "one JSON error: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+    assert_eq!(error["code"], "not_replica_checkout", "{error}");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("role is `{role}`")),
+        "{error}"
+    );
 }
 
 fn row<'a>(rows: &'a [Value], name: &str) -> &'a Value {
@@ -228,19 +351,89 @@ fn replica_readiness_rows_carry_the_state_of_the_checks_they_read() {
 #[test]
 fn an_owner_checkout_is_refused_with_its_role() {
     let owner = Fixture::new(None, &[]);
+    let before = owner.state();
     let output = owner.orbit(&["workspace", "readiness", "--json"]);
-    assert!(!output.status.success());
-    let error: Value = serde_json::from_slice(&output.stderr)
-        .or_else(|_| serde_json::from_slice(&output.stdout))
-        .unwrap_or_else(|_| {
-            panic!(
-                "one JSON error: {}",
-                String::from_utf8_lossy(&output.stderr)
-            )
-        });
-    assert_eq!(error["code"], "not_replica_checkout", "{error}");
+    assert_refused_with_role(&output, "owner");
+    assert_eq!(changed(&before, &owner.state()), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn replica_readiness_creates_migrates_reconciles_and_audits_nothing() {
+    let replica = Fixture::new(
+        Some("https://github.com/example/readiness.git"),
+        &["--role", "replica", "--owner", OWNER_MACHINE],
+    );
+    let before = replica.state();
+    let report = replica.json(&["workspace", "readiness", "--json"]);
+    assert_eq!(report["rows"].as_array().map(Vec::len), Some(ROWS.len()));
+    assert_eq!(
+        changed(&before, &replica.state()),
+        Vec::<PathBuf>::new(),
+        "a writable run leaves durable state as found"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn replica_readiness_answers_from_a_read_only_data_directory() {
+    let replica = Fixture::new(
+        Some("https://github.com/example/readiness.git"),
+        &["--role", "replica", "--owner", OWNER_MACHINE],
+    );
+    let before = replica.state();
+    for root in replica.roots() {
+        set_read_only(&root, true);
+    }
+    let output = replica.orbit(&["workspace", "readiness", "--json"]);
+    for root in replica.roots() {
+        set_read_only(&root, false);
+    }
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "readiness on a read-only data directory answers JSON ({error}): {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    let names = report["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| row["name"].as_str().expect("row name"))
+        .collect::<Vec<_>>();
+    assert_eq!(names, ROWS, "{report}");
+    assert_eq!(changed(&before, &replica.state()), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn an_unregistered_checkout_is_refused_and_its_state_left_as_found() {
+    // A host with a registered workspace, and a checkout beside it that is
+    // registered nowhere.
+    let host = Fixture::new(None, &[]);
+    let other = host
+        .home
+        .parent()
+        .expect("fixture root")
+        .join("unregistered");
+    crate::git_repo::SeededRepo::new(&other)
+        .readme("fixture\n")
+        .build();
+    let mut before = host.state();
+    tree(&other, &mut before);
+    let output = host.orbit_in(&other, &["workspace", "readiness", "--json"]);
+    // The write-free open refuses a checkout registered nowhere before the
+    // report runs, naming the setup step.
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("one JSON error");
+    assert_eq!(error["code"], "workspace_error", "{error}");
     assert!(
-        error["error"].as_str().unwrap().contains("role is `owner`"),
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("orbit workspace init"),
         "{error}"
     );
+    let mut after = host.state();
+    tree(&other, &mut after);
+    assert_eq!(changed(&before, &after), Vec::<PathBuf>::new());
 }

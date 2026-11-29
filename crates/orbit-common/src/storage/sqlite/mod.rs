@@ -19,7 +19,7 @@ pub mod pragma;
 
 pub use connection::{
     ObservationCurrency, OpenedConnection, PragmaOutcome, apply_default_pragmas,
-    filesystem_is_read_only, open_observational, open_private,
+    filesystem_is_read_only, open_existing_read_only, open_observational, open_private,
 };
 pub use errors::{is_readonly_or_access_sqlite_error, sqlite_error, sqlite_store_error};
 pub use hardening::create_private_dir_all;

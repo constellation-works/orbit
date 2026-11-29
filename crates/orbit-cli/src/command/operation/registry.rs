@@ -51,7 +51,17 @@ impl Commands {
                     WorkspaceSubcommand::Rebind(_) => ("rebind", RuntimeNeed::Forbidden),
                     WorkspaceSubcommand::List(_) => ("list", RuntimeNeed::HostReadOnly),
                     WorkspaceSubcommand::Show(_) => ("show", RuntimeNeed::HostReadOnly),
-                    WorkspaceSubcommand::Readiness(_) => ("readiness", RuntimeNeed::Required),
+                    // The readiness report changes no durable state (STD-01
+                    // §R31): it opens the write-free runtime, as bare `orbit
+                    // doctor` does, and writes no invocation audit row.
+                    WorkspaceSubcommand::Readiness(_) => {
+                        return CommandOperation::new(
+                            RuntimeNeed::Inspection,
+                            None,
+                            None,
+                            dispatch_workspace,
+                        );
+                    }
                     WorkspaceSubcommand::SourceRemote(command) => match &command.command {
                         WorkspaceSourceRemoteSubcommand::Show(_) => {
                             ("source-remote-show", RuntimeNeed::Required)

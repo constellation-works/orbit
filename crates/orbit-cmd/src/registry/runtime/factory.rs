@@ -404,6 +404,31 @@ impl RegisteredRuntimeFactory {
         .map(Opening::into_service_core)
     }
 
+    /// Open a resolved checkout write-free, as an inspection report needs it:
+    /// no store, registry or layout is created, migrated or upgraded and no
+    /// stale run is reconciled (STD-01 §R31). A store that is missing or
+    /// needs migration fails the open. The core is the caller's, never a
+    /// server's cached writable runtime.
+    pub fn open_resolved_checkout_observational_core(
+        global_root: &Path,
+        shared_root: &Path,
+        binding: WorkspaceRuntimeBinding,
+    ) -> Result<orbit_core::Core, OrbitError> {
+        crate::workspace_rebind::refuse_pending_checkout_rebind(global_root, shared_root)?;
+        let identity = inspect_machine_identity(global_root)?;
+        let replica_owner = replica_owner_for_binding(&binding);
+        Opening::bound_observational(global_root, shared_root, binding)
+            .map(|runtime| {
+                attach_registry_context(
+                    runtime.with_coordination_write_owner(replica_owner),
+                    global_root,
+                    &identity,
+                    None,
+                )
+            })
+            .map(|opened| opened.into_service_core())
+    }
+
     /// Normalize an explicit CLI owner selector without changing the opened core.
     ///
     /// Registered names, logical IDs and paths must resolve to the selected

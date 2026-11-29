@@ -119,8 +119,7 @@ impl TaskIndexDb {
     /// taking a writer connection. Used by a differing-generation read-only join.
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
         let workspaces_dir = workspaces_dir_of(path);
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(sqlite_store_error)?;
+        let conn = orbit_common::storage::sqlite::open_existing_read_only(path)?;
         let readable = assert_readable_schema(&conn, path)?;
         Ok(Self {
             path: path.to_path_buf(),

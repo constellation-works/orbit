@@ -192,8 +192,7 @@ impl Store {
     /// the database, applying migrations, or changing database pragmas. Use a fresh
     /// connection so a cached runtime handle cannot hide a replaced path.
     pub fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(sqlite_store_error)?;
+        let conn = orbit_common::storage::sqlite::open_existing_read_only(path)?;
         register_sql_functions(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
