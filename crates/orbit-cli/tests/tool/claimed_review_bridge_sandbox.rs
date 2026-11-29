@@ -1829,16 +1829,16 @@ fn sandbox_fixture() {
     );
     {
         let _gate = OwnerRuntimeLock::acquire(&base);
-        owner_runtime
-            .recover_claim_as_operator(
-                claim["claim_id"].as_str().expect("claim id"),
-                "running",
-                TaskStatus::Backlog,
-                "operator",
-                "The claim outlived its reservation.",
-                ("operator-recover", "claimed-review-revocation"),
-            )
-            .expect("the owner revokes the claim");
+        orbit_core::app::review::recover_claim_as_operator(
+            &owner_runtime,
+            claim["claim_id"].as_str().expect("claim id"),
+            "running",
+            TaskStatus::Backlog,
+            "operator",
+            "The claim outlived its reservation.",
+            ("operator-recover", "claimed-review-revocation"),
+        )
+        .expect("the owner revokes the claim");
     }
     let owner_evidence = || {
         let _gate = OwnerRuntimeLock::acquire(&base);
@@ -1898,7 +1898,7 @@ fn elapse_reservation(owner: &OrbitRuntime, claim_id: &str, base: &Path) -> Valu
     // until the ssh stand-in's runtime has exited before spending it.
     let _gate = OwnerRuntimeLock::acquire(base);
     let console = || {
-        owner.distributed_claim_console().expect("owner console")["claims"]
+        orbit_core::app::review::distributed_claim_console(owner).expect("owner console")["claims"]
             .as_array()
             .expect("claims")
             .iter()

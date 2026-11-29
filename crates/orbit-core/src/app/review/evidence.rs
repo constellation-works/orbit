@@ -984,7 +984,7 @@ pub(crate) fn resume_evidence_hold(
     if task.status == TaskStatus::Blocked {
         // Evidence that arrives while the decision is open leaves the task
         // blocked. A dismiss, or a decision that has not been raised, does too.
-        let ready = TaskReviewPort::owner_question_evidence(runtime, task_id)?
+        let ready = TaskReviewPort::owner_question_evidence(&super::TaskPort(runtime), task_id)?
             == OwnerQuestionEvidence::Ready;
         if !ready {
             return Ok(());

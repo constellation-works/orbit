@@ -60,7 +60,7 @@ pub(super) fn apply_locked_task_automation_update(
                 runtime, task_id, update,
             )?);
             if holds_evidence {
-                crate::application::review::evidence::resume_evidence_hold(runtime, task_id)?;
+                crate::app::review::evidence::resume_evidence_hold(runtime, task_id)?;
             }
             Ok(())
         })?;

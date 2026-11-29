@@ -23,7 +23,7 @@ use crate::app::doctor::*;
 /// checkout; this check does not fetch.
 pub(in crate::app::doctor) fn doctor_check_review(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
     const CHECK: &str = "review";
-    let switches = match crate::application::review::review_switches(runtime, chrono::Utc::now()) {
+    let switches = match crate::app::review::review_switches(runtime, chrono::Utc::now()) {
         Ok(switches) => switches,
         Err(error) => {
             return actionable_check(

@@ -145,10 +145,12 @@ fn list_backlog_tasks_impl(
             })?,
             None => workspace_ship_mode(runtime),
         };
-        let review = crate::application::review::input_run_review_admission(runtime, input)
-            .map_err(|error| DispatchError::DeterministicActionFailed {
-                action: action.to_string(),
-                message: error.to_string(),
+        let review =
+            crate::app::review::input_run_review_admission(runtime, input).map_err(|error| {
+                DispatchError::DeterministicActionFailed {
+                    action: action.to_string(),
+                    message: error.to_string(),
+                }
             })?;
         let mut snapshot = backlog_snapshot_in_mode(
             runtime,

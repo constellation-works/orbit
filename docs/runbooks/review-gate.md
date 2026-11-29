@@ -2,7 +2,7 @@
 type: runbook
 summary: Inspect before-PR and before-landing review verdicts, findings, and evidence holds, then decide how to resume a task.
 tags: [operations, review-gate, delivery]
-paths: ["crates/orbit-core/src/application/review/**", "crates/orbit-core/src/application/job/resume/source_repair/**", "crates/orbit-core/assets/jobs/task_pr_pipeline.yaml", "crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml", "crates/orbit-engine/src/executor/automation/vcs/failure/handoff.rs", "crates/orbit-engine/src/executor/automation/vcs/failure/ownership.rs"]
+paths: ["crates/orbit-core/src/app/review/**", "crates/orbit-core/src/application/job/resume/source_repair/**", "crates/orbit-core/assets/jobs/task_pr_pipeline.yaml", "crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml", "crates/orbit-engine/src/executor/automation/vcs/failure/handoff.rs", "crates/orbit-engine/src/executor/automation/vcs/failure/ownership.rs"]
 related_features: [review-gate]
 related_artifacts: ["ORB-13989", "ORB-13992", "ORB-14194", "ORB-14849", "ORB-22808"]
 last_validated: 2026-11-27

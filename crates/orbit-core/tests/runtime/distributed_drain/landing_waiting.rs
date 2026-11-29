@@ -78,7 +78,8 @@ impl WaitingOwner {
         install_waiting_forge();
         pair.wire.accept(delivered.clone()).unwrap();
         let runtime = &pair.wire.owner;
-        let accepted = runtime.accepted_task_handoff(&delivered.claim_id).unwrap();
+        let accepted =
+            orbit_core::app::review::accepted_task_handoff(runtime, &delivered.claim_id).unwrap();
         if landing::landing_attempts(runtime).unwrap().is_empty() {
             let context = ClaimInvocation::trusted_operator(
                 delivered.task_id.clone(),
@@ -510,7 +511,8 @@ fn two_approved_landings() -> (OwnerLocal, Vec<(String, String)>) {
         .unwrap();
         pair.wire.accept(delivered.clone()).unwrap();
         let runtime = &pair.wire.owner;
-        let accepted = runtime.accepted_task_handoff(&delivered.claim_id).unwrap();
+        let accepted =
+            orbit_core::app::review::accepted_task_handoff(runtime, &delivered.claim_id).unwrap();
         let context = ClaimInvocation::trusted_operator(
             delivered.task_id.clone(),
             delivered.claim_id.clone(),

@@ -45,14 +45,14 @@ impl ReviewGate for EngineHost<'_> {
         task: &orbit_types::task::Task,
         head: &str,
     ) -> Result<bool, OrbitError> {
-        self.runtime.security_state_review_ready(task, head)
+        crate::app::review::security_state_review_ready(self.runtime, task, head)
     }
 
     fn record_review_landing(
         &self,
         request: &orbit_engine::ReviewLandingRequest,
     ) -> Result<(), OrbitError> {
-        crate::application::review::record_review_landing(self.runtime, request)
+        crate::app::review::record_review_landing(self.runtime, request)
     }
 
     fn release_review_attempt(

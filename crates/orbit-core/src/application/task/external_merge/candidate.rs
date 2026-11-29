@@ -117,6 +117,24 @@ impl DeliveryLanding {
 pub(super) type SettlementClaimsCache = Option<Option<Vec<ClaimInspection>>>;
 
 impl OrbitRuntime {
+    /// The branch the task's own delivery targets: the base its linked run
+    /// was submitted against, else the workspace base branch.
+    pub(crate) fn delivery_target_branch(&self, task: &Task) -> String {
+        task.job_run_id
+            .as_deref()
+            .filter(|_| self.task_run_is_local(task))
+            .and_then(|run_id| self.stores().jobs().get_job_run(run_id).ok().flatten())
+            .and_then(|run| {
+                run.input?
+                    .get("base_branch")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|branch| !branch.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| self.workspace_base_branch().to_string())
+    }
+
     /// The pass-shared ledger, reading it on first use. `None` when the
     /// ledger cannot be read; callers keep their own failure semantics.
     fn settlement_claims<'a>(
@@ -610,7 +628,7 @@ impl OrbitRuntime {
             if merged.head_sha == proof.head {
                 return Ok(Some(DeliveryLanding::exact(merged.clone())));
             }
-            let reviewed = self.accepted_review_candidate(task)?;
+            let reviewed = crate::app::port::TaskReview(self).accepted_review_candidate(task)?;
             if reviewed.as_deref() == Some(&merged.head_sha) {
                 return Ok(Some(DeliveryLanding::exact(merged.clone())));
             }
@@ -740,24 +758,6 @@ impl OrbitRuntime {
             ));
         }
         Ok((!differs.is_empty()).then(|| differs.join(", ")))
-    }
-
-    /// The branch the task's own delivery targets: the base its linked run
-    /// was submitted against, else the workspace base branch.
-    pub(in crate::application) fn delivery_target_branch(&self, task: &Task) -> String {
-        task.job_run_id
-            .as_deref()
-            .filter(|_| self.task_run_is_local(task))
-            .and_then(|run_id| self.stores().jobs().get_job_run(run_id).ok().flatten())
-            .and_then(|run| {
-                run.input?
-                    .get("base_branch")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|branch| !branch.is_empty())
-                    .map(str::to_string)
-            })
-            .unwrap_or_else(|| self.workspace_base_branch().to_string())
     }
 
     /// Why a delivered task that still owes criteria after deploy stays in

@@ -170,7 +170,7 @@ impl OrbitRuntime {
         // child inherits its parent's snapshot, an ordinary delivery
         // submission captures the effective policy once, and ordinary input
         // naming the key is refused.
-        self.install_review_admission(
+        crate::app::port::JobReview(self).install_review_admission(
             job_name,
             &mut input,
             admission.map(|admission| admission.parent_run_id.as_str()),

@@ -29,210 +29,17 @@ use serde_json::Value;
 use super::REVIEW_ADMITTED_JOBS;
 use super::crew::pre_landing_review_crew_unset;
 use crate::OrbitRuntime;
+#[cfg(feature = "test-support")]
 use crate::application::contracts::review_layer_json_for_run;
 use crate::application::job::ReviewAdmissionHook;
 use crate::application::task::TaskReviewPort;
 use crate::runtime::run_input::carried_task_ids;
 
-impl OrbitRuntime {
-    /// A run's captured review layer as `{"timing", "source"}` (plus
-    /// `"scope": "supervisor_local"` on pull supervisors), or null when it
-    /// captured no review admission.
-    pub fn run_review_layer(&self, run_id: &str) -> Result<Value, OrbitError> {
-        let Some(run) = self.get_job_run_backend(run_id)? else {
-            return Ok(Value::Null);
-        };
-        let admission = run
-            .input
-            .as_ref()
-            .map(ReviewAdmission::from_run_input)
-            .transpose()
-            .map_err(OrbitError::from)?
-            .flatten();
-        Ok(admission.as_ref().map_or(Value::Null, |admission| {
-            review_layer_json_for_run(&run.job_id, admission)
-        }))
-    }
+/// Review's implementation of the job-owned [`ReviewAdmissionHook`], bound in
+/// `app::port`.
+pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
 
-    /// Authenticate the exact-head review for a security-state delivery.
-    pub(crate) fn security_state_review_ready(
-        &self,
-        task: &Task,
-        head: &str,
-    ) -> Result<bool, OrbitError> {
-        self.handoff_landing_review_ready(task, Some(head), None)
-    }
-
-    /// Read the task tags from their authoritative records.
-    pub(crate) fn delivery_requires_security_state_review<'a>(
-        &self,
-        task_ids: impl IntoIterator<Item = &'a str>,
-    ) -> Result<bool, OrbitError> {
-        for id in task_ids {
-            if requires_security_state_review(&self.get_task(id)?.tags) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-}
-
-impl OrbitRuntime {
-    pub(super) fn handoff_landing_review_ready_with(
-        &self,
-        task: &Task,
-        head: Option<&str>,
-        manifest: Option<&[ArtifactManifestFileV2]>,
-        observational: bool,
-        require_certificate: bool,
-    ) -> Result<bool, OrbitError> {
-        use crate::application::job::ReviewAdmissionHook;
-        use orbit_types::task::ArtifactWriter;
-        use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewTiming};
-        // No handoff head means no candidate to cover, whatever the review policy.
-        let Some(head) = head else {
-            return Ok(false);
-        };
-        let captured = task
-            .job_run_id
-            .as_deref()
-            .map(|id| self.captured_review_admission(id))
-            .transpose()?
-            .flatten();
-        let gated = |timing| matches!(timing, ReviewTiming::BeforePr | ReviewTiming::BeforeLanding);
-        let policy = self.operation_policy();
-        let mut security_review = requires_security_state_review(&task.tags);
-        if !security_review && let Some(run_id) = &task.job_run_id {
-            let run_tasks = if observational {
-                self.observe_run_tasks(run_id)?
-            } else {
-                self.list_run_tasks(run_id)?
-            };
-            security_review = run_tasks
-                .iter()
-                .any(|member| requires_security_state_review(&member.tags));
-        }
-        if !require_certificate
-            && !security_review
-            && !policy.review_before_pr.value
-            && !policy.review_before_landing.value
-            && !captured.is_some_and(|admission| gated(admission.timing))
-        {
-            return Ok(true);
-        }
-        let use_snapshot = manifest.is_some() && !self.stored().task().held_by_owner();
-        let loaded_manifest;
-        let manifest = match manifest {
-            Some(manifest) => manifest,
-            None => {
-                loaded_manifest = self.get_task_artifact_manifest(&task.id)?;
-                &loaded_manifest
-            }
-        };
-        if !manifest.iter().any(|file| {
-            file.path == REVIEW_GATE_ARTIFACT && file.writer == Some(ArtifactWriter::System)
-        }) {
-            return Ok(false);
-        }
-        let Some(file) = manifest
-            .iter()
-            .find(|file| file.path == REVIEW_GATE_ARTIFACT)
-        else {
-            return Ok(false);
-        };
-        let artifact = if observational {
-            self.observe_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
-        } else if use_snapshot {
-            Some(
-                self.stores()
-                    .task_artifacts()
-                    .read_manifest_artifact(&task.id, file)?,
-            )
-        } else {
-            self.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
-        };
-        let Some(artifact) = artifact else {
-            return Ok(false);
-        };
-        let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
-            return Ok(false);
-        };
-        if !certificate.verdict.passed()
-            || !certificate.validation_complete
-            || !certificate.task_ids.contains(&task.id)
-            || (security_review
-                && orbit_automation::review::certificate_acceptable(&certificate).is_err())
-        {
-            return Ok(false);
-        }
-        if certificate.final_candidate.commit != head {
-            if security_review {
-                return Ok(false);
-            }
-            let base_branch = self.delivery_target_branch(task);
-            let pr_number = task
-                .external_refs
-                .iter()
-                .rev()
-                .filter(|reference| {
-                    reference.system == orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM
-                })
-                .find_map(|reference| reference.id.parse::<u64>().ok());
-            if orbit_engine::verify_refreshed_head_from_base(
-                self.env(),
-                &self.paths().repo_root,
-                &certificate.final_candidate.commit,
-                head,
-                &base_branch,
-                None,
-                pr_number,
-            )
-            .is_err()
-            {
-                return Ok(false);
-            }
-        }
-        let meanings = certificate
-            .task_ids
-            .iter()
-            .map(|id| {
-                let loaded_task;
-                let covered_task = if id == &task.id {
-                    task
-                } else {
-                    loaded_task = if observational {
-                        self.observe_task(id)?
-                    } else {
-                        self.get_task(id)?
-                    };
-                    &loaded_task
-                };
-                let digest = orbit_automation::review::task_meaning_digest(covered_task)
-                    .map_err(super::automation_error)?;
-                Ok((id.clone(), digest))
-            })
-            .collect::<Result<Vec<_>, OrbitError>>()?;
-        if orbit_automation::review::combined_task_meaning_digest(&meanings)
-            .map_err(super::automation_error)?
-            != certificate.task_meaning_digest
-        {
-            return Ok(false);
-        }
-        // The immutable owner ledger authenticates the artifact's certificate.
-        Ok(self
-            .sqlite_store()?
-            .read()
-            .and_then(|snapshot| {
-                snapshot
-                    .review()
-                    .certificate(&self.workspace_id()?, &certificate.attempt_id)
-            })?
-            .as_ref()
-            == Some(&certificate))
-    }
-}
-
-impl ReviewAdmissionHook for OrbitRuntime {
+impl ReviewAdmissionHook for JobPort<'_> {
     fn install_review_admission(
         &self,
         job_name: &str,
@@ -240,7 +47,7 @@ impl ReviewAdmissionHook for OrbitRuntime {
         parent_run_id: Option<&str>,
         resuming: bool,
     ) -> Result<(), OrbitError> {
-        install_review_admission(self, job_name, input, parent_run_id, resuming)
+        install_review_admission(self.0, job_name, input, parent_run_id, resuming)
     }
 
     fn admit_review_request(
@@ -249,7 +56,7 @@ impl ReviewAdmissionHook for OrbitRuntime {
         review: Option<ReviewLayer>,
         local_route: bool,
     ) -> Result<(), OrbitError> {
-        admit_review_request(self, input, review, local_route)
+        admit_review_request(self.0, input, review, local_route)
     }
 
     fn local_route_review_refusal(&self, layer: ReviewLayer) -> String {
@@ -260,7 +67,7 @@ impl ReviewAdmissionHook for OrbitRuntime {
         &self,
         run_id: &str,
     ) -> Result<Option<ReviewAdmission>, OrbitError> {
-        run_review_admission(self, run_id)
+        run_review_admission(self.0, run_id)
     }
 
     fn release_run_review_attempts(
@@ -269,7 +76,7 @@ impl ReviewAdmissionHook for OrbitRuntime {
         finished_at: chrono::DateTime<chrono::Utc>,
     ) {
         crate::app::review::gate::best_effort_release_run_review_attempts(
-            self,
+            self.0,
             run_id,
             finished_at,
         );
@@ -279,12 +86,207 @@ impl ReviewAdmissionHook for OrbitRuntime {
         &self,
         run: &orbit_types::workflow::JobRun,
     ) -> Option<String> {
-        upgrade_resume_admission_mismatch(self, run)
+        upgrade_resume_admission_mismatch(self.0, run)
     }
 
     fn completion_review_mismatch(&self, run: &orbit_types::workflow::JobRun) -> Option<String> {
-        completion_admission_mismatch(self, run)
+        completion_admission_mismatch(self.0, run)
     }
+}
+
+#[cfg(feature = "test-support")]
+/// A run's captured review layer as `{"timing", "source"}` (plus
+/// `"scope": "supervisor_local"` on pull supervisors), or null when it
+/// captured no review admission.
+pub fn run_review_layer(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
+    let Some(run) = rt.get_job_run_backend(run_id)? else {
+        return Ok(Value::Null);
+    };
+    let admission = run
+        .input
+        .as_ref()
+        .map(ReviewAdmission::from_run_input)
+        .transpose()
+        .map_err(OrbitError::from)?
+        .flatten();
+    Ok(admission.as_ref().map_or(Value::Null, |admission| {
+        review_layer_json_for_run(&run.job_id, admission)
+    }))
+}
+
+/// Authenticate the exact-head review for a security-state delivery.
+pub(crate) fn security_state_review_ready(
+    rt: &OrbitRuntime,
+    task: &Task,
+    head: &str,
+) -> Result<bool, OrbitError> {
+    super::TaskPort(rt).handoff_landing_review_ready(task, Some(head), None)
+}
+
+/// Read the task tags from their authoritative records.
+pub(crate) fn delivery_requires_security_state_review<'a>(
+    rt: &OrbitRuntime,
+    task_ids: impl IntoIterator<Item = &'a str>,
+) -> Result<bool, OrbitError> {
+    for id in task_ids {
+        if requires_security_state_review(&rt.get_task(id)?.tags) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn handoff_landing_review_ready_with(
+    rt: &OrbitRuntime,
+    task: &Task,
+    head: Option<&str>,
+    manifest: Option<&[ArtifactManifestFileV2]>,
+    observational: bool,
+    require_certificate: bool,
+) -> Result<bool, OrbitError> {
+    use crate::application::job::ReviewAdmissionHook;
+    use orbit_types::task::ArtifactWriter;
+    use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewTiming};
+    // No handoff head means no candidate to cover, whatever the review policy.
+    let Some(head) = head else {
+        return Ok(false);
+    };
+    let captured = task
+        .job_run_id
+        .as_deref()
+        .map(|id| JobPort(rt).captured_review_admission(id))
+        .transpose()?
+        .flatten();
+    let gated = |timing| matches!(timing, ReviewTiming::BeforePr | ReviewTiming::BeforeLanding);
+    let policy = rt.operation_policy();
+    let mut security_review = requires_security_state_review(&task.tags);
+    if !security_review && let Some(run_id) = &task.job_run_id {
+        let run_tasks = if observational {
+            rt.observe_run_tasks(run_id)?
+        } else {
+            rt.list_run_tasks(run_id)?
+        };
+        security_review = run_tasks
+            .iter()
+            .any(|member| requires_security_state_review(&member.tags));
+    }
+    if !require_certificate
+        && !security_review
+        && !policy.review_before_pr.value
+        && !policy.review_before_landing.value
+        && !captured.is_some_and(|admission| gated(admission.timing))
+    {
+        return Ok(true);
+    }
+    let use_snapshot = manifest.is_some() && !rt.stored().task().held_by_owner();
+    let loaded_manifest;
+    let manifest = match manifest {
+        Some(manifest) => manifest,
+        None => {
+            loaded_manifest = rt.get_task_artifact_manifest(&task.id)?;
+            &loaded_manifest
+        }
+    };
+    if !manifest.iter().any(|file| {
+        file.path == REVIEW_GATE_ARTIFACT && file.writer == Some(ArtifactWriter::System)
+    }) {
+        return Ok(false);
+    }
+    let Some(file) = manifest
+        .iter()
+        .find(|file| file.path == REVIEW_GATE_ARTIFACT)
+    else {
+        return Ok(false);
+    };
+    let artifact = if observational {
+        rt.observe_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
+    } else if use_snapshot {
+        Some(
+            rt.stores()
+                .task_artifacts()
+                .read_manifest_artifact(&task.id, file)?,
+        )
+    } else {
+        rt.get_task_artifact(&task.id, REVIEW_GATE_ARTIFACT)?
+    };
+    let Some(artifact) = artifact else {
+        return Ok(false);
+    };
+    let Ok(certificate) = serde_json::from_slice::<ReviewCertificate>(&artifact.content) else {
+        return Ok(false);
+    };
+    if !certificate.verdict.passed()
+        || !certificate.validation_complete
+        || !certificate.task_ids.contains(&task.id)
+        || (security_review
+            && orbit_automation::review::certificate_acceptable(&certificate).is_err())
+    {
+        return Ok(false);
+    }
+    if certificate.final_candidate.commit != head {
+        if security_review {
+            return Ok(false);
+        }
+        let base_branch = rt.delivery_target_branch(task);
+        let pr_number = task
+            .external_refs
+            .iter()
+            .rev()
+            .filter(|reference| {
+                reference.system == orbit_types::task::GITHUB_PR_EXTERNAL_REF_SYSTEM
+            })
+            .find_map(|reference| reference.id.parse::<u64>().ok());
+        if orbit_engine::verify_refreshed_head_from_base(
+            rt.env(),
+            &rt.paths().repo_root,
+            &certificate.final_candidate.commit,
+            head,
+            &base_branch,
+            None,
+            pr_number,
+        )
+        .is_err()
+        {
+            return Ok(false);
+        }
+    }
+    let meanings = certificate
+        .task_ids
+        .iter()
+        .map(|id| {
+            let loaded_task;
+            let covered_task = if id == &task.id {
+                task
+            } else {
+                loaded_task = if observational {
+                    rt.observe_task(id)?
+                } else {
+                    rt.get_task(id)?
+                };
+                &loaded_task
+            };
+            let digest = orbit_automation::review::task_meaning_digest(covered_task)
+                .map_err(super::automation_error)?;
+            Ok((id.clone(), digest))
+        })
+        .collect::<Result<Vec<_>, OrbitError>>()?;
+    if orbit_automation::review::combined_task_meaning_digest(&meanings)
+        .map_err(super::automation_error)?
+        != certificate.task_meaning_digest
+    {
+        return Ok(false);
+    }
+    // The immutable owner ledger authenticates the artifact's certificate.
+    Ok(rt
+        .sqlite_store()?
+        .read()
+        .and_then(|snapshot| {
+            snapshot
+                .review()
+                .certificate(&rt.workspace_id()?, &certificate.attempt_id)
+        })?
+        .as_ref()
+        == Some(&certificate))
 }
 
 /// Whether caller-shaped run input names the reserved review key.
@@ -342,7 +344,8 @@ fn install_review_admission(
         None => resolve(runtime, request)?,
     };
     if job_name == workflow::TASK_PR_PIPELINE_JOB
-        && runtime.delivery_requires_security_state_review(
+        && delivery_requires_security_state_review(
+            runtime,
             carried_task_ids(input).iter().map(String::as_str),
         )?
     {
@@ -351,7 +354,8 @@ fn install_review_admission(
     if job_name == workflow::TASK_LOCAL_PIPELINE_JOB
         && let Some(layer) = ReviewLayer::from_timing(admission.timing)
     {
-        if runtime.delivery_requires_security_state_review(
+        if delivery_requires_security_state_review(
+            runtime,
             carried_task_ids(input).iter().map(String::as_str),
         )? {
             return Err(OrbitError::InvalidInput(format!(
@@ -635,7 +639,7 @@ fn require_reviewer_crew(
 /// review [ORB-15195].
 pub(crate) fn snapshot(runtime: &OrbitRuntime) -> Result<ReviewAdmission, OrbitError> {
     let policy = runtime.operation_policy();
-    let mut crew_pool = runtime.pre_landing_review_crew_pool_members()?;
+    let mut crew_pool = super::crew::pre_landing_review_crew_pool_members(runtime)?;
     let crew = match crew_pool.as_slice() {
         [only] => Some(only.name.clone()),
         _ => None,
@@ -822,11 +826,11 @@ fn resume_admissions(
     };
     let mut current = resolve(runtime, request).map_err(|error| error.to_string())?;
     if run.job_id == workflow::TASK_PR_PIPELINE_JOB
-        && runtime
-            .delivery_requires_security_state_review(
-                carried_task_ids(input).iter().map(String::as_str),
-            )
-            .map_err(|error| error.to_string())?
+        && delivery_requires_security_state_review(
+            runtime,
+            carried_task_ids(input).iter().map(String::as_str),
+        )
+        .map_err(|error| error.to_string())?
     {
         apply_security_state_review(&mut current);
     }

@@ -291,7 +291,11 @@ impl OrbitRuntime {
         if needs_passed_check && blockers.passed_required_checks.is_empty() {
             return Ok(None);
         }
-        if !self.handoff_landing_review_ready(&task, Some(&head), None)? {
+        if !crate::app::port::TaskReview(self).handoff_landing_review_ready(
+            &task,
+            Some(&head),
+            None,
+        )? {
             self.record_follow_up(
                 &task,
                 &history,

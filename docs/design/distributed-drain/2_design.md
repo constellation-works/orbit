@@ -1131,7 +1131,7 @@ and landing branch, execution summary and validation artifact references.
   checkpoint while the owner's copy of the task keeps the tag ([ORB-15764]). A verified clean
   tree, an already-landed proof and every candidate with a diff still carry the owner's list.
 
-**Acceptance** (`application::review`, `TaskCommitBoundary`). `TaskHandoff` binds workspace, task,
+**Acceptance** (`app::review`, `TaskCommitBoundary`). `TaskHandoff` binds workspace, task,
 claim, execution machine/run, repository, delivery variant, branches and candidate/base
 commit/tree identities. Owner observations and required validation commands are trusted runtime
 context, never deserialized from worker input. Each validation reference pins the digest of an
@@ -1404,7 +1404,7 @@ updates and reconciliation of externally merged handoffs.
 distributed tab or route; the panel appears on a task detail only when this workspace holds a
 claim for it, and a replica says the owner holds that state.
 
-- **Read:** one owner projection (`application::review::handoff`) of execution machine, claim
+- **Read:** one owner projection (`app::review::handoff`) of execution machine, claim
   phase and bound run, current lock footprint, reservation expiry, the accepted handoff and its
   authority and landing state. Wording is load-bearing: an elapsed reservation is *not*
   revocation or death; `review` awaits authority, not a passed code review; merged means into the

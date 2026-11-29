@@ -76,7 +76,12 @@ impl OrbitRuntime {
         claim_token: Option<&str>,
     ) -> Result<V2JobRunResult, OrbitError> {
         let (source, mut input) = self.admit_job_run_replay(source_run_id, claim_token)?;
-        self.install_review_admission(&source.job_id, &mut input, None, false)?;
+        crate::app::port::JobReview(self).install_review_admission(
+            &source.job_id,
+            &mut input,
+            None,
+            false,
+        )?;
         let task_writes = self.install_auto_crew_admission(
             &source.job_id,
             &mut input,

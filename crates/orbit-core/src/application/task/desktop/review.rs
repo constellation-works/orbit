@@ -321,7 +321,11 @@ impl OrbitRuntime {
         if pull_request.head == accepted.handoff.candidate.candidate.commit {
             return Ok(None);
         }
-        self.merged_head_reconciliation_refusal(task, accepted, pull_request)
+        crate::app::port::TaskReview(self).merged_head_reconciliation_refusal(
+            task,
+            accepted,
+            pull_request,
+        )
     }
 }
 

@@ -591,7 +591,7 @@ fn resolve_pull_destination(
 /// Why a pull drain refuses a review request, when one was made. The CLI asks
 /// this after its owner preflight, once its parser has refused the conflicts.
 pub fn pull_start_review_refusal(review_requested: bool) -> Option<&'static str> {
-    review_requested.then(crate::application::review::pull_review_request_refusal)
+    review_requested.then(crate::app::review::pull_review_request_refusal)
 }
 
 fn pull_on_owner_refusal() -> OrbitError {

@@ -495,19 +495,19 @@ pub(super) fn backlog_snapshot_in_mode(
                 ReviewLayer::BeforePr => BacklogTaskExclusionReason::LocalRouteBeforePr,
                 ReviewLayer::BeforeLanding => BacklogTaskExclusionReason::LocalRouteBeforeLanding,
             },
-            crate::application::review::local_route_run_option_refusal(layer),
+            crate::app::review::local_route_run_option_refusal(layer),
         ))
     } else if policy.review_before_pr.value {
         Some((
             BacklogTaskExclusionReason::LocalRouteBeforePr,
-            crate::application::review::local_route_before_pr_conflict(
+            crate::app::review::local_route_before_pr_conflict(
                 policy.review_before_pr.source.label(),
             ),
         ))
     } else if policy.review_before_landing.value {
         Some((
             BacklogTaskExclusionReason::LocalRouteBeforeLanding,
-            crate::application::review::local_route_before_landing_conflict(
+            crate::app::review::local_route_before_landing_conflict(
                 policy.review_before_landing.source.label(),
             ),
         ))

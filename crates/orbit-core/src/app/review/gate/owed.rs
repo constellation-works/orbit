@@ -55,11 +55,9 @@ use orbit_types::workflow::{
     owed_requirements,
 };
 
-use crate::application::review::CargoOwners;
-use crate::application::review::evidence::{
-    RecordedCargoScope, deferred_test, recorded_cargo_scope,
-};
-use crate::application::review::fulfilment_artifact_paths;
+use crate::app::review::CargoOwners;
+use crate::app::review::evidence::{RecordedCargoScope, deferred_test, recorded_cargo_scope};
+use crate::app::review::fulfilment_artifact_paths;
 
 use crate::OrbitRuntime;
 
@@ -725,7 +723,7 @@ pub(super) fn owed_hold_received(
     let [task_id] = context.task_ids.as_slice() else {
         return Ok(None);
     };
-    let Some(hold) = crate::application::review::evidence::evidence_hold(runtime, task_id)? else {
+    let Some(hold) = crate::app::review::evidence::evidence_hold(runtime, task_id)? else {
         return Ok(None);
     };
     let Some(certificate) = runtime
@@ -750,12 +748,12 @@ pub(super) fn owed_hold_received(
         && certificate.repair_commits.is_empty()
         && candidate.head.tree == hold.candidate.tree
         && candidate.base.tree == certificate.base.tree
-        && crate::application::review::evidence::evidence_only(
+        && crate::app::review::evidence::evidence_only(
             &certificate,
             &hold.requirements,
             &CargoOwners::at(&context.workspace_path, &certificate.final_candidate.tree),
         )
-        && crate::application::review::evidence::evidence_ready(runtime, task_id, &hold)?;
+        && crate::app::review::evidence::evidence_ready(runtime, task_id, &hold)?;
     Ok(received.then_some((hold, certificate)))
 }
 

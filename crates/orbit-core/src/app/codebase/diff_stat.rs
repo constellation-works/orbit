@@ -35,7 +35,7 @@ use orbit_types::workflow::automation::DirectLandingRequest;
 use serde::Serialize;
 
 use crate::OrbitRuntime;
-use crate::application::review::ReviewCandidateSizePort;
+use crate::app::review::ReviewCandidateSizePort;
 use crate::application::task::TaskCodebasePort;
 
 /// Done tasks one backfill diffs and records at most.

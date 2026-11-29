@@ -190,7 +190,11 @@ impl OrbitRuntime {
         crate::app::port::JobPullSettlement(self).settle_terminalized_leaf(run_id, diagnostic);
         // [ORB-13890] A run never ends holding a review attempt open.
         // Idempotent, so not gated on `Finalized` either.
-        ReviewAdmissionHook::release_run_review_attempts(self, run_id, finished_at);
+        ReviewAdmissionHook::release_run_review_attempts(
+            &crate::app::port::JobReview(self),
+            run_id,
+            finished_at,
+        );
     }
 }
 

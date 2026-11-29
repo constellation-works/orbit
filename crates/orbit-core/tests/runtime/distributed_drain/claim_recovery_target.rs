@@ -14,7 +14,7 @@ fn claim_id(pair: &Pair, leaf: &str) -> String {
 }
 
 fn console_targets(pair: &Pair, claim_id: &str) -> Vec<String> {
-    let console = pair.wire.owner.distributed_claim_console().unwrap();
+    let console = orbit_core::app::review::distributed_claim_console(&pair.wire.owner).unwrap();
     let row = console["claims"]
         .as_array()
         .unwrap()
@@ -37,7 +37,8 @@ fn recover(
     status: TaskStatus,
     key: &str,
 ) -> Result<Value, OrbitError> {
-    pair.wire.owner.recover_claim_as_operator(
+    orbit_core::app::review::recover_claim_as_operator(
+        &pair.wire.owner,
         claim_id,
         phase,
         status,
@@ -161,7 +162,7 @@ fn a_historical_failed_claim_has_no_recovery_targets_after_a_new_pull() {
         "a historical failed claim must never offer recovery against the newer claim's task"
     );
     assert!(!console_targets(&pair, &current).is_empty());
-    let console = pair.wire.owner.distributed_claim_console().unwrap();
+    let console = orbit_core::app::review::distributed_claim_console(&pair.wire.owner).unwrap();
     for (id, expected_current) in [(&historical, false), (&current, true)] {
         let row = console["claims"]
             .as_array()
@@ -249,18 +250,16 @@ fn an_operator_recovery_key_and_reason_are_bounded_in_core_before_any_claim_chan
         );
     }
     for reason in ["", " \t\n ", &"r".repeat(2001)] {
-        let error = pair
-            .wire
-            .owner
-            .recover_claim_as_operator(
-                &claim,
-                "running",
-                TaskStatus::Blocked,
-                "operator",
-                reason,
-                ("operator-recover", "reason-bound"),
-            )
-            .unwrap_err();
+        let error = orbit_core::app::review::recover_claim_as_operator(
+            &pair.wire.owner,
+            &claim,
+            "running",
+            TaskStatus::Blocked,
+            "operator",
+            reason,
+            ("operator-recover", "reason-bound"),
+        )
+        .unwrap_err();
         assert!(
             matches!(error, OrbitError::InvalidInput(_)),
             "{} byte reason: {error}",
@@ -277,17 +276,15 @@ fn an_operator_recovery_key_and_reason_are_bounded_in_core_before_any_claim_chan
 
     // The boundary values pass, and padding around the key and expected phase
     // is trimmed in core, as the tool already did.
-    let recovered = pair
-        .wire
-        .owner
-        .recover_claim_as_operator(
-            &claim,
-            " running ",
-            TaskStatus::Blocked,
-            "operator",
-            &"r".repeat(2000),
-            ("operator-recover", &format!("  {}  ", "k".repeat(128))),
-        )
-        .unwrap();
+    let recovered = orbit_core::app::review::recover_claim_as_operator(
+        &pair.wire.owner,
+        &claim,
+        " running ",
+        TaskStatus::Blocked,
+        "operator",
+        &"r".repeat(2000),
+        ("operator-recover", &format!("  {}  ", "k".repeat(128))),
+    )
+    .unwrap();
     assert_eq!(recovered["task_status"], "blocked", "{recovered}");
 }

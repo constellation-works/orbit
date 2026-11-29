@@ -151,23 +151,24 @@ fn handoff_ci_history_uses_the_claim_scoped_mutation() {
 
     let reviewed = ReviewedHandoff::accept(ReviewTiming::BeforeLanding);
     let owner = &reviewed.owner;
-    let claim_id = owner.distributed_claim_console().unwrap()["claims"][0]["claim_id"]
+    let claim_id = orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0]
+        ["claim_id"]
         .as_str()
         .unwrap()
         .to_string();
-    let accepted = owner.accepted_task_handoff(&claim_id).unwrap();
-    let expected = orbit_core::application::review::ExpectedCandidate {
+    let accepted = orbit_core::app::review::accepted_task_handoff(owner, &claim_id).unwrap();
+    let expected = orbit_core::app::review::ExpectedCandidate {
         candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
         base_commit: accepted.handoff.candidate.base.commit.clone(),
     };
-    owner
-        .approve_handoff_as_operator(
-            &accepted.handoff_id,
-            &expected,
-            "operator",
-            "approve-ci-history",
-        )
-        .unwrap();
+    orbit_core::app::review::approve_handoff_as_operator(
+        owner,
+        &accepted.handoff_id,
+        &expected,
+        "operator",
+        "approve-ci-history",
+    )
+    .unwrap();
     let landing = ClaimInvocation::trusted_operator(
         accepted.handoff.task_id.clone(),
         accepted.handoff.claim_id.clone(),
@@ -338,10 +339,10 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
         vec!["test -f src/work.rs".into()],
     );
     let owner = &reviewed.owner;
-    let console = owner.distributed_claim_console().unwrap();
+    let console = orbit_core::app::review::distributed_claim_console(owner).unwrap();
     let claim = &console["claims"][0];
     let claim_id = claim["claim_id"].as_str().unwrap();
-    let accepted = owner.accepted_task_handoff(claim_id).unwrap();
+    let accepted = orbit_core::app::review::accepted_task_handoff(owner, claim_id).unwrap();
     let original = owner.get_task(&accepted.handoff.task_id).unwrap();
     assert_eq!(
         accepted.required_commands,
@@ -361,17 +362,17 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     )
     .unwrap();
     orbit_core::test_support::install_substitute_pipeline_worker(["true".to_string()]);
-    owner
-        .approve_handoff_as_operator(
-            &accepted.handoff_id,
-            &orbit_core::application::review::ExpectedCandidate {
-                candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
-                base_commit: accepted.handoff.candidate.base.commit.clone(),
-            },
-            "operator",
-            "approve-native-retry",
-        )
-        .unwrap();
+    orbit_core::app::review::approve_handoff_as_operator(
+        owner,
+        &accepted.handoff_id,
+        &orbit_core::app::review::ExpectedCandidate {
+            candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
+            base_commit: accepted.handoff.candidate.base.commit.clone(),
+        },
+        "operator",
+        "approve-native-retry",
+    )
+    .unwrap();
     if stop {
         ReviewGate::record_handoff_landing(
             &orbit_core::test_support::EngineHost::new(owner),
@@ -856,7 +857,10 @@ fn retry_native_handoff(base_update: bool, already_merged: bool, stop: bool) {
     assert_eq!(completed.status.to_string(), "done");
     assert_eq!(completed.job_run_id, original.job_run_id);
     assert_eq!(completed.job_run_machine, original.job_run_machine);
-    assert_eq!(owner.accepted_task_handoff(claim_id).unwrap(), accepted);
+    assert_eq!(
+        orbit_core::app::review::accepted_task_handoff(owner, claim_id).unwrap(),
+        accepted
+    );
     let historical = landing::landing_attempt_record(owner, &accepted.handoff_id, stopped.attempt)
         .unwrap()
         .unwrap();
@@ -963,23 +967,24 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         vec!["test -f src/work.rs".into()],
     );
     let owner = &reviewed.owner;
-    let claim = owner.distributed_claim_console().unwrap()["claims"][0]["claim_id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let accepted = owner.accepted_task_handoff(&claim).unwrap();
-    let expected = orbit_core::application::review::ExpectedCandidate {
+    let claim =
+        orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0]["claim_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    let accepted = orbit_core::app::review::accepted_task_handoff(owner, &claim).unwrap();
+    let expected = orbit_core::app::review::ExpectedCandidate {
         candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
         base_commit: accepted.handoff.candidate.base.commit.clone(),
     };
-    owner
-        .approve_handoff_as_operator(
-            &accepted.handoff_id,
-            &expected,
-            "operator",
-            "approve-update-authority",
-        )
-        .unwrap();
+    orbit_core::app::review::approve_handoff_as_operator(
+        owner,
+        &accepted.handoff_id,
+        &expected,
+        "operator",
+        "approve-update-authority",
+    )
+    .unwrap();
     let request = PrBaseUpdateReservation {
         execution: accepted.handoff_id.clone(),
         repository: accepted.handoff.candidate.repository.clone(),
@@ -1171,16 +1176,16 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
             .count(),
         2
     );
-    owner
-        .revoke_handoff_as_operator(
-            &accepted.handoff_id,
-            &expected,
-            "operator",
-            "authority withdrawn before provider call",
-            "operator-revoke",
-            "withdraw-update-authority",
-        )
-        .unwrap();
+    orbit_core::app::review::revoke_handoff_as_operator(
+        owner,
+        &accepted.handoff_id,
+        &expected,
+        "operator",
+        "authority withdrawn before provider call",
+        "operator-revoke",
+        "withdraw-update-authority",
+    )
+    .unwrap();
     let history = owner.get_task_history(&accepted.handoff.task_id).unwrap();
     assert!(
         ReviewGate::admit_handoff_base_update(
@@ -1206,7 +1211,10 @@ fn base_update_admission_rechecks_current_native_handoff_authority() {
         owner.get_task_history(&accepted.handoff.task_id).unwrap(),
         history
     );
-    assert_eq!(owner.accepted_task_handoff(&claim).unwrap(), accepted);
+    assert_eq!(
+        orbit_core::app::review::accepted_task_handoff(owner, &claim).unwrap(),
+        accepted
+    );
 
     // A docs/CI handoff that legitimately skipped validation or review uses
     // the same public boundary. Each tag is a separate candidate so an empty
@@ -1453,10 +1461,9 @@ fn light_base_update(tag: LightTag, outside: bool) {
             .expect("the delivered task carries the tag"),
         ],
     };
-    owner
-        .accept_task_handoff(&worker, "handoff", handoff, observation)
+    orbit_core::app::review::accept_task_handoff(&owner, &worker, "handoff", handoff, observation)
         .expect("light handoff accepted without logs or review");
-    let accepted = owner.accepted_task_handoff(&claim.claim_id).unwrap();
+    let accepted = orbit_core::app::review::accepted_task_handoff(&owner, &claim.claim_id).unwrap();
     assert!(
         accepted.handoff.validation.is_empty(),
         "a light handoff carries no validation logs"
@@ -1493,24 +1500,24 @@ fn light_base_update(tag: LightTag, outside: bool) {
         );
         assert_eq!(owner.get_task_history(&task_id).unwrap(), history);
         assert_eq!(
-            owner.accepted_task_handoff(&claim.claim_id).unwrap(),
+            orbit_core::app::review::accepted_task_handoff(&owner, &claim.claim_id).unwrap(),
             accepted
         );
         return;
     }
 
-    let expected = orbit_core::application::review::ExpectedCandidate {
+    let expected = orbit_core::app::review::ExpectedCandidate {
         candidate_commit: accepted.handoff.candidate.candidate.commit.clone(),
         base_commit: accepted.handoff.candidate.base.commit.clone(),
     };
-    owner
-        .approve_handoff_as_operator(
-            &accepted.handoff_id,
-            &expected,
-            "operator",
-            "approve-light-base-update",
-        )
-        .expect("operator approves the light handoff");
+    orbit_core::app::review::approve_handoff_as_operator(
+        &owner,
+        &accepted.handoff_id,
+        &expected,
+        "operator",
+        "approve-light-base-update",
+    )
+    .expect("operator approves the light handoff");
     assert!(matches!(
         ReviewGate::admit_handoff_base_update(
             &orbit_core::test_support::EngineHost::new(&owner),
@@ -1558,16 +1565,16 @@ fn light_base_update(tag: LightTag, outside: bool) {
     assert_eq!(owner.get_task_history(&task_id).unwrap(), history);
     std::fs::write(&envelope, original).unwrap();
 
-    owner
-        .revoke_handoff_as_operator(
-            &accepted.handoff_id,
-            &expected,
-            "operator",
-            "authority withdrawn before provider call",
-            "operator-revoke",
-            "withdraw-light-base-update",
-        )
-        .unwrap();
+    orbit_core::app::review::revoke_handoff_as_operator(
+        &owner,
+        &accepted.handoff_id,
+        &expected,
+        "operator",
+        "authority withdrawn before provider call",
+        "operator-revoke",
+        "withdraw-light-base-update",
+    )
+    .unwrap();
     let history = owner.get_task_history(&task_id).unwrap();
     let error = ReviewGate::admit_handoff_base_update(
         &orbit_core::test_support::EngineHost::new(&owner),
@@ -1582,7 +1589,7 @@ fn light_base_update(tag: LightTag, outside: bool) {
     );
     assert_eq!(owner.get_task_history(&task_id).unwrap(), history);
     assert_eq!(
-        owner.accepted_task_handoff(&claim.claim_id).unwrap(),
+        orbit_core::app::review::accepted_task_handoff(&owner, &claim.claim_id).unwrap(),
         accepted
     );
 }

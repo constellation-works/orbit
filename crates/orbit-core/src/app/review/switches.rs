@@ -396,8 +396,7 @@ fn crew_problems(runtime: &OrbitRuntime, policy: &OperationPolicy) -> Vec<String
             .map(|error| format!("review crew `{}` does not resolve: {error}", only.name))
             .into_iter()
             .collect(),
-        _ => runtime
-            .review_crew_candidates(&members)
+        _ => super::crew::review_crew_candidates(runtime, &members)
             .err()
             .map(|error| format!("no crew of the review pool resolves: {error}"))
             .into_iter()

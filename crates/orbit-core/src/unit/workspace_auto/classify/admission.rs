@@ -240,7 +240,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
     let allowlist = allowlist_from_input(runtime, action, input)?;
     // The same snapshot readiness reads, so the two cannot disagree about the
     // eligible population before they even reach the selection rule.
-    let review = crate::application::review::input_run_review_admission(runtime, input)
+    let review = crate::app::review::input_run_review_admission(runtime, input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // [ORB-17304] The owner declares its census row on each pass of its
     // local drain, before the snapshot orders against it.

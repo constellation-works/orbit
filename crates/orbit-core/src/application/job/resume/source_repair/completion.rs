@@ -407,7 +407,7 @@ impl OrbitRuntime {
                 ));
             }
         }
-        let admission = self.captured_review_admission(run_id)?;
+        let admission = crate::app::port::JobReview(self).captured_review_admission(run_id)?;
         let timing = admission.as_ref().map(|a| a.timing);
         if stopped_quota
             && !matches!(
@@ -424,9 +424,9 @@ impl OrbitRuntime {
                     "review policy has no captured admission for the newly required gate".into()
                 })
         } else if observation {
-            self.completion_review_mismatch(&source)
+            crate::app::port::JobReview(self).completion_review_mismatch(&source)
         } else {
-            self.upgrade_resume_review_mismatch(&source)
+            crate::app::port::JobReview(self).upgrade_resume_review_mismatch(&source)
         };
         if !observation && policy_change.is_some() {
             return Err(refuse(if timing.is_none() {

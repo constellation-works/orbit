@@ -299,7 +299,7 @@ pub(crate) fn run_deterministic(
         // and attach its log, plus the result when it passed; receipt queues
         // a fresh review.
         CoreDeterministicAction::FulfilReviewEvidence => {
-            crate::application::review::fulfil_review_evidence(
+            crate::app::review::fulfil_review_evidence(
                 runtime,
                 action,
                 input,
@@ -328,7 +328,7 @@ pub(crate) fn run_deterministic(
         // read-only reviewer's report into one recorded outcome.
         CoreDeterministicAction::ReviewReconciliationPrepare => reconciliation_step(
             action,
-            crate::application::review::reconciliation::prepare(
+            crate::app::review::reconciliation::prepare(
                 runtime,
                 input,
                 recovery_run_id(&tool_context),
@@ -336,7 +336,7 @@ pub(crate) fn run_deterministic(
         ),
         CoreDeterministicAction::ReviewReconciliationValidate => reconciliation_step(
             action,
-            crate::application::review::reconciliation::validate(
+            crate::app::review::reconciliation::validate(
                 runtime,
                 input,
                 recovery_run_id(&tool_context),
@@ -344,7 +344,7 @@ pub(crate) fn run_deterministic(
         ),
         CoreDeterministicAction::ReviewReconciliationSettle => reconciliation_step(
             action,
-            crate::application::review::reconciliation::settle(
+            crate::app::review::reconciliation::settle(
                 runtime,
                 input,
                 recovery_run_id(&tool_context),

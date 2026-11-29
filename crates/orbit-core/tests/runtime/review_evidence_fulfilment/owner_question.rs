@@ -5,7 +5,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use chrono::Utc;
-use orbit_core::application::review::REVIEW_EVIDENCE_FULFILMENT_JOB;
+use orbit_core::app::review::REVIEW_EVIDENCE_FULFILMENT_JOB;
 use orbit_core::test_support::EngineHost;
 use orbit_engine::{RunLifecycle, TaskAutomationUpdate};
 use orbit_types::task::{
@@ -247,10 +247,11 @@ fn linux_host_requirements_are_recorded_and_fulfilled_while_the_question_is_open
             "linux_host_requirements_are_recorded_and_fulfilled_while_the_question_is_open",
             &probe.detail,
         );
-        let deferred = fixture
-            .runtime
-            .run_review_evidence_fulfilment_tick(Utc::now())
-            .unwrap();
+        let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+            &fixture.runtime,
+            Utc::now(),
+        )
+        .unwrap();
         assert!(deferred.dispatched.is_empty(), "{deferred:?}");
         let run = fixture
             .runtime

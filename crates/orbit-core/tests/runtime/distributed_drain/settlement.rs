@@ -318,17 +318,16 @@ fn a_recovered_claim_closes_its_pending_handoff_before_observing_the_pr() {
     let task = pair.claimed_task(&leaf);
     let claim = pair.owner_claim_for_leaf(&leaf);
     pair.leaf_hands_off(&leaf);
-    pair.wire
-        .owner
-        .recover_claim_as_operator(
-            claim["claim"]["claim_id"].as_str().unwrap(),
-            "running",
-            orbit_types::task::TaskStatus::Blocked,
-            "operator",
-            "The follower stopped; the PR was rescued by hand",
-            ("operator-recover", "recover-pending-handoff"),
-        )
-        .unwrap();
+    orbit_core::app::review::recover_claim_as_operator(
+        &pair.wire.owner,
+        claim["claim"]["claim_id"].as_str().unwrap(),
+        "running",
+        orbit_types::task::TaskStatus::Blocked,
+        "operator",
+        "The follower stopped; the PR was rescued by hand",
+        ("operator-recover", "recover-pending-handoff"),
+    )
+    .unwrap();
     // Ended claims reach the real owner rather than the transport's fake PR.
     // This checkout has no published candidate, so observing it would fail.
     let log = pair._root.path().join("obsolete-settlement.log");
@@ -588,17 +587,16 @@ fn a_delivery_refused_settlement_backs_off_closes_and_lets_other_work_proceed() 
     );
 
     let claim = pair.owner_claim_for_leaf(&leaf);
-    pair.wire
-        .owner
-        .recover_claim_as_operator(
-            claim["claim"]["claim_id"].as_str().unwrap(),
-            "running",
-            orbit_types::task::TaskStatus::Blocked,
-            "operator",
-            "The follower stopped; the PR was rescued by hand",
-            ("operator-recover", "recover-delivery-refused-handoff"),
-        )
-        .unwrap();
+    orbit_core::app::review::recover_claim_as_operator(
+        &pair.wire.owner,
+        claim["claim"]["claim_id"].as_str().unwrap(),
+        "running",
+        orbit_types::task::TaskStatus::Blocked,
+        "operator",
+        "The follower stopped; the PR was rescued by hand",
+        ("operator-recover", "recover-delivery-refused-handoff"),
+    )
+    .unwrap();
     pair.elapse_settlement_backoff(&leaf);
     let closed = pair.pass_with(&drain, 2);
     assert!(

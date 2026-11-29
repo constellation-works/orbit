@@ -668,7 +668,7 @@ impl OrbitRuntime {
         if evidence_attached {
             // Evidence resume can change the task after the write. The
             // in-memory row would hide that, so the response reads again.
-            self.resume_review_evidence(id)?;
+            crate::app::port::TaskReview(self).resume_review_evidence(id)?;
             updated = self.get_task(id)?;
             row = None;
         }

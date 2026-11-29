@@ -372,7 +372,11 @@ impl OrbitRuntime {
             return Ok(DeliveryMergeOutcome::Conflicting);
         }
         let task = self.get_task(id)?;
-        if !self.handoff_landing_review_ready(&task, Some(&blockers.head_sha), None)? {
+        if !crate::app::port::TaskReview(self).handoff_landing_review_ready(
+            &task,
+            Some(&blockers.head_sha),
+            None,
+        )? {
             return Ok(DeliveryMergeOutcome::ReviewNotSettled);
         }
         let refreshed_head =

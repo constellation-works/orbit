@@ -939,10 +939,7 @@ impl OwnerLocal {
     }
 
     fn accepted(&self, claim_id: &str) -> AcceptedHandoff {
-        self.pair
-            .wire
-            .owner
-            .accepted_task_handoff(claim_id)
+        orbit_core::app::review::accepted_task_handoff(&self.pair.wire.owner, claim_id)
             .expect("accepted handoff")
     }
 
