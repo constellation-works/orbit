@@ -200,6 +200,27 @@ impl OrbitRuntime {
         &self,
         name: &str,
         input: Value,
+        tool_context: ToolContext,
+        capability_enforcement: CapabilityEnforcement,
+    ) -> Result<Value, OrbitError> {
+        // The host is already built, and this call does not replace it.
+        // Read liveness before the context moves into the checked path.
+        let live = self.resident_cycle_liveness_passed(&tool_context);
+        let result =
+            self.execute_registered_tool_checked(name, input, tool_context, capability_enforcement);
+        if result.is_err() {
+            // Admission reads liveness from this host's run id. Record the
+            // same answer for the denial row, including when the call was
+            // not a drain-status read and the exemption never ran.
+            crate::adapter::command::stamp_registered_tool_denial_liveness(live);
+        }
+        result
+    }
+
+    fn execute_registered_tool_checked(
+        &self,
+        name: &str,
+        input: Value,
         mut tool_context: ToolContext,
         capability_enforcement: CapabilityEnforcement,
     ) -> Result<Value, OrbitError> {
@@ -329,6 +350,19 @@ impl OrbitRuntime {
         }
 
         Ok(output)
+    }
+
+    /// Whether the run this call is bound to is a live resident cycle.
+    ///
+    /// This is the liveness half of the drain-status exemption, read from the
+    /// same host run id, including for a call that never reached that
+    /// exemption because it omitted `mode`.
+    fn resident_cycle_liveness_passed(&self, tool_context: &ToolContext) -> bool {
+        tool_context
+            .orbit_host
+            .as_ref()
+            .and_then(|host| host.task_scope().run_id)
+            .is_some_and(|run_id| resident::is_live_resident_cycle_run(self, &run_id))
     }
 
     /// Record an activity tool-policy refusal and build its error. An audit

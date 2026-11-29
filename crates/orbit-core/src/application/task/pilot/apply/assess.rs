@@ -7,7 +7,7 @@ use super::super::persist::stale_task;
 use super::super::validation_tools::{self, ImplementationLane};
 use super::super::{
     CONTEXT_CREATION_RETAINED, CONTEXT_EVIDENCE_RETAINED, CONTEXT_REAUTHORIZATION_REQUIRED,
-    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts,
+    PILOT_NORMALIZATIONS, VALIDATION_TOOL_WARNINGS, consequential, contract_conflicts, named_step,
     normalize_evidence_gaps, post_deploy, required_machine, required_os, user_facing_ui,
     validate_recommendations,
 };
@@ -41,6 +41,32 @@ pub(super) fn assess_with(
     // Notes add to the assessment and decide nothing: each is checked and kept
     // or dropped on its own, and no outcome here depends on one.
     crate::application::task::pilot::note::settle_notes(&mut assessment, context.pilot_notes);
+    // A clean model assessment still holds when the text relies on a rejected
+    // or archived task. The activity prompt asks for the same entry. The
+    // lookup stays in this function: a new function taking `&OrbitRuntime`
+    // would raise the architecture ratchet.
+    if let Some(current) = pre_current {
+        named_step::attach_rejected_named_steps(&mut assessment, current, &|id| {
+            let task = match context.runtime.get_task(id) {
+                Ok(task) => task,
+                Err(error) => {
+                    tracing::debug!(%error, %id, "named step task was not readable");
+                    return None;
+                }
+            };
+            let note = match context.runtime.get_task_history(id) {
+                Ok(history) => named_step::closure_note(&history, task.status),
+                Err(error) => {
+                    tracing::debug!(%error, %id, "named step history was not readable");
+                    None
+                }
+            };
+            Some(named_step::NamedStepTask {
+                status: task.status,
+                note,
+            })
+        });
+    }
     let recommended = validate_recommendations(action, task_id, &assessment)
         .map_err(refused(task_id, "invalid"))?;
     let complexity = resolve_applied_complexity(recommended, snapshot.complexity);
@@ -119,6 +145,10 @@ pub(super) fn assess_with(
     // promotion and the stored audit then agree.
     let lane = ImplementationLane::resolve(context.runtime);
     validation_tools::drop_false_artifact_warnings(&mut assessment, &lane, &current.required_tools);
+    crate::application::task::pilot::ui_qa::drop_false_manual_ui_qa_warnings(
+        &mut assessment,
+        &current,
+    );
     crate::application::task::pilot::corpus_mapping::drop_unestablished_mapping_warnings(
         &mut assessment,
         snapshot.agent_corpus_mapping.as_ref(),

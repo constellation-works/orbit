@@ -828,7 +828,10 @@ without an open `review_approval` request — it raises one open request,
 idempotently per (task, gate, binding), with answers `approve`/`reject` and
 `raised_by: digest`; then it returns those requests beside every still-open
 request expiring within **24 hours** (the digest window), split into
-`requests` (the digest), `raised` (what this call raised) and `expiring`. A
+`requests` (the digest), `raised` (what this call raised) and `expiring`.
+`expiring` leaves out a legacy `model_answer_review` request and any
+`proposed_approval` or `review_approval` request on a task with an open
+`plugin_request`; the digest skips such a task for approval requests too. A
 second call raises nothing new and returns the same request ids. The approval
 binding's revision is the task's spec digest — its description and acceptance
 criteria hashed — not `updated_at`: appending the raise itself moves
@@ -842,8 +845,14 @@ through its callback session or by the operator, never by an agent session
 (`caller_not_allowed`); a plugin the channel is not bound to, and an
 unregistered or revoked channel, are refused (`channel_not_registered`,
 `channel_revoked`) and nothing is raised. With `[decision_channel]` disabled
-the digest raises nothing, writes nothing and returns no requests. Rendering,
-batching, quiet hours and multi-answer parsing stay the plugin's (§6, §8).
+the digest raises nothing, writes nothing and returns no requests. The optional
+`notices` list follows the standing-notice selection in §13.2: readable,
+effective-open `warn` notices from non-operators, excluding resident
+status-line notices, ordered oldest first, with their `id`, `title`,
+`workspace`, optional `linked_task` and elapsed `age_seconds`; ties use notice
+id. The field is omitted when no notice qualifies, `notice_after` is `off`, or
+the decision channel is disabled (§13.5). Rendering, batching, quiet hours and
+multi-answer parsing stay the plugin's (§6, §8).
 
 ## 8. Noise control and transport failure
 
@@ -1724,15 +1733,17 @@ request-identity notification, `decision-mail` support and first downstream adop
 
 Status: slices 1 and 2 built ([ORB-29998], [ORB-29999]): the trigger, `notice_after`,
 and digest listing. The resident wording is built ([ORB-30000]). Transport is not built, so
-no channel sends a warn yet and the resident wording describes a route that is not yet live.
-The selection rule was approved with [ORB-29992].
+no channel sends a warn yet. The resident wording names the reads that are live today and
+marks automatic delivery as not yet live. The selection rule was approved with [ORB-29992].
 
 ### 13.1 What is missing today
 
 The channel sends decision requests and the digest. A fleet notice of kind `warn` is an
-operator ask ([notice-delivery](../fleet-notices/specs/notice-delivery.md)) that reaches the
-dashboard and `orbit attention` and nothing else, so it is read only when a person or a
-session opens one of them. On 2026-11-28 a resident posted eight `warn` notices. Four closed
+operator ask ([notice-delivery](../fleet-notices/specs/notice-delivery.md)). Today it is read
+on the dashboard, in `orbit attention`, and in the digest's `notices` list (§7, §13.2), which
+an operator reads with `orbit decision digest --channel <name>` while the channel is enabled.
+Those reads are pulls: none sends the notice, so it is read only when a person or a session
+opens one of them. On 2026-11-28 a resident posted eight `warn` notices. Four closed
 within 40 minutes, when their linked tasks finished. Four stood for 7.5 to 9.5 hours until
 an interactive session started and read attention. One of the four named an open decision
 request; three asked for an act that needed a right the resident lacked. No channel was
@@ -1847,8 +1858,10 @@ and whether such a notice waits `notice_after` or is sent at once.
 2. **Digest — done** ([ORB-29999]). The digest query lists standing notices (`orbit.decision.digest`).
 3. **Transport — not built.** In `orbit-decision-mail`: the seeded routine, the notice message,
    reply filing and the `orbit.notice.show` grant.
-4. **Resident wording — built ([ORB-30000]).** The resident cycle's prompt says a `warn` is sent to
-   the human once it has stood, and that a choice between options goes as a decision request, which
+4. **Resident wording — built ([ORB-30000]).** The resident cycle's prompt names the live reads of a
+   `warn` (the dashboard, `orbit attention` and the digest's `notices` list), says automatic delivery to
+   the human waits for slice 3 and then comes only after the notice has stood, and says that a choice
+   between options goes as a decision request, which
    [notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates) already
    requires.
 

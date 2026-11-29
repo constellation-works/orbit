@@ -34,6 +34,10 @@ fn foreign_os() -> HostOs {
 /// commit none, as a candidate failure does.
 fn stopped_on(blocker: Value, committed: bool) -> (Pair, String, String, String) {
     let pair = Pair::with_crews(&[Some("sol")]);
+    stopped_on_pair(pair, blocker, committed)
+}
+
+fn stopped_on_pair(pair: Pair, blocker: Value, committed: bool) -> (Pair, String, String, String) {
     let drain = pair.run_drain();
     let leaf = pair.running_leaf(&drain, 1);
     let task = pair.claimed_task(&leaf);
@@ -73,7 +77,7 @@ fn settlement_of(pair: &Pair, leaf: &str) -> Value {
 
 fn a_foreign_os_blocker_requeues_the_task_limited_to_that_os() {
     let os = foreign_os();
-    let (pair, drain, leaf, task) = stopped_on(
+    let (mut pair, drain, leaf, task) = stopped_on(
         json!({
         "kind": "validation_unavailable",
         "evidence": EVIDENCE,
@@ -155,6 +159,128 @@ fn a_foreign_os_blocker_requeues_the_task_limited_to_that_os() {
     let next = pair.run_drain();
     let pass = pair.pass(&next);
     assert_eq!(pass["admitted"], 0, "this host no longer takes it: {pass}");
+    pair.follower = pair.follower.clone().with_host_os(Some(os));
+    let next = pair.start_drain();
+    let next_leaf = pair.running_leaf(&next, 1);
+    assert_eq!(pair.claimed_task(&next_leaf), task);
+}
+
+fn an_incompatible_assigned_crew_holds_the_candidate() {
+    let mut pair = Pair::with_crews(&[Some("sol")]);
+    let current = HostOs::current().expect("supported test host");
+    let executor = ExecutorDef {
+        name: "codex".into(),
+        executor_type: ExecutorType::DirectAgent,
+        command: Some("codex".into()),
+        args: Vec::new(),
+        inspection_args: None,
+        image_input: None,
+        stdout_format: None,
+        model_pair_override: None,
+        model_flag: None,
+        timeout_seconds: None,
+        auth_probe: None,
+        env: Default::default(),
+        sandbox: None,
+        allow_fallback: false,
+        host_os: Some(BTreeSet::from([current])),
+        created_at: None,
+        updated_at: None,
+    };
+    pair.wire.owner.upsert_executor_def(&executor).unwrap();
+    pair.follower = pair.follower.clone().with_host_os(Some(current));
+    let os = foreign_os();
+    let (pair, _, leaf, task) = stopped_on_pair(
+        pair,
+        json!({
+            "kind": "validation_unavailable", "evidence": EVIDENCE, "requires_os": os.as_str()
+        }),
+        true,
+    );
+    assert_eq!(pair.owner_status(&task), "blocked");
+    let shown = pair.owner_task(&task);
+    assert_eq!(shown["crew"], "sol");
+    assert!(
+        !shown["tags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tag| tag == &os.tag())
+    );
+    let claim = pair.owner_claim_for_leaf(&leaf);
+    assert_eq!(claim["claim"]["phase"], "failed", "{claim}");
+    assert_eq!(claim["preserved_candidate"]["candidate"]["head_sha"], HEAD);
+    let history = pair.wire.owner.get_task_history(&task).unwrap();
+    assert!(
+        history.iter().any(|entry| entry
+            .note
+            .as_deref()
+            .is_some_and(|note| note.contains("sol") && note.contains(os.as_str()))),
+        "{history:?}"
+    );
+}
+
+fn conflicting_os_tags_hold_and_suppress_the_host() {
+    let pair = Pair::with_crews(&[Some("sol"), Some("sol")]);
+    let current = HostOs::current().expect("supported test host");
+    let tag = current.tag();
+    let task_id = pair.tasks[0].clone();
+    pair.wire
+        .owner
+        .update_task_as_human(
+            &task_id,
+            orbit_core::application::task::TaskUpdateParams {
+                tags: Some(vec![tag.clone()]),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
+    let os = foreign_os();
+    let (pair, drain, leaf, task) = stopped_on_pair(
+        pair,
+        json!({
+            "kind": "validation_unavailable", "evidence": EVIDENCE, "requires_os": os.as_str()
+        }),
+        true,
+    );
+    assert_eq!(task, task_id);
+    assert_eq!(pair.owner_status(&task), "blocked");
+    let shown = pair.owner_task(&task);
+    assert_eq!(shown["tags"], json!([tag]));
+    let comments = comments_of(&shown);
+    assert!(
+        comments.contains("Placement conflict") && comments.contains(os.as_str()),
+        "{comments}"
+    );
+    assert!(
+        !comments.contains("returns it to the backlog"),
+        "{comments}"
+    );
+    assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
+        .unwrap()
+        .unwrap();
+    assert!(window.host_suppressed.is_some(), "{window:?}");
+    assert!(
+        window.excluded.iter().any(|item| item.crew == "sol"),
+        "{window:?}"
+    );
+    let mut request = pair.wire.calls("orbit.task.pull")[0].clone();
+    request["request_id"] = json!("conflict-prebuilt-request");
+    let replay = pair.wire.call("", "orbit.task.pull", request).unwrap();
+    assert!(replay["receipt"]["claim"].is_null(), "{replay}");
+    assert!(
+        replay["receipt"]["crew_unavailable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["task_id"] == pair.tasks[1]
+                && item["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("host is suppressed"))),
+        "{replay}"
+    );
 }
 
 fn a_matching_or_unknown_os_blocker_still_blocks_the_task() {
@@ -192,5 +318,7 @@ fn a_matching_or_unknown_os_blocker_still_blocks_the_task() {
 crate::scenario_table!(
     os_requirement_scenarios,
     a_foreign_os_blocker_requeues_the_task_limited_to_that_os,
+    an_incompatible_assigned_crew_holds_the_candidate,
+    conflicting_os_tags_hold_and_suppress_the_host,
     a_matching_or_unknown_os_blocker_still_blocks_the_task
 );

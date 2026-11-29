@@ -284,6 +284,7 @@ impl JobRuns {
                 settlement: None,
                 refusal: None,
                 settlement_refusal: None,
+                settlement_phase: None,
                 build_output_reclaim_complete: false,
             };
             pulls.put(workspace, &record)?;
@@ -426,7 +427,12 @@ impl JobRuns {
                     record.settlement = Some(settlement.as_ref().clone());
                     record.phase = LocalPullPhase::Settling;
                 }
-                LocalPullMutation::Settled | LocalPullMutation::SettleObsolete(_) => {
+                LocalPullMutation::Settled
+                | LocalPullMutation::SettledWithPhase(_)
+                | LocalPullMutation::SettleObsolete(_) => {
+                    if let LocalPullMutation::SettledWithPhase(phase) = mutation {
+                        record.settlement_phase = Some(*phase);
+                    }
                     if let LocalPullMutation::SettleObsolete(reason) = mutation {
                         if record.phase == LocalPullPhase::Settled {
                             return Ok(record);

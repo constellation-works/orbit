@@ -103,7 +103,18 @@ pub(crate) fn list_notices(
     } else {
         NoticeScopeFilter::Workspace(&workspace_id)
     };
-    let rows = store.read()?.notice().list(scope)?;
+    let mut degraded = Vec::new();
+    let rows = if filter.isolate_unreadable {
+        let scan = store.read()?.notice().list_isolating(scope)?;
+        degraded.extend(
+            scan.unreadable
+                .into_iter()
+                .map(|row| format!("notice {} is unreadable: {}", row.id, row.reason)),
+        );
+        scan.rows
+    } else {
+        store.read()?.notice().list(scope)?
+    };
     let now = Utc::now();
     let retention_cutoff = now - Duration::days(i64::from(super::limit::RETENTION_DAYS));
     // Decide from stored columns what can be decided there, before
@@ -159,7 +170,6 @@ pub(crate) fn list_notices(
     let mut linked_cache = LinkedTaskCache::default();
     let done = linked_done_tasks_cached(rt, candidates.iter().copied(), &mut linked_cache);
     let mut notices = Vec::new();
-    let mut degraded = Vec::new();
     for row in &candidates {
         // A linked task can close even an expired notice. Once its
         // status is known, discard old effective endings before parsing.

@@ -22,13 +22,13 @@ pub use claimed::{
 };
 pub use dry_run::DryRunResult;
 pub(super) use execute::execute_global_plugin_dispatch;
-pub(crate) use execute::mark_tool_audit_recorded;
 pub use execute::{
     GlobalAuditStoreCache, GlobalToolCall, ToolCommandCall, ToolEntryPoint,
     execute_global_in_process_tool_dispatch,
     execute_global_in_process_tool_dispatch_with_audit_writer, take_tool_audit_recorded,
     tool_suggestion_context,
 };
+pub(crate) use execute::{mark_tool_audit_recorded, stamp_registered_tool_denial_liveness};
 
 fn is_notice_mutation(tool: &str) -> bool {
     matches!(tool, "orbit.notice.post" | "orbit.notice.close")

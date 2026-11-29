@@ -1,11 +1,11 @@
 use super::fields::{parse_optional_string_array_field, parse_string_array_field};
-use super::{Command, Operation};
+use super::{Command, Operation, RunListFilter, RunListProfile};
 use crate::app::tool_fields::serialize_error;
 use crate::application::job::{
-    ActivityInvocationEvidence, JobRunListParams, JobRunProjectionEvidence,
-    JobRunProjectionProfile, ResumeSubmissionProfile, ResumeSubmissionReceipt,
-    ShipModeResolutionProfile, ShipSubmissionProfile, project_job_run, pull_drain_detail,
-    run_display_steps, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
+    ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile,
+    ResumeSubmissionProfile, ResumeSubmissionReceipt, ShipModeResolutionProfile,
+    ShipSubmissionProfile, project_job_run, pull_drain_detail, run_display_steps,
+    run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
 };
 use crate::runtime::audit::run::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
@@ -16,10 +16,9 @@ use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationVerb;
 use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_types::identity::normalize_optional_attribution_label;
-use orbit_types::workflow::{JobRun, JobRunState, JobRunTrigger, PipelineState};
+use orbit_types::workflow::{JobRun, JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::str::FromStr;
 
 const DEFAULT_RUN_LIST_LIMIT: usize = 25;
 
@@ -235,15 +234,12 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
 /// that evidence costs an audit scan plus a liveness probe per open child,
 /// the right price for one deliberate `show` and the wrong one for a page.
 fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
-    let state = optional_string(&input, "state")?;
-    let terminal_only = state.as_deref() == Some("terminal");
-    let state = state
-        .filter(|value| value != "terminal")
-        .map(|value| {
-            JobRunState::from_str(&value)
-                .map_err(|error| OrbitError::InvalidInput(format!("`state` {error}")))
-        })
-        .transpose()?;
+    let states = optional_string(&input, "state")?
+        .map(|token| RunListProfile::Workflow.parse_state(&token))
+        .transpose()
+        .map_err(|refusal| OrbitError::InvalidInput(refusal.to_string()))?
+        .into_iter()
+        .collect();
     let since = optional_string(&input, "since")?
         .map(|value| {
             orbit_common::protocol::tool_input::parse_since_with(
@@ -252,14 +248,13 @@ fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
             )
         })
         .transpose()?;
-    let runs = runtime.list_job_runs(JobRunListParams {
+    let runs = runtime.list_job_runs(RunListProfile::Workflow.params(RunListFilter {
+        states,
         job_id: optional_string(&input, "job_id")?,
-        state,
-        terminal_only,
         since,
         limit: Some(parse_limit(&input)?),
         ..Default::default()
-    })?;
+    }))?;
     // Default list stays the enriched projection. A summary mode, if added,
     // must be an explicit opt-in and cannot replace this path [ORB-11625].
     let (items, _reads) = project_workflow_run_list(runtime, &runs)?;

@@ -123,7 +123,10 @@ impl PullPeer for RoutedPullPeer<'_> {
         Ok(())
     }
 
-    fn settle(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError> {
+    fn settle(
+        &self,
+        admission: &LocalPullAdmission,
+    ) -> Result<Option<orbit_store::contract::ExecutionClaimPhase>, OrbitError> {
         let claim = admitted_claim(admission)?;
         let settlement = admission
             .settlement
@@ -179,8 +182,12 @@ impl PullPeer for RoutedPullPeer<'_> {
                 }
             }
         }
-        self.call(&admission.destination, "orbit.drain.claim.settle", input)?;
-        Ok(())
+        let response = self.call(&admission.destination, "orbit.drain.claim.settle", input)?;
+        response
+            .get("phase")
+            .filter(|value| !value.is_null())
+            .map(|value| decode(value.clone(), "settlement phase"))
+            .transpose()
     }
 
     fn lookup(

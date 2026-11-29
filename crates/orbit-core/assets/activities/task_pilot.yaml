@@ -936,6 +936,15 @@ spec:
       not report a criterion that expects a refusal, or a tool named inside a
       quoted example. When `implementation_lane` is null, do not invent a tool
       set.
+    - **Manual dashboard QA.** Manual UI QA through the host's verified browser
+      kit is a supported implementer validation route, even though browser
+      interaction is not a registered tool in `implementation_lane.tools`.
+      When a criterion asks for manual dashboard QA, do not report missing
+      browser or UI interaction tools as a feasibility warning. The
+      implementer records the browser steps and attaches screenshots. Keep a
+      holding warning when a criterion explicitly requires a person to judge
+      visual quality or approve the UI by eye; the browser-kit route does not
+      satisfy that human judgment.
     - **Evidence reachability.** An implementing agent leaf runs on one host
       with only its granted authority. When a criterion requires owner-only or
       operator-only evidence the leaf cannot produce on its own host through
@@ -1028,6 +1037,8 @@ spec:
       `evidence_gaps` that lead to `footprint_unresolved` solely because
       the supplied target has not yet landed at `source_revision`. Preserve
       holds for independently unread footprint evidence.
+      A task named only in the description or criteria is not one of those
+      predecessors. When the outcome relies on it, follow Rejected named step.
       Otherwise, when a required contract is absent and this task cannot add
       it, emit a `utility_warnings` object with `holds_promotion: true`. Its
       text names the contract, criterion number or description requirement,
@@ -1055,6 +1066,25 @@ spec:
       field to a `contract_conflicts` entry; every entry holds promotion.
       A criterion that matches the pinned contract gets no entry. Do not
       weaken, restate or drop the criterion to clear the hold.
+    - **Rejected named step.** When a criterion or the description names
+      another task as a step the outcome relies on, show that task and read
+      its status and the note on the history entry that rejected or archived
+      it. Reliance is wording that makes that task the step, such as "alone
+      enforces", "enforces", "relies on", "depends on", "required step",
+      "prerequisite", "must land", "must be done", "blocked by", "gated by"
+      or "once it lands". A citation, example, regression source or narrative
+      that the task was rejected ("criteria said", "for example", "similar
+      to") is not reliance, and neither is the task's own id. When the named
+      task is `rejected` or `archived`, add one `contract_conflicts` entry for
+      the criterion that names it, or for criterion 1 when only the description
+      names it. The evidence cites the task id, its status and that rejection
+      or archive note. One entry per criterion; cite every such task in that
+      criterion's evidence. A named task that is open (`proposed`, `backlog`,
+      `in-progress`, `review`, `blocked` or `someday`) or `done` raises no
+      entry, and neither does a task id that does not resolve. Do not put a
+      rejected or archived task in `blocked_by`: it cannot gate execution.
+      Apply also attaches this entry when the wording is present and the
+      assessment omitted it.
     - **Artifacts.** Screenshots and task artifacts are always feasible; never
       report them. Owner mode attaches with `artifact_attachment.owner` when
       `owner_granted` is true; claimed mode always attaches declared files

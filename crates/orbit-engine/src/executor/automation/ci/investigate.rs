@@ -1,9 +1,12 @@
 //! Job-bound diagnostic and checkout evidence for current CI failures.
 
 use orbit_tools::github_cli::strip_ansi_sequences;
+use orbit_types::workflow::{CiErrorGap, CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
 
-use super::collect::{Bounds, investigation_slots, push_retryable_error};
+use super::collect::{
+    Bounds, investigation_slots, push_retryable_error, push_typed_retryable_error,
+};
 use super::log_signature::{StepBinding, step_binding};
 use super::partition::{
     CONCURRENCY_CANCELLATION_FIELD, job_concurrency_cancellation, job_is_inconclusive_cancellation,
@@ -119,8 +122,8 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
     let Some(run_id) = failure.get("run_id").and_then(Value::as_u64) else {
         push_retryable_error(
             retryable_errors,
-            "registration",
-            "run_identity",
+            CiErrorStage::Registration,
+            CiErrorOperation::RunIdentity,
             None,
             "current failure has no numeric run_id",
         );
@@ -131,8 +134,8 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 retryable_errors,
-                "investigation",
-                "run_view",
+                CiErrorStage::Investigation,
+                CiErrorOperation::RunView,
                 failure.get("run_id"),
                 &error.to_string(),
             );
@@ -147,12 +150,15 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
             return vec![inconclusive_cancellation_finding(failure, None)];
         }
         if run_is_completed(failure) {
-            push_retryable_error(
+            push_typed_retryable_error(
                 retryable_errors,
-                "registration",
-                "run_view",
-                failure.get("run_id"),
-                "failed run returned no failed jobs",
+                CiRetryableError::new(
+                    CiErrorStage::Registration,
+                    CiErrorOperation::RunView,
+                    "failed run returned no failed jobs",
+                )
+                .with_run_id(failure.get("run_id"))
+                .with_gap(CiErrorGap::NoFailedJobs),
             );
         }
         return vec![failure.clone()];
@@ -195,8 +201,8 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
         if !selected.contains(&index) {
             push_retryable_error(
                 &mut errors,
-                "investigation",
-                "job_log_budget",
+                CiErrorStage::Investigation,
+                CiErrorOperation::JobLogBudget,
                 failure.get("run_id"),
                 "job evidence was not collected because max_job_log_reads was exhausted",
             );
@@ -214,8 +220,8 @@ pub(super) fn investigate<Q: CiQueries + ?Sized>(
         } else {
             push_retryable_error(
                 &mut errors,
-                "registration",
-                "job_identity",
+                CiErrorStage::Registration,
+                CiErrorOperation::JobIdentity,
                 failure.get("run_id"),
                 "failed job has no numeric job_id",
             );
@@ -275,8 +281,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if !log_belongs_to_job(&log, job_id) {
                 push_retryable_error(
                     retryable_errors,
-                    "registration",
-                    "log_job_identity",
+                    CiErrorStage::Registration,
+                    CiErrorOperation::LogJobIdentity,
                     failure.get("run_id"),
                     "log source does not belong to the requested failed job",
                 );
@@ -288,8 +294,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if !log.source_complete || (log.truncated && diagnostic.is_none()) {
                 push_retryable_error(
                     retryable_errors,
-                    "investigation",
-                    "job_log_truncated",
+                    CiErrorStage::Investigation,
+                    CiErrorOperation::JobLogTruncated,
                     failure.get("run_id"),
                     "job log source or display is incomplete and no actionable bound diagnostic evidence is available",
                 );
@@ -310,8 +316,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if log.text.trim().is_empty() {
                 push_retryable_error(
                     retryable_errors,
-                    "investigation",
-                    "run_logs",
+                    CiErrorStage::Investigation,
+                    CiErrorOperation::RunLogs,
                     failure.get("run_id"),
                     &with_fallback_cause("query returned no failed-step log text", &log),
                 );
@@ -320,8 +326,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 retryable_errors,
-                "investigation",
-                "run_logs",
+                CiErrorStage::Investigation,
+                CiErrorOperation::RunLogs,
                 failure.get("run_id"),
                 &error.to_string(),
             );
@@ -347,8 +353,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
         if retryable_errors.is_empty() {
             push_retryable_error(
                 retryable_errors,
-                "registration",
-                "checkout_evidence",
+                CiErrorStage::Registration,
+                CiErrorOperation::CheckoutEvidence,
                 failure.get("run_id"),
                 "the complete recovered job log contained no actual checkout SHA; the same job remains eligible for a later sweep",
             );
@@ -359,8 +365,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
         failure["checkout_evidence_scope"] = json!("skipped_budget_exhausted");
         push_retryable_error(
             retryable_errors,
-            "investigation",
-            "checkout_evidence_budget",
+            CiErrorStage::Investigation,
+            CiErrorOperation::CheckoutEvidenceBudget,
             failure.get("run_id"),
             "actual checkout SHA was not collected because max_checkout_log_reads was exhausted",
         );
@@ -381,8 +387,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if !log_belongs_to_job(&log, job_id) {
                 push_retryable_error(
                     retryable_errors,
-                    "registration",
-                    "checkout_job_identity",
+                    CiErrorStage::Registration,
+                    CiErrorOperation::CheckoutJobIdentity,
                     failure.get("run_id"),
                     "checkout log source does not belong to the requested failed job",
                 );
@@ -395,16 +401,16 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             if !log.checkout_evidence_complete {
                 push_retryable_error(
                     retryable_errors,
-                    "registration",
-                    "checkout_evidence",
+                    CiErrorStage::Registration,
+                    CiErrorOperation::CheckoutEvidence,
                     failure.get("run_id"),
                     "checkout evidence scan reached its hard limit; actual checkout identity is incomplete",
                 );
             } else if log.checkout_commits.is_empty() {
                 push_retryable_error(
                     retryable_errors,
-                    "registration",
-                    "checkout_evidence",
+                    CiErrorStage::Registration,
+                    CiErrorOperation::CheckoutEvidence,
                     failure.get("run_id"),
                     &with_fallback_cause("run logs contained no actual checkout SHA", &log),
                 );
@@ -414,8 +420,8 @@ fn investigate_job<Q: CiQueries + ?Sized>(
             failure["checkout_evidence_scope"] = json!("unavailable");
             push_retryable_error(
                 retryable_errors,
-                "investigation",
-                "run_logs_all",
+                CiErrorStage::Investigation,
+                CiErrorOperation::RunLogsAll,
                 failure.get("run_id"),
                 &error.to_string(),
             );

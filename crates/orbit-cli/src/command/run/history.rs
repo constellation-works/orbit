@@ -1,11 +1,12 @@
 use orbit_core::app::run::FailureRow;
 
+use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
-use clap::{Args, ValueEnum};
 use orbit_core::Core;
 use orbit_core::app::run::{Command, exec};
 use orbit_core::app::run::{
-    JobRunListParams, fold_run_incidents, job_run_task_ids, run_error_step, run_upgrade_paused,
+    JobRunListParams, RunListFilter, RunListProfile, RunStateSelector, fold_run_incidents,
+    job_run_task_ids, run_error_step, run_upgrade_paused,
 };
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::json;
@@ -42,7 +43,7 @@ pub struct RunHistoryArgs {
         hide_possible_values = true,
         help = run_state_help()
     )]
-    pub state: Vec<JobRunState>,
+    pub state: Vec<RunStateSelector>,
 
     /// Only runs created at or after this RFC 3339 time or relative duration (24h, 7d)
     #[arg(long)]
@@ -69,18 +70,17 @@ impl ExecuteCore for RunHistoryArgs {
     fn execute(self, core: &Core) -> CommandOut {
         run_history_payload(
             core,
-            JobRunListParams {
+            RunListProfile::History.params(RunListFilter {
+                states: self.state,
                 job_id: self.job_id,
                 task_id: self.task_id,
-                states: self.state,
                 since: self
                     .since
                     .as_deref()
                     .map(crate::parse::parse_since)
                     .transpose()?,
                 limit: Some(self.limit),
-                ..Default::default()
-            },
+            }),
             RunRead::from_no_reconcile(self.no_reconcile),
             self.incidents,
             self.failures,
@@ -88,24 +88,17 @@ impl ExecuteCore for RunHistoryArgs {
     }
 }
 
-// Keep the canonical wire values while omitting variant notes from CLI help.
-fn run_state_values() -> Vec<String> {
-    JobRunState::value_variants()
-        .iter()
-        .filter_map(|state| state.to_possible_value())
-        .map(|value| value.get_name().to_owned())
-        .collect::<Vec<_>>()
-}
-
+// The shared vocabulary's wire values, without variant notes in CLI help.
 fn run_state_help() -> String {
     format!(
         "Filter to comma-separated run states ({})",
-        run_state_values().join(", ")
+        RunListProfile::History.state_tokens().join(", ")
     )
 }
 
-fn run_state_parser() -> impl TypedValueParser<Value = JobRunState> {
-    PossibleValuesParser::new(run_state_values()).try_map(|raw| raw.parse::<JobRunState>())
+fn run_state_parser() -> impl TypedValueParser<Value = RunStateSelector> {
+    PossibleValuesParser::new(RunListProfile::History.state_tokens())
+        .try_map(|raw| RunListProfile::History.parse_state(&raw))
 }
 
 pub(crate) fn run_history_payload(

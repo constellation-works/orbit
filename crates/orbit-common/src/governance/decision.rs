@@ -115,14 +115,14 @@ const LIST_FILTER: &[ParamSpec] = &[
     both(
         "projection",
         ParamType::Enum(PROJECTIONS),
-        "Defaults to full records; summary returns one answer row without options, binding or note.",
+        "Full by default; summary returns one answer row, no options, binding or note.",
         CliArgKind::flag("projection"),
         "full returns whole records; summary returns one row per request with its answer",
     ),
     both(
         "limit",
         ParamType::Integer,
-        "Page size 1-200; default 50 for closed, else all open requests.",
+        "Page size 1-200; default 50 for closed, else all open.",
         CliArgKind::flag("limit"),
         "Page size, 1 to 200. Default: 50 when closed requests are listed, else every open request",
     ),

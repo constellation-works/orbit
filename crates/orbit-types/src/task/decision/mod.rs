@@ -32,7 +32,10 @@ pub use agent_request::{
 pub use ci_evidence::{
     CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError, CiFailureSource,
 };
-pub use code_scanning::{CodeScanningAlertEvidence, CodeScanningAlertEvidenceError};
+pub use code_scanning::{
+    CodeScanningAlertEvidence, CodeScanningAlertEvidenceError, CodeScanningGroupEvidence,
+    CodeScanningGroupEvidenceError,
+};
 pub use crew_assignment::{
     CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentField, CrewAssignmentState,
     RecordedCrewAssignment,

@@ -906,7 +906,7 @@
       },
       {
         "name": "projection",
-        "description": "list: Defaults to full records; summary returns one answer row without options, binding or note.",
+        "description": "list: Full by default; summary returns one answer row, no options, binding or note.",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -916,7 +916,7 @@
       },
       {
         "name": "limit",
-        "description": "list: Page size 1-200; default 50 for closed, else all open requests.",
+        "description": "list: Page size 1-200; default 50 for closed, else all open.",
         "param_type": "integer",
         "required": false
       },

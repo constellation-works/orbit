@@ -7,12 +7,15 @@ use orbit_common::security::release::sha256_hex;
 use orbit_engine::ci_run_event::is_branch_event;
 use orbit_store::contract::BranchObservationOutcome;
 use orbit_types::task::is_valid_orb_task_id;
-use orbit_types::workflow::{ConventionTemplate, DEFAULT_BRANCH_PREFIX};
+use orbit_types::workflow::{
+    CiErrorOperation, CiErrorStage, CiRetryableError, ConventionTemplate, DEFAULT_BRANCH_PREFIX,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::unit::sweep_filing::bounded_error;
+use crate::unit::sweep_filing::ci_failure::evidence::DeferredFailure;
 
 use super::super::branch_observation::{claimed_entry, retain_owner_receipt};
 use super::super::cluster::FailureCluster;
@@ -42,7 +45,7 @@ pub(super) fn partition_branch_failures(
     runtime: &OrbitRuntime,
     evidence: &Value,
     complete: Vec<Value>,
-    deferred: &mut Vec<Value>,
+    deferred: &mut Vec<DeferredFailure>,
 ) -> BranchPartition {
     // Recheck old/replayed snapshots too: ref_kind and the PR/event head alone
     // do not prove the failing checkout belongs to a landing branch.
@@ -61,15 +64,21 @@ pub(super) fn partition_branch_failures(
         };
         match runtime.get_task(&owner) {
             Ok(_) => branch_observations.push((owner, failure)),
-            Err(error) => deferred.push(json!({
-                "run_id": failure.get("run_id"), "job_id": failure.get("job_id"),
-                "head_branch": failure.get("head_branch"), "retryable": true,
-                "reasons": [{
-                    "stage": "registration", "operation": "task_branch_owner",
+            Err(error) => deferred.push(DeferredFailure {
+                row: json!({
                     "run_id": failure.get("run_id"), "job_id": failure.get("job_id"),
-                    "retryable": true, "message": bounded_error(&error.to_string()),
-                }],
-            })),
+                    "head_branch": failure.get("head_branch"), "retryable": true,
+                }),
+                reasons: vec![
+                    CiRetryableError::new(
+                        CiErrorStage::Registration,
+                        CiErrorOperation::TaskBranchOwner,
+                        bounded_error(&error.to_string()),
+                    )
+                    .with_run_id(failure.get("run_id"))
+                    .with_job_id(failure.get("job_id")),
+                ],
+            }),
         }
     }
     BranchPartition {

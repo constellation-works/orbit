@@ -6,6 +6,9 @@ mod auto_concurrency;
 mod auto_task;
 pub mod automation;
 mod child_dispatch;
+
+mod ci_evidence;
+
 mod commit_message;
 mod completion_hold;
 mod crew_purpose;
@@ -57,6 +60,7 @@ pub use agent_corpus::*;
 pub use auto_concurrency::*;
 pub use auto_task::*;
 pub use child_dispatch::*;
+pub use ci_evidence::*;
 pub use commit_message::*;
 pub use completion_hold::*;
 pub use crew_purpose::*;

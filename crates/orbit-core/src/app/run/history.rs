@@ -1,10 +1,201 @@
 use super::{Command, Operation, RunRead};
 use crate::OrbitRuntime;
 use crate::application::job::{
-    JobRunListParams, JobRunListStates, fold_run_incidents, job_run_task_ids, run_error_step,
+    JobRunListParams, JobRunListStates, JobRunOrder, fold_run_incidents, job_run_task_ids,
+    run_error_step,
 };
+use chrono::{DateTime, Utc};
 use orbit_types::workflow::{JobRun, JobRunState, JobTargetType, PipelineState, RunRootCause};
 use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
+
+/// The failure outcomes the dashboard's `failed` filter and failure tile mean.
+pub const RUN_FAILURE_OUTCOMES: [JobRunState; 3] = [
+    JobRunState::Failed,
+    JobRunState::Timeout,
+    JobRunState::Interrupted,
+];
+
+/// The states the `active` group selects.
+const ACTIVE_RUN_STATES: [JobRunState; 2] = [JobRunState::Pending, JobRunState::Running];
+
+/// Every concrete run state, in the order run-list vocabularies list them.
+const CONCRETE_RUN_STATES: [JobRunState; 10] = [
+    JobRunState::Pending,
+    JobRunState::Running,
+    JobRunState::Success,
+    JobRunState::Failed,
+    JobRunState::Timeout,
+    JobRunState::Skipped,
+    JobRunState::Retrying,
+    JobRunState::Cancelled,
+    JobRunState::Interrupted,
+    JobRunState::Held,
+];
+
+// A new run state must join `CONCRETE_RUN_STATES` above.
+const _: fn(JobRunState) = |state| match state {
+    JobRunState::Pending
+    | JobRunState::Running
+    | JobRunState::Success
+    | JobRunState::Failed
+    | JobRunState::Timeout
+    | JobRunState::Skipped
+    | JobRunState::Retrying
+    | JobRunState::Cancelled
+    | JobRunState::Interrupted
+    | JobRunState::Held => {}
+};
+
+/// Which state vocabulary and order a run-list surface exposes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunListProfile {
+    /// `orbit run history`: concrete states only, newest created first.
+    History,
+    /// MCP `orbit.workflow.run.list`, both views: concrete states and
+    /// `terminal`, newest created first.
+    Workflow,
+    /// The dashboard's run lists: concrete states plus `all`, `active`,
+    /// `terminal`, and `failed` as the failure-outcome group, by recency.
+    Dashboard,
+}
+
+impl RunListProfile {
+    /// The state tokens this profile accepts, groups first.
+    pub fn state_tokens(self) -> Vec<String> {
+        let groups: &[&str] = match self {
+            Self::History => &[],
+            Self::Workflow => &["terminal"],
+            Self::Dashboard => &["all", "active", "failed", "terminal"],
+        };
+        groups
+            .iter()
+            .map(|group| (*group).to_string())
+            .chain(
+                CONCRETE_RUN_STATES
+                    .into_iter()
+                    .map(|state| state.to_string())
+                    .filter(|token| !groups.contains(&token.as_str())),
+            )
+            .collect()
+    }
+
+    /// Parse one state token. `failed` is the concrete state everywhere but
+    /// the dashboard, where it is the failure-outcome group.
+    pub fn parse_state(self, token: &str) -> Result<RunStateSelector, RunStateRefusal> {
+        let dashboard = self == Self::Dashboard;
+        match token {
+            "all" if dashboard => Ok(RunStateSelector::All),
+            "active" if dashboard => Ok(RunStateSelector::Active),
+            "failed" if dashboard => Ok(RunStateSelector::FailureOutcomes),
+            "terminal" if self != Self::History => Ok(RunStateSelector::Terminal),
+            _ => JobRunState::from_str(token)
+                .map(RunStateSelector::Concrete)
+                .map_err(|_| RunStateRefusal {
+                    expected: self.state_tokens().join(", "),
+                }),
+        }
+    }
+
+    /// The store page parameters for `filter` under this profile.
+    pub fn params(self, filter: RunListFilter) -> JobRunListParams {
+        let selectors = filter
+            .states
+            .into_iter()
+            .filter(|selector| *selector != RunStateSelector::All)
+            .collect::<Vec<_>>();
+        let (state, states, terminal_only) = match selectors.as_slice() {
+            [] => (None, Vec::new(), false),
+            [RunStateSelector::Terminal] => (None, Vec::new(), true),
+            [RunStateSelector::Concrete(state)] => (Some(*state), Vec::new(), false),
+            selectors => {
+                let mut states = Vec::new();
+                for state in selectors.iter().flat_map(|selector| selector.states()) {
+                    if !states.contains(&state) {
+                        states.push(state);
+                    }
+                }
+                (None, states, false)
+            }
+        };
+        JobRunListParams {
+            job_id: filter.job_id,
+            task_id: filter.task_id,
+            state,
+            states,
+            terminal_only,
+            since: filter.since,
+            limit: filter.limit,
+            order_by: self.order(),
+        }
+    }
+
+    fn order(self) -> JobRunOrder {
+        match self {
+            Self::History | Self::Workflow => JobRunOrder::CreatedAt,
+            Self::Dashboard => JobRunOrder::Recency,
+        }
+    }
+}
+
+/// One state token a run list accepts, parsed under a [`RunListProfile`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunStateSelector {
+    /// No state restriction.
+    All,
+    /// Exactly this state.
+    Concrete(JobRunState),
+    /// Every terminal state.
+    Terminal,
+    /// Pending and running runs.
+    Active,
+    /// [`RUN_FAILURE_OUTCOMES`].
+    FailureOutcomes,
+}
+
+impl RunStateSelector {
+    /// The token this selector was parsed from.
+    pub fn token(self) -> String {
+        match self {
+            Self::All => "all".to_string(),
+            Self::Concrete(state) => state.to_string(),
+            Self::Terminal => "terminal".to_string(),
+            Self::Active => "active".to_string(),
+            Self::FailureOutcomes => "failed".to_string(),
+        }
+    }
+
+    fn states(self) -> Vec<JobRunState> {
+        match self {
+            Self::All => Vec::new(),
+            Self::Concrete(state) => vec![state],
+            Self::Terminal => CONCRETE_RUN_STATES
+                .into_iter()
+                .filter(|state| state.is_terminal())
+                .collect(),
+            Self::Active => ACTIVE_RUN_STATES.to_vec(),
+            Self::FailureOutcomes => RUN_FAILURE_OUTCOMES.to_vec(),
+        }
+    }
+}
+
+/// A state token outside the vocabulary a run list accepts.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("invalid state; expected one of: {expected}")]
+pub struct RunStateRefusal {
+    expected: String,
+}
+
+/// A surface's run-list filter, with its limit already resolved.
+#[derive(Clone, Debug, Default)]
+pub struct RunListFilter {
+    /// Selected states; empty or only [`RunStateSelector::All`] is unrestricted.
+    pub states: Vec<RunStateSelector>,
+    pub job_id: Option<String>,
+    pub task_id: Option<String>,
+    pub since: Option<DateTime<Utc>>,
+    pub limit: Option<usize>,
+}
 
 pub struct RunHistory {
     pub runs: Vec<JobRun>,

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::LandingObservationStatus;
-use serde_json::Value;
+use orbit_types::workflow::handoff::LandingCompletedNote;
 
 use crate::OrbitRuntime;
 use crate::application::job::CodebaseDeliveryScan;
@@ -115,20 +115,8 @@ fn landing_completed(history: &[TaskHistoryEntry]) -> Option<(String, DateTime<U
     // Owner landings have no local delivery run; their completion event is
     // written only after the owner verifies the provider or target ref.
     history.iter().rev().find_map(|entry| {
-        if entry.event != "landing_completed" {
-            return None;
-        }
-        let note: Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
-        let commit = note
-            .pointer("/delivery/merge_commit")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                (note["delivery"] == "local_candidate"
-                    || note["reconciled"] == "local_target_contains_candidate")
-                    .then(|| note["candidate"].as_str())
-                    .flatten()
-            })?;
-        Some((commit.to_string(), entry.at))
+        let note = LandingCompletedNote::from_history_entry(entry)?;
+        Some((note.landed_commit()?.to_string(), entry.at))
     })
 }
 

@@ -25,6 +25,14 @@ const MIXED: &str = "Acceptance criterion 1 requires screenshots attached as tas
 const CAPTURE: &str = "Criterion 3 needs a screenshot artifact of the dashboard, but the implement lane has no headless browser, so capturing it is infeasible";
 const RENDER: &str = "Criterion 2 needs a task artifact screenshot of the drain card, but the dashboard view cannot render in this lane, so the artifact is infeasible";
 
+const MANUAL_QA_TOOL_WARNING: &str = concat!(
+    "Criterion 1 asks for manual dashboard QA, but the implementation lane's ",
+    "tools include no browser or UI interaction capability",
+);
+
+const HUMAN_JUDGMENT_WARNING: &str =
+    "Criterion 1 requires a human to judge the dashboard's visual quality by eye";
+
 fn install_real_implement_activity(workspace: &Workspace) {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/activities/agent_implement.yaml");
@@ -280,6 +288,70 @@ fn a_capture_or_render_gap_stays_and_holds_approval_while_an_allowlist_claim_doe
     assert_ne!(decision["classification"], "warnings", "{decision}");
 }
 
+/// Manual dashboard QA uses the host browser kit rather than an allowlisted
+/// browser tool. A criterion that explicitly needs human visual judgment
+/// remains a holding finding.
+fn manual_dashboard_qa_is_feasible_but_human_visual_judgment_still_holds() {
+    let workspace = Workspace::new();
+    install_real_implement_activity(&workspace);
+    let task = ui_task(
+        &workspace,
+        vec!["Perform manual dashboard QA and record the browser steps and screenshots.".into()],
+    );
+    let (audit, decision) = apply(&workspace, &task, &[MANUAL_QA_TOOL_WARNING]);
+    assert!(
+        strings(&audit["assessment"]["utility_warnings"]).is_empty(),
+        "manual dashboard QA must not hold on the missing browser-tool warning: {audit}"
+    );
+    assert_ne!(
+        decision["classification"], "warnings",
+        "the browser-kit route must leave the task promotable: {decision}"
+    );
+
+    let unavailable = Workspace::new();
+    install_real_implement_activity(&unavailable);
+    let task = ui_task(
+        &unavailable,
+        vec!["Perform manual dashboard QA and attach screenshots.".into()],
+    );
+    let unavailable_kit =
+        "Criterion 1 cannot be checked because no verified browser kit is available on this host";
+    let (audit, decision) = apply(&unavailable, &task, &[unavailable_kit]);
+    assert_eq!(
+        strings(&audit["assessment"]["utility_warnings"]),
+        vec![unavailable_kit.to_string()],
+        "a missing browser kit remains a real host-readiness warning: {audit}"
+    );
+    assert_eq!(decision["classification"], "warnings", "{decision}");
+
+    let human = Workspace::new();
+    install_real_implement_activity(&human);
+    let task = ui_task(
+        &human,
+        vec![
+            concat!(
+                "Complete manual dashboard QA and have a human judge ",
+                "the dashboard's visual quality by eye.",
+            )
+            .into(),
+        ],
+    );
+    let (audit, decision) = apply(
+        &human,
+        &task,
+        &[MANUAL_QA_TOOL_WARNING, HUMAN_JUDGMENT_WARNING],
+    );
+    assert_eq!(
+        strings(&audit["assessment"]["utility_warnings"]),
+        vec![
+            MANUAL_QA_TOOL_WARNING.to_string(),
+            HUMAN_JUDGMENT_WARNING.to_string()
+        ],
+        "human visual judgment remains reported: {audit}"
+    );
+    assert_eq!(decision["classification"], "warnings", "{decision}");
+}
+
 /// A criterion that describes the corrected behaviour or documentation of
 /// a registered tool — the ORB-23555 and ORB-23556 shapes — names that tool
 /// as the change's subject, not as a call the implementer must make. It
@@ -444,6 +516,7 @@ crate::scenario_table!(
     screenshot_attachment_is_feasible_and_an_ungranted_tool_still_warns_scenarios,
     screenshot_attachment_is_feasible_and_an_ungranted_tool_still_warns,
     a_capture_or_render_gap_stays_and_holds_approval_while_an_allowlist_claim_does_not,
+    manual_dashboard_qa_is_feasible_but_human_visual_judgment_still_holds,
     a_tool_described_as_the_change_subject_produces_no_allowlist_finding_or_hold,
     a_passive_invocation_request_still_warns_for_an_ungranted_tool,
     github_subject_or_credential_free_criteria_produce_no_credential_warning_or_hold,

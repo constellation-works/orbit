@@ -361,10 +361,12 @@ tag stays, and a reader cannot tell a hold that still matters from one nobody re
 ### Decision
 
 A task tagged `no-drain` may carry an optional hold record: a reason, a release condition in
-words, the writer and the time ([task-hold](./specs/task-hold.md)). A tag-only write remains
-valid. The tag stays the switch that admission reads; the record only explains it. Tasks
-without a record remain held with no reason recorded. Daniel rejected the proposed refusal
-of `no-drain` without a hold: “I don't think we need this feature ORB-29662”.
+words, the writer and the time ([task-hold](./specs/task-hold.md)). ORB-29656 shipped the
+optional `hold` input; tag-only writes that add or retain `no-drain` without a hold remain
+accepted for legacy compatibility. The tag stays the switch that admission reads; the record
+only explains it. Tasks without a record remain held with no reason recorded. The planned
+refusal of `no-drain` without a hold (ORB-29662) was dropped after Daniel rejected it: “I don't
+think we need this feature”.
 
 Rejected:
 
@@ -434,5 +436,7 @@ Rejected:
 - [ORB-21165] — archived session-hook proposal
 - [ORB-25277] — shell wait on an attention delta through a session-minted grant
 - [ORB-29623] — an optional hold reason for `no-drain`, and deliberate holds as attention items
+- [ORB-29656] — shipped the optional hold input while tag-only writes remain accepted
+- [ORB-29662] — dropped the proposed refusal of `no-drain` writes without a hold
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -261,7 +261,11 @@ pub(crate) fn crew_window_from(
             continue;
         }
         if let Some(failure) = &evidence.failure
-            && claim_failure_suppresses_host(failure)
+            && (claim_failure_suppresses_host(failure)
+                || (failure.os_requirement.is_some()
+                    && record.settlement_phase
+                        == Some(orbit_store::contract::ExecutionClaimPhase::Failed)
+                    && failure.class.suppresses_host()))
             && !is_stale_branch_release(evidence)
             && host_suppressed.is_none()
         {
@@ -340,7 +344,11 @@ pub(crate) fn crew_window_from(
             // host's, so its release excludes nothing.
             // [ORB-15573] Nor is a provider's content refusal.
             (None, Some(failure))
-                if claim_failure_excludes_crew(failure)
+                if (claim_failure_excludes_crew(failure)
+                    || (failure.os_requirement.is_some()
+                        && record.settlement_phase
+                            == Some(orbit_store::contract::ExecutionClaimPhase::Failed)
+                        && failure.class.excludes_crew()))
                     && evidence.forge_hold.is_none()
                     && !is_stale_branch_release(evidence) =>
             {

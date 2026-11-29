@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::task::{CodeScanningAlertEvidence, Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::task::{
+    CodeScanningAlertEvidence, CodeScanningGroupEvidence, Task, TaskHistoryEntry, TaskStatus,
+};
+use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
 use orbit_types::workflow::{
     CommitObservationStatus, LandingObservationStatus, PipelineState, RunDeliveryObservation,
     SuccessfulCheckpoint,
@@ -14,11 +17,11 @@ use serde_json::{Value, json};
 
 use crate::application::task::EXTERNAL_MERGE_SETTLED_EVENT;
 use crate::unit::sweep_filing::duplicate_tasks::{
-    CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateTaskLookup,
+    ColocatedAlert, CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateTaskLookup,
 };
 use crate::unit::sweep_filing::{bounded_error, full_revision};
 
-use super::code_groups::alert_key;
+use super::code_groups::{alert_key, alert_line};
 use super::filing::{
     CODE_KEY_PREFIX, DEPENDABOT_KEY_PREFIX, SECRET_KEY_PREFIX, alert_number, field, line_suffix,
 };
@@ -261,8 +264,16 @@ pub(super) fn code_duplicate_candidate(key: &str, alert: &Value) -> DuplicateCan
     // colocated so a rejected group cannot suppress an alert whose location
     // moved onto a sibling's recorded line. The rule is one per group and is
     // read from the task as a whole. A changed rule or location stops
-    // matching and the alert is filed afresh. A single-alert body has no
-    // ledger, so those two anchors still match across the whole task text.
+    // matching and the alert is filed afresh. A rejected task that records
+    // its alerts as a typed decision binds them to that decision instead; a
+    // pre-typing single-alert body has no ledger, so those two anchors
+    // still match across the whole task text.
+    let colocated = ColocatedAlert::new(
+        number,
+        path.as_str(),
+        alert_line(alert, "start_line"),
+        alert_line(alert, "end_line"),
+    );
     let fields = vec![
         CoverageAnchor::new("alert_number", alert_anchor),
         CoverageAnchor::new("rule", format!("rule {rule}")),
@@ -283,7 +294,8 @@ pub(super) fn code_duplicate_candidate(key: &str, alert: &Value) -> DuplicateCan
     )
     .with_rejected_owner_fingerprint(
         CoverageFingerprint::new("code_scanning_unchanged_after_rejection", fields)
-            .with_colocated_fields(&["alert_number", "location"]),
+            .with_colocated_fields(&["alert_number", "location"])
+            .with_colocated_alert(colocated),
     )
 }
 
@@ -360,6 +372,11 @@ fn extract_task_identity(
     task: &Task,
     history: &[TaskHistoryEntry],
 ) -> Option<CompletedCodeTaskIdentity> {
+    // A group task's typed identity decides. Another decision (such as a
+    // single alert's evidence) is the single-alert reader's to answer.
+    if let Ok(Some(group)) = CodeScanningGroupEvidence::from_history(history) {
+        return group_identity(group);
+    }
     match CodeScanningAlertEvidence::from_history(history) {
         Ok(Some(evidence)) => {
             if valid_identity(&evidence.repository, &evidence.git_ref) && evidence.number > 0 {
@@ -375,7 +392,30 @@ fn extract_task_identity(
         Err(_) => return None,
         Ok(None) => {}
     }
+    extract_task_identity_legacy(task)
+}
 
+/// Group identity from its typed decision. An unnamed repository or ref is
+/// empty there, never a placeholder, so emptiness alone rules it out.
+fn group_identity(group: CodeScanningGroupEvidence) -> Option<CompletedCodeTaskIdentity> {
+    let alert_numbers = group
+        .alerts
+        .iter()
+        .map(|alert| alert.number)
+        .filter(|&number| number > 0)
+        .collect::<BTreeSet<_>>();
+    (!group.repository.is_empty() && !group.git_ref.is_empty() && !alert_numbers.is_empty())
+        .then_some(CompletedCodeTaskIdentity {
+            repository: group.repository,
+            git_ref: group.git_ref,
+            alert_numbers,
+        })
+}
+
+/// The only reader for code-scanning tasks filed before their identity was
+/// typed: it recovers repository, ref and alert numbers from the rendered
+/// shared-cause and ledger sections, or the single-alert evidence section.
+fn extract_task_identity_legacy(task: &Task) -> Option<CompletedCodeTaskIdentity> {
     if let (Some(shared), Some(ledger)) = (
         section_fields(&task.description, "Shared cause"),
         section_lines(&task.description, "Per-alert evidence ledger"),
@@ -662,15 +702,15 @@ fn resolve_authoritative_delivery(
                 }
                 None => contradictory = true,
             }
-        } else if entry.event == "landing_completed" {
-            let Some(note) = entry.note.as_deref() else {
+        } else if entry.event == LANDING_COMPLETED_EVENT {
+            let Some(note) = LandingCompletedNote::from_history_entry(entry) else {
                 contradictory = true;
                 continue;
             };
-            if is_non_landing_completed_note(note) {
+            if note.is_clean_tree() {
                 continue;
             }
-            match parse_landing_completed_note(note) {
+            match landing_completed_delivery(&note) {
                 Some((branch, landed_sha)) => {
                     deliveries.push(LandedDelivery { branch, landed_sha })
                 }
@@ -787,45 +827,21 @@ fn parse_external_merge_note(note: &str) -> Option<(String, String)> {
     Some((branch.to_string(), commit.to_string()))
 }
 
-fn is_non_landing_completed_note(note: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(note) else {
-        return false;
+/// The branch and full landed commit of an owner landing note: a pull
+/// request's base ref and merge commit, else a local landing's ref and
+/// candidate. Each is trimmed; a blank branch or abbreviated commit is none.
+fn landing_completed_delivery(note: &LandingCompletedNote) -> Option<(String, String)> {
+    let full = |commit: &str| full_revision(commit.trim());
+    let (branch, commit) = match note.pull_request().filter(|pr| full(&pr.merge_commit)) {
+        Some(pr) => (pr.base_ref.as_deref(), pr.merge_commit.as_str()),
+        None if note.is_local_landing() => (
+            note.landing_ref.as_deref(),
+            note.candidate.as_deref().filter(|commit| full(commit))?,
+        ),
+        None => return None,
     };
-    matches!(
-        value.get("delivery").and_then(Value::as_str),
-        Some("no_diff" | "already_landed")
-    )
-}
-
-fn parse_landing_completed_note(note: &str) -> Option<(String, String)> {
-    let value: Value = serde_json::from_str(note).ok()?;
-    if let Some(commit) = value
-        .pointer("/delivery/merge_commit")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|commit| full_revision(commit))
-    {
-        let branch = value
-            .pointer("/delivery/base_ref")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|branch| !branch.is_empty())?;
-        return Some((branch.to_string(), commit.to_string()));
-    }
-    if value["delivery"] == "local_candidate"
-        || value["reconciled"] == "local_target_contains_candidate"
-    {
-        let commit = value["candidate"]
-            .as_str()
-            .map(str::trim)
-            .filter(|commit| full_revision(commit))?;
-        let branch = value["landing_ref"]
-            .as_str()
-            .map(str::trim)
-            .filter(|branch| !branch.is_empty())?;
-        return Some((branch.to_string(), commit.to_string()));
-    }
-    None
+    let branch = branch.map(str::trim).filter(|branch| !branch.is_empty())?;
+    Some((branch.to_string(), commit.trim().to_string()))
 }
 
 fn branch_name(reference: &str) -> Option<&str> {

@@ -59,6 +59,8 @@ mod freshness;
 mod gate_source;
 mod guide_gate;
 pub(crate) mod input;
+
+mod named_step;
 mod no_diff;
 
 mod note;
@@ -69,6 +71,8 @@ mod promotion;
 mod recheck;
 mod skip;
 pub(crate) mod source;
+
+mod ui_qa;
 mod validation_tools;
 
 pub(crate) use admission::{

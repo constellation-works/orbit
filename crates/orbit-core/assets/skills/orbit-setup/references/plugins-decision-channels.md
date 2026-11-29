@@ -170,16 +170,30 @@ One call returns the whole digest. For every proposed task without an open
 `review_approval` request, it first raises one open request — idempotently
 per task, gate and binding, with answers `approve`/`reject` — then returns
 `requests` (the digest), `raised` (what this call raised) and `expiring`
-(every still-open request expiring within 24 hours, the digest window).
+(every still-open request expiring within 24 hours, the digest window, except
+legacy `model_answer_review` requests and approval requests on a task with an
+open plugin request). A proposed or review task with an open plugin request gets
+no digest-raised approval: the digest raises none for it and leaves its approval
+requests out of `requests`, `raised` and `expiring`.
 
-A
-second call raises nothing new and returns the same request ids. A
+A second call raises nothing new and returns the same request ids. A
 `proposed_approval` request binds to the task's description and acceptance
 criteria plus its proposed status, and a `review_approval` request also to
 the candidate under review, so either reads superseded once what it was
 raised against changes and the next digest raises a fresh one. With the
 decision channel disabled in the workspace, the digest raises nothing,
-writes nothing and returns no requests.
+writes nothing and returns no requests or notice list.
+
+When enabled, the result can also include `notices`, ordered oldest first with
+notice id breaking ties. Each entry has five fields: `id`, `title`, `workspace`
+(the notice's home workspace `id` and `name`), `linked_task` (or `null`) and
+`age_seconds` (whole seconds since it was opened).
+Only readable, effective-open `warn` notices in this workspace or globally
+qualify; operator-authored notices and resident status-line notices are
+excluded. A notice must have been open for `notice_after` (60 minutes by
+default). The list includes notices that still stand whether or not the
+transport has already notified the human. It is omitted when none qualify,
+when `notice_after` is `off`, or when the decision channel is disabled.
 
 The tool form takes the same
 `channel` field. Mail rendering, batching, quiet hours and parsing a reply

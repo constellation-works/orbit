@@ -44,9 +44,11 @@ retryable refusal: retry the same submission unchanged; it consumes nothing.
 **Digest.** `orbit_decision_digest` takes one `channel`. For every proposed task
 without an open `proposed_approval` request, and every review task without an
 open `review_approval` request, it raises one open request per (task, gate,
-binding), with answers `approve` and `reject` and `raised_by` `digest`. A plugin
-the channel is not bound to is refused `channel_not_registered`; an unregistered
-or revoked channel is refused with `channel_not_registered` or `channel_revoked`.
+binding), with answers `approve` and `reject` and `raised_by` `digest`. A proposed
+or review task with an open plugin request is skipped: the digest raises no
+approval request for it. A plugin the channel is not bound to is refused
+`channel_not_registered`; an unregistered or revoked channel is refused with
+`channel_not_registered` or `channel_revoked`.
 
 - `proposed_approval` binds to the task's description and acceptance criteria
   plus its proposed status.
@@ -54,11 +56,24 @@ or revoked channel is refused with `channel_not_registered` or `channel_revoked`
 - Either request reads `superseded` once its binding stops matching.
 
 The result carries `requests` (the digest), `raised` (what this call raised)
-and `expiring` (every still-open request expiring within 24 hours). Repeated calls
-reuse requests for unchanged task bindings, while newly eligible tasks can add
-requests. A task with an open plugin request is skipped for approval requests.
+and `expiring` (every still-open request expiring within 24 hours, except legacy
+`model_answer_review` requests and approval requests on a task with an open
+plugin request). Repeated calls reuse requests for unchanged task bindings,
+while newly eligible tasks can add requests. A task with an open plugin request
+is skipped for approval requests.
 With the decision channel disabled in this workspace, the call raises
-nothing, writes nothing and returns no requests.
+nothing, writes nothing and returns no requests or notice list.
+
+When enabled, the result can also include `notices`, ordered oldest first
+(notice id breaks ties). Each entry has `id`, `title`, `workspace` (the home
+workspace's `id` and `name`), `linked_task` (or `null`), and `age_seconds`
+(whole seconds since opening). Only readable,
+effective-open `warn` notices in this workspace or globally qualify; operator-
+authored notices and resident status-line notices are excluded. A notice must
+have been open for `notice_after` (60 minutes by default). The list includes
+notices that still stand whether or not the transport has already notified the
+human. The field is omitted when none qualify, when `notice_after` is `off`, or
+when the decision channel is disabled.
 
 `orbit.decision` action `list` (`orbit.decision.list`) lists open human decision
 requests on held work (or all with `include_closed`), filtered by `gate`,

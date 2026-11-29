@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
+use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
 
 use crate::application::contracts::CI_FAILURE_TAG;
@@ -60,21 +61,23 @@ where
     if groups.is_empty() {
         return Ok(Vec::new());
     }
-    let lookup_error = |operation: &str, error: OrbitError| {
+    let lookup_error = |operation: CiErrorOperation, error: OrbitError| {
         retryable_pipeline_error(
             "task_creation",
             audit,
-            vec![json!({
-                "stage": "registration",
-                "operation": operation,
-                "retryable": true,
-                "message": bounded_error(&error.to_string()),
-            })],
+            vec![
+                CiRetryableError::new(
+                    CiErrorStage::Registration,
+                    operation,
+                    bounded_error(&error.to_string()),
+                )
+                .to_json(),
+            ],
         )
     };
     let tasks = lookup
         .list_task_metadata()
-        .map_err(|error| lookup_error("find_evidence_incomplete_owner", error))?;
+        .map_err(|error| lookup_error(CiErrorOperation::FindEvidenceIncompleteOwner, error))?;
     let mut entries = Vec::new();
     for ((branch, workflow), failures) in groups {
         let failure_key = digest(&["ci-evidence-incomplete", &branch, &workflow]);
@@ -126,7 +129,7 @@ where
             crew: None,
             ..TaskAddParams::default()
         })
-        .map_err(|error| lookup_error("orbit.task.add", error))?;
+        .map_err(|error| lookup_error(CiErrorOperation::TaskAdd, error))?;
         entry["task_id"] = json!(task_id);
         entry["outcome"] = json!("filed");
         entries.push(entry);

@@ -175,13 +175,14 @@ References below; all four implementation tasks are done.
    destination's candidate set. Depends on slice 1; its unreachable-host item is useful
    before slices 2 and 3 land. It consumes the shared §5 fixed fan-out value.
 
-5. **Partly built — held tasks: the hold record and `held_ready`** ([ORB-29623]; build
-   tasks [ORB-29656], [ORB-29657], [ORB-29658]; [ORB-29662] was rejected). The record
-   (phase 1) and `held_ready` kind (phase 2) are built; the dashboard is not. A task tagged
-   `no-drain` may have an optional hold record that states its reason and release condition,
-   and a backlog task that only the tag keeps out of a drain becomes a `held_ready` item.
-   The contract, its phasing and its acceptance are in [task-hold](./specs/task-hold.md);
-   the reasoning is in
+5. **Done — held tasks: the optional hold record, `held_ready` and the dashboard**
+   ([ORB-29623]; shipped in [ORB-29656], [ORB-29657] and [ORB-29658]). A task tagged
+   `no-drain` may have a hold record with its reason and release condition, and a backlog
+   task that only the tag keeps out of a drain becomes a `held_ready` item. The dashboard
+   task detail shows the hold's reason and release condition; its tag control asks for both
+   when adding `no-drain`. Tag-only writes remain valid: the planned refusal to add
+   `no-drain` without a hold was dropped ([ORB-29662]). The contract, phasing and acceptance
+   are in [task-hold](./specs/task-hold.md); the reasoning is in
    [the decision that keeps the hold optional](./4_decisions.md#a-hold-can-state-its-reason-and-no-drain-remains-optional).
    The kind first needed a source, as §1 requires of any new kind: the hold record is that
    source. Its two-hour bound is a fixed constant under §5. Depends on slice 1.
