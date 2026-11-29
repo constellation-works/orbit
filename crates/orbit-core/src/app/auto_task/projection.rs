@@ -136,7 +136,7 @@ pub(crate) fn auto_task_condition_document(
     runtime: &OrbitRuntime,
     definition: &AutoTaskDefinition,
 ) -> Option<Value> {
-    match runtime.auto_task_condition_listing(definition) {
+    match crate::app::automation::auto_task_condition_listing(runtime, definition) {
         Ok(listing) => listing.map(|listing| serde_json::to_value(listing).unwrap_or(Value::Null)),
         Err(error) => Some(json!({"unavailable": error.to_string()})),
     }
@@ -156,8 +156,7 @@ fn last_fire_json(
     }
     // A condition mints through its fire records, never the slot cursor.
     if matches!(definition.schedule, AutoTaskSchedule::Condition { .. }) {
-        let listing = runtime
-            .auto_task_condition_listing(definition)
+        let listing = crate::app::automation::auto_task_condition_listing(runtime, definition)
             .ok()
             .flatten();
         let fire = listing
@@ -404,7 +403,10 @@ fn http_listing_json(
         "automation": automation,
         // A condition definition's ownership, arm counts, stall and last
         // fire and skip.
-        "condition": match runtime.auto_task_condition_listing(definition) {
+        "condition": match crate::app::automation::auto_task_condition_listing(
+            runtime,
+            definition,
+        ) {
             Ok(listing) => json!(listing),
             Err(error) => json!({"unavailable": error.to_string()}),
         },

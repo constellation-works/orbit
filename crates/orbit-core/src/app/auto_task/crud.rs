@@ -684,7 +684,7 @@ pub(super) fn try_edit_auto_task(
             && !definition.enabled
             && matches!(definition.schedule, AutoTaskSchedule::Condition { .. })
         {
-            crate::application::automation::condition::record_condition_disabled(
+            crate::app::automation::condition::record_condition_disabled(
                 rt,
                 orbit_automation::condition::ConditionCarrier::AutoTask,
                 name,
@@ -703,7 +703,7 @@ fn refuse_condition_enable_storm(
     before: Option<&AutoTaskDefinition>,
     after: &AutoTaskDefinition,
 ) -> Result<(), OrbitError> {
-    use crate::application::automation::condition::{ConditionDefinition, enable_preview};
+    use crate::app::automation::condition::{ConditionDefinition, enable_preview};
     let Some(condition) = ConditionDefinition::of_auto_task(after) else {
         return Ok(());
     };

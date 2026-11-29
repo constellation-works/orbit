@@ -15,7 +15,7 @@ use super::evidence::selected_diagnostic;
 use super::fields::value_string;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
 use crate::OrbitRuntime;
-use crate::application::automation::source::Source;
+use crate::app::automation::source::Source;
 use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 use crate::unit::sweep_filing::full_revision;
 

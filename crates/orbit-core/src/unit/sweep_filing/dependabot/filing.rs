@@ -294,9 +294,10 @@ where
     let mut uncovered_code_alerts = Vec::new();
     let mut covered_by_cause: BTreeMap<String, Vec<CoveredAlert>> = BTreeMap::new();
     let mut suppressed_code_alerts = 0usize;
+    let automation = crate::app::port::TaskAutomation(runtime);
     let repair_env = RuntimeRepairEnv {
         runtime,
-        source: TaskAutomationPort::bounded_source(runtime),
+        source: TaskAutomationPort::bounded_source(&automation),
     };
     let mut completed_deferrals = CodeScanningDeferralChecker::new(&repair_env);
     for alert in code_alerts {

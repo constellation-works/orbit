@@ -52,7 +52,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             .runtimes
             .get(&routine.source_orbit_dir)
             .ok_or_else(|| OrbitError::Execution("routine source missing".into()))?;
-        crate::application::automation::condition::evaluate_routine_condition(
+        crate::app::automation::condition::evaluate_routine_condition(
             runtime,
             &routine.definition,
             dry_run,
@@ -69,7 +69,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             return orbit_automation::condition::GuardVerdict::Open;
         };
         match self.runtimes.get(&routine.source_orbit_dir) {
-            Some(runtime) => crate::application::automation::condition::evaluate_guard(
+            Some(runtime) => crate::app::automation::condition::evaluate_guard(
                 runtime,
                 when,
                 "trigger.when",

@@ -48,7 +48,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         dry_run: bool,
         now: DateTime<Utc>,
     ) -> Result<orbit_automation::condition::ConditionDiagnostic, OrbitError> {
-        crate::application::automation::condition::evaluate_auto_task_condition(
+        crate::app::automation::condition::evaluate_auto_task_condition(
             self.runtime,
             definition,
             dry_run,
@@ -64,7 +64,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         else {
             return GuardVerdict::Open;
         };
-        crate::application::automation::condition::evaluate_guard(
+        crate::app::automation::condition::evaluate_guard(
             self.runtime,
             when,
             "schedule.when",
@@ -337,12 +337,9 @@ pub(super) fn mint_task(
         definition.schedule,
         orbit_types::workflow::AutoTaskSchedule::Condition { .. }
     ) {
-        params.title =
-            crate::application::automation::condition::render_placeholders(&params.title, None);
-        params.description = crate::application::automation::condition::render_placeholders(
-            &params.description,
-            None,
-        );
+        params.title = crate::app::automation::condition::render_placeholders(&params.title, None);
+        params.description =
+            crate::app::automation::condition::render_placeholders(&params.description, None);
     }
     runtime.add_task(params)
 }

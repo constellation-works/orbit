@@ -14,9 +14,9 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
 use crate::app::review::{MAX_RESUME_CHAIN, automation_error, lineage_key, resumes_owner};
 use crate::app::review::{apply_security_state_review, run_review_admission};
-use crate::application::automation::source::Source;
 
 /// Shared inputs of both gate steps.
 pub(super) struct GateContext {

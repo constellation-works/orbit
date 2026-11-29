@@ -171,6 +171,27 @@ impl OrbitRuntime {
         }
     }
 
+    /// Append system-authored side-effect bookkeeping to a task's history.
+    pub(crate) fn append_system_history(
+        &self,
+        task_id: &str,
+        history: Vec<TaskHistoryEntry>,
+    ) -> Result<(), OrbitError> {
+        self.stores()
+            .tasks()
+            .with_task_write_lock(task_id, &mut || {
+                self.stores().task_records().update(
+                    task_id,
+                    TaskRecordUpdateParams {
+                        actor: SYSTEM_ACTOR_LABEL.to_string(),
+                        append_history: history.clone(),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(())
+            })
+    }
+
     fn resolves_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
         #[cfg(test)]
         if FAIL_HISTORY_READ.with(|fail| fail.replace(false)) {
@@ -234,27 +255,6 @@ impl OrbitRuntime {
                 (*target, outcome)
             })
             .collect()
-    }
-
-    /// Append system-authored side-effect bookkeeping to a task's history.
-    pub(in crate::application) fn append_system_history(
-        &self,
-        task_id: &str,
-        history: Vec<TaskHistoryEntry>,
-    ) -> Result<(), OrbitError> {
-        self.stores()
-            .tasks()
-            .with_task_write_lock(task_id, &mut || {
-                self.stores().task_records().update(
-                    task_id,
-                    TaskRecordUpdateParams {
-                        actor: SYSTEM_ACTOR_LABEL.to_string(),
-                        append_history: history.clone(),
-                        ..Default::default()
-                    },
-                )?;
-                Ok(())
-            })
     }
 }
 

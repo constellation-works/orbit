@@ -9,10 +9,8 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::automation::*;
 use orbit_types::workflow::{AutoTaskDefinition, RoutineDefinition};
 
-use super::{
-    AutomationReviewPort, SourceCache, consumer_key, direct, members, ownership, provider, source,
-    stall, task,
-};
+use super::{AutomationReviewPort, SourceCache, consumer_key, direct, ownership, provider, stall};
+use crate::app::automation::{members, source, task};
 
 enum Action<'a> {
     Task(&'a AutoTaskDefinition),
@@ -47,7 +45,7 @@ impl DeliveryHost for Host<'_> {
             ),
         };
         if let Some(when) = guard
-            && let Some(held) = super::condition::evaluate_guard(
+            && let Some(held) = crate::app::automation::condition::evaluate_guard(
                 self.runtime,
                 when,
                 clause,

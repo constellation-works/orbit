@@ -1,9 +1,9 @@
 //! The state consumer's entry point and its per-evaluation caches.
 
-use super::super::{
-    consumer_key, pins, preparation, preparation::InstructionSnapshot, source::Source,
-};
 use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
+use crate::application::automation::preparation::InstructionSnapshot;
+use crate::application::automation::{PinOwner, consumer_key, preparation};
 use chrono::{DateTime, Utc};
 use orbit_automation::{
     AutomationError, automation_error_to_orbit,
@@ -33,7 +33,9 @@ impl<'a> Host<'a> {
             trigger,
             dry_run,
             policy: preparation::resolve_policy(runtime, Some(trigger)),
-            incidents: RefCell::new(super::super::incidents::IncidentSession::new()),
+            incidents: RefCell::new(
+                crate::application::automation::incidents::IncidentSession::new(),
+            ),
             instructions: RefCell::new(BTreeMap::new()),
             owner: RefCell::new(None),
             head: RefCell::new(None),
@@ -63,11 +65,11 @@ impl<'a> Host<'a> {
         }
     }
 
-    pub(super) fn owner(&self) -> Result<pins::Owner, AutomationError> {
+    pub(super) fn owner(&self) -> Result<PinOwner, AutomationError> {
         if let Some(owner) = self.owner.borrow().as_ref() {
             return Ok(owner.clone());
         }
-        let owner = pins::Owner::of(self.runtime, &self.source())?;
+        let owner = PinOwner::of(self.runtime, &self.source())?;
         *self.owner.borrow_mut() = Some(owner.clone());
         Ok(owner)
     }
@@ -117,7 +119,7 @@ pub(crate) fn evaluate_with_cache(
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
-    cache: Option<&super::super::source_cache::SourceCache>,
+    cache: Option<&crate::application::automation::SourceCache>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     let trigger = definition
         .trigger

@@ -1,6 +1,6 @@
 //! Bounded child processes and git plumbing for one source pass.
 
-use super::super::source_cache::SourceCache;
+use crate::application::automation::SourceCache;
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::process::supervisor::{
@@ -23,13 +23,13 @@ use super::{BudgetClock, SOURCE_DEADLINE, Source};
 const COMMAND_BUDGET: Duration = Duration::from_secs(2);
 
 /// Largest stdout one command's evidence may carry.
-pub(in crate::application::automation) const OUTPUT_LIMIT: u64 = 1_048_576;
+pub(crate) const OUTPUT_LIMIT: u64 = 1_048_576;
 /// How often supervision checks that stdout file. The previous poll slept this
 /// long between size and deadline checks.
 const OUTPUT_LIMIT_POLL: Duration = Duration::from_millis(10);
 /// Largest listing [`Source::git_matching_paths`] streams through a filter.
 /// Only the kept paths are held in memory, so this bounds disk, not evidence.
-pub(in crate::application::automation) const LISTING_LIMIT: u64 = 256 * 1_048_576;
+pub(crate) const LISTING_LIMIT: u64 = 256 * 1_048_576;
 
 /// Bytes of a child's stderr kept for a deferral reason.
 const FAILURE_TEXT_LIMIT: u64 = 4096;
@@ -55,18 +55,14 @@ impl<'a> Source<'a> {
 
     /// Inspect evidence against existing refs without fetching origin. Missing
     /// tracking refs stay deferred; the local branch is not a substitute.
-    pub(in crate::application::automation) fn read_only(root: &'a Path, env: &Env) -> Self {
+    pub(crate) fn read_only(root: &'a Path, env: &Env) -> Self {
         Self {
             fetch_origin: false,
             ..Self::new(root, env)
         }
     }
 
-    pub(in crate::application::automation) fn read_only_with_cache(
-        root: &'a Path,
-        cache: &'a SourceCache,
-        env: &Env,
-    ) -> Self {
+    pub(crate) fn read_only_with_cache(root: &'a Path, cache: &'a SourceCache, env: &Env) -> Self {
         Self {
             cache: Some(cache),
             ..Self::read_only(root, env)
@@ -104,6 +100,12 @@ impl<'a> Source<'a> {
         budget: Duration,
     ) -> Result<String, AutomationError> {
         self.command_with_output(program, args, env, input, budget, true)
+    }
+
+    /// [`Self::git`] without trimming stdout. Use when leading or trailing
+    /// bytes are data: a NUL-delimited path list, or instruction file content.
+    pub(crate) fn git_preserving_output(&self, args: &[&str]) -> Result<String, AutomationError> {
+        self.command_with_output("git", args, &[], None, COMMAND_BUDGET, false)
     }
 
     /// `command_with`, optionally preserving stdout exactly. Trimming is right
@@ -450,15 +452,6 @@ impl<'a> Source<'a> {
         self.command("git", args)
     }
 
-    /// [`Self::git`] without trimming stdout. Use when leading or trailing
-    /// bytes are data: a NUL-delimited path list, or instruction file content.
-    pub(in crate::application::automation) fn git_preserving_output(
-        &self,
-        args: &[&str],
-    ) -> Result<String, AutomationError> {
-        self.command_with_output("git", args, &[], None, COMMAND_BUDGET, false)
-    }
-
     /// [`Self::git`] with `input` on standard input, under the same budget.
     pub(crate) fn git_with_input(
         &self,
@@ -581,12 +574,12 @@ thread_local! {
 /// The canonical pass runs that command first. Swallowing the failure lets
 /// the orphan pass succeed and report an ambiguous mapping instead.
 #[cfg(test)]
-pub(in crate::application::automation) fn arm_canonical_signature_deadline() {
+pub(crate) fn arm_canonical_signature_deadline() {
     CANONICAL_SIGNATURE_DEADLINE.with(|armed| armed.set(true));
 }
 
 #[cfg(test)]
-pub(in crate::application::automation) fn clear_canonical_signature_deadline() {
+pub(crate) fn clear_canonical_signature_deadline() {
     CANONICAL_SIGNATURE_DEADLINE.with(|armed| armed.set(false));
 }
 

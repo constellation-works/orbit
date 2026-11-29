@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// The task outcome reason apply and prepare record for a task the branch
 /// made stale under its claim; the member settles superseded, not failed.
-pub(in crate::application) const SUPERSEDED_BY_SOURCE: &str = "superseded_by_source";
+pub(crate) const SUPERSEDED_BY_SOURCE: &str = "superseded_by_source";
 
 /// The atomic pilot reservation decision, or an acquisition refusal before
 /// the reservation operation ran. Operation errors remain errors.

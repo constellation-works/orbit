@@ -7,8 +7,8 @@
 //! reserve pilot tasks inside the commit boundary and read Git under a
 //! shared bounded command budget. `automation` owns all of that, and it also
 //! drives these steps, so a direct call from here would close a cycle. This
-//! port is the way in: `automation` implements it on
-//! [`OrbitRuntime`](crate::OrbitRuntime), so composing the runtime binds it.
+//! port is the way in: `app::automation` implements it on its `TaskPort`,
+//! bound in `app::port`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -123,9 +123,12 @@ fn record_accepted(runtime: &OrbitRuntime, name: &str, accepted_at: DateTime<Utc
 /// unavailable notes and the tracking (status) block.
 fn explain(runtime: &OrbitRuntime, routine: &str) -> Value {
     serde_json::to_value(
-        runtime
-            .explain_automation(&format!("routine:{routine}"), None)
-            .unwrap(),
+        orbit_core::app::automation::explain_automation(
+            runtime,
+            &format!("routine:{routine}"),
+            None,
+        )
+        .unwrap(),
     )
     .unwrap()
 }

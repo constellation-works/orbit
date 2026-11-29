@@ -100,7 +100,9 @@ pub(crate) fn prepare(
     let failed = |error: OrbitError| DispatchError::action_failed(action, error.to_string());
     let subject = Subject::parse(action, input)?;
     let workspace_root = requested_workspace_root(runtime, action, input)?;
-    let claim = runtime.state_claim(input).map_err(failed)?;
+    let claim = crate::app::port::TaskAutomation(runtime)
+        .state_claim(input)
+        .map_err(failed)?;
     if let Some(claim) = &claim
         && claim.kind != subject.trigger_kind()
     {
@@ -147,7 +149,9 @@ pub(crate) fn prepare(
             before_task_count: Vec::new(),
         },
         BatchHooks {
-            held: |runtime: &OrbitRuntime| runtime.escalation_triage_holders(),
+            held: |runtime: &OrbitRuntime| {
+                crate::app::port::TaskAutomation(runtime).escalation_triage_holders()
+            },
             keep_automatic: |_: &Task| true,
             qualify: |task: &Task, held: &HeldRuns, _explicit: bool| {
                 if held.contains_key(&task.id) {

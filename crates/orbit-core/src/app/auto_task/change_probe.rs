@@ -17,7 +17,7 @@ use orbit_types::task::{Task, TaskStatus, TaskType};
 use orbit_types::workflow::{SWEEP_CURSOR_ARTIFACT, SkipIfUnchanged, SweepCursorRecord};
 
 use crate::OrbitRuntime;
-use crate::application::automation::source::Source;
+use crate::app::automation::source::Source;
 
 /// Resolve the precondition against this workspace's checkout and task store.
 pub(crate) fn probe_change_since_last_sweep(

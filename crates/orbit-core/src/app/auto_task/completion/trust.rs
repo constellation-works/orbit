@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use super::super::step_observation::{StepContext, step_input_digest};
 use super::binding;
 use crate::OrbitRuntime;
-use crate::application::automation::source::Source;
+use crate::app::automation::source::Source;
 use crate::runtime::run_input::carried_task_ids;
 
 /// What the owner's records say this completion is.

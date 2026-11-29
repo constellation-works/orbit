@@ -166,7 +166,7 @@ The trace below is from code at base `1d5d716ea`. It was not run on a live host.
 **Who starts a pilot.** Owner-side paths submit `task_pilot_pipeline`:
 
 - The member scheduler submits the owner's member attempt, with `state_automation` and the
-  attempt's `source_revision` (`crates/orbit-core/src/application/automation/members/member_host/host.rs:174-190`).
+  attempt's `source_revision` (`crates/orbit-core/src/app/automation/members/member_host/host.rs:184-192`).
 - The owner drain (`crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml:196`) and the
   CI-failure sweep (`crates/orbit-core/assets/jobs/ci_failure_sweep_pipeline.yaml:157`) submit
   the same job.

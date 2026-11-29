@@ -50,7 +50,7 @@ impl OrbitRuntime {
             .and_then(|(_, receipt)| serde_json::from_str::<Value>(receipt.body).ok())
             .and_then(|audit| audit.get("assessed_requirements").cloned())
             .unwrap_or(Value::Null);
-        let pending_runs = self
+        let pending_runs = crate::app::port::TaskAutomation(self)
             .pilot_preparation_holders()?
             .remove(&task.id)
             .map(|runs| runs.into_iter().collect::<Vec<_>>())

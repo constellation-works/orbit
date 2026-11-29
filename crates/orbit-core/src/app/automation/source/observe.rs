@@ -9,7 +9,7 @@ use std::{collections::BTreeMap, time::Duration};
 use super::{ObservationLimits, Source};
 
 impl<'a> Source<'a> {
-    pub(in crate::application::automation) fn observe(
+    pub(crate) fn observe(
         &self,
         branch: &str,
         state: &AutomationState,
@@ -23,7 +23,7 @@ impl<'a> Source<'a> {
         })
     }
 
-    pub(in crate::application::automation) fn observe_with_lookup(
+    pub(crate) fn observe_with_lookup(
         &self,
         branch: &str,
         state: &AutomationState,
@@ -174,7 +174,7 @@ impl<'a> Source<'a> {
 
             let association = match matching.as_slice() {
                 [] => None,
-                [pr] => Some(super::super::provider::association(
+                [pr] => Some(crate::application::automation::provider_association(
                     pr,
                     &repository,
                     branch,
@@ -190,7 +190,7 @@ impl<'a> Source<'a> {
             unresolved.insert(sha.clone(), "landing_span_pending".into());
         }
 
-        let deliveries = super::super::provider::group(
+        let deliveries = crate::application::automation::group_provider_deliveries(
             self,
             state,
             &repository,

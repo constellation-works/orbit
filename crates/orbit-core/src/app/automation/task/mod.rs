@@ -5,4 +5,5 @@ mod actions;
 mod port;
 
 pub(crate) use actions::accepted_action_coverage;
-pub(super) use actions::{action_id, job_outcome, mint, outcome};
+pub(crate) use actions::{action_id, job_outcome, mint, outcome};
+pub(crate) use port::TaskPort;

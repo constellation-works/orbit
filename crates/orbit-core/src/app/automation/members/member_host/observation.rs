@@ -9,10 +9,10 @@ use orbit_types::task::{TaskEnvelopeV2, TaskStatus};
 use orbit_types::workflow::automation::members::{StateMember, StateTriggerKind, bundle_crew};
 use serde_json::json;
 
-use super::super::super::preparation;
 use super::super::Host;
 use super::host::{already_preparing, incident_crew};
 use crate::application::automation::SourceCache;
+use crate::application::automation::preparation;
 use crate::application::task::pilot;
 
 /// Statuses the shared per-request snapshot carries: every status any state
@@ -210,7 +210,7 @@ impl Host<'_> {
                     }
                 }
                 StateTriggerKind::ExecutionFailed => {
-                    match super::super::super::incidents::observe(self.runtime, &task) {
+                    match crate::application::automation::incidents::observe(self.runtime, &task) {
                         Ok((key, evidence)) => {
                             if candidates
                                 .iter()

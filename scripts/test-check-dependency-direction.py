@@ -1131,7 +1131,7 @@ class RelativeImportTests(unittest.TestCase):
             )
         ], rejected=True)
         self.check_files({
-            "automation/condition/evaluate.rs":
+            "../app/automation/condition/evaluate.rs":
                 "fn cadence(root: &Path) { crate::application::contracts::load_clock_settings(root); }\n",
             "automation/pilot_presence.rs":
                 "use orbit_automation::routines::loader::declared_routine_names;\n",

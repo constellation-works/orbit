@@ -486,7 +486,7 @@ pub fn job_run_is_locally_navigable(local_machine_id: Option<&str>, task: &Task)
 /// flag is decoration on a read: a job store that cannot be read leaves every
 /// task unmarked rather than failing the task read.
 pub fn tasks_in_pilot_preparation(runtime: &OrbitRuntime) -> BTreeSet<String> {
-    runtime
+    crate::app::port::TaskAutomation(runtime)
         .pilot_preparation_holders()
         .map(|holders| holders.into_keys().collect())
         .unwrap_or_else(|error| {

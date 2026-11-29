@@ -58,7 +58,7 @@ pub use orbit_clock::{
     save_clock_settings,
 };
 pub(crate) use owner_source_identity::OwnerSourceIdentityRefusal;
-pub(in crate::application) use pilot::SUPERSEDED_BY_SOURCE;
+pub(crate) use pilot::SUPERSEDED_BY_SOURCE;
 pub(crate) use pilot::{PilotFingerprints, PilotTaskReservation};
 pub(crate) use published_delivery::PublishedDelivery;
 pub use pull_run_detail::{OwnerBusyBackoff, PullCrewWindow, PullLeafClaim, RefusedPullSettlement};

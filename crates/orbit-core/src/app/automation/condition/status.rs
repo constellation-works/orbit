@@ -18,7 +18,6 @@ use serde::Serialize;
 use super::{ConditionDefinition, condition_consumer, condition_refusal, facts};
 use crate::OrbitRuntime;
 use crate::application::automation::AutomationAutoTaskPort;
-use crate::application::automation::consumer_states;
 
 /// Most fires and subjects one status lists.
 const LISTED: usize = 20;
@@ -239,30 +238,6 @@ impl From<ConditionStatus> for ConditionListing {
     }
 }
 
-impl OrbitRuntime {
-    /// The list projection of a routine's condition, `None` for any other
-    /// trigger.
-    pub(crate) fn routine_condition_listing(
-        &self,
-        definition: &RoutineDefinition,
-    ) -> Result<Option<ConditionListing>, OrbitError> {
-        ConditionDefinition::of_routine(definition)
-            .map(|condition| condition_status(self, &condition, Utc::now()).map(Into::into))
-            .transpose()
-    }
-
-    /// The list projection of an auto-task's condition, `None` for any
-    /// other schedule.
-    pub(crate) fn auto_task_condition_listing(
-        &self,
-        definition: &AutoTaskDefinition,
-    ) -> Result<Option<ConditionListing>, OrbitError> {
-        ConditionDefinition::of_auto_task(definition)
-            .map(|condition| condition_status(self, &condition, Utc::now()).map(Into::into))
-            .transpose()
-    }
-}
-
 /// Every fire this workspace's condition consumers record, by ID.
 type FireIndex = HashMap<String, (String, ConditionFire)>;
 
@@ -306,120 +281,137 @@ struct LoadedCarrier {
     has_condition: bool,
 }
 
-impl OrbitRuntime {
-    /// Find the named definition among this checkout's routines and
-    /// auto-tasks and require that it carries a condition. `selector` is a
-    /// name, or `routine:<name>` / `auto-task:<name>`.
-    pub(crate) fn condition_definition_for(
-        &self,
-        selector: &str,
-    ) -> Result<FoundCondition, OrbitError> {
-        let selector = selector.trim();
-        let (kinds, name) = match selector.split_once(':') {
-            Some(("routine", name)) => (&[ConditionCarrier::Routine][..], name),
-            Some(("auto-task", name)) => (&[ConditionCarrier::AutoTask][..], name),
-            _ => (
-                &[ConditionCarrier::Routine, ConditionCarrier::AutoTask][..],
-                selector,
-            ),
-        };
-        if name.is_empty() {
-            return Err(OrbitError::InvalidInput(
-                "definition must name a routine or auto-task".into(),
-            ));
-        }
-        let mut found = Vec::new();
-        for carrier in kinds {
-            if let Some(definition) = self.load_condition_carrier(*carrier, name)? {
-                found.push(definition);
-            }
-        }
-        match found.len() {
-            0 => Err(OrbitError::InvalidInput(format!(
-                "no {} named '{name}' in this workspace",
-                match kinds {
-                    [only] => only.kind(),
-                    _ => "routine or auto-task",
-                }
-            ))),
-            1 => {
-                let carrier = found.remove(0);
-                if !carrier.has_condition {
-                    return Err(OrbitError::InvalidInput(format!(
-                        "{} '{}' has no condition; this covers {} triggers only",
-                        carrier.carrier.kind(),
-                        carrier.name,
-                        carrier.carrier.clause()
-                    )));
-                }
-                Ok(FoundCondition {
-                    carrier: carrier.carrier,
-                    name: carrier.name,
-                    path: carrier.path,
-                    enabled: carrier.enabled,
-                    definition: carrier.definition,
-                })
-            }
-            _ => Err(OrbitError::InvalidInput(format!(
-                "both a routine and an auto-task are named '{name}'; pass routine:{name} or \
-                 auto-task:{name}"
-            ))),
+/// The list projection of a routine's condition, `None` for any other
+/// trigger.
+pub(crate) fn routine_condition_listing(
+    rt: &OrbitRuntime,
+    definition: &RoutineDefinition,
+) -> Result<Option<ConditionListing>, OrbitError> {
+    ConditionDefinition::of_routine(definition)
+        .map(|condition| condition_status(rt, &condition, Utc::now()).map(Into::into))
+        .transpose()
+}
+
+/// The list projection of an auto-task's condition, `None` for any
+/// other schedule.
+pub(crate) fn auto_task_condition_listing(
+    rt: &OrbitRuntime,
+    definition: &AutoTaskDefinition,
+) -> Result<Option<ConditionListing>, OrbitError> {
+    ConditionDefinition::of_auto_task(definition)
+        .map(|condition| condition_status(rt, &condition, Utc::now()).map(Into::into))
+        .transpose()
+}
+
+/// Find the named definition among this checkout's routines and
+/// auto-tasks and require that it carries a condition. `selector` is a
+/// name, or `routine:<name>` / `auto-task:<name>`.
+pub(crate) fn condition_definition_for(
+    rt: &OrbitRuntime,
+    selector: &str,
+) -> Result<FoundCondition, OrbitError> {
+    let selector = selector.trim();
+    let (kinds, name) = match selector.split_once(':') {
+        Some(("routine", name)) => (&[ConditionCarrier::Routine][..], name),
+        Some(("auto-task", name)) => (&[ConditionCarrier::AutoTask][..], name),
+        _ => (
+            &[ConditionCarrier::Routine, ConditionCarrier::AutoTask][..],
+            selector,
+        ),
+    };
+    if name.is_empty() {
+        return Err(OrbitError::InvalidInput(
+            "definition must name a routine or auto-task".into(),
+        ));
+    }
+    let mut found = Vec::new();
+    for carrier in kinds {
+        if let Some(definition) = load_condition_carrier(rt, *carrier, name)? {
+            found.push(definition);
         }
     }
+    match found.len() {
+        0 => Err(OrbitError::InvalidInput(format!(
+            "no {} named '{name}' in this workspace",
+            match kinds {
+                [only] => only.kind(),
+                _ => "routine or auto-task",
+            }
+        ))),
+        1 => {
+            let carrier = found.remove(0);
+            if !carrier.has_condition {
+                return Err(OrbitError::InvalidInput(format!(
+                    "{} '{}' has no condition; this covers {} triggers only",
+                    carrier.carrier.kind(),
+                    carrier.name,
+                    carrier.carrier.clause()
+                )));
+            }
+            Ok(FoundCondition {
+                carrier: carrier.carrier,
+                name: carrier.name,
+                path: carrier.path,
+                enabled: carrier.enabled,
+                definition: carrier.definition,
+            })
+        }
+        _ => Err(OrbitError::InvalidInput(format!(
+            "both a routine and an auto-task are named '{name}'; pass routine:{name} or \
+             auto-task:{name}"
+        ))),
+    }
+}
 
-    fn load_condition_carrier(
-        &self,
-        carrier: ConditionCarrier,
-        name: &str,
-    ) -> Result<Option<LoadedCarrier>, OrbitError> {
-        match carrier {
-            ConditionCarrier::Routine => {
-                let Some((path, loaded)) =
-                    orbit_automation::routines::loader::find_routine_definition(
-                        &self.shared_root(),
-                        name,
-                    )
-                else {
-                    return Ok(None);
-                };
-                let definition = loaded.map_err(|error| {
-                    OrbitError::InvalidInput(format!(
-                        "routine '{name}' does not load ({}): {error}",
-                        path.display()
-                    ))
+fn load_condition_carrier(
+    rt: &OrbitRuntime,
+    carrier: ConditionCarrier,
+    name: &str,
+) -> Result<Option<LoadedCarrier>, OrbitError> {
+    match carrier {
+        ConditionCarrier::Routine => {
+            let Some((path, loaded)) = orbit_automation::routines::loader::find_routine_definition(
+                &rt.shared_root(),
+                name,
+            ) else {
+                return Ok(None);
+            };
+            let definition = loaded.map_err(|error| {
+                OrbitError::InvalidInput(format!(
+                    "routine '{name}' does not load ({}): {error}",
+                    path.display()
+                ))
+            })?;
+            let has_condition = definition.trigger.condition.is_some();
+            Ok(Some(LoadedCarrier {
+                carrier,
+                name: definition.name.clone(),
+                path: path.display().to_string(),
+                enabled: definition.enabled,
+                definition: FoundDefinition::Routine(Box::new(definition)),
+                has_condition,
+            }))
+        }
+        ConditionCarrier::AutoTask => {
+            let Some(path) =
+                crate::app::port::AutomationAutoTask(rt).auto_task_discovery_path(name)?
+            else {
+                return Ok(None);
+            };
+            let definition = crate::app::port::AutomationAutoTask(rt)
+                .validated_auto_task_definition(name)?
+                .ok_or_else(|| {
+                    OrbitError::InvalidInput(format!("auto-task '{name}' is no longer defined"))
                 })?;
-                let has_condition = definition.trigger.condition.is_some();
-                Ok(Some(LoadedCarrier {
-                    carrier,
-                    name: definition.name.clone(),
-                    path: path.display().to_string(),
-                    enabled: definition.enabled,
-                    definition: FoundDefinition::Routine(Box::new(definition)),
-                    has_condition,
-                }))
-            }
-            ConditionCarrier::AutoTask => {
-                let Some(path) =
-                    crate::app::port::AutomationAutoTask(self).auto_task_discovery_path(name)?
-                else {
-                    return Ok(None);
-                };
-                let definition = crate::app::port::AutomationAutoTask(self)
-                    .validated_auto_task_definition(name)?
-                    .ok_or_else(|| {
-                        OrbitError::InvalidInput(format!("auto-task '{name}' is no longer defined"))
-                    })?;
-                let has_condition =
-                    matches!(definition.schedule, AutoTaskSchedule::Condition { .. });
-                Ok(Some(LoadedCarrier {
-                    carrier,
-                    name: definition.name.clone(),
-                    path: path.display().to_string(),
-                    enabled: definition.enabled,
-                    definition: FoundDefinition::AutoTask(Box::new(definition)),
-                    has_condition,
-                }))
-            }
+            let has_condition = matches!(definition.schedule, AutoTaskSchedule::Condition { .. });
+            Ok(Some(LoadedCarrier {
+                carrier,
+                name: definition.name.clone(),
+                path: path.display().to_string(),
+                enabled: definition.enabled,
+                definition: FoundDefinition::AutoTask(Box::new(definition)),
+                has_condition,
+            }))
         }
     }
 }
@@ -599,7 +591,7 @@ fn fire_index(runtime: &OrbitRuntime) -> Result<FireIndex, OrbitError> {
     let store = runtime.sqlite_store()?;
     let mut index = HashMap::new();
     let _: ControlFlow<std::convert::Infallible> =
-        consumer_states::for_each_workspace_consumer_state(
+        crate::application::automation::for_each_workspace_consumer_state(
             &prefix,
             |after, limit| {
                 store

@@ -29,7 +29,7 @@ use orbit_types::workflow::ReviewCertificate;
 use orbit_types::workflow::automation::{AutomationState, Delivery, DeliveryExclusion, SourcePage};
 
 use crate::OrbitRuntime;
-use crate::application::automation::source::Source;
+use crate::app::automation::source::Source;
 use crate::application::task::light_delivery::{
     carries, record_light_delivery, review_skip_decisions,
 };

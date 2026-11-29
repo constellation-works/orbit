@@ -55,7 +55,7 @@ impl RunLifecycle for EngineHost<'_> {
         &self,
         task_id: &str,
     ) -> Result<Option<orbit_types::workflow::automation::CoverageEvidence>, OrbitError> {
-        crate::application::automation::accepted_action_coverage(self.runtime, task_id, Utc::now())
+        crate::app::automation::accepted_action_coverage(self.runtime, task_id, Utc::now())
     }
 
     fn insert_job_run(

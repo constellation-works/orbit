@@ -114,7 +114,8 @@ pub(super) fn assess_with(
         user_facing_ui(action, task_id, &assessment).map_err(refused(task_id, "invalid"))?;
     // A host-computed comment-hygiene batch that came up empty has no work, not
     // a no-diff deliverable.
-    let source = context.source.map(|_| context.runtime.bounded_source());
+    let automation = crate::app::port::TaskAutomation(context.runtime);
+    let source = context.source.map(|_| automation.bounded_source());
     let no_diff_expected = snapshot.comment_hygiene_batch.is_none()
         && !crate::application::task::pilot::corpus_mapping::blocks_no_diff(
             &current.tags,

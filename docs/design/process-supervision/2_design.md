@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: Caller inventory and capability matrix for Orbit's child-process supervisors, the chosen single supervisor (exec's SupervisedChild loop, moved into orbit-common and generalized with output sinks and hooks), and the seven-step migration order.
 tags: [process-supervision, code-health, architecture]
-paths: ["crates/orbit-common/src/process/**", "crates/orbit-exec/src/supervision/**", "crates/orbit-exec/src/runner.rs", "crates/orbit-engine/src/activity_job/cli_runner/supervisor/**", "crates/orbit-exec/src/build_sandbox/supervise.rs", "crates/orbit-core/src/application/automation/source/command.rs"]
+paths: ["crates/orbit-common/src/process/**", "crates/orbit-exec/src/supervision/**", "crates/orbit-exec/src/runner.rs", "crates/orbit-engine/src/activity_job/cli_runner/supervisor/**", "crates/orbit-exec/src/build_sandbox/supervise.rs", "crates/orbit-core/src/app/automation/source/command.rs"]
 related_features: [process-supervision, policy-sandbox, executors]
 related_artifacts: [ORB-15722]
 ---
@@ -179,7 +179,7 @@ is no profile temp file to retain. Non-Unix stdin is refused.
   2 s and joins both pipe workers, stopping readers whose pipes remain held
   outside the group.
 - **Automation source commands** —
-  [`source/command.rs`](../../../crates/orbit-core/src/application/automation/source/command.rs).
+  [`source/command.rs`](../../../crates/orbit-core/src/app/automation/source/command.rs).
   `Source::capture` configures stdin as an unlinked temp file when input is
   supplied, otherwise null; stdout and stderr are unlinked temp files, so a
   large Git listing streams from disk. It adopts the child into
@@ -247,7 +247,7 @@ Tests that call a supervisor directly are left out.
 | `orbit-engine/src/executor/automation/shell.rs`, `vcs/deferral_probe.rs` | `spawn_owned_supervised_cancellable` (sandbox-spawned child) | Adopt an owned child, empty stdin, deadline, `timed_out` |
 | `orbit-exec/src/validation_env.rs` | `run_probe_process` | Kill at once on deadline (an interactive shell ignores SIGTERM) |
 | `orbit-exec/src/build_sandbox/mod.rs` (plugin install phases), `build_sandbox/supervise.rs` | `build_sandbox::supervise::run` → `SupervisedChild::adopt` + `supervise` | Null stdin; two sinks sharing a head/tail log; wall-clock timeout; 1 s periodic directory cap and post-exit check; group termination with 5 s grace; 2 s pipe drain with workers joined; sandbox guard retained through cleanup (§1.4) |
-| `orbit-core/src/application/automation/source/command.rs` (`Source::command*`, `Source::git*`, used by automation evidence collection) | `Source::capture` → `SupervisedChild::adopt` + `supervise` | Preconfigured file/null stdin; redirected stdout/stderr files; source clock, command budget clamped to global deadline; 10 ms wall-clock stdout-size check and post-exit check; kill at once; owned group cleanup; no pipe workers (§1.4) |
+| `orbit-core/src/app/automation/source/command.rs` (`Source::command*`, `Source::git*`, used by automation evidence collection) | `Source::capture` → `SupervisedChild::adopt` + `supervise` | Preconfigured file/null stdin; redirected stdout/stderr files; source clock, command budget clamped to global deadline; 10 ms wall-clock stdout-size check and post-exit check; kill at once; owned group cleanup; no pipe workers (§1.4) |
 
 ### 2.3 Engine provider supervisor callers
 

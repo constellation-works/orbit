@@ -378,10 +378,11 @@ impl OrbitRuntime {
         }
         if writes_coverage
             && let Some(stored) = stored.as_ref()
-            && self.has_open_delivery_batch_attempt(id)?
+            && crate::app::port::TaskAutomation(self).has_open_delivery_batch_attempt(id)?
         {
             let own_run = records_artifact_owner
-                && self.is_task_own_orbit_run(stored, screen.owner_run_id())?;
+                && crate::app::port::TaskAutomation(self)
+                    .is_task_own_orbit_run(stored, screen.owner_run_id())?;
             if !own_run {
                 let caller = match screen.owner_run_id() {
                     Some(run_id) => format!("run '{run_id}'"),
@@ -444,8 +445,9 @@ impl OrbitRuntime {
         }
         if started_from_other_status
             && task.status == TaskStatus::InProgress
-            && !self.is_task_own_orbit_run(&task, screen.owner_run_id())?
-            && self.has_open_delivery_batch_attempt(id)?
+            && !crate::app::port::TaskAutomation(self)
+                .is_task_own_orbit_run(&task, screen.owner_run_id())?
+            && crate::app::port::TaskAutomation(self).has_open_delivery_batch_attempt(id)?
         {
             warnings.push(format!(
                 "task '{id}' owes a delivery batch attempt: `{COVERAGE_ARTIFACT}` is accepted \

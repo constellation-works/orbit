@@ -47,7 +47,7 @@ about missing predicates or edge state describe the motivation, not current gaps
   `execution_failed`, `finding_unverified` and `pilot_warnings_held` (the last two retired
   in [ORB-22844]). Each
   kind has one Core observation rule
-  (`crates/orbit-core/src/application/automation/members/member_host/observation.rs`).
+  (`crates/orbit-core/src/app/automation/members/member_host/observation.rs`).
   The only configurable predicate is `PreparationEligibility`, a fixed struct of
   statuses, required tags, excluded tags and task types.
 - **One clock and one store.** `orbit clock tick` runs once per

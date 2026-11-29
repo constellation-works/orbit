@@ -33,7 +33,7 @@ use serde_json::Value;
 use super::step_observation::{ReuseVerdict, StepContext, observe_with, reuse_verdict};
 use super::{completion, cursor_state_path, scheduler};
 use crate::OrbitRuntime;
-use crate::application::automation::condition::render_placeholders;
+use crate::app::automation::condition::render_placeholders;
 
 /// How long a waiting step parks before the owner observes it again.
 /// Clock skew a creation-receipt lookup tolerates before a reservation.
@@ -61,7 +61,7 @@ pub(crate) fn freeze_auto_task_run(
     };
     let source_revision = if checked.pinned_revision {
         let branch = runtime.workflow_base_branch().to_string();
-        let revision = crate::application::automation::source::Source::new(
+        let revision = crate::app::automation::source::Source::new(
             &runtime.paths().repo_root,
             runtime.execution_env_policy().process_env(),
         )

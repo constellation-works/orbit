@@ -13,7 +13,8 @@ use orbit_types::workflow::{
     },
 };
 
-use super::{SourceCache, ownership, source::Source};
+use super::{SourceCache, ownership};
+use crate::app::automation::source::Source;
 
 /// An enabled delivery definition this host owns whose configured branch does
 /// not resolve in the repository. No tick can baseline it, so `orbit doctor`
@@ -242,7 +243,7 @@ pub fn wedged_delivery_consumers(
             continue;
         }
         if let Some(active) = state.and_then(|state| state.active) {
-            let Some(action_id) = super::task::action_id(runtime, &active)? else {
+            let Some(action_id) = crate::app::automation::task::action_id(runtime, &active)? else {
                 continue;
             };
             let terminal_status = match runtime.get_task(&action_id) {
@@ -354,7 +355,13 @@ fn inspect_routine_status(
     cache: &SourceCache,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     if definition.trigger.state.is_some() {
-        return super::members::evaluate_with_cache(runtime, definition, true, now, Some(cache));
+        return crate::app::automation::members::evaluate_with_cache(
+            runtime,
+            definition,
+            true,
+            now,
+            Some(cache),
+        );
     }
 
     let (ownership, effective_trigger, epoch) =

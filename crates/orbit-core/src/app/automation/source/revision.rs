@@ -438,13 +438,13 @@ thread_local! {
 }
 
 #[cfg(test)]
-pub(in crate::application::automation) fn arm_expire_source_after_next_head() {
+pub(crate) fn arm_expire_source_after_next_head() {
     EXPIRE_AFTER_NEXT_HEAD.with(|armed| armed.set(true));
     EXPIRED_SOURCE.with(|source| source.set(0));
 }
 
 #[cfg(test)]
-pub(in crate::application::automation) fn clear_expired_source() {
+pub(crate) fn clear_expired_source() {
     EXPIRE_AFTER_NEXT_HEAD.with(|armed| armed.set(false));
     EXPIRED_SOURCE.with(|source| source.set(0));
 }

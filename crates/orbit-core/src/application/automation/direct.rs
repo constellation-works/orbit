@@ -1,7 +1,7 @@
 //! Authorized direct delivery intents are retained before Git mutates the branch.
 
-use super::source::Source;
 use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
 use crate::runtime::run_input::recorded_task_ids;
 use orbit_automation::{
     AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,

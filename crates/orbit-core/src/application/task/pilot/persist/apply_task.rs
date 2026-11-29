@@ -137,11 +137,11 @@ pub(in super::super) fn apply_task(
             entered = true;
             #[cfg(test)]
             lock_hook::fire(lock_hook::Point::Locked);
-            let claim = runtime.state_claim(prepared)?;
+            let claim = crate::app::port::TaskAutomation(runtime).state_claim(prepared)?;
             // Re-checked under the task locks: the branch may have moved
             // under this task's material since apply's own check [ORB-14476].
             if let Some(claim) = &claim
-                && let Some(detail) = runtime
+                && let Some(detail) = crate::app::port::TaskAutomation(runtime)
                     .stale_claimed_tasks(
                         claim,
                         policy,
@@ -333,7 +333,7 @@ pub(in super::super) fn apply_task(
                 assessed.tags = tags_after.clone();
                 assessed.complexity = Some(task.complexity);
                 assessed.status = target_status;
-                let fingerprint = runtime
+                let fingerprint = crate::app::port::TaskAutomation(runtime)
                     .task_pilot_fingerprint(
                         &assessed,
                         snapshot
@@ -395,7 +395,7 @@ pub(in super::super) fn apply_task(
                 .material
                 .as_ref()
                 .map(|(_, revision)| {
-                    runtime
+                    crate::app::port::TaskAutomation(runtime)
                         .task_pilot_fingerprints(&assessed, revision, policy)
                         .map_err(orbit_automation::automation_error_to_orbit)
                 })

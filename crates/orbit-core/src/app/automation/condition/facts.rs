@@ -17,9 +17,9 @@ use orbit_types::workflow::automation::{CONDITION_FIRED_EVENT, ConditionOrigin};
 use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition, JobRunState};
 use serde::Serialize;
 
-use super::super::AutomationBoardPort;
 use crate::OrbitRuntime;
 use crate::application::automation::AutomationAutoTaskPort;
+use crate::application::automation::AutomationBoardPort;
 
 /// The board-independent inputs: the definition's own minted tasks, which
 /// `board` leaves out, and its `self` history.

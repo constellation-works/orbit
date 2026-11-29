@@ -343,7 +343,7 @@ impl OrbitRuntime {
         if let Some(run) = named.into_iter().next() {
             return Ok(Some(run.run_id));
         }
-        let holders = self.escalation_triage_holders()?;
+        let holders = crate::app::port::TaskAutomation(self).escalation_triage_holders()?;
         Ok(holders
             .get(task_id)
             .and_then(|runs| runs.iter().next().cloned()))

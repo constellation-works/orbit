@@ -68,7 +68,7 @@ pub(crate) fn run_deterministic(
             | CoreDeterministicAction::ApplyTaskPilotResults
             | CoreDeterministicAction::PrepareEscalationTriage
     ) {
-        crate::application::automation::members::require_claim_owner(
+        crate::app::automation::members::require_claim_owner(
             runtime,
             action,
             input,

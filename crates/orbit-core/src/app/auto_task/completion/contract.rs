@@ -11,7 +11,7 @@ use orbit_types::workflow::{
 use super::super::step_observation::StepContext;
 use super::{binding, trust};
 use crate::OrbitRuntime;
-use crate::application::automation::source::Source;
+use crate::app::automation::source::Source;
 use crate::runtime::scripts::ScriptGrantState;
 
 /// How far a recorded proof is rechecked. Reading records is cheap enough for

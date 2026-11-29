@@ -1,7 +1,9 @@
 //! Authoritative task/source inputs for the shared material fingerprint.
 
-use super::source::{BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source};
 use crate::OrbitRuntime;
+use crate::app::automation::source::{
+    BudgetClock, LISTING_LIMIT, OUTPUT_LIMIT, SOURCE_DEADLINE, Source,
+};
 use crate::application::contracts::PilotFingerprints;
 use orbit_automation::members::preparation::{self, MaterialEvidence};
 use orbit_automation::routines::loader::declared_routine_names;
@@ -83,7 +85,7 @@ impl FootprintPilots {
 
 /// Scheduled preparation must leave approved manual-only work free to start.
 /// This filter sits outside freshness so it does not invalidate pilot evidence.
-pub(super) fn routine_pilot_exclusion(
+pub(crate) fn routine_pilot_exclusion(
     task: &Task,
     eligibility: &PreparationEligibility,
 ) -> Option<String> {
