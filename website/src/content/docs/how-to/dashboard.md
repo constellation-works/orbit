@@ -1017,16 +1017,18 @@ workspace with a typed code (see below). Registration does not start a drain. To
 the same button below its readiness report. On a row with an ownership conflict,
 expanding the replica cell still shows its readiness report, but Fleet withholds
 the pull command and **Start pulling (1h)** until you resolve the owner claim.
-If the report cannot be read, Fleet shows the reason and keeps the pull command
-and **Start pulling (1h)** only when that says nothing about the workspace: a
-host that does not serve the report, or a read that failed or timed out. When
-the target refuses the workspace instead with a typed code
-(`not_replica_checkout`, `unknown_workspace` or `workspace_unavailable`, such as
-a checkout that was removed or went inactive since the table loaded), Fleet
-shows the refusal and withholds both, because the target would refuse the start
-the same way. A target on an older build answers an unknown workspace with its
-message but no code. Fleet cannot tell that refusal from a failed read, so it
-keeps the pull command and **Start pulling (1h)** until that target is updated.
+If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
+it also keeps the pull command and **Start pulling (1h)** only when that says
+nothing about the workspace: a host that does not serve the report, or a read
+that failed or timed out. On a Conflict row, an uncoded error appears with the
+owner-claim note above, and Fleet offers neither pull control. When the target
+refuses the workspace with a typed code (`not_replica_checkout`,
+`unknown_workspace` or `workspace_unavailable`, such as a checkout that was
+removed or went inactive since the table loaded), Fleet shows only the refusal
+reason and withholds both controls. A target on an older build answers an
+unknown workspace with its message but no code. On a non-conflicting row, Fleet
+cannot tell that refusal from a failed read, so it keeps the pull command and
+**Start pulling (1h)** until that target is updated.
 Starting a pull requires an [operator session](#authorization). On success, the
 report shows the run state and selector, with the run ID linked to that run as
 the receipt. An info icon at the end of the receipt line holds the start's
