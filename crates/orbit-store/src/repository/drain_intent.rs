@@ -3,12 +3,11 @@
 //!
 //! Reached only through [`Snapshot::drain_intent`] and [`Tx::drain_intent`].
 
-use std::marker::PhantomData;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, OptionalExtension, params};
+use std::marker::PhantomData;
 
 use crate::contract::{DrainIntentRecord, DrainIntentState};
 use crate::store::{Snapshot, Tx};

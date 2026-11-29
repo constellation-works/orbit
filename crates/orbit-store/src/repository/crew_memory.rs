@@ -9,11 +9,10 @@
 //! and stale-read checks belong to the calling operation; this repository
 //! owns SQL and row mapping only.
 
-use std::marker::PhantomData;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::marker::PhantomData;
 
 use crate::contract::{
     CrewMemoryClosedProposalRow, CrewMemoryEventRow, CrewMemoryProposalDecision,

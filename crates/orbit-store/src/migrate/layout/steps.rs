@@ -1,11 +1,10 @@
 //! Layout migration step implementations.
 
-use std::fs;
-use std::path::Path;
-
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::{OrbitError, StorageLayer};
 use orbit_types::task::is_valid_orb_task_id;
+use std::fs;
+use std::path::Path;
 
 /// v1 baseline: the current `.orbit/` shape. Intentionally a no-op — running
 /// it on any existing workspace changes nothing and then records version 1,

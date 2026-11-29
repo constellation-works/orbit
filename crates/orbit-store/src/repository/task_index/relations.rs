@@ -2,8 +2,6 @@
 //! existence, cross-workspace dangling targets, and cycle detection for
 //! replacement sets.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
@@ -11,6 +9,7 @@ use orbit_types::task::{
     is_valid_orb_task_id, task_id_prefix, validate_orb_task_id, validate_task_relations_for_source,
 };
 use rusqlite::{Connection, params, params_from_iter};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::allocator::{
     active_task_prefix, known_task_prefixes, registered_task_ids, task_prefix_is_registered,

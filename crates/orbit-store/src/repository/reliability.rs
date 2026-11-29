@@ -21,19 +21,16 @@
 //! matching every other timestamp filter in this crate (see
 //! `list_job_runs_for_workspace` and `list_invocation_records`).
 
-use std::marker::PhantomData;
-
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, params};
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
-
-use crate::store::{Snapshot, Tx};
+use rusqlite::{Connection, params};
+use std::marker::PhantomData;
 
 use crate::contract::{
     ActivityInvocationCount, BoundedFacts, InvocationRunCoverage, JobRunOutcomeFact,
 };
+use crate::store::{Snapshot, Tx};
 
 /// Concrete reliability repository scoped to a [`Snapshot`] or a [`Tx`].
 pub struct ReliabilityRepository<'a, Access> {

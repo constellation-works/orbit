@@ -1,9 +1,8 @@
 //! Evidence for a bounded candidate-only failing-test replay.
 
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 use crate::task::{TaskDecision, TaskHistoryEntry};
 

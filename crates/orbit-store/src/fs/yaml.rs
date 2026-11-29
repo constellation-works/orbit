@@ -1,7 +1,6 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, atomic_write_text_volatile};
+use std::path::Path;
 
 pub(crate) fn parse_yaml_with<T: serde::de::DeserializeOwned, F>(
     raw: &str,

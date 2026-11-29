@@ -5,8 +5,6 @@
 //! (Linux, the only verified browser kit) and the Linux owner. Each case
 //! pulls once from a fresh store and names the task its requester takes.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{Duration as ChronoDuration, Utc};
 use orbit_store::contract::{
     AdmissionAffinityClass, AdmissionCrewCapability, AdmissionCrewPressure,
@@ -16,6 +14,7 @@ use orbit_store::contract::{
 use orbit_types::task::{
     AdmissionAffinityReach, CrewSource, ExecutorOsLimit, HostOs, Task, TaskComplexity,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 

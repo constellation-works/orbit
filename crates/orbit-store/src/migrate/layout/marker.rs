@@ -1,10 +1,9 @@
 //! Layout version marker and companion compatibility record I/O.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::{OrbitError, StorageLayer};
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 use super::registry::LayoutMigration;
 use crate::contract::{CompatibilityRecord, CompatibilityRefusal};

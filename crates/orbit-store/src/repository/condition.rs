@@ -1,13 +1,14 @@
 //! Concrete repository for host condition records.
 
-use super::automation::codec::{decode, encode};
-use crate::store::{Snapshot, Tx};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::workflow::automation::{ConditionAudit, ConditionState};
 use rusqlite::Connection;
 use rusqlite::{OptionalExtension, params};
 use std::marker::PhantomData;
+
+use super::automation::codec::{decode, encode};
+use crate::store::{Snapshot, Tx};
 /// Host condition records scoped to a snapshot or write transaction.
 pub struct ConditionRepository<'a, Access> {
     conn: &'a Connection,

@@ -1,9 +1,8 @@
 //! Operator controls, waiting tasks, approvals and capacity.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// A graceful cancel of a pull drain that is waiting for its launched leaves.
 ///

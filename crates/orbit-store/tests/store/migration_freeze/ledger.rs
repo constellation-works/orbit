@@ -1,5 +1,4 @@
 //! Adoption, refusal and frozen-v1 compatibility through Store::open.
-use super::*;
 
 use orbit_store::contract::{BreakingMigration, COMPATIBILITY_RECORD_FORMAT, CompatibilityRecord};
 use orbit_store::maintenance::migration::{
@@ -8,6 +7,8 @@ use orbit_store::maintenance::migration::{
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 use std::thread;
+
+use super::*;
 
 /// Frozen DDL fixture of the shipped v1 baseline schema.
 ///

@@ -10,9 +10,8 @@
 //! applies this rule when a report is attached, while the reviewer can still
 //! correct it, and settlement applies the same rule to the final report.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     ReviewReport, ReviewReportHistory, ReviewValidation, ValidationOutcome, ValidationRole,

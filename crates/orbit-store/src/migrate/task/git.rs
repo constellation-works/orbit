@@ -19,14 +19,13 @@
 //! stalled transport is killed and reaped, and the caller receives
 //! [`OrbitError::ProcessTimeout`] instead of waiting forever.
 
-use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all};
 use orbit_common::process::run_bounded;
 use orbit_types::workspace::{git_remotes_equivalent, redact_git_remote};
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
 
 /// Highest-precedence attributes for an Orbit-owned cache. Unsets every
 /// conversion Git would otherwise apply from a published `.gitattributes`,

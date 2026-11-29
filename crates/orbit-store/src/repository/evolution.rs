@@ -7,11 +7,10 @@
 //! transitions belong to the calling operation; this repository owns SQL
 //! queries and row mapping only.
 
-use std::marker::PhantomData;
-
 use orbit_common::{OrbitError, storage::sqlite::sqlite_store_error};
 use orbit_types::record::{EvolutionOccurrence, EvolutionRecord};
 use rusqlite::{Connection, OptionalExtension, params};
+use std::marker::PhantomData;
 
 use crate::store::{Snapshot, Tx};
 

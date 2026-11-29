@@ -22,9 +22,10 @@
 //! records and displays that keep that form; only a record with no structured
 //! hold reads it back, through [`ForgeUnavailableHold::from_text`].
 
-use super::failure_classification_text;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use super::failure_classification_text;
 
 /// Error code of a run step held because the forge refused its push.
 pub const FORGE_UNAVAILABLE_ERROR_CODE: &str = "forge_unavailable";

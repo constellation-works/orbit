@@ -1,7 +1,6 @@
 //! [ORB-14192] Retained review report revisions.
 
 use chrono::{TimeZone, Utc};
-
 use orbit_types::workflow::{
     REVIEW_REPORT_HISTORY_LIMIT, ReviewHistoryError, ReviewReportHistory, ReviewReportRevision,
     ReviewVerdict,

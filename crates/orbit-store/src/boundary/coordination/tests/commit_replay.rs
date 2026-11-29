@@ -6,10 +6,9 @@
 //! committed state, and nothing may use the half-applied bundle first.
 //! Journal retention must not take that committed row away.
 
-use std::time::Duration;
-
 use chrono::{TimeDelta, Utc};
 use orbit_common::fs::io::FileLockOptions;
+use std::time::Duration;
 
 use super::super::apply::apply_fault::{self, Fault};
 use super::claim_section::Owner;

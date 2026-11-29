@@ -6,13 +6,13 @@
 //! the store crate.
 
 use orbit_common::OrbitError;
+use orbit_common::fs::io::{
+    acquire_exclusive_file_lock, read_file_lock_holder, try_acquire_exclusive_file_lock,
+};
 use std::path::Path;
 
 pub use orbit_common::fs::io::FileLockHolderInfo as LockHolderInfo;
 pub(crate) use orbit_common::fs::io::{FileLockGuard, FileLockOptions as LockOptions};
-use orbit_common::fs::io::{
-    acquire_exclusive_file_lock, read_file_lock_holder, try_acquire_exclusive_file_lock,
-};
 
 pub fn read_lock_holder(path: &Path) -> Option<LockHolderInfo> {
     read_file_lock_holder(path)

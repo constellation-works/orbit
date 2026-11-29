@@ -14,6 +14,9 @@ pub mod auto_task {
     }
 }
 
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use crate::Store;
 use crate::boundary::{TaskCommitBoundary, TaskCoordination, TaskV2Store};
 use crate::driver::file::executor_def_store::ExecutorDefDir;
@@ -26,9 +29,8 @@ use crate::{
     TaskArtifactRepository, TaskDocumentRepository, TaskHistoryRepository,
     TaskReservationRepository,
 };
+
 pub use compatibility::compiled_compatibility;
-use std::path::PathBuf;
-use std::sync::Arc;
 
 pub struct WorkspaceTaskBackends {
     pub task: Arc<TaskV2Store>,

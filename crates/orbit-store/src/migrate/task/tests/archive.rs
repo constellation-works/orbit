@@ -1,12 +1,11 @@
 //! Admitted fault injection: force a writer between archive preflight and the
 //! packing recheck, which a public export fixture cannot schedule economically.
 
+use orbit_common::{process, test_env};
 use std::cell::RefCell;
 use std::fs;
 use std::process::Command;
 use std::time::Duration;
-
-use orbit_common::{process, test_env};
 use tempfile::TempDir;
 
 use super::super::archive::write_archive;

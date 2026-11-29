@@ -1,7 +1,6 @@
+use orbit_common::OrbitError;
 use std::path::Path;
 use std::sync::Arc;
-
-use orbit_common::OrbitError;
 
 use super::change_stamps::TaskChangeStamps;
 use super::index::TaskIndexSnapshots;

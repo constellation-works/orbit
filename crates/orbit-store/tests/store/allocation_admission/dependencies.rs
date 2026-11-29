@@ -1,9 +1,10 @@
 //! Dependency satisfaction through the serialized owner admission boundary.
 
-use super::*;
 use orbit_store::contract::{
     TaskDocumentUpdateParams, TaskHistoryUpdateParams, TaskListFilter, TaskListHydration,
 };
+
+use super::*;
 
 fn owners(root: &Path, cross_workspace: bool) -> (Coordinated, Coordinated) {
     let owner = Coordinated::open_with_fingerprint(root, PARTITION_ID, "repo");

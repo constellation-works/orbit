@@ -1,8 +1,10 @@
 //! Desktop mutations share the existing task bundle journal and commit point.
+
+use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
+
 use super::*;
 use crate::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
 use crate::driver::file::task_bundle::PendingWriteGuard;
-use orbit_types::task::{CrewSource, DesktopMutationReceipt, TaskDecision};
 
 impl TaskV2Store {
     pub fn read_desktop_task(

@@ -8,9 +8,8 @@
 //! selector-by-holder list; `queued_ahead` then takes what remains of the
 //! budget, in queue order.
 
-use std::collections::BTreeSet;
-
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 use crate::contract::{TaskLockConflict, TaskLockHolder};
 

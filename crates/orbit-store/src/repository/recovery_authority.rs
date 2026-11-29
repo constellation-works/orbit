@@ -1,10 +1,9 @@
 //! Concrete repository over the host-only recovery authority database
 //! (`authority.db`).
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use rusqlite::{Connection, OptionalExtension, params};
+use std::path::Path;
 
 use crate::driver::sqlite::authority::{AuthorityDb, FILE_NAME, authority_error};
 

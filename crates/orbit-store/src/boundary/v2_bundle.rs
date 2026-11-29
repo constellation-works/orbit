@@ -2,10 +2,6 @@
 //! Full-bundle reads and mutations share a persistent external lock; deletion
 //! publishes a recoverable rename before cleanup.
 
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockOptions, FileLockProbe, HeldFileLock, atomic_write_text, atomic_write_text_volatile,
@@ -17,6 +13,9 @@ use orbit_types::task::{
     TASK_ARTIFACTS_DIR_NAME, TASK_COMMENTS_FILE_NAME, TASK_ENVELOPE_FILE_NAME,
     TASK_EVENTS_FILE_NAME, TaskCommentRowV2, TaskEnvelopeV2, TaskEventRowV2,
 };
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::driver::file::task_bundle::bundle_lock_target;
 use crate::driver::file::task_bundle::{
@@ -26,9 +25,10 @@ use crate::driver::file::task_bundle::{
     read_envelope_at, read_events_at, read_search_docs_at, read_verified_manifest_blob,
     recover_pending_write, write_bundle_at,
 };
-pub(crate) use crate::driver::file::task_bundle::{TaskBundleV2, TaskDocumentV2, TaskSearchDocs};
 use crate::fs::yaml::write_yaml_durable_with;
 use crate::repository::task_index::{TaskBundleBinding, TaskRegistryStore};
+
+pub(crate) use crate::driver::file::task_bundle::{TaskBundleV2, TaskDocumentV2, TaskSearchDocs};
 
 /// Steps a boundary section's hold report names for bundle reads
 /// ([`hold_step`]): opening, reading and decoding the bundle's files. A wait

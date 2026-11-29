@@ -1,13 +1,12 @@
 //! Audit-event inserts inside a write transaction and on the narrow
 //! migration-free append path.
 
-use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::canonical_actor_for_role_label;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use crate::contract::{AuditEventInsertParams, AuditInvocationFields};
 use crate::driver::sqlite::host::schema::{SUPPORTED_SCHEMA_VERSION, current_schema_version};

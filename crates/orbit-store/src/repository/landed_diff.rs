@@ -5,13 +5,12 @@
 //! are stored as fixed-width UTC RFC3339 text (microseconds, `Z`), so
 //! `landed_at` compares lexically.
 
-use std::collections::BTreeSet;
-use std::marker::PhantomData;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, Row, params};
+use std::collections::BTreeSet;
+use std::marker::PhantomData;
 
 use crate::contract::{DiffClassCounts, LandedDiffSource, LandedDiffStats, ReviewableLines};
 use crate::driver::sqlite::codec::stamp;

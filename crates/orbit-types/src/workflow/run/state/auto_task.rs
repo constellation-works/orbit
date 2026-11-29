@@ -4,11 +4,10 @@
 //! key, binding and receipt, the parked continuation, and the branches of a
 //! parallel block that already succeeded.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use crate::workflow::AutoTaskCompletionReceipt;
 

@@ -10,11 +10,10 @@
 //! binaries before the ledger created it on first record; it then has no
 //! stamps.
 
-use std::collections::HashMap;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, ErrorCode, TransactionBehavior, params};
+use std::collections::HashMap;
 
 use super::partition_id::validate_partition_id;
 use super::store::TaskRegistryStore;

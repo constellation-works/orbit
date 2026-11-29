@@ -1,3 +1,4 @@
+use orbit_types::task::satisfy_completed_archived_dependencies;
 use std::collections::BTreeSet;
 
 use super::index::IndexUsable;
@@ -6,7 +7,6 @@ use crate::contract::{
     TaskCandidateKey, TaskCandidateKeys, TaskCandidates, TaskLifecycleStamp, TaskListFilter,
     TaskListHydration, TaskPage, TaskResidualFilter, TaskRow,
 };
-use orbit_types::task::satisfy_completed_archived_dependencies;
 
 impl TaskV2Store {
     /// How many candidates a page selects: all of them when a residual

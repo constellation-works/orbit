@@ -6,13 +6,14 @@ mod fingerprint;
 mod fires;
 mod pause;
 
+use rusqlite::Connection;
+
 use crate::contract::{
     RoutineBreakerEvent, RoutineBreakerRecord, RoutineBreakerState, RoutineCursor,
     RoutineFireIntentParams, RoutineFireRecord, RoutineFireState, RoutinePauseRecord,
     RoutineSlotAttempts,
 };
 use crate::store::{Snapshot, Tx};
-use rusqlite::Connection;
 
 /// Routine records in a host-store snapshot or write transaction.
 pub struct RoutineRepository<'a, Access> {

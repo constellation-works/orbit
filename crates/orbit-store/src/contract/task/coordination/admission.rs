@@ -1,9 +1,8 @@
 //! Admission authority, wire protocol, and receipt contracts.
 
-use std::collections::BTreeMap;
-
 use orbit_types::identity::same_crew_family;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::{ClaimCandidateRef, ExecutionClaim};
 

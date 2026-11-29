@@ -12,12 +12,11 @@
 //! has had time to reserve it. A second perf task on the owner's machine is
 //! withheld instead of published, so the lane stays one task wide.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskStatus, is_no_diff_expected, validate_orb_task_id};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use super::TaskCommitBoundary;
 use super::selection::DependencyReach;

@@ -1,7 +1,6 @@
-use serde_json::Value;
-
 use orbit_types::workflow::activity_job::{ActivityV2, ActivityV2Spec, AgentLoopSpec, Provider};
 use orbit_types::workflow::activity_job::{ToolAllowlistError, validate_activity_tool_allowlist};
+use serde_json::Value;
 
 /// [ORB-10959] Granting `proc.spawn` without declaring the program allowlist
 /// used to mean "unconstrained" — the omitted key was more permissive than an

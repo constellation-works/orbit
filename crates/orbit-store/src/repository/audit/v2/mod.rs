@@ -15,11 +15,10 @@ mod rendezvous;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
-use std::marker::PhantomData;
-
 use orbit_common::OrbitError;
 use rusqlite::Connection;
+use std::collections::HashSet;
+use std::marker::PhantomData;
 
 use crate::contract::{
     V2AuditEventFilter, V2AuditEventInsertParams, V2AuditEventRow, V2AuditEventTailPage,

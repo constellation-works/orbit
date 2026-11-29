@@ -2,12 +2,11 @@
 //! `<name>.yml`) per definition under a root, optionally layered over a
 //! global root.
 
+use orbit_common::OrbitError;
+use orbit_types::resource::validate_resource_name;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
-
-use orbit_common::OrbitError;
-use orbit_types::resource::validate_resource_name;
 
 /// One directory of policy definitions.
 #[derive(Debug, Clone)]

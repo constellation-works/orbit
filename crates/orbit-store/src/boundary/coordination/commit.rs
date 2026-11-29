@@ -1,6 +1,17 @@
 //! The commit protocol itself: prepare, decide, apply, compensation and
 //! journal replay on recovery.
 
+use chrono::Utc;
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{FileLockProbe, hold_step, probe_file_lock};
+use orbit_types::task::{
+    CONTEXT_CREATION_AUTHORIZED_EVENT, ContextCreationState, TASK_ARTIFACT_SCHEMA_VERSION,
+    TASK_EVENTS_FILE_NAME, TaskEventRowV2, TaskStatus, named_friction_targets, normalize_task_tags,
+    pending_resolves_entries, validate_os_tags,
+};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::apply::DeferredApply;
 use super::{
     BoundaryDepth, COMMIT_INTENT_SCHEMA_VERSION, PENDING_MARKER_FILE, Section, TaskCommitBoundary,
@@ -15,16 +26,6 @@ use crate::contract::{
     TaskCoordinationCommitParams,
 };
 use crate::driver::file::task_bundle::truncate_jsonl_file;
-use chrono::Utc;
-use orbit_common::OrbitError;
-use orbit_common::fs::io::{FileLockProbe, hold_step, probe_file_lock};
-use orbit_types::task::{
-    CONTEXT_CREATION_AUTHORIZED_EVENT, ContextCreationState, TASK_ARTIFACT_SCHEMA_VERSION,
-    TASK_EVENTS_FILE_NAME, TaskEventRowV2, TaskStatus, named_friction_targets, normalize_task_tags,
-    pending_resolves_entries, validate_os_tags,
-};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 static JOURNAL_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 

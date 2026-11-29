@@ -4,14 +4,8 @@
 //! the branch stays at the record's parent. That permits another CAS, but does
 //! not permit deleting evidence: the original push could still be in flight.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
-use tempfile::TempDir;
-
-use super::support;
 use orbit_store::compose::workspace_task_backends;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
@@ -21,6 +15,11 @@ use orbit_store::migrate::task::{
     PublicationPublishOutcome, PublicationPublishRequest, PublicationPublishStatus,
     ScannerFailureBehavior, publish_task_snapshot,
 };
+use std::fs;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+use super::support;
 const WORKSPACE_ID: &str = "ws_pub_pending";
 
 const PUBLICATION_ID: &str = "pub_pending";

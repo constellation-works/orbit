@@ -14,14 +14,13 @@
 //! following the final component, so the path check and the read cannot be
 //! separated by a swap [ORB-12026].
 
-use std::fs::{self, File};
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::fs::open_read_only_no_follow;
 use orbit_types::workflow::AutoTaskCursorState;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use crate::file_store::{AutoTaskSnapshot, AutoTaskTx};
 

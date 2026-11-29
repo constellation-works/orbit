@@ -1,9 +1,8 @@
 //! What kind of work a task is: the key its resource history is grouped
 //! under, and that pull admission filters on.
 
-use crate::workflow::AUTO_TASK_TAG_PREFIX;
-
 use super::NO_DIFF_EXPECTED_TAG;
+use crate::workflow::AUTO_TASK_TAG_PREFIX;
 
 /// The work class of a task that reads and reports: it carries
 /// `no-diff-expected`.

@@ -5,9 +5,8 @@
 //! commit therefore cannot lose a target: the post-commit side effects retry
 //! whatever those entries still hold open.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
+use std::collections::BTreeSet;
 
 use super::{TaskHistoryEntry, TaskRelation, TaskRelationType};
 use crate::identity::is_valid_friction_id;

@@ -2,6 +2,10 @@
 //! in-run cascades, then fold cited-run cascades. Root metadata comes
 //! from the earliest row by timestamp, then event ID.
 
+use chrono::{DateTime, Duration, Utc};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::cause::{CauseInput, cause_for};
 use super::classify::{classify, has_tool_identity, surface_of};
 use super::signature::{incident_id, signature_for};
@@ -9,9 +13,6 @@ use super::types::{
     CASCADE_WINDOW_SECS, FailureClass, FailureIncident, IncidentEventRef, PropagationLink,
 };
 use crate::telemetry::AuditEvent;
-use chrono::{DateTime, Duration, Utc};
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Per-incident cap on the sampled raw events echoed back to callers. The
 /// full population is always reachable through the raw Audit view; this bound

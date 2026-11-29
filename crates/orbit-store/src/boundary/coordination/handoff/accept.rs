@@ -1,19 +1,18 @@
 //! Accept a typed handoff into the claim journal.
-use std::collections::BTreeSet;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
+use orbit_types::plugin::is_full_commit_id;
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, ExternalRef,
     TaskDecision,
 };
 use orbit_types::workflow::{KNOWN_RED_VALIDATION_EVENT, KnownRedValidation, handoff::*};
+use std::collections::BTreeSet;
 
 use super::super::lifecycle::{encode, invalid, row};
 use super::review::review_refused;
-use orbit_types::plugin::is_full_commit_id;
-
 use super::{HANDOFF, TaskCommitBoundary};
 use crate::contract::*;
 

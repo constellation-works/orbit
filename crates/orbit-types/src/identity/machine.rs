@@ -1,6 +1,7 @@
-use super::IdentityError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use super::IdentityError;
 
 /// Maximum encoded length for a stable registry identifier.
 pub const REGISTRY_IDENTIFIER_MAX_BYTES: usize = 128;

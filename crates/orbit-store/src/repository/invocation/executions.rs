@@ -1,13 +1,12 @@
 //! Immutable dispatch provenance (`agent_executions`), separate from optional
 //! completion telemetry.
 
-use std::collections::HashMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::AgentExecutionIdentity;
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::HashMap;
 
 use crate::contract::{AgentExecutionBackfill, AgentExecutionQuery, AgentExecutionRecord};
 use crate::now_string;

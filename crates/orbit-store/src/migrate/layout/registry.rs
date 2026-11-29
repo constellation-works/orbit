@@ -1,8 +1,7 @@
 //! Append-only workspace-layout migration registry.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use super::steps::{
     apply_archive_friction_tasks, apply_baseline_layout, remove_legacy_task_projections,

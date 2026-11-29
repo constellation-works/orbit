@@ -3,8 +3,6 @@
 mod checkpoint;
 pub(super) mod codec;
 
-use crate::store::{Snapshot, Tx};
-use codec::{decode, encode};
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_common::storage::sqlite::sqlite_store_error;
@@ -15,6 +13,9 @@ use orbit_types::workflow::automation::{
 use rusqlite::Connection;
 use rusqlite::{OptionalExtension, params};
 use std::marker::PhantomData;
+
+use crate::store::{Snapshot, Tx};
+use codec::{decode, encode};
 
 /// Host automation records scoped to a snapshot or write transaction.
 pub struct AutomationRepository<'a, Access> {

@@ -3,11 +3,12 @@
 //! The scope predicate used to test `?1 IS NOT NULL` in SQL, which SQLite
 //! cannot fold, so every active read scanned the unpruned table.
 
+use rusqlite::Connection;
+
 use super::super::rows::{
     HOLDS_PATHS, LEASE_ROWS, TASK_RESERVATION_ROWS, reservation_scope_clause,
 };
 use crate::{Store, TaskReservationScope};
-use rusqlite::Connection;
 
 #[test]
 fn active_reservation_statements_seek_an_index() {

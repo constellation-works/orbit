@@ -25,7 +25,6 @@ use rusqlite::{Connection, Rows, params};
 use crate::contract::{
     DeliveryRunResources, DeliveryRunShape, DeliveryRunsLoad, ResourceMinuteLoad,
 };
-
 use crate::driver::sqlite::codec::{stamp, unsigned};
 
 /// The columns [`push_rows`] reads, in its order.

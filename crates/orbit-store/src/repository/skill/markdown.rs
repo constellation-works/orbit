@@ -1,10 +1,9 @@
 //! SKILL.md frontmatter validation and section parsing.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::contract::SkillSections;
 use crate::fs::yaml::parse_yaml_with;

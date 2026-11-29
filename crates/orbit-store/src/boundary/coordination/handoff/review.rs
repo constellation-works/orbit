@@ -1,16 +1,15 @@
 //! Review contract and pinned certificate validation.
-use std::collections::{BTreeMap, BTreeSet};
 
 use orbit_common::OrbitError;
+use orbit_types::plugin::is_full_commit_id;
 use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_review};
 use orbit_types::workflow::{
     BaselineRedFailures, EvidenceHostOs, KnownRedValidation, ReviewCertificate, ReviewEvidenceKind,
     ReviewExternalEvidence, ReviewTiming, ValidationOutcome, ValidationRole, handoff::*,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::lifecycle::invalid;
-use orbit_types::plugin::is_full_commit_id;
-
 use super::TaskCommitBoundary;
 use crate::contract::*;
 

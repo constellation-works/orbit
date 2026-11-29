@@ -9,6 +9,11 @@
 //! decision that reads another partition's dependency may still stall other
 //! partitions.
 
+use chrono::Utc;
+use orbit_common::OrbitError;
+use orbit_common::fs::io::FileLockOptions;
+use orbit_common::test_env::{self, FixtureProgress};
+use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -16,12 +21,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-
-use chrono::Utc;
-use orbit_common::OrbitError;
-use orbit_common::fs::io::FileLockOptions;
-use orbit_common::test_env::{self, FixtureProgress};
-use orbit_types::task::{Task, TaskComment, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType};
 use tempfile::TempDir;
 
 use super::super::TaskCommitBoundary;

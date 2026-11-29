@@ -1,9 +1,8 @@
 //! Parameter and projection types for the SQLite friction store (ORB-10680).
 
-use std::path::PathBuf;
-
 use chrono::{DateTime, Utc};
 use orbit_types::record::{FrictionRecord, FrictionStatus};
+use std::path::PathBuf;
 
 /// Everything `orbit.friction` action `add` needs to allocate and persist a record.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

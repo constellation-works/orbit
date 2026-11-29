@@ -5,13 +5,12 @@
 //! task, copied verbatim from the canonical bundle directory. Bundles carry no
 //! index state — the manifest is the only non-bundle entry.
 
-use std::fs::File;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::archive::{BoundedReader, member_path_refusal};
 use orbit_common::fs::io::with_shared_file_lock;
 use orbit_common::observability::logging::format_error_chain;
+use std::fs::File;
+use std::path::{Path, PathBuf};
 
 use crate::driver::file::task_bundle::{PENDING_WRITE_FILE_NAME, bundle_lock_target};
 

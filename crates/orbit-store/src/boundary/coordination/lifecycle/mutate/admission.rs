@@ -1,9 +1,10 @@
+use orbit_common::OrbitError;
+use orbit_common::security::release::sha256_hex;
+
 use super::super::super::TaskCommitBoundary;
 use super::super::codec::RECEIPT;
 use super::super::{encode, invalid};
 use crate::contract::*;
-use orbit_common::OrbitError;
-use orbit_common::security::release::sha256_hex;
 
 impl TaskCommitBoundary {
     /// Check native/landing authority and reserve a base update through the

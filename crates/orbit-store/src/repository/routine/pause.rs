@@ -1,10 +1,9 @@
 //! Host-local routine pause and resume.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::params;
+use std::collections::BTreeMap;
 
 use super::RoutinePauseRecord;
 use super::RoutineRepository;

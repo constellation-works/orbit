@@ -1,9 +1,10 @@
-use super::super::super::super::ledger::STORE_DATABASE;
-use super::super::super::super::ledger::run_store_migrations;
-use super::super::super::MIGRATIONS;
 use orbit_common::storage::sqlite::ledger::{self, Migration};
 use rusqlite::Connection;
 use std::path::Path;
+
+use super::super::super::super::ledger::STORE_DATABASE;
+use super::super::super::super::ledger::run_store_migrations;
+use super::super::super::MIGRATIONS;
 
 /// v36 attributes a legacy invocation only when exactly one workspace ever
 /// held its run id; a colliding or orphaned run id leaves it unattributed so

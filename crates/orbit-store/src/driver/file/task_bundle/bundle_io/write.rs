@@ -1,14 +1,6 @@
 //! Creation and replacement of whole task bundles: staged in a sibling
 //! directory, made durable, then published by rename.
 
-use super::super::types::TaskBundleV2;
-use crate::driver::file::task_bundle::bundle_io::artifacts::ArtifactPayloadCheck;
-use crate::driver::file::task_bundle::bundle_io::copy_artifact_blobs;
-use crate::driver::file::task_bundle::bundle_io::jsonl::write_jsonl_file;
-use crate::driver::file::task_bundle::bundle_io::read::read_bundle_for_id;
-use crate::driver::file::task_bundle::bundle_io::read::validate_bundle;
-use crate::driver::file::task_bundle::bundle_io::read::validate_bundle_dir_matches_task_id;
-use crate::fs::yaml::write_yaml_durable_with;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     atomic_write_text, create_private_dir, create_private_dir_all, sync_parent_dir,
@@ -22,6 +14,15 @@ use orbit_types::task::{
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::super::types::TaskBundleV2;
+use crate::driver::file::task_bundle::bundle_io::artifacts::ArtifactPayloadCheck;
+use crate::driver::file::task_bundle::bundle_io::copy_artifact_blobs;
+use crate::driver::file::task_bundle::bundle_io::jsonl::write_jsonl_file;
+use crate::driver::file::task_bundle::bundle_io::read::read_bundle_for_id;
+use crate::driver::file::task_bundle::bundle_io::read::validate_bundle;
+use crate::driver::file::task_bundle::bundle_io::read::validate_bundle_dir_matches_task_id;
+use crate::fs::yaml::write_yaml_durable_with;
 
 static STAGING_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 

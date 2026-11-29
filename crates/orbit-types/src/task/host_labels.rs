@@ -12,9 +12,8 @@
 //! after trimming and lowercasing, and both sides are normalized the same way
 //! at write, so `GPU` and `gpu` are the same label.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::task::{HostOs, TaskError};
 

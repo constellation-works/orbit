@@ -110,20 +110,21 @@ mod perf_lane;
 mod repair;
 mod selection;
 
-use crate::Store;
-use crate::boundary::v2_bundle::TaskBundleStoreV2;
-use crate::contract::{ClaimInspection, ClaimInvocation, OwnerWaveAdmission, OwnerWaveCandidate};
-use crate::repository::task_index::TaskRegistryStore;
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskEnvelopeV2, TaskEventRowV2};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::Store;
+use crate::boundary::v2_bundle::TaskBundleStoreV2;
+use crate::contract::{ClaimInspection, ClaimInvocation, OwnerWaveAdmission, OwnerWaveCandidate};
+use crate::repository::task_index::TaskRegistryStore;
 // Shared with sibling modules through `super::`.
 use boundary::{BoundaryDepth, Section};
 
 pub use admission::{AdmissionCall, admission_refusal};
+
 #[cfg(feature = "test-support")]
 pub(crate) use boundary::lock_timeout_hook;
 #[cfg(feature = "test-support")]

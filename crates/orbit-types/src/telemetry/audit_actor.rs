@@ -29,10 +29,9 @@
 //! produced them: a map change is a version bump plus a re-derivation step,
 //! not a silent reinterpretation. See `docs/design/audit-actor-identity/`.
 
+use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
 
 use crate::identity::{agent_from_model, all_agent_families, provider_for_agent_family};
 

@@ -18,10 +18,9 @@
 //! workspace holds, so a long-lived server's memory does not grow with the
 //! store. Eviction is oldest-first; an evicted row is simply re-read.
 
+use orbit_types::task::TaskEnvelopeV2;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-
-use orbit_types::task::TaskEnvelopeV2;
 
 use crate::contract::TaskRow;
 

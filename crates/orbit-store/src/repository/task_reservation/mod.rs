@@ -13,9 +13,6 @@ mod rows;
 mod tests;
 mod workspace_claim;
 
-pub(crate) use rows::reserve_files_in_tx;
-use rows::{expire_reservations_in_scope, reservation_scope_clause, unique_row_id};
-
 use orbit_common::OrbitError;
 
 use crate::boundary::TaskCommitBoundary;
@@ -32,6 +29,9 @@ use crate::contract::{
     WorkspaceClaimStatusResult,
 };
 use crate::{ActiveTaskReservation, Store};
+use rows::{expire_reservations_in_scope, reservation_scope_clause, unique_row_id};
+
+pub(crate) use rows::reserve_files_in_tx;
 
 /// Reservation and lease records that share the task commit boundary.
 #[derive(Clone)]

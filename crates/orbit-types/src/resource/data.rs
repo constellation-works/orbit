@@ -1,6 +1,5 @@
-use std::collections::{BTreeSet, HashMap};
-
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
 
 use crate::policy::{FsProfile, PolicyTimestamp};
 use crate::resource::ResourceError;

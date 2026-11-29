@@ -12,11 +12,10 @@
 //! random code the agent must return as `result.canary`. A result without the
 //! code is refused as [`IMAGE_NOT_SEEN_MARKER`], a retryable failure.
 
-use std::collections::BTreeSet;
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fmt;
 
 use super::WorkflowError;
 

@@ -1,10 +1,11 @@
+use orbit_common::{ClaimRefusalKind, OrbitError};
+use orbit_types::task::TaskStatus;
+
 use super::super::super::TaskCommitBoundary;
 use super::super::codec::{CLAIM, STATE};
 use super::super::{ClaimAuthority, decode, invalid};
 use crate::boundary::v2_bundle::TaskBundleV2;
 use crate::contract::*;
-use orbit_common::{ClaimRefusalKind, OrbitError};
-use orbit_types::task::TaskStatus;
 
 impl TaskCommitBoundary {
     /// The claim `auth` acts under, refused as `stale_claim` unless it is the

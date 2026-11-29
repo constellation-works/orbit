@@ -17,10 +17,9 @@
 //! writes hold the advisory lock for their whole operation, so reads ignore
 //! a torn tail left by an interrupted append and the next append repairs it.
 
+use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-use orbit_common::OrbitError;
 
 use crate::driver::file::auto_task::with_cursor_lock;
 use crate::driver::file::executor_def_store::ExecutorDefDir;

@@ -1,9 +1,8 @@
 //! Mutation provenance that disqualifies read-only completion continuation.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use crate::task::TaskHistoryEntry;
 

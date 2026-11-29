@@ -1,12 +1,13 @@
 //! Relation validation across workspace boundaries.
 
-use super::*;
 use chrono::{TimeZone, Utc};
 use orbit_store::maintenance::task_registry::RegisterWorkspaceParams;
 use orbit_types::task::{TaskEnvelopeV2, TaskPriority, TaskType};
 use orbit_types::task::{TaskRelation, TaskRelationType, TaskStatus};
 use std::fs;
 use tempfile::TempDir;
+
+use super::*;
 
 /// Relation validation reads a reachable subgraph rather than the whole
 /// relation table, and the walk has to cross workspace boundaries: a relation

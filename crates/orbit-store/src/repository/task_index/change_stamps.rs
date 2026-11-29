@@ -6,11 +6,10 @@
 //! before the row load, so a commit during the load leaves the cache labelled
 //! with the old version and the next read refreshes it.
 
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
+use std::sync::{Arc, Mutex};
 
 use crate::contract::TaskChangeStamp;
 use crate::driver::sqlite::task_index::TaskIndexDb;

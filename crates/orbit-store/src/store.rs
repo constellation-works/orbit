@@ -1,11 +1,10 @@
 //! Store facade: consistent read snapshots (`Store::read`) and IMMEDIATE write
 //! transactions (`Store::write`) over the host SQLite driver.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, TransactionBehavior};
+use std::path::Path;
 
 use crate::Store;
 use crate::contract::{AuditEventInsertParams, AuditInvocationFields};

@@ -1,7 +1,6 @@
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::PathBuf;
 
 use super::{ScriptHostRole, ScriptNetwork};
 use crate::identity::lower_hex;

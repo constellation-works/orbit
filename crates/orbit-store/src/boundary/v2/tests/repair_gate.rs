@@ -4,10 +4,9 @@
 //! times across store instances and threads, and repair on their own once a
 //! supported write or a restored target changes the outcome.
 
+use orbit_types::task::{TASK_EVENTS_FILE_NAME, TaskRelation, TaskRelationType};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Barrier};
-
-use orbit_types::task::{TASK_EVENTS_FILE_NAME, TaskRelation, TaskRelationType};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 

@@ -1,8 +1,9 @@
 //! An active execution claim fences ordinary task commits, while settled
 //! phases keep the store's existing unscoped-write behavior.
 
-use super::*;
 use orbit_store::contract::TaskDocumentUpdateParams;
+
+use super::*;
 
 fn append_unscoped_history(owner: &Coordinated, task_id: &str) -> Result<(), OrbitError> {
     owner

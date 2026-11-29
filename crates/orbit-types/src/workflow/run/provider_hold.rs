@@ -24,13 +24,12 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::identity::same_crew_family;
-
 use super::state::{
     PROVIDER_CAPACITY_MARKER, PROVIDER_LIMIT_MARKER, PROVIDER_REFUSAL_MARKER,
     PROVIDER_UNAVAILABLE_MARKER, is_provider_capacity_exhausted, is_provider_limit,
     is_provider_refusal, is_provider_unavailable,
 };
+use crate::identity::same_crew_family;
 
 /// Task history event that moves a task to `backlog` under a
 /// [`ProviderFailureHold`].

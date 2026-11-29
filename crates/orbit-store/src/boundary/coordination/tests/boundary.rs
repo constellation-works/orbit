@@ -4,13 +4,12 @@
 //! not let two exclusive waiters and nested readers wait on each other. Only
 //! a status-only observation is exempt.
 
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{FileLockOptions, read_file_lock_holder};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
-use orbit_common::fs::io::{FileLockOptions, read_file_lock_holder};
 use tempfile::TempDir;
 
 use super::super::TaskCommitBoundary;

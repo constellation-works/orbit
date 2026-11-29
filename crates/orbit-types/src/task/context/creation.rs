@@ -18,13 +18,12 @@
 //! [`ContextCreationState::Void`], even if the writer later restores the same
 //! scope.
 
-use std::collections::BTreeSet;
-
-use crate::identity::lower_hex;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
+use crate::identity::lower_hex;
 use crate::task::TaskError;
 
 /// History event whose note is a [`ContextCreationGrant`].

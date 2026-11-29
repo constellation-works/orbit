@@ -5,12 +5,11 @@
 //! pulls can both snapshot an empty lane, and the second must see the claim
 //! the first committed.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_types::task::{
     PERF_LANE_TAGS, Task, TaskEnvelopeV2, TaskStatus, needs_perf_lane, validate_orb_task_id,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::TaskCommitBoundary;
 use crate::boundary::v2_bundle::TaskBundleStoreV2;

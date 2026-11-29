@@ -1,11 +1,10 @@
 //! Friction submissions shared by ordinary reports and the task commit boundary.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::friction::{derive_title, normalize_friction_tags};
 use orbit_common::observability::logging;
 use orbit_types::record::{FrictionRecord, FrictionStatus};
+use std::path::Path;
 
 use crate::contract::{FrictionAddParams, StoredFrictionRecord};
 use crate::repository::friction::taxonomy::load_tag_taxonomy;

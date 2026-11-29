@@ -8,10 +8,9 @@
 //! leaf validates, replays deferrals and trusts baseline reruns against that
 //! capture rather than its own configuration.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-
-use serde::{Deserialize, Serialize};
 
 use crate::task::ReviewSkipProfile;
 

@@ -4,7 +4,6 @@ mod error;
 mod publication;
 mod registry;
 pub use error::WorkspaceError;
-
 pub use publication::{
     DEFAULT_PUBLICATION_BRANCH, WorkspacePublicationBinding, canonicalize_publication_branch,
     git_remote_identity, git_remote_network_host, git_remotes_equivalent, redact_git_remote,

@@ -3,10 +3,9 @@
 //! capability set, what it is refused against, and the diff from the last
 //! granted bytes. Raising one never grants; only a human answer does.
 
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::path::PathBuf;
 
 use super::{ScriptGrant, ScriptHostRole, ScriptNetwork, ScriptSpec};
 use crate::identity::lower_hex;

@@ -8,11 +8,10 @@
 //! assignment and admission) belong to the calling operation inside
 //! [`crate::Store::write`]; these repositories own SQL and row mapping only.
 
-use std::marker::PhantomData;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::marker::PhantomData;
 
 use crate::contract::{
     ExperimentArmRow, ExperimentAssignment, ExperimentEventRow, ExperimentRecord, ExperimentRow,

@@ -1,16 +1,15 @@
 //! Artifact and validation evidence for an observed handoff.
-use std::collections::{BTreeMap, BTreeSet};
 
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
+use orbit_types::plugin::is_full_commit_id;
 use orbit_types::task::{LightDeliveryDecision, SKIP_VALIDATION_TAG};
 use orbit_types::workflow::{KnownRedValidation, handoff::*};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::lifecycle::invalid;
-use super::review::known_red_validation;
-use orbit_types::plugin::is_full_commit_id;
-
 use super::TaskCommitBoundary;
+use super::review::known_red_validation;
 use crate::contract::*;
 
 impl TaskCommitBoundary {

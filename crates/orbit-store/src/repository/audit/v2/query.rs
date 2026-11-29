@@ -1,9 +1,8 @@
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 
-use crate::contract::{V2AuditEventFilter, V2AuditEventRow};
-
 use super::rows::{collect_rows, row_to_v2_audit_event};
+use crate::contract::{V2AuditEventFilter, V2AuditEventRow};
 
 pub(super) fn run_ids_filter_sql(
     workspace_id: &str,

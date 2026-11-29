@@ -1,10 +1,9 @@
 //! ORB-24411: a task write and a footprint guard decode the live claims, not
 //! every claim the workspace has ever admitted.
 
-use std::time::Duration;
-
 use orbit_types::task::TaskStatus;
 use rusqlite::Connection;
+use std::time::Duration;
 
 use super::super::admission::{claim_decodes, reset_claim_decodes};
 use super::super::lifecycle::CLAIM;

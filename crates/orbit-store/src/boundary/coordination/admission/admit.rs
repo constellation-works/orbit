@@ -1,11 +1,10 @@
 //! Admission decision: the admit entry points and the exclusive section that
 //! decides each candidate.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{ReservationOwnerMetadata, Task, TaskStatus};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::super::TaskCommitBoundary;
 use super::{

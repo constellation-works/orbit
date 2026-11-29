@@ -5,13 +5,12 @@
 //! still settle an interrupted commit or an incomplete write before it
 //! exposes any row.
 
-use std::io::Write;
-use std::sync::{Arc, mpsc};
-use std::time::Duration;
-
 use orbit_types::task::{
     TASK_ARTIFACT_SCHEMA_VERSION, TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskCommentRowV2,
 };
+use std::io::Write;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use super::super::apply::apply_fault::{self, Fault};
 use super::claim_section::Owner;

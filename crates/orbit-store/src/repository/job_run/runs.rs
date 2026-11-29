@@ -1,7 +1,5 @@
 //! Run and step rows: reads on any access, writes on a [`Tx`] only.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
@@ -9,6 +7,7 @@ use orbit_types::workflow::{
     JobRun, JobRunState, JobRunStep, OrbitBuild, PipelineState, RunIdRole,
 };
 use rusqlite::OptionalExtension;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::JobRunRepository;
 use super::list_sql::{

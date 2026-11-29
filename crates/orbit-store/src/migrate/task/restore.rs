@@ -1,20 +1,18 @@
 //! Fail-closed, same-authority recovery from a validated task publication.
 
+use orbit_common::OrbitError;
+use orbit_common::fs::io::create_private_dir_all;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
-use orbit_common::OrbitError;
-use orbit_common::fs::io::create_private_dir_all;
-
+use super::git::remotes_match;
+use super::inspect::{ValidatedPublicationBundle, load_validated_publication};
+use super::{OmittedAttachment, PublicationInspectRequest};
 use crate::driver::file::task_bundle::{
     read_bundle_at, write_bundle_at, write_bundle_with_artifacts_at,
 };
 use crate::repository::task_index::TaskRegistryStore;
-
-use super::git::remotes_match;
-use super::inspect::{ValidatedPublicationBundle, load_validated_publication};
-use super::{OmittedAttachment, PublicationInspectRequest};
 
 const RESTORE_LABEL: &str = "publication restore";
 

@@ -12,7 +12,6 @@ mod human_crew;
 mod id;
 mod machine;
 mod workspace;
-pub use error::{IdentityError, ProviderModelError};
 
 pub use actor::{
     ActorIdentity, agent_from_model, is_automation_actor, normalize_attribution_label,
@@ -32,6 +31,7 @@ pub use auto_effort::{
 };
 pub use crew_env::{CrewEnvSource, CrewEnvVar, is_env_var_name};
 pub use digest::lower_hex;
+pub use error::{IdentityError, ProviderModelError};
 pub use human_crew::{
     AGENT_CREW_KIND, HUMAN_CREW_KIND, HumanCrew, find_human_crew, human_crew_refusal,
 };

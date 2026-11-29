@@ -1,12 +1,10 @@
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use std::str::FromStr;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Deserializer, Serialize};
-
-use crate::timestamp::{UtcTimestamp, deserialize_legacy_utc_timestamp};
-
 use super::PolicyError;
+use crate::timestamp::{UtcTimestamp, deserialize_legacy_utc_timestamp};
 
 /// A UTC timestamp for persisted policy definitions and resources.
 ///

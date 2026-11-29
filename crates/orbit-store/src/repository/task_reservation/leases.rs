@@ -13,6 +13,7 @@ use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use serde_json::json;
 
 use super::holder_list::HolderList;
 use super::lease_queue;
@@ -28,7 +29,6 @@ use crate::contract::{
     LeasePriority, LeaseQueueKind, LeaseRecord, LeaseReleaseParams, LeaseReleaseResult,
     LeaseRenewParams, LeaseRenewResult, TaskReservationReleaseReason, TaskReservationScope,
 };
-use serde_json::json;
 
 const LEASE_ID_PREFIX: &str = "lease-";
 

@@ -1,7 +1,6 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_types::task::{ExternalRef, Task, TaskHistoryEntry, TaskPriority, TaskStatus};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::TaskV2Store;
 use crate::contract::{RegisteredTaskResolution, TaskCreateParams};

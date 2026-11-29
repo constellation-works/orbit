@@ -1,8 +1,7 @@
 //! Executor census: the rows recording which machines can run admitted work.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
+use std::collections::BTreeSet;
 
 use super::super::TaskCommitBoundary;
 use crate::contract::*;

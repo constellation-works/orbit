@@ -1,5 +1,6 @@
-use super::*;
 use std::sync::Barrier;
+
+use super::*;
 
 fn create_tasks(store: &WorkspaceTaskBackends, count: usize) -> Vec<String> {
     (0..count)

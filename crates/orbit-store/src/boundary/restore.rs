@@ -1,15 +1,13 @@
 //! Publish staged bundles, bindings and index rows with restore rollback.
 
+use orbit_common::OrbitError;
+use orbit_types::task::{TaskEnvelopeV2, task_id_prefix};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use orbit_common::OrbitError;
-use orbit_types::task::{TaskEnvelopeV2, task_id_prefix};
-
+use super::log_rollback_failure;
 use crate::driver::file::task_bundle::read_bundle_at;
 use crate::repository::task_index::{TaskRegistryStore, parse_orb_task_number};
-
-use super::log_rollback_failure;
 
 struct RestoreGuard<'a> {
     registry: &'a TaskRegistryStore,

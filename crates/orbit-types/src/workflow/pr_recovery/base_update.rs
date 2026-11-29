@@ -1,8 +1,10 @@
 //! Cumulative owner reservation for a provider base update, shared by causes.
-use crate::plugin::is_full_commit_id;
-use crate::task::TaskHistoryEntry;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::plugin::is_full_commit_id;
+use crate::task::TaskHistoryEntry;
 
 /// Persisted before the authenticated expected-head update, including lost replies.
 pub const PR_BASE_UPDATE_RESERVED_EVENT: &str = "pr_base_update_reserved";

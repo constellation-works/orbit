@@ -1,6 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_bytes;
@@ -14,6 +11,8 @@ use orbit_types::workflow::REVIEW_REPORT_HISTORY_ARTIFACT;
 use orbit_types::workflow::automation::{
     COVERAGE_ARTIFACT, ClaimedSubmission, EVIDENCE_AUTHORITY_ARTIFACT, EvidenceSubmission,
 };
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::super::{TaskCommitBoundary, TaskCommitIntent};
 use super::invalid;

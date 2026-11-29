@@ -9,15 +9,14 @@
 //!
 //! [`FileStore::write`]: crate::file_store::FileStore::write
 
-use std::fs;
-use std::marker::PhantomData;
-
 use orbit_common::OrbitError;
 use orbit_types::resource::{
     EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource, ExecutorResourceSpec, ResourceKind,
     ResourceMetadata,
 };
 use orbit_types::workflow::ExecutorDef;
+use std::fs;
+use std::marker::PhantomData;
 
 use crate::driver::file::executor_def_store::ExecutorDefDir;
 use crate::file_store::{FileSnapshot, FileTx};

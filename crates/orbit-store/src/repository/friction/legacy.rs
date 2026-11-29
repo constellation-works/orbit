@@ -1,10 +1,9 @@
 //! Decode the legacy Markdown framing and YAML row for one imported friction.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::record::{FrictionFrontmatter, FrictionRecord};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::contract::StoredFrictionRecord;
 use crate::driver::file::friction_store::{LegacyFrictionDir, friction_record_paths};

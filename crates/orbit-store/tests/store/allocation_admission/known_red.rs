@@ -1,11 +1,9 @@
 //! A claimed leaf's known-red validation log at owner acceptance [ORB-15427].
 
-use std::collections::BTreeSet;
-
-use serde_json::json;
-
 use orbit_types::workflow::handoff::HandoffKnownRed;
 use orbit_types::workflow::{BaselineRedFailures, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation};
+use serde_json::json;
+use std::collections::BTreeSet;
 
 use super::*;
 

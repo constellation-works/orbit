@@ -5,12 +5,11 @@
 //! registered, removed or toggled is the calling operation's rule; this
 //! repository owns the SQL and the row mapping only.
 
-use std::marker::PhantomData;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::tool::StoredTool;
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::marker::PhantomData;
 
 use crate::now_string;
 use crate::store::{Snapshot, Tx};

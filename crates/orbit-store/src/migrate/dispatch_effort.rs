@@ -34,13 +34,12 @@
 //! Invocations that already have an identity are never touched, so running
 //! it again changes nothing.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::identity::ReasoningEffort;
 use orbit_types::telemetry::AgentExecutionIdentity;
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::Store;
 use crate::contract::AgentExecutionBackfill;

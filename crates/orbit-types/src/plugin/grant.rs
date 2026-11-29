@@ -7,9 +7,8 @@
 //! grant name, so the loader, `orbit plugin show`, and the audit row all
 //! agree on which grants a plugin needs.
 
-use std::fmt::{Display, Formatter};
-
 use serde::{Deserialize, Serialize};
+use std::fmt::{Display, Formatter};
 
 use super::PluginGrantError;
 use super::manifest::{PluginManifest, PluginNetworkPermission, PluginSandbox};

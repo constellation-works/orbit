@@ -1,9 +1,8 @@
 //! Admission passes, forecasts, gap fit and resource pressure.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{DrainCapacity, DrainWaitingTask};
 

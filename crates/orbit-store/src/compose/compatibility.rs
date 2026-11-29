@@ -1,8 +1,7 @@
 //! The state compatibility this build was compiled with.
 
-use std::collections::BTreeMap;
-
 use orbit_common::fs::generation::CompatibilityIdentity;
+use std::collections::BTreeMap;
 
 use crate::driver::sqlite::host::schema;
 use crate::driver::sqlite::task_index;

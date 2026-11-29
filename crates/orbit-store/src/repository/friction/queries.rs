@@ -6,15 +6,14 @@
 //! exist before any body reaches Rust, which is what keeps list memory
 //! proportional to the requested page rather than to the retained corpus.
 
-use std::path::PathBuf;
-use std::str::FromStr;
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::record::{FrictionRecord, FrictionStatus};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, Row};
+use std::path::PathBuf;
+use std::str::FromStr;
 
 use crate::contract::{FrictionListFilter, StoredFrictionRecord};
 use crate::driver::sqlite::host::connection::{UNICODE_LOWER_SQL, unicode_lower};

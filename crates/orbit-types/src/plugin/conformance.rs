@@ -6,10 +6,9 @@
 //! deliberately small: a tool, an input, and the output or error fields the
 //! plugin promises.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::manifest::{PluginManifestError, is_valid_secret_name};
 use super::namespace::is_valid_verb;

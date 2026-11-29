@@ -3,10 +3,6 @@
 //! This module owns only the filesystem projection. Git transport, publication
 //! authority checks, and last-success recording are separate workflow phases.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{create_private_dir, create_private_dir_all, with_shared_file_lock};
@@ -19,6 +15,9 @@ use orbit_types::task::{
 };
 use orbit_types::workspace::{validate_git_commit_id, validate_source_repository_fingerprint};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::driver::file::task_bundle::{
     PENDING_WRITE_FILE_NAME, TaskBundleV2, bundle_lock_target, read_bundle_at,

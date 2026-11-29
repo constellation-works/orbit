@@ -1,13 +1,6 @@
 //! Reservation SQL: row ids, scoped expiry, conflict detection, the insert
 //! transaction and row mapping.
 
-use super::notices::{self, LeaseOverlapNotice};
-use crate::contract::TaskReservationKind;
-use crate::{
-    ActiveTaskReservation, ExpiredTaskReservation, ReleasedTaskReservation, TaskLockConflict,
-    TaskLockHolder, TaskReservationReleaseReason, TaskReservationReserveParams,
-    TaskReservationReserveResult, TaskReservationScope,
-};
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
@@ -15,6 +8,14 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::notices::{self, LeaseOverlapNotice};
+use crate::contract::TaskReservationKind;
+use crate::{
+    ActiveTaskReservation, ExpiredTaskReservation, ReleasedTaskReservation, TaskLockConflict,
+    TaskLockHolder, TaskReservationReleaseReason, TaskReservationReserveParams,
+    TaskReservationReserveResult, TaskReservationScope,
+};
 
 static ROW_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 

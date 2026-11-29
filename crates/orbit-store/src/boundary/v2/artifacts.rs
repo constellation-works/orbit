@@ -1,9 +1,9 @@
-use super::*;
-
 use orbit_types::workflow::{
     REVIEW_REPORT_ARTIFACT, REVIEW_REPORT_HISTORY_ARTIFACT, ReviewReport, ReviewReportHistory,
     ReviewReportRevision,
 };
+
+use super::*;
 
 impl TaskV2Store {
     pub(crate) fn get_task_artifacts(

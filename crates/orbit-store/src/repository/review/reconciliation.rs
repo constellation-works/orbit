@@ -1,9 +1,11 @@
 //! Reconciliation row queries and revision fences.
-use super::ledger::{decode, encode};
+
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::workflow::ReviewReconciliation;
 use rusqlite::{Connection, OptionalExtension, params};
+
+use super::ledger::{decode, encode};
 
 pub(super) fn read(
     conn: &Connection,

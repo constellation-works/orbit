@@ -1,9 +1,9 @@
 //! Clean-tree evidence of a handoff: already-landed, no-diff and
 //! finding-invalid reports, the already-resolved declaration and the scope
 //! comparison that binds them to a task.
-use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// The implementer output field that carries an [`AlreadyResolved`].
 pub const ALREADY_RESOLVED_FIELD: &str = "already_resolved";

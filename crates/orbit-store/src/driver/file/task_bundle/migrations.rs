@@ -9,10 +9,9 @@
 //! design constraints (forward-only, untyped `Value -> Value`, read-time only,
 //! no lossy cross-layout projections).
 
-use std::sync::OnceLock;
-
 use orbit_common::migration::Plan;
 use orbit_types::task::TASK_ARTIFACT_SCHEMA_VERSION;
+use std::sync::OnceLock;
 
 /// Migration plan for the `task.yaml` envelope (the top-level metadata
 /// document in each bundle directory).

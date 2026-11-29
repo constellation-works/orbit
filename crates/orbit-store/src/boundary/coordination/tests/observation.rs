@@ -6,12 +6,11 @@
 //! settling a commit or repairing the index; the coordinated reads still
 //! wait. After the writer commits, the next observation sees the commit.
 
+use orbit_common::fs::io::FileLockOptions;
+use orbit_types::task::TaskStatus;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
-
-use orbit_common::fs::io::FileLockOptions;
-use orbit_types::task::TaskStatus;
 
 use super::claim_section::{Owner, lock_events_observed};
 use crate::boundary::v2::TaskV2Store;

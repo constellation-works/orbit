@@ -36,10 +36,11 @@
 //! already matches, an unknown OS name and an owner's own run keep the
 //! ordinary blocker.
 
-use super::failure_classification_text;
-use crate::task::{HostOs, TaskDecision, TaskHistoryEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use super::failure_classification_text;
+use crate::task::{HostOs, TaskDecision, TaskHistoryEntry};
 
 /// Error code of an implementer-declared blocker.
 pub const TASK_BLOCKED_BY_AGENT_ERROR_CODE: &str = "task_blocked_by_agent";

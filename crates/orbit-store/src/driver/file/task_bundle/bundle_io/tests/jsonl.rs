@@ -3,11 +3,10 @@
 //! earlier, at the bundle-lock envelope read, so only a call that skips those
 //! outer checks can show the pre-lock path check in `append_jsonl_rows`.
 
+use orbit_types::task::{TASK_ARTIFACT_SCHEMA_VERSION, TASK_COMMENTS_FILE_NAME, TaskCommentRowV2};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-
-use orbit_types::task::{TASK_ARTIFACT_SCHEMA_VERSION, TASK_COMMENTS_FILE_NAME, TaskCommentRowV2};
 use tempfile::TempDir;
 
 use crate::boundary::tests::test_support::bundle_store;

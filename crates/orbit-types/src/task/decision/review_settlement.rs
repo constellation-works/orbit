@@ -1,9 +1,8 @@
 //! Settled review facts. Comments written before typed history use one legacy decoder.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::task::{TaskComment, TaskDecision, TaskHistoryEntry};
 use crate::workflow::{FindingDisposition, ReviewCertificate, ReviewVerdict};

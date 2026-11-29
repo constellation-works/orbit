@@ -1,9 +1,8 @@
 // v49 `absorb_feature_ledgers`: the feature registries run to completion in
 // the store ledger and freeze. These fixtures need ledger prefixes before v49
 // and the frozen registries' prefixes, which no public boundary exposes.
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
+use orbit_common::storage::sqlite::ledger::Migration;
 use orbit_types::workflow::automation::members::{
     MemberAttempt, MemberState, StateMember, StateTriggerKind,
 };
@@ -11,13 +10,13 @@ use orbit_types::workflow::automation::{AutomationState, SourceRevision};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::json;
+use std::path::Path;
 
 use super::super::super::ledger::run_store_migrations;
 use super::super::MIGRATIONS;
 use super::super::feature_ledgers::FEATURE_REGISTRIES;
 use super::super::feature_schema_meta::{FeatureMigration, apply_feature_registry};
 use crate::Store;
-use orbit_common::storage::sqlite::ledger::Migration;
 
 /// `(feature, version, name)` ledger rows and `(key, value)` compatibility
 /// records: what a feature open records, minus timestamps.

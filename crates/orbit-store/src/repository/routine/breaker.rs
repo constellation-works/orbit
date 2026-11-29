@@ -1,10 +1,9 @@
 //! Host-local routine circuit breakers and their transition log [ORB-25103].
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{OptionalExtension, Row, params};
+use std::collections::BTreeMap;
 
 use super::RoutineRepository;
 use super::{RoutineBreakerEvent, RoutineBreakerRecord, RoutineBreakerState};

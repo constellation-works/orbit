@@ -1,10 +1,9 @@
 //! Invocation trace, linked task-id and tool-call inserts.
 
-use std::sync::LazyLock;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, params};
+use std::sync::LazyLock;
 
 use crate::contract::InvocationInsertParams;
 use crate::now_string;
