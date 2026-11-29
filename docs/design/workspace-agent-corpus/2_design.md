@@ -3,7 +3,7 @@ title: Workspace Agent Corpus — Design
 type: design
 owner: Orbit
 created_date: 2026-10-31
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 status: Draft
 feature: workspace-agent-corpus
 doc_role: design
@@ -19,12 +19,36 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
 
 A workspace keeps reviewed operational knowledge in `docs/agents/corpus/`:
 `INDEX.md`, `issues/<mechanism>.md`, `decisions/<topic>.md` and
-`guidelines/<topic>.md`. One issue describes one mechanism; its occurrences are
+`guidelines/<topic>.md`, where each name may carry a number
+([Names, numbers and ids](#names-numbers-and-ids)). One issue describes one mechanism; its occurrences are
 entries on that document, not separate incident documents. Nothing is enabled
 by default. This is a repository corpus plus deterministic append outbox, not a
 revival of the retired native project-learnings inference subsystem.
 [ORB-20637] implements this corpus: the documents, pinned injection and the
 append outbox.
+
+### Names, numbers and ids
+
+Approved by Daniel on 2026-11-29 and not built: [ORB-AAAAA] builds it and
+[ORB-BBBBB] renames Orbit's own corpus. Until then every file is `<slug>.md`.
+
+- **A file is `NNNN-<slug>.md`**: a four-digit number, a hyphen, then the
+  lowercase mechanism or topic slug. Each of the three directories counts from
+  `0001`, so a directory listing reads in the order its documents were numbered.
+- **The number follows inception.** A workspace numbers its existing documents
+  once, in the order of `first_seen` (§2). After that a new document takes the
+  next number in its directory. A number is never changed or reused, also when
+  the document is resolved or superseded.
+- **The slug is the id, and the number is not part of it.** A decision topic is
+  its slug, so `orbit-requests/<rule>` names a rule whether the file is
+  `orbit-requests.md` or `0001-orbit-requests.md`. The outbox still writes
+  `decisions/orbit-requests.md` (§4). A slug is unique within its directory.
+- **An unnumbered corpus stays valid** and behaves as it did. A directory holds
+  numbered files or unnumbered files, never both.
+
+Git cannot supply inception: 39 of Orbit's 60 issue files were first added on
+one day by the backfill. The occurrence records can, which is why the order
+comes from `first_seen`.
 
 ## 2. Schema and generation
 
@@ -35,6 +59,13 @@ possibly empty). The first heading names the document. An issue may declare
 `match_infra_class: lock_busy` or `store_locked`, the engine's existing typed
 classification. This optional field is the structured mechanism-match contract;
 it does not accept an agent's diagnosis or message as a match.
+
+A numbered document also has `first_seen`, a `YYYY-MM-DD` date ([ORB-AAAAA]).
+For an issue it is the date of its earliest occurrence. For a decision it is
+the date of its first human answer. For a guideline it is the day it was
+adopted. It records what the number was assigned from and is set once. A
+document found later with an earlier `first_seen` still takes the next number,
+so the generator does not require numbers and dates to agree.
 
 Issues have Signature, Mechanism, Resolution, Fix task and Occurrences sections.
 An occurrence records date, task, run, matched signature and outcome. Decisions
@@ -49,6 +80,20 @@ index table and versioned JSON row comments from the same rows. `make docs-index
 runs it, and `scripts/generate-doc-indexes.sh --check` (also in `make ci-guards`)
 fails on stale rows. Never edit the index by hand. Other workspace repositories
 can use `--repo-root` and `--corpus` with the same generator.
+
+For numbered names ([ORB-AAAAA]) the generator refuses, naming the file:
+
+- two files in one directory with the same slug;
+- a directory that holds both numbered and unnumbered files;
+- a number used twice in one directory;
+- a numbered document without a valid `first_seen`.
+
+The index table and its rows stay in path order, which for a numbered directory
+is number order. The row JSON keeps its keys and the schema marker stays `1`.
+The runtime row type refuses unknown fields
+(`crates/orbit-types/src/workflow/agent_corpus.rs::AgentCorpusRow`), so a new
+row field would make an older binary refuse dispatch. Order is therefore read
+from the path, and `first_seen` is not in the row.
 
 ## 3. Pinned injection
 
@@ -72,7 +117,21 @@ event. Missing, malformed or oversized configured indexes refuse dispatch.
 
 The configured path is at most 512 bytes; the index read limit is 1 MiB. Injected text is capped at 8 KiB, independently
 of tag instructions. Whole rows are admitted in deterministic path order; a
-truncation note replaces omitted rows. No UTF-8 character is cut. The audit event
+truncation note replaces omitted rows. No UTF-8 character is cut.
+
+With numbered issues the order changes ([ORB-AAAAA]): decision rule lines and
+guidelines come first in index order, then issues newest first, highest number
+first. An agent meets the most recent mechanisms first, and the 8 KiB limit
+omits the oldest issues. The opening line of the injected text says that issues
+are listed newest first. Rows carry no date. Unnumbered issues keep index order.
+Age alone never removes a row: an old mechanism that is still active is still
+delivered, and `resolved` already excludes the fixed ones. Listing issues oldest
+first would let the limit omit the newest ones; at 37 rows and about 5.2 KiB,
+`final_recovery` in Orbit's corpus is roughly 20 issues from the limit. The
+dispatch reader does the ordering, so an older binary reads a numbered index and
+lists it oldest first.
+
+The audit event
 `activity.agent_corpus_applied` records activity, step, index path, base revision,
 delivered document paths, SHA-256, byte count and truncation. The run audit trail
 is the receipt; it does not assert the agent actually opened every document.
@@ -122,6 +181,13 @@ a reviewed batch lands the append is durable in the sidecar, not yet injected.
 Materialization requires an existing reviewed topic; new issues must be authored
 and reviewed first. Validate generated indexes before ordinary PR delivery.
 
+The materializer finds a record's destination by directory and slug
+([ORB-AAAAA]). A record written for `decisions/orbit-requests.md` lands in
+`decisions/0001-orbit-requests.md` when that file has the slug. Records written
+before a rename therefore still land, and their identity markers do not change,
+so a replay still writes nothing twice. A follow-up task for a new mechanism
+names the path with the next free number in `issues/`.
+
 When the effective `workflow.agent_corpus` mapping names a tracked corpus index and
 the workspace provides `scripts/agent-corpus.py`, the pilot-block-patterns pass proposes
 **every observed group** for that mapped corpus, independently
@@ -154,7 +220,9 @@ was set remains until an operator removes it.
 Raw decision history, including Entries, is not a rule and is not authority.
 A rule lives in an optional `## Rules` section of `decisions/<topic>.md`, one
 fenced YAML document per rule. The corpus generator does not require that
-section, so a history document with only Scope and Entries stays valid. A
+section, so a history document with only Scope and Entries stays valid. The
+topic is the file's slug (§1): a `topic/rule` reference and a bare rule id find
+their file by slug, numbered or not ([ORB-AAAAA]). A
 rule has:
 
 - `id`: a slug unique inside the topic file
@@ -243,8 +311,26 @@ text or select an arbitrary revision for injection.
 
 ## 7. Open questions
 
-No implementation slice remains pending in this committed scope. Additional structured
-append producers require separately scoped work.
+Numbered names and newest-first issues (§1 to §5) are approved and not built:
+[ORB-AAAAA], then [ORB-BBBBB]. Additional structured append producers require
+separately scoped work.
+
+### Verification of numbered names
+
+[ORB-AAAAA] proves these with tests, on fixtures and never on a live corpus:
+
+- an unnumbered corpus generates the same index and injects the same text as
+  before the change;
+- each of the four generator refusals in §2 names its file;
+- the row JSON keeps its keys and the schema marker reads `1`;
+- an append record written for an unnumbered path lands once in the numbered
+  file with that slug, and a replay adds nothing;
+- a `topic/rule` reference finds its rule in a numbered decision file;
+- numbered issues are injected highest number first after the decision and
+  guideline rows, and at the size limit the omitted rows are the lowest numbers.
+
+[ORB-BBBBB] changes documents only. Its checks are the generator's `--check`
+and the link check.
 
 ## 8. Concerns and honest limitations
 
@@ -252,6 +338,13 @@ append producers require separately scoped work.
   its reviewed corpus change lands. Materialization needs an existing reviewed topic.
 - Injection records what guidance was delivered, not whether an agent read or followed it.
 - Missing, stale, ambiguous or inapplicable precedent leaves a new request open for a human.
+- Inception is not recurrence. An old issue that happened again yesterday is still
+  listed after newer ones. Ranking by last occurrence needs a structured last-seen
+  value and a new index row field, which an older binary refuses.
+- Two open changes can take the same next number. The generator refuses the second,
+  which must take the following number.
+- A number says when a document entered the corpus, not how old its subject is. A
+  mechanism documented late has a high number and an early `first_seen`.
 
 ## Task References
 
@@ -267,5 +360,7 @@ append producers require separately scoped work.
 - [ORB-22808] — removes decision assistance and its category-assistance route.
 - [ORB-25391] — moves new corpus issue documents to specifically scoped follow-up tasks.
 - [ORB-25426] — derives follow-up paths from the mapped corpus directory.
+- [ORB-AAAAA] — numbered names: generator checks, lookup by slug, issues injected newest first. Not built.
+- [ORB-BBBBB] — renames Orbit's own corpus with `first_seen`. Not built.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
