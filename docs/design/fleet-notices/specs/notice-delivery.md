@@ -210,14 +210,16 @@ attention matches homes by the partition, never by the selector. A global notice
 every workspace read on its owner, and an `--all` or federated read keeps one item for it, whose
 id does not depend on the reading workspace.
 
-## Decision channel (proposal)
+## Decision-channel digest and automatic delivery
 
-A fourth reader, proposed in [ORB-29992] and not built: the human, through the decision channel.
-A `warn` notice that an operator did not post and that has stood for `notice_after` (default 60
-minutes) is sent once through the registered channel, and the channel's digest lists every such
-notice still open. The message carries no token and a reply answers nothing. The selection, the
-`NoticeStanding` trigger, the message and the noise rules are specified in
-[human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer).
+The operator can read eligible standing warns in the decision-channel digest now. With
+`[decision_channel] enabled = true` and the named channel registered,
+`orbit decision digest --channel <name>` includes effective-open `warn` notices from
+non-operator authors, excluding resident status lines, once their age since `opened_at` reaches
+`[decision_channel] notice_after` (default `60m`; `off` disables selection). Automatic delivery
+through the registered channel is future work. The message carries no token and a reply answers
+nothing. The selection, the `NoticeStanding` trigger, the message and the noise rules are specified
+in [human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer).
 
 The three readers above are unchanged. `incident`, `maintenance` and `info` notices are never
 sent to the human this way.
