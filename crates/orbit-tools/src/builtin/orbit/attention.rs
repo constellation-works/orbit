@@ -1,11 +1,13 @@
 //! Attention scope is fixed by a bound MCP session, never widened by input.
-use super::operation::GuardedModes;
-use crate::ToolContext;
+
 use orbit_common::{
     OrbitError,
     governance::{attention::AttentionVerb, operation::OperationInput},
 };
 use serde_json::Value;
+
+use super::operation::GuardedModes;
+use crate::ToolContext;
 impl GuardedModes for AttentionVerb {
     fn preempt(self, ctx: &ToolContext, input: &Value) -> Option<Result<Value, OrbitError>> {
         let session = &ctx.session_context;

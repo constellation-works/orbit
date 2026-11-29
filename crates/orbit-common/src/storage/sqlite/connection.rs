@@ -1,12 +1,9 @@
 //! SQLite connection setup: private opens, observational reads and pragmas.
 
+use rusqlite::{Connection, OpenFlags};
 use std::fs;
 use std::io;
 use std::path::Path;
-
-use rusqlite::{Connection, OpenFlags};
-
-use crate::{OrbitError, StorageLayer};
 
 use super::errors::{
     is_readonly_or_access_sqlite_error, sqlite_error_detail, sqlite_operation_error,
@@ -19,6 +16,7 @@ use super::hardening::{
 use super::header::database_uses_wal;
 use super::pragma;
 use super::sqlite_busy_timeout_ms;
+use crate::{OrbitError, StorageLayer};
 
 /// Bytes in a WAL file header. A `-wal` of at most this size carries no
 /// frames, so the main database file already holds every committed page.

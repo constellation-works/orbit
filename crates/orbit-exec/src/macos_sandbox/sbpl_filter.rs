@@ -1,7 +1,6 @@
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use regex::Regex;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn sbpl_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")

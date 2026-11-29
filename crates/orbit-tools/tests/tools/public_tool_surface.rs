@@ -5,10 +5,9 @@
 #[path = "../github_log_goldens/mod.rs"]
 mod github_log_goldens;
 
-use std::collections::BTreeSet;
-
 use orbit_tools::{ToolContext, ToolRegistry};
 use orbit_types::tool::tool_family;
+use std::collections::BTreeSet;
 
 const RETIRED_AGENT_TOOL_NAMES: &[&str] = &[
     "git.push",

@@ -1,10 +1,5 @@
 //! SQLite storage for task chunks and their FTS5 index.
-use super::{
-    SOURCE_KIND_TASK,
-    chunker::chunk_text,
-    migration,
-    task_fields::{TaskSidecarSearchText, task_fields_with_sidecars},
-};
+
 use orbit_common::OrbitError;
 use orbit_common::text::contains_lowercased;
 use orbit_types::task::Task;
@@ -14,6 +9,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+
+use super::{
+    SOURCE_KIND_TASK,
+    chunker::chunk_text,
+    migration,
+    task_fields::{TaskSidecarSearchText, task_fields_with_sidecars},
+};
 
 /// Coverage of a task indexed from its [`Task`] fields alone.
 const FIELDS_VERSION_TASK_ONLY: i64 = 1;

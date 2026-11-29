@@ -1,11 +1,13 @@
 #![cfg(target_os = "linux")]
-use super::linux_sandbox::profile;
+
 use orbit_common::OrbitError;
 use orbit_exec::compile_linux_bwrap_argv;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+use super::linux_sandbox::profile;
 
 struct HomeFixture {
     _temp: tempfile::TempDir,

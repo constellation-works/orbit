@@ -8,15 +8,14 @@
 //! refused. The binary always comes from the release of the running Orbit, so
 //! upgrading Orbit is what moves the bundled Bubblewrap forward.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
-
 use chrono::NaiveDate;
 use orbit_common::security::release::{
     RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME, TrustedReleaseKey,
     checksum_for_asset, sha256_hex, verify_checksum_signature, verify_sha256_digest,
 };
 use orbit_common::{Env, OrbitError};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use super::source::{ReleaseSource, release_source_from_env};
 

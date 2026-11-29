@@ -1,6 +1,5 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use super::resolve::{
     resolve_machine_id, resolve_machine_name, resolve_task_prefix, resolve_web_trusted_hosts,

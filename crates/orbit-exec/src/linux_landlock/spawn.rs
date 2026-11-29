@@ -1,12 +1,11 @@
 //! Spawning a child under a compiled Landlock ruleset, and the environment
 //! that child runs with.
 
-use std::path::Path;
-use std::process::Child;
-
 use orbit_common::OrbitError;
 use orbit_common::tracing;
 use orbit_types::policy::ResolvedFsProfile;
+use std::path::Path;
+use std::process::Child;
 
 use super::boundary::{
     LandlockBoundary, LandlockReadBoundary, linux_landlock_boundary_grants,

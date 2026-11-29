@@ -1,8 +1,7 @@
-use orbit_common::env_vars;
-use std::collections::HashMap;
-
 use orbit_common::OrbitError;
+use orbit_common::env_vars;
 use orbit_types::identity::validate_antigravity_model;
+use std::collections::HashMap;
 
 use crate::agent::{AgentConfig, ProviderOptions};
 use crate::providers::antigravity::antigravity_cli::AntigravityCliTransport;

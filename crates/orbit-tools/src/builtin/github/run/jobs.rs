@@ -5,11 +5,10 @@
 //! `macos-latest` or `self-hosted, Linux, X64`). Deliberately unregistered:
 //! only engine-private host automation uses it.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use crate::TIMEOUT_DEFAULT_MS;
 

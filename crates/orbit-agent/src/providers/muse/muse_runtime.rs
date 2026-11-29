@@ -1,8 +1,7 @@
-use orbit_common::env_vars;
-use std::collections::HashMap;
-
 use orbit_common::OrbitError;
+use orbit_common::env_vars;
 use orbit_types::identity::ReasoningEffort;
+use std::collections::HashMap;
 
 use crate::agent::{AgentConfig, ProviderOptions};
 use crate::providers::muse::muse_cli::{MUSE_PROMPT_FILE_FLAG, MuseCliTransport};

@@ -18,11 +18,10 @@ mod tray;
 mod update;
 mod watch;
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use orbit_desktop::sidecar::{self, Shell, Sidecar};
 use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::MacosLauncher;

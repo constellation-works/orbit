@@ -1,7 +1,6 @@
+use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use std::collections::BTreeSet;
 use std::fmt::{Display, Formatter};
-
-use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 
 use super::catalog::{
     GovernedOperation, PLUGIN_TOOL_AGENT_CALLABLE, PLUGIN_TOOL_MUTATING, PLUGIN_TOOL_READ_ONLY,

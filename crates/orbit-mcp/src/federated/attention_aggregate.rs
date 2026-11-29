@@ -14,12 +14,6 @@
 //! and the public limit then run once, here. Nothing is written and nothing
 //! is cached between calls.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::str::FromStr;
-use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
-
 use chrono::{DateTime, Utc};
 use orbit_common::governance::attention::{
     ATTENTION_AGGREGATOR_CLIENT, attention_candidate_read_refusal, attention_wait_grant_refusal,
@@ -36,6 +30,11 @@ use orbit_types::tool::{
     mcp_advertised_tool_name,
 };
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use super::config::{Destination, MachineQualifiedSelector};
 use super::descriptor::WorkspaceDescriptor;

@@ -9,14 +9,13 @@
 //! serve, because it is the side that composes the remote argv. See
 //! [`remote_serve_command`].
 
-use std::path::Path;
-use std::process::{Command, Stdio};
-
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::agent_context_declared;
 use orbit_common::process::shell::quote_posix_arg;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::tool::McpToolsetSelection;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 use super::identity::McpSessionAuthority;
 

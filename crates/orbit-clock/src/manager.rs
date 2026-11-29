@@ -1,10 +1,9 @@
 //! The native unit manager (launchd or systemd) and how Orbit runs its commands.
 
-use std::process::Command;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::process::run_bounded_capped;
+use std::process::Command;
+use std::time::Duration;
 
 use super::status::manager_probe_failure;
 

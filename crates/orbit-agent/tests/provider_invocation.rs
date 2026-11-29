@@ -8,16 +8,16 @@ mod audit;
 mod response;
 mod support;
 
-use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::process::{Command, Stdio};
-
 use orbit_agent::{Agent, AgentConfig, AgentRequest};
 use orbit_common::security::child_env::{allowlisted_child_env, allowlisted_child_env_from};
 use orbit_types::identity::ReasoningEffort;
 use orbit_types::workflow::Provider;
 use serde_json::{Value, json};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::process::{Command, Stdio};
+
 use support::{ChildGuard, HOSTILE_ENV, STATE_ROOT_OVERRIDES, WAIT, isolated, scratch};
 
 const CLI_CASES: &[CliCase] = &[

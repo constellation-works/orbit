@@ -2,14 +2,13 @@
 //! resets read across the year boundary) and billing-quota classification.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::time::Duration;
-
 use chrono::{FixedOffset, TimeZone, Utc};
 use orbit_agent::{
     apply_antigravity_print_timeout, provider_quota_exceeded, provider_usage_limit,
     provider_usage_limit_details, provider_usage_snapshot, provider_usage_windows,
 };
 use orbit_types::workflow::activity_job::Provider;
+use std::time::Duration;
 
 /// Muse Code 1.4.12 allowance payload recorded on macOS at 2026-10-23T04:13Z.
 /// The fixture keeps that payload and minimal surrounding stream records.

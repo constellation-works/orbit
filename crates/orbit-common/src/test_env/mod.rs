@@ -40,6 +40,8 @@ mod process;
 mod process_scrub;
 mod temp_dir;
 
+/// Supervision seams for tests of a supervisor's callers in other crates.
+pub use crate::process::supervisor::seam::{SupervisorSeam, WaitHook, with_supervisor_seam};
 pub use child::{
     CHILD_TEST_CEILING, CHILD_TEST_DEADLINE, FIXTURE_CEILING, FIXTURE_STALL_DEADLINE,
     FIXTURE_STEP_DEADLINE, FixtureProgress, assert_child_test_exists, assert_child_test_passed,
@@ -66,6 +68,3 @@ pub use temp_dir::{bulk_write_temp_dir, canonical_temp_dir};
 /// Clock seam for tests of callers that use fixed supervision deadlines.
 #[cfg(feature = "test-support")]
 pub use crate::process::supervisor::seam::with_supervision_clock;
-
-/// Supervision seams for tests of a supervisor's callers in other crates.
-pub use crate::process::supervisor::seam::{SupervisorSeam, WaitHook, with_supervisor_seam};

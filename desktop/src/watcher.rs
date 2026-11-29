@@ -16,9 +16,8 @@
 //! come from the fleet row when it carries them complete, otherwise from each
 //! available workspace's readiness snapshot, not fleet labels.
 
-use std::collections::{HashMap, HashSet};
-
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 /// How far back failed runs are counted: the dashboard's summary window.
 const FAILED_SINCE: &str = "24h";

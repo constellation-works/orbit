@@ -1,4 +1,3 @@
-use super::OrbitError;
 use orbit_types::identity::{IdentityError, ProviderModelError};
 use orbit_types::plugin::{ArchiveDigestError, PluginGrantError, PluginPinError};
 use orbit_types::policy::PolicyError;
@@ -10,6 +9,8 @@ use orbit_types::workflow::{
     FinalRecoveryError, JobRunStateError, RetiredBackendError, ReviewAdmissionError,
     ReviewHistoryError, ReviewReportError, WorkflowError,
 };
+
+use super::OrbitError;
 
 impl From<std::io::Error> for OrbitError {
     fn from(err: std::io::Error) -> Self {

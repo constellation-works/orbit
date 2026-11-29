@@ -14,8 +14,6 @@
 //! Every transition and operator action is appended to the host-local
 //! breaker log, so a trip is one recorded event rather than one per fire.
 
-use super::loader::LoadedRoutine;
-use super::sweep::RoutineDispatch;
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::timestamp::parse_stored_timestamp;
@@ -24,6 +22,9 @@ use orbit_store::contract::{
     RoutineFireState,
 };
 use std::collections::{BTreeMap, HashSet};
+
+use super::loader::LoadedRoutine;
+use super::sweep::RoutineDispatch;
 
 /// Consecutive same-class failures that trip a routine's breaker.
 pub const BREAKER_TRIP_THRESHOLD: usize = 3;

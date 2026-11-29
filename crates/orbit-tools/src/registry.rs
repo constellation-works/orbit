@@ -1,8 +1,5 @@
 //! Central `ToolRegistry`, availability state, and canonical MCP tool definition catalog; imports `builtin`, `family`, `mcp`, `plugin`, `tool_suggestions`, `orbit-common`, and `orbit-types`.
 
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
-
 use orbit_common::OrbitError;
 use orbit_types::plugin::RESERVED_CLI_COMMANDS;
 use orbit_types::tool::{
@@ -11,6 +8,8 @@ use orbit_types::tool::{
     tool_family_of_operation, validate_mcp_tool_definitions,
 };
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use crate::family::{
     FamilyMember, FamilyTool, check_family_action_fields, family_members, is_family,

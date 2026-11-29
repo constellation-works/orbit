@@ -1,5 +1,11 @@
 //! One member evaluation pass: reconcile, absorb a page, then admit due members.
 
+use chrono::{DateTime, Duration, Utc};
+use orbit_store::Store;
+use orbit_types::workflow::automation;
+use orbit_types::workflow::automation::{members::*, *};
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::admission::admit;
 use super::observe::{
     CAPACITY, HostMemo, absorb, compact_failed, observed, retire_superseded, retire_unobserved,
@@ -9,11 +15,6 @@ use super::{MemberAdmission, MemberEvaluation, MemberHost};
 use crate::checkpoint::{commit, diagnostic};
 use crate::delivery::definition_epoch;
 use crate::{AutomationError, DeferredReason};
-use chrono::{DateTime, Duration, Utc};
-use orbit_store::Store;
-use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::{members::*, *};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a pending member is due now, or `None` while it still debounces: it
 /// settled for the debounce window, or it waited out the maximum.

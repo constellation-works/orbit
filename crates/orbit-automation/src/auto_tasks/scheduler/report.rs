@@ -1,5 +1,6 @@
-use crate::auto_tasks::loader::AutoTaskLoadError;
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskPendingClaim, AutoTaskSkipRecord};
+
+use crate::auto_tasks::loader::AutoTaskLoadError;
 
 /// Per-definition outcome of one scheduler pass.
 #[derive(Debug, Clone, PartialEq, Eq)]

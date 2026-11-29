@@ -10,9 +10,8 @@
 //! (read-time migration in memory only), and lossy cross-layout projections
 //! (those belong in one-shot importers, not this framework).
 
-use std::collections::BTreeMap;
-
 use serde_yaml::Value;
+use std::collections::BTreeMap;
 
 use crate::OrbitError;
 

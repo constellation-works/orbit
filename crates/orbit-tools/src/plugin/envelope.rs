@@ -6,12 +6,11 @@
 //! the backend's bytes. A secret rotation is not part of that answer: it is
 //! applied or refused on its own, and never changes what the call returns.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::plugin::{PluginSecretUpdateStatus, is_valid_secret_name};
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use super::backend::{DeliveredPluginSecret, PluginBackendSpec, PluginSecretRotation};
 use super::schema::CompiledSchema;

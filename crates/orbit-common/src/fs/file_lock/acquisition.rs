@@ -1,14 +1,8 @@
+use fs2::FileExt;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-use fs2::FileExt;
-
-use crate::fs::io::{
-    classify_lock_io, classify_or_wrap_lock_io, create_private_dir_all, open_private_file,
-    open_read_only_no_follow_with_path,
-};
 
 use super::hold::{HoldReport, LockReportScope, duration_millis, hold_step, record_lock_wait};
 use super::holders::{
@@ -17,6 +11,10 @@ use super::holders::{
     write_shared_holder_record,
 };
 use super::options::{FileLockOptions, FileLockTimeout};
+use crate::fs::io::{
+    classify_lock_io, classify_or_wrap_lock_io, create_private_dir_all, open_private_file,
+    open_read_only_no_follow_with_path,
+};
 
 const FILE_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 

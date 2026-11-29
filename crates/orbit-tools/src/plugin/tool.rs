@@ -7,8 +7,6 @@
 //! object as `params._meta.orbit` (§4.2). Both validate the output against
 //! `output_schema` before the caller sees it.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_common::process::OwnedChild;
 use orbit_exec::{
@@ -17,6 +15,7 @@ use orbit_exec::{
 use orbit_types::plugin::{PluginExecutionKind, PluginProvenance};
 use orbit_types::tool::{ToolParam, ToolSchema};
 use serde_json::Value;
+use std::sync::Arc;
 
 use super::backend::PluginBackendSpec;
 use super::callback::PluginCallbackSession;

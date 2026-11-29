@@ -16,14 +16,13 @@
 //! and no regeneration. A `machine.task_prefix` that contradicts the ids the
 //! local task store has already minted fails closed there, at the allocator.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_config::{ConfigScope, ConfigStore, load_machine_settings};
 use orbit_types::identity::{MACHINE_ID_PREFIX, validate_machine_name, validate_new_task_prefix};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The global `config.toml` this machine's `[machine]` table lives in.
 pub const CONFIG_TOML_FILE: &str = "config.toml";

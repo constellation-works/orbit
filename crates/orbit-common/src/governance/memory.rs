@@ -10,11 +10,13 @@
 //! that task's key; show from that run or a run in a memory arm, for its own
 //! model's space and `global`. Every other caller, operator included, is
 //! refused.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliHelp, Effect, NounSpec, OperationSpec, ParamSpec, ParamType, ToolOnlyRegistration,
     UnknownFields, free_text, mcp_only, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The crew memory noun's shared declaration. It has no CLI command.
 pub const MEMORY: NounSpec<MemoryVerb> = NounSpec {

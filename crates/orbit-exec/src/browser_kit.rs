@@ -12,9 +12,8 @@
 //! changed after that pass, or never passed it, is not verified, and workers
 //! receive none of its variables.
 
-use std::path::{Path, PathBuf};
-
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 /// The kit's `env.sh`, which a check sources before it launches Chromium.
 /// Only that shell gets the kit's Linux libraries and font configuration.

@@ -1,9 +1,8 @@
 //! Pause and resume the OS clock through its native manager.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::path::home_dir;
+use std::path::Path;
 
 use super::converge::clear_clock_reload_pending;
 use super::inspect::probe_program_version;

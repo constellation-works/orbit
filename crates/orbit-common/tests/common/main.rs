@@ -523,7 +523,6 @@ mod durability_syncs {
 
 use chrono::DateTime;
 use chrono::Utc;
-use counting_allocator::ALLOCATED;
 use fs2::FileExt;
 use orbit_common::ClaimRefusalKind;
 use orbit_common::OrbitError;
@@ -647,6 +646,8 @@ use std::time::Duration;
 use std::time::Instant;
 use std::time::SystemTime;
 use tempfile::TempDir;
+
+use counting_allocator::ALLOCATED;
 
 orbit_common::isolate_test_process!();
 

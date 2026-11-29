@@ -1,6 +1,7 @@
-use super::spec;
 use orbit_tools::plugin::ResolvedCommit;
 use orbit_tools::plugin::{PluginBuildHostEnv, plan_plugin_build};
+
+use super::spec;
 
 /// A repository-controlled argv must stay one visible plan line even when it
 /// contains terminal controls; the same escaping is used for output paths.

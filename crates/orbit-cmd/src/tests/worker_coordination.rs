@@ -1,10 +1,6 @@
 //! Regression checks at the composition-provided `FederatedDrainOwner`
 //! routing boundary [ORB-29594].
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::runtime::OrbitRuntime;
@@ -32,6 +28,9 @@ use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
 };
 use serde_json::json;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use crate::registry_runtime::RegisteredRuntimeFactory;
 

@@ -1,10 +1,9 @@
 //! Application secrets are minted once, hashed at rest, and passed by fd.
 
+use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::fs::File;
 use std::path::Path;
-
-use sha2::{Digest, Sha256};
 
 use crate::OrbitError;
 use crate::security::token;

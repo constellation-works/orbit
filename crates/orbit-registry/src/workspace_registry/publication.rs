@@ -1,7 +1,5 @@
 //! Owner-local task-publication repository bindings.
 
-use std::collections::HashSet;
-
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::identity::validate_machine_id;
 use orbit_types::workspace::{
@@ -9,6 +7,7 @@ use orbit_types::workspace::{
     WorkspaceRegistry, canonicalize_publication_branch, git_remotes_equivalent, redact_git_remote,
     validate_publication_remote,
 };
+use std::collections::HashSet;
 
 use super::{
     WorkspaceRegistryMachineContext, find_checkout_by_id, find_workspace, find_workspace_by_id,

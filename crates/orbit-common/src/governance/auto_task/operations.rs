@@ -12,6 +12,8 @@
 //! **Every string below is shipped contract.** Tool names and parameter names
 //! are the MCP wire; CLI flag spellings and help text are the argv surface.
 
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
     Redaction, UnknownFields, both, cli_only, defaulted, free_text, mcp_only, operation_registry,
@@ -20,7 +22,6 @@ use crate::governance::operation::{
 use crate::governance::task::{
     TASK_COMPLEXITY_VALUES, TASK_PRIORITY_VALUES, TASK_STATUS_VALUES, TASK_TYPE_VALUES,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The auto-task noun.
 pub const AUTO_TASK: NounSpec<AutoTaskVerb> = NounSpec {

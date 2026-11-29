@@ -21,11 +21,10 @@
 //! from "newer, refuses", and [`MigrateStatus::forward_compatible_writable`]
 //! whether it opens for writes too.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_store::maintenance::migration::{SUPPORTED_SCHEMA_VERSION, read_schema_ledger_status};
 use orbit_store::migrate::layout::{self, SUPPORTED_LAYOUT_VERSION};
+use std::path::Path;
 
 pub use orbit_core::app::workspace::MigrateStatus;
 

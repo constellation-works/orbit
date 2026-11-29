@@ -1,6 +1,5 @@
 //! Optional guarded modes of existing task verbs, sharing the transactional write path.
-use crate::task_guarded_selectors::GUARDED_SELECTOR_KEYS;
-use crate::{OrbitBuiltinAction, ToolContext};
+
 use orbit_common::governance::operation::{OperationVerb, ParamType};
 use orbit_common::governance::task::TaskVerb;
 use orbit_common::{
@@ -8,6 +7,9 @@ use orbit_common::{
     protocol::tool_input::{reject_unknown_tool_fields, required_string},
 };
 use serde_json::{Value, json};
+
+use crate::task_guarded_selectors::GUARDED_SELECTOR_KEYS;
+use crate::{OrbitBuiltinAction, ToolContext};
 
 const CREATE_ENVELOPE_KEYS: &[&str] = &["workspace", "request_id", "model"];
 const UPDATE_ENVELOPE_KEYS: &[&str] = &[

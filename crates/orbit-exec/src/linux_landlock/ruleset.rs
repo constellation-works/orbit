@@ -4,11 +4,10 @@
 //! through `syscall(2)` with the ABI's own structures. Everything here is
 //! Linux-only; the platform decision itself lives in the parent module.
 
+use orbit_common::OrbitError;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::Child;
-
-use orbit_common::OrbitError;
 
 use super::grants::{LandlockGrant, LandlockPathGrant};
 use super::probe::RulesetScope;

@@ -1,9 +1,8 @@
 //! Workspace and checkout lookup by selector, exact ID, and local path.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
+use std::path::{Path, PathBuf};
 
 enum LogicalWorkspaceMatch<'a> {
     Found(&'a Workspace),

@@ -15,10 +15,9 @@
 //!   exactly as if the file did not exist. Toggling a plugin must never
 //!   silently reset the sandbox, approval, or environment allowlist.
 
+use orbit_common::OrbitError;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-use orbit_common::OrbitError;
 
 use crate::ConfigRoots;
 use crate::config_document;

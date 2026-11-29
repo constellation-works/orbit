@@ -10,15 +10,14 @@
 //! fan-out the notice federation spec calls for until the attention
 //! federation's shared aggregation lands; fold the two then.
 
-use std::cmp::Ordering;
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::governance::notice::{NOTICE_LIST_DEFAULT_LIMIT, notice_list_limit_in_call};
 use orbit_types::record::{NoticeKind, NoticeListOrderKey};
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use super::descriptor::WorkspaceDescriptor;
 use super::host::{FederatedMcpHost, workspace_selector};

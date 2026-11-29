@@ -1,9 +1,6 @@
 //! Recovery keeps every obligation and never substitutes authorization for
 //! evidence [ORB-12295].
 
-use super::delivery::{
-    CONSUMER, Host, evaluate, evaluate_at, landing, now, revision, setup, setup_raw, trigger,
-};
 use orbit_automation::{
     AutomationError, DeferredReason,
     delivery::{self, recovery, reset},
@@ -15,6 +12,10 @@ use orbit_types::workflow::automation::recovery::{
 };
 use orbit_types::workflow::automation::*;
 use std::sync::atomic::Ordering;
+
+use super::delivery::{
+    CONSUMER, Host, evaluate, evaluate_at, landing, now, revision, setup, setup_raw, trigger,
+};
 
 fn request(adopt: bool, reissue: bool) -> RecoveryRequest {
     RecoveryRequest {

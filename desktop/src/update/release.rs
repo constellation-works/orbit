@@ -13,12 +13,11 @@
 //! release: without it, an older signed set uploaded under a newer tag would
 //! verify.
 
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter};
 use std::io::{Read, Write};
 use std::time::Duration;
-
-use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 use super::trust::{self, TrustedReleaseKey};
 

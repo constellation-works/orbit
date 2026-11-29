@@ -3,10 +3,9 @@
 
 #![cfg(unix)]
 
+use orbit_common::OrbitError;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-
-use orbit_common::OrbitError;
 use tempfile::TempDir;
 
 use super::super::enable::{set_clock_enabled_with, set_clock_enabled_with_version_probe};

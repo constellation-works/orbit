@@ -1,9 +1,10 @@
-use crate::env_vars;
 use std::cell::Cell;
 use std::sync::{
     Mutex, MutexGuard, OnceLock,
     atomic::{AtomicUsize, Ordering},
 };
+
+use crate::env_vars;
 
 static ACTIVE_SCOPED_ENVS: AtomicUsize = AtomicUsize::new(0);
 

@@ -8,15 +8,13 @@
 //! unreadable settings table fails every definition closed, since any of them
 //! may carry settings.
 
-use std::fmt;
-use std::path::{Path, PathBuf};
-
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
 use orbit_types::workflow::automation::ConditionScope;
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, auto_task_tag};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
 
 use super::schedule::validate_schedule;
 use super::settings::{AutoTaskSettingsTable, load_settings_table};

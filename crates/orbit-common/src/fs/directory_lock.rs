@@ -1,5 +1,6 @@
 //! Bounded mkdir/mtime locks for peers using the proper-lockfile protocol.
 
+use fs2::FileExt;
 use std::fs::{self, File, FileTimes, Metadata, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,8 +9,6 @@ use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
-
-use fs2::FileExt;
 
 use super::io::{create_private_dir, create_private_dir_all, open_read_only_no_follow};
 

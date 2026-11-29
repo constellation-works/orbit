@@ -1,5 +1,6 @@
-use crate::ConfigRoots;
 use std::path::Path;
+
+use crate::ConfigRoots;
 
 /// Write a `config.toml` into one of the two root directories a test set up.
 pub(crate) fn write_config(dir: &Path, body: &str) {

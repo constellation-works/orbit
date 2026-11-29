@@ -11,10 +11,9 @@
 //! A shared path trades prevention for repair: two tasks may both change it,
 //! and a conflict between them is resolved when the second one lands.
 
-use std::sync::Arc;
-
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use super::selector::{OverlapScope, overlaps};
 

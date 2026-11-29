@@ -1,6 +1,5 @@
-use std::sync::Mutex;
-
 use orbit_common::OrbitError;
+use std::sync::Mutex;
 
 use super::super::manager::{ClockCommandRunner, ManagerCommand, ManagerCommandOutput};
 

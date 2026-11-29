@@ -1,10 +1,11 @@
 //! Deterministic validation of typed examination evidence against frozen input.
 
-use super::digest;
-use crate::AutomationError;
 use chrono::{DateTime, Utc};
 use orbit_types::workflow::automation::*;
 use std::collections::{BTreeMap, BTreeSet};
+
+use super::digest;
+use crate::AutomationError;
 
 /// Shortest rationale settlement accepts for one delivery's verdict.
 pub const MIN_RATIONALE_CHARS: usize = 40;

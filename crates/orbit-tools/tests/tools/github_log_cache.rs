@@ -6,10 +6,9 @@
 //! sandbox masked. The registered `github.run.logs` tool runs here against a
 //! stand-in `gh` in an isolated child, with its own `ORBIT_ROOT`.
 
-use std::path::Path;
-
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;
+use std::path::Path;
 use tempfile::TempDir;
 
 const MARKER: &str = "ORBIT_TEST_GITHUB_LOG_CACHE_CHILD";

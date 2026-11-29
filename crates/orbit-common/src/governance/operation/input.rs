@@ -1,12 +1,11 @@
 use serde_json::Value;
 
+#[cfg(doc)]
+use super::OperationSpec;
 use crate::OrbitError;
 use crate::protocol::tool_input::{
     optional_csv_or_string_list_alias, optional_raw_string, optional_string, required_string,
 };
-
-#[cfg(doc)]
-use super::OperationSpec;
 
 /// A call's input after [`OperationSpec::parse_input`]: a JSON object keyed by
 /// canonical parameter names, whose present values match their declared types.

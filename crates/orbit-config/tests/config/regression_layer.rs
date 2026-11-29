@@ -1,11 +1,10 @@
 //! The repository's own `workflow.regression_layers` table keeps historical
 //! fixes in the layer they were fixed in.
 
-use std::fs;
-
 use orbit_config::ConfigRoots;
 use orbit_config::RegressionLayerDefinition;
 use orbit_config::ResolvedConfig;
+use std::fs;
 
 /// The layer of `path` under the first matching row, as regression analytics
 /// read it.

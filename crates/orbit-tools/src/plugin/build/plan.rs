@@ -1,14 +1,13 @@
 //! Consent plan: resolved programs, toolchain roots, and the paths a build may read.
 
-use orbit_common::env_vars;
-use std::collections::BTreeSet;
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
+use orbit_common::env_vars;
 use orbit_common::security::redaction::credential_safe_location;
 use orbit_exec::{PLUGIN_BUILD_DIR_CAP_BYTES, PLUGIN_BUILD_FETCH_PORT};
 use orbit_types::plugin::{PluginBuildOutput, PluginBuildSpec, format_plugin_build_argv};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use super::super::backend::resolve_declared_program;
 use super::super::source::{MAX_UNPACKED_BYTES, ResolvedCommit};

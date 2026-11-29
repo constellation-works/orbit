@@ -16,10 +16,9 @@
 //!   exclusively from the terminal `result`.
 
 use chrono::{DateTime, Utc};
+use orbit_types::telemetry::ToolCallTrace;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource, TokenUsage};
 use serde_json::{Map, Value};
-
-use orbit_types::telemetry::ToolCallTrace;
 
 use super::super::usage_window::{percent, top_level_frames};
 use crate::types::{request_usage, tool_calls_in_documents};

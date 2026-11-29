@@ -5,10 +5,8 @@
 //! federated client the pull drains already use for their owner, opened with
 //! the caller's own authority and never more.
 
-use std::path::Path;
-use std::sync::Arc;
-
 use orbit_common::{HostRegistryCode, OrbitError};
+use orbit_core::app::host::require_local;
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{
     self, DEFAULT_PROBE_TIMEOUT, DEFAULT_ROUTED_DELIVERY_TIMEOUT, FederatedMcpHost,
@@ -18,8 +16,8 @@ use orbit_registry::hosts::{
     HostEntry, HostRegistry, ResolvedHost, TaskPrefixRoute, load_host_registry,
 };
 use orbit_registry::workspace_registry::{load_registry_from_read_only, registry_path_for};
-
-use orbit_core::app::host::require_local;
+use std::path::Path;
+use std::sync::Arc;
 
 /// Where a call that addresses one task by id goes.
 #[derive(Debug, Clone, PartialEq, Eq)]

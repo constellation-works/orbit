@@ -1,7 +1,6 @@
-use std::io::Read;
-
 use orbit_common::OrbitError;
 use orbit_core::app::update::source::MAX_ARCHIVE_BYTES;
+use std::io::Read;
 
 const ARCHIVE_MEMBER: &str = "orbit";
 

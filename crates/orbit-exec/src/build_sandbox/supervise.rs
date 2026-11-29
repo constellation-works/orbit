@@ -1,17 +1,16 @@
 //! Supervision of one build phase: one capped log, a wall-clock bound and a
 //! build-directory size bound (§3.4, §4 resource exhaustion).
 
-use std::collections::VecDeque;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::process::supervisor::{
     OutputSink, Periodic, ProcessStopCause, SinkVerdict, Stdin, Stream, SupervisedChild,
     Supervision, Termination,
 };
+use std::collections::VecDeque;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::{BuildPhaseEnd, BuildPhaseRequest};
 

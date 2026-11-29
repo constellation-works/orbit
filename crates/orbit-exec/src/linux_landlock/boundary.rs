@@ -2,12 +2,11 @@
 //! read exclusions and requested rights, and the activity profile's read
 //! boundary.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::tracing;
 use orbit_types::policy::ResolvedFsProfile;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use super::grants::dedupe;
 use super::probe::{LandlockProbeOutcome, MINIMUM_LANDLOCK_ABI, RulesetScope};

@@ -1,24 +1,22 @@
 //! Executable-generation lifecycle, resumed state and service orchestration.
 
-use std::ffi::OsStr;
-use std::path::PathBuf;
-use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
 use base64::Engine as _;
 use orbit_common::fs::generation;
 use orbit_common::{Env, OrbitError};
 use rmcp::ServiceExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::ffi::OsStr;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::mpsc;
-
-use crate::adapter::OrbitToolServer;
 
 #[cfg(unix)]
 use super::unix;
 use super::{Resumed, StdioExit, input, tracking, writer};
+use crate::adapter::OrbitToolServer;
 
 /// How often an idle session checks for a replacement or a pending switch.
 const LIFECYCLE_INTERVAL: Duration = Duration::from_secs(2);

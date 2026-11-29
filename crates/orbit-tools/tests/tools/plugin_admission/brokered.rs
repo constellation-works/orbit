@@ -1,17 +1,16 @@
 //! An unsandboxed backend is refused to a brokered agent and still runs for
 //! the operator.
 
-use std::path::PathBuf;
-
+use orbit_tools::plugin::{BrokeredCaller, PluginBackendSpec};
+use orbit_tools::{Tool, ToolContext};
 use orbit_types::plugin::{
     PluginFsPermissions, PluginGrant, PluginGrantSet, PluginPermissions, PluginSandbox,
 };
 use orbit_types::policy::ResolvedFsProfile;
 use serde_json::json;
+use std::path::PathBuf;
 
 use super::support::{context, spec, stub_backend, tool};
-use orbit_tools::plugin::{BrokeredCaller, PluginBackendSpec};
-use orbit_tools::{Tool, ToolContext};
 
 /// Reads and then overwrites `$SENTINEL`, reporting what it read.
 #[cfg(unix)]

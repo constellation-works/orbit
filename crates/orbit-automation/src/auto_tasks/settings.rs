@@ -16,15 +16,14 @@
 //! whether an effective definition differs from a body only in settings
 //! fields, and names the body fields otherwise.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_types::task::{TaskComplexity, TaskPriority};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, DedupePolicy};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// File name of the settings table inside the auto-task directory. It is not
 /// YAML, so definition discovery never mistakes it for a definition.

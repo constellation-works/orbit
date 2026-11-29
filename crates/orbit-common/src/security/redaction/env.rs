@@ -1,9 +1,8 @@
-use crate::env_vars;
+use serde_json::Value;
 use std::{borrow::Cow, sync::OnceLock};
 
-use serde_json::Value;
-
 use super::error::redact_json_with;
+use crate::env_vars;
 
 const REDACTED_ENV_VALUE: &str = "[REDACTED_ENV]";
 static PROCESS_REDACTION: OnceLock<ProcessRedaction> = OnceLock::new();

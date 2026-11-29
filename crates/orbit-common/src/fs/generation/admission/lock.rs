@@ -1,10 +1,9 @@
 //! Shared/exclusive admission, pending switches, and upgrade probes.
 
-use std::path::Path;
-use std::time::{Duration, Instant};
-
 use chrono::Utc;
 use fs2::FileExt;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::super::identity::CompatibilityIdentity;
 use super::super::paths::{ADMISSION_LOCK, GENERATION_LOCK};

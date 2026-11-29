@@ -1,8 +1,7 @@
 //! Canonical JSON input schemas for Orbit tools.
 
-use serde_json::{Map, Value, json};
-
 use orbit_types::tool::{ToolParam, ToolSchema};
+use serde_json::{Map, Value, json};
 
 /// Shared concise description for MCP `workspace` selector parameters.
 pub const WORKSPACE_SELECTOR_DESCRIPTION: &str = "Workspace selector from orbit_workspace_list.";

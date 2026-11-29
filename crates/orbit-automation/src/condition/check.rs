@@ -6,14 +6,13 @@
 //! arithmetic and accessors, and comprehensions over lists. Every failure
 //! names its clause and the line and column inside the expression.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::sync::Arc;
-
 use cel::IdedExpr;
 use cel::common::ast::{Expr, SourceInfo};
 use cel::parser::Parser;
 use orbit_types::workflow::automation::{ConditionScope, ConditionTrigger};
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
 
 use super::ast::{
     conjuncts, count_nodes, line_column, path_of, string_list_literal, string_literal,

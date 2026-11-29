@@ -1,8 +1,8 @@
 //! CLI callback preflight, before any selected workspace store opens.
-use std::path::Path;
 
 use orbit_common::OrbitError;
 use orbit_tools::plugin::resolve_plugin_callback;
+use std::path::Path;
 
 use super::RegisteredRuntimeFactory;
 use super::selection::canonical_or_original;

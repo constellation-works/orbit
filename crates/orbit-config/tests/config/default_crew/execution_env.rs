@@ -1,8 +1,8 @@
-use super::default_crew_write_config;
 use orbit_config::ConfigRoots;
-
 use orbit_config::{ExecutionEnvPolicy, ResolvedConfig};
 use tempfile::tempdir;
+
+use super::default_crew_write_config;
 
 /// The ambient environment an operator would reasonably expect
 /// `inherit = false` to exclude: benignly named credentials and service URLs

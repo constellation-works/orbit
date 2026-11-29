@@ -2,12 +2,11 @@
 //! dotted path that admission and layering share, and the one constructor for
 //! `invalid runtime config '<path>'` errors.
 
-use std::fmt::Display;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use serde::de::DeserializeOwned;
+use std::fmt::Display;
+use std::path::Path;
 
 /// The path with the home directory redacted to `~`, in the form user-facing
 /// config errors name it.

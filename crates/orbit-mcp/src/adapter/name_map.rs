@@ -1,11 +1,10 @@
-use std::collections::{BTreeMap, HashMap};
-use std::fmt;
-
 use orbit_types::tool::{ToolSchema, mcp_advertised_tool_name};
 #[cfg(test)]
 use rmcp::ErrorData as McpError;
 #[cfg(test)]
 use serde_json::json;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ToolNameCollision {

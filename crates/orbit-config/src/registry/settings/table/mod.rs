@@ -15,9 +15,6 @@ mod key_tail;
 #[macro_use]
 mod key_head;
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModeEntry;
 use orbit_types::identity::Crew;
@@ -26,6 +23,8 @@ use orbit_types::workflow::{
     CODEX_PROVIDER_SANDBOX_MODES, DEFAULT_REVIEW_MINUTES, MissingSectionPolicy,
 };
 use serde_json::{Value as JsonValue, json};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::super::allowed::{PERCENT, each_of, format, integers, integers_from, one_of};
 use super::super::{

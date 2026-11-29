@@ -1,8 +1,5 @@
 //! Crew admission, optional-property diagnostics and the workflow default lane.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_types::identity::{
@@ -11,6 +8,8 @@ use orbit_types::identity::{
 };
 use orbit_types::task::HostOs;
 use orbit_types::workflow::activity_job::Provider;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use super::compatibility::{reject_retired_crew_backend, reject_retired_crew_provider};
 use super::config::ResolvedConfig;

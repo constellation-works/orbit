@@ -1,15 +1,14 @@
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 use serde_json::{Map, Value};
 
-use crate::OrbitError;
-use crate::protocol::tool_input::{
-    self, TOOL_INPUT_IDENTITY_KEYS, TOOL_INPUT_TRANSPORT_WRAPPER_KEYS,
-};
-
 use super::input::non_negative_integer;
 use super::{
     CliBinding, CliHelp, Description, Effect, OperationInput, ParamSpec, ParamType, RetiredField,
     UnknownFields,
+};
+use crate::OrbitError;
+use crate::protocol::tool_input::{
+    self, TOOL_INPUT_IDENTITY_KEYS, TOOL_INPUT_TRANSPORT_WRAPPER_KEYS,
 };
 
 /// One verb on one noun, declared once.

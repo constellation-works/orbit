@@ -5,12 +5,11 @@
 //! [`RoutedSessionPool`], or opens one, and parks it again after an intact
 //! answer; see [`super::pool`] for what that reuse may and may not carry.
 
-use std::process::{Child, Stdio};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
+use std::process::{Child, Stdio};
+use std::time::Duration;
 
 use super::super::config::Destination;
 use super::contracts::{DestinationProbe, DestinationSnapshot, RoutedSession};

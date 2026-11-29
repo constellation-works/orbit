@@ -1,10 +1,8 @@
 //! Orbit host surface a builtin tool calls instead of respawning the CLI.
 
-use orbit_common::governance::attention::AttentionVerb;
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::agents::AgentsVerb;
+use orbit_common::governance::attention::AttentionVerb;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::automation::AutomationVerb;
 use orbit_common::governance::codebase::CodebaseVerb;
@@ -19,6 +17,7 @@ use orbit_common::governance::task::TaskVerb;
 use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
 use serde_json::Value;
+use std::path::PathBuf;
 
 /// Owner transport injected by composition. Implementations verify the
 /// destination identity and never substitute an execution-host store.

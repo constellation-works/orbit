@@ -1,9 +1,5 @@
 //! Run a consented plugin build under the build profile.
 
-use std::ffi::OsStr;
-use std::path::Path;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_bytes;
 use orbit_exec::{
@@ -11,6 +7,9 @@ use orbit_exec::{
     PLUGIN_BUILD_DIR_CAP_BYTES, probe_build_sandbox, run_build_phase,
 };
 use orbit_types::plugin::render_build_argv;
+use std::ffi::OsStr;
+use std::path::Path;
+use std::time::Duration;
 
 use super::dir::{PluginBuildDir, copy_checkout, create_build_dir};
 use super::env::plugin_build_environment;

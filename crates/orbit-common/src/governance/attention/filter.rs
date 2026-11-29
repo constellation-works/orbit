@@ -1,15 +1,17 @@
 //! Shared validation and AND-across / OR-within item filters.
-use crate::protocol::tool_input::parse_duration_seconds;
-use crate::{
-    OrbitError,
-    governance::{attention::AttentionVerb, operation::OperationVerb},
-};
+
 use orbit_types::{
     task::TaskStatus,
     tool::{AttentionItem, AttentionKind, AttentionSeverity},
 };
 use serde_json::Value;
 use std::str::FromStr;
+
+use crate::protocol::tool_input::parse_duration_seconds;
+use crate::{
+    OrbitError,
+    governance::{attention::AttentionVerb, operation::OperationVerb},
+};
 
 /// A validated attention input: selected kinds and the item filters.
 pub struct AttentionFilter {

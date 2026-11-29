@@ -12,10 +12,9 @@
 //! `type: tool_call` (`toolName`, `toolCallId`) and `type: tool_call_update`
 //! (`rawOutput`). A capture that is not this stream stays on the json path.
 
-use std::collections::HashMap;
-
 use orbit_types::telemetry::ToolCallTrace;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 
 const GROK_EVENT_TYPES: [&str; 6] = [
     "text",

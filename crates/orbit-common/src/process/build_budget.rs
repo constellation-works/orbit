@@ -1,10 +1,9 @@
 //! Cooperative build admission settings and per-invocation wait snapshots.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use crate::OrbitError;
 

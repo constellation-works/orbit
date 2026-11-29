@@ -10,15 +10,14 @@
 //! whole point of the change is that a compiled grant list is not evidence: the
 //! child has to actually fail to open the file.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_exec::{
     EnvironmentMode, ExecRequest, LandlockBoundary, NETWORK_LANDLOCK_ABI, StdinMode,
     WRITE_LANDLOCK_ABI, grants_read, linux_landlock_boundary_grants, linux_landlock_read_boundary,
     probe_landlock, spawn_under_linux_landlock, spawn_under_linux_landlock_boundary,
 };
 use orbit_types::policy::ResolvedFsProfile;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 const DEFAULT_DENY_READ: &[&str] = &["**/.env", "**/.env.*", "**/*.env", "**/*.env.*"];
 

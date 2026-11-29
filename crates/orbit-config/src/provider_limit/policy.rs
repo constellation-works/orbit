@@ -5,12 +5,11 @@
 //! settings only say how close to a window's limit a provider may run before
 //! admission skips its crews, and what an explicitly crewed task does then.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::Provider;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 
 use super::budget::ProviderLimitBudget;
 use super::target::{ProviderLimitTarget, SEPARATOR, validate_crew_target};

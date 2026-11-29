@@ -37,13 +37,12 @@ mod simulated_probe {
 }
 
 use orbit_common::env_vars;
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::time::Instant;
-
 use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::Instant;
 
 use super::store::{ObservedQuota, RESOURCE_CORE, RESOURCE_GRAPHQL, RateLimitAnswer};
 

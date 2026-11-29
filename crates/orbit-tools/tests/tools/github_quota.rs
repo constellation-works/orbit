@@ -5,13 +5,6 @@
 //! a rate-limit answer, the shared refresh, untorn records and the unknown
 //! answer.
 
-use std::collections::BTreeMap;
-use std::fmt::Debug;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, mpsc};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
 use orbit_common::fs::io::{FileLockOptions, hold_exclusive_file_lock_options};
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_exec::{EnvironmentMode, ExecRequest, ExecutionResult, StdinMode};
@@ -24,6 +17,12 @@ use orbit_tools::github_quota::{
 };
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::json;
+use std::collections::BTreeMap;
+use std::fmt::Debug;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 
 const ACCOUNT: &str = "github.com-test";

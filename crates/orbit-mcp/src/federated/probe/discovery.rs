@@ -1,10 +1,9 @@
 //! Destination discovery decoding and structured remote error projection.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::workspace::Workspace;
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 
 use super::super::config::Destination;
 use super::contracts::DestinationSnapshot;

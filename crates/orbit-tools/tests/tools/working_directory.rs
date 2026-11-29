@@ -4,10 +4,9 @@
 //! The managed-run dispatch denial for this tool is covered at the tool-host
 //! boundary in `orbit-core`.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::cwd::confine_workspace_cwd;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 fn checkout_fixture() -> (TempDir, PathBuf) {

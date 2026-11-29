@@ -15,13 +15,12 @@
 //! section, which is what keeps a workspace that pins a plugin this host has
 //! not installed loadable (§3).
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{OnceLock, RwLock};
-
 use jsonschema::error::ValidationErrorKind;
 use orbit_common::OrbitError;
 use serde_json::Value as JsonValue;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, RwLock};
 
 /// Dotted prefix of the plugin configuration table.
 const PLUGIN_CONFIG_PREFIX: &str = "plugins";

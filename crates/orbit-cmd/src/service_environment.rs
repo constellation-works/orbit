@@ -1,6 +1,11 @@
 //! Names-only checks of the managed launcher's actual environment. A login
 //! shell is not evidence about a service that was started earlier.
 
+use orbit_common::Env;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use orbit_common::process::run_bounded_capped;
+use orbit_common::security::child_env::crew_env_file_problem;
+use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -11,12 +16,6 @@ use std::path::PathBuf;
 use std::process::Command;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::time::Duration;
-
-use orbit_common::Env;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use orbit_common::process::run_bounded_capped;
-use orbit_common::security::child_env::crew_env_file_problem;
-use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
 
 /// Diagnose a successful `crews.<crew>.env` write against the host's global
 /// Orbit root, without holding a runtime handle.

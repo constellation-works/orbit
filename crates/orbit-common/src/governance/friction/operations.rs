@@ -9,13 +9,13 @@
 //! are the MCP wire; CLI flag spellings and help text are the argv surface.
 //! Changing one is a consumer-visible break, not a rename.
 
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
+use super::title::FRICTION_TITLE_MAX_CHARS;
 use crate::governance::operation::{
     CliArgKind, CliBinding, CliHelp, Description, Effect, NounSpec, OperationSpec, ParamSpec,
     ParamType, RETIRED_AGENT_FIELD, Redaction, UnknownFields, operation_registry,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
-use super::title::FRICTION_TITLE_MAX_CHARS;
 
 /// The friction noun.
 pub const FRICTION: NounSpec<FrictionVerb> = NounSpec {

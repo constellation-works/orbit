@@ -1,16 +1,15 @@
 //! Framing diagnostics through the exported SSH transport, with no live host.
 //! The same scripted-peer approach carries the legacy internal-drain RPC refusal.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
-use std::time::{Duration, Instant};
-
 use orbit_common::OrbitError;
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{Destination, DestinationProbe, SshDestinationProbe};
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 const CHILD: &str = "ORBIT_OVERSIZED_LINE_FIXTURE";
 const CAP: u64 = 1024;

@@ -26,10 +26,9 @@
 //! corruption-freedom. The subscriber reopens periodically (every MiB), limiting
 //! writes to a renamed inode and checking the size budget while it runs.
 
+use chrono::Utc;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-
-use chrono::Utc;
 
 /// Days after which operational and agent log archives are deleted.
 ///

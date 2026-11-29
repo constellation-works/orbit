@@ -43,6 +43,8 @@
 //! [`redact_event_text`] remains available for non-tracing surfaces that must
 //! scrub text before writing it elsewhere.
 
+use chrono::{SecondsFormat, Utc};
+use serde_json::Value;
 use std::ffi::OsStr;
 use std::{
     collections::BTreeMap,
@@ -52,9 +54,6 @@ use std::{
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock, PoisonError},
 };
-
-use chrono::{SecondsFormat, Utc};
-use serde_json::Value;
 use tracing::{
     Event, Subscriber,
     field::{Field, Visit},

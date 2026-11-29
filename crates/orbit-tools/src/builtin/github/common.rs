@@ -6,7 +6,6 @@
 use super::*;
 
 pub use crate::gh_request::gh_exec_request;
-
 pub(super) use crate::tool::tool_param;
 
 /// The checkout a repository-scoped `gh` call made through a registered tool

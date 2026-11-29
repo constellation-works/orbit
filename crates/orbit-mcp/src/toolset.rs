@@ -11,15 +11,14 @@
 //! Each definition's toolset comes from its registry rules; nothing here names
 //! a tool.
 
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, PoisonError};
-
 use orbit_common::{OrbitError, RemoteToolCode};
 use orbit_types::tool::{
     McpRole, McpToolDefinition, McpToolRules, McpToolset, McpToolsetSelection, TOOL_ACTION_FIELD,
     ToolSessionContext, mcp_advertised_tool_name,
 };
 use serde_json::{Value, json};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::McpHost;
 

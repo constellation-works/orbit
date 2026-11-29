@@ -6,15 +6,9 @@
 //! `set_clock_cadence` use `app::routine`. That module re-exports the settings
 //! only for tests with the `test-support` feature.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::path::home_dir;
-
-pub use crate::clock_settings::{
-    ClockSettings, DEFAULT_CLOCK_CADENCE_SECONDS, LAUNCHD_LABEL, SYSTEMD_UNIT, load_clock_settings,
-    save_clock_settings,
-};
+use std::path::Path;
 
 use super::enable::observe_clock_enabled_for_pause;
 use super::install::{
@@ -22,6 +16,11 @@ use super::install::{
     systemd_timer_path, write_launchd_unit, write_systemd_units,
 };
 use super::manager::{ClockCommandRunner, ClockPlatform, NativeClockCommandRunner};
+
+pub use crate::clock_settings::{
+    ClockSettings, DEFAULT_CLOCK_CADENCE_SECONDS, LAUNCHD_LABEL, SYSTEMD_UNIT, load_clock_settings,
+    save_clock_settings,
+};
 
 /// Change cadence transactionally from the operator's perspective: the
 /// persisted setting is restored if the reloaded native unit cannot activate.

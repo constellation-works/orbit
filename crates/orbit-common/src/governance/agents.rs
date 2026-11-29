@@ -2,11 +2,13 @@
 //! `orbit.agents.*` tools: one role's ranking by crew and model, one row's
 //! terms with the tasks behind each count, and the required-check failures
 //! recorded by cause that the model ranking reads.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, defaulted, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The agents noun's shared declaration.
 pub const AGENTS: NounSpec<AgentsVerb> = NounSpec {

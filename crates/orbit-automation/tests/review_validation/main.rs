@@ -12,8 +12,6 @@
 //! flag is set but whose records do not establish the replacement must never
 //! be spent as coverage.
 
-use std::sync::LazyLock;
-
 use NegativeControl::{Counterfactual, PreFix, SupersededAssertion};
 use ReviewInvalidation::{ValidationContractMissing, ValidationIncomplete};
 use ValidationOutcome::{Denied, Failed, NotRun, Passed};
@@ -32,6 +30,7 @@ use orbit_types::workflow::{
     ReviewInvalidation, ReviewValidation, ReviewVerdict, ReviewerIdentity, ValidationOutcome,
     ValidationRole,
 };
+use std::sync::LazyLock;
 
 const ATTEMPT: &str = "cargo test --package orbit-core";
 /// The workspace-wide diagnostic ORB-14151's reviewer ran on its final

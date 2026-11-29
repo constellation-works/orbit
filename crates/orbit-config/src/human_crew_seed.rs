@@ -5,11 +5,10 @@
 //! module owns the document edit, so the write takes the config write lock and
 //! never replaces a human crew an earlier init or the operator wrote.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::HUMAN_CREW_KIND;
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::raw::RawRuntimeConfig;
 use crate::resolved::{crews_from_raw, human_crews_from_raw};

@@ -36,12 +36,11 @@
 //! a string `payload_type` means the stream cannot be trusted, and the whole
 //! output reduces to empty, which carries no envelope and so fails closed.
 
-use std::collections::HashMap;
-
 use chrono::{DateTime, Utc};
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource, ToolCallTrace};
 use orbit_types::workflow::activity_job::Provider;
 use serde_json::Value;
+use std::collections::HashMap;
 
 use super::super::usage_window::top_level_frames;
 

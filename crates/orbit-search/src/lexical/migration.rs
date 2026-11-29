@@ -1,10 +1,10 @@
 //! Ordered schema migrations for the lexical index (`semantic.db`).
-use std::path::Path;
 
 use orbit_common::OrbitError;
 use orbit_common::storage::compatibility::{MigrationCompatibility, StateComponent};
 use orbit_common::storage::sqlite::{ledger, pragma};
 use rusqlite::Connection;
+use std::path::Path;
 
 const DATABASE: ledger::LedgeredDatabase = ledger::LedgeredDatabase {
     component: StateComponent::FeatureSchema,

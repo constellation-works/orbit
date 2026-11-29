@@ -1,16 +1,16 @@
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
+use orbit_types::workspace::WorkspaceRegistry;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-
-use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, with_exclusive_file_lock};
-pub use orbit_common::fs::path::global_orbit_dir;
-use orbit_types::workspace::WorkspaceRegistry;
 
 use super::{
     WorkspaceRegistryMachineContext, parse_workspace_registry, validate_workspace_registry,
 };
 use crate::{MachineIdentityState, inspect_machine_identity};
+
+pub use orbit_common::fs::path::global_orbit_dir;
 
 const REGISTRY_FILE_NAME: &str = "workspaces.json";
 

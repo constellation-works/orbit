@@ -1,6 +1,5 @@
-use std::collections::BTreeSet;
-
 use orbit_types::tool::McpCapability;
+use std::collections::BTreeSet;
 
 /// The governed operation an `orbit.task.add` or `orbit.task.update` whose
 /// input carries `granted_tools` additionally requires. It names no tool; the

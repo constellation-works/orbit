@@ -37,6 +37,9 @@
 //! fallback reason, is cached per process for [`LOGIN_SHELL_CACHE_TTL`].
 
 use orbit_common::env_vars;
+/// Disables Python `.pyc` / `__pycache__/` writes in validation and agent
+/// subprocesses so repository scripts do not dirty delivery worktrees.
+use orbit_common::env_vars::PYTHONDONTWRITEBYTECODE as PYTHON_NO_BYTECODE_ENV;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -44,10 +47,6 @@ use std::time::{Duration, Instant};
 
 use crate::runner::run_probe_process;
 use crate::{EnvironmentMode, ExecRequest, StdinMode};
-
-/// Disables Python `.pyc` / `__pycache__/` writes in validation and agent
-/// subprocesses so repository scripts do not dirty delivery worktrees.
-use orbit_common::env_vars::PYTHONDONTWRITEBYTECODE as PYTHON_NO_BYTECODE_ENV;
 
 /// Variables a login shell contributes to the validation environment: PATH
 /// and the locators toolchains on it need to find their own installation.

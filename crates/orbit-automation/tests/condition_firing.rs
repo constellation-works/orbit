@@ -9,10 +9,6 @@
 //! and concurrent evaluators, holds and continuity, re-arm, cooldown, caps,
 //! enable baselines, stalls, chain depth, and owner-only admission.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_automation::condition::{
     ConditionDiagnostic, ConditionEvaluation, ConditionHost, ConditionObservation,
@@ -25,6 +21,9 @@ use orbit_types::workflow::automation::{
     ConditionArm, ConditionFire, ConditionFireState, ConditionOrigin, ConditionState,
     ConditionTrigger,
 };
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 const CONSUMER: &str = "auto-task:fixture";
 const CADENCE_SECONDS: u64 = 60;

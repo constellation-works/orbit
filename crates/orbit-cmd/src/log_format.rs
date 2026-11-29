@@ -1,14 +1,13 @@
 //! Process-log filters, path resolution and plain-text source/code columns
 //! shared by `orbit log` and the dashboard's log view.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input;
 use serde_json::Value;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 /// Target of the supervisor's per-line agent output events
 /// (`orbit-engine`'s `cli_runner/supervisor/output.rs`), the only producer of

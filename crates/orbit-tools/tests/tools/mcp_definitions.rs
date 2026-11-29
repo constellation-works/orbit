@@ -2,8 +2,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used)]
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::decision::PLUGIN_RAISE_TOOL;
 use orbit_tools::plugin::PluginToolBinding;
@@ -17,6 +15,7 @@ use orbit_types::tool::{
     tool_family,
 };
 use serde_json::Value;
+use std::sync::Arc;
 
 struct TestTool(&'static str);
 

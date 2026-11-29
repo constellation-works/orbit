@@ -1,10 +1,9 @@
 //! Shared and exclusive joins, the v1 fallback, and quiescing participants.
 
-use std::path::Path;
-use std::time::{Duration, Instant};
-
 use chrono::{DateTime, Utc};
 use fs2::FileExt;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::super::MAX_QUIESCE_TIMEOUT;
 use super::super::identity::{Access, Envelope};

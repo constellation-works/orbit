@@ -1,8 +1,6 @@
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::governance::authorization::AuthorizationDenial;
-
 use super::{
     ArtifactOrigin, CandidateAbsorbed, ClaimRefusalKind, DecisionRefusalCode,
     DependencyNotDelivered, ForceOverridableRefusal, ForgePushHoldFailure, FrictionNotLocal,
@@ -11,6 +9,7 @@ use super::{
     StorageLayer, TaskPilotRefusalCode, UnknownWorkspaceSelector, UpgradeAdmissionRefusal,
     WorkflowEvidenceUnavailable, WorkspaceClaimHeld,
 };
+use crate::governance::authorization::AuthorizationDenial;
 
 #[derive(Debug, Error, Serialize)]
 #[non_exhaustive]

@@ -1,10 +1,9 @@
 //! Generation holds, registration, and process-wide participation.
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
-
 use chrono::Utc;
 use fs2::FileExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use super::super::identity::{Access, CompatibilityIdentity};
 use super::super::image::{process_digest, remember_process_digest};

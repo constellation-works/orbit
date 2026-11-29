@@ -1,10 +1,12 @@
 //! The shared lexical search operation. Reindex is local maintenance and has no tool.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType, RetiredField,
     ToolOnlyRegistration, UnknownFields, aliased, both, defaulted, operation_registry,
     preserve_empty,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 const ABOUT: &str = "Search tasks, frictions and decision requests";
 

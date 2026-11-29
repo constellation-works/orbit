@@ -1,11 +1,12 @@
 //! Pending-mint recovery through the scheduler boundary, including dry runs.
 
-use super::{AutoHost, at, isolated};
 use orbit_automation::auto_tasks::scheduler::{SchedulerOptions, run_auto_task_scheduler_at};
 use orbit_store::compose::auto_task::{cursor_state_path, cursor_store};
 use orbit_types::workflow::{AutoTaskCursor, AutoTaskPendingClaim};
 use std::cell::{Cell, RefCell};
 use std::fs;
+
+use super::{AutoHost, at, isolated};
 
 #[test]
 fn dry_run_matches_pending_recovery_before_enabled_check_without_writes() {

@@ -7,14 +7,13 @@
 //! a board count that could not be read) is `unknown`, never `false`
 //! (`docs/design/condition-triggers/2_design.md` §2).
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
-
 use cel::common::ast::Expr;
 use cel::objects::Key;
 use cel::{Context, IdedExpr, Value};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use super::ast::{children, conjuncts, flatten, path_of};
 use super::check::CheckedExpression;

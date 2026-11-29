@@ -1,24 +1,21 @@
 //! Fixtures for public plugin profiles, execution and secret rotation.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
-
-use orbit_types::plugin::{
-    PluginExecutionKind, PluginGrant, PluginGrantSet, PluginPermissions, PluginProvenance,
-    PluginSandbox,
-};
-use serde_json::Value;
-
 use orbit_tools::ToolContext;
 use orbit_tools::plugin::CompiledSchema;
 use orbit_tools::plugin::{
     DeliveredPluginSecret, PluginBackendSpec, PluginSecretRotation, PluginSecretSource,
 };
 use orbit_tools::plugin::{PluginBackend, PluginTool, PluginToolBinding};
+use orbit_types::plugin::{
+    PluginExecutionKind, PluginGrant, PluginGrantSet, PluginPermissions, PluginProvenance,
+    PluginSandbox,
+};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// An in-memory secret store with the host store's compare-and-swap: a check
 /// and write under one lock, and a fresh version on every applied write.

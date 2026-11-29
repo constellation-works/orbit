@@ -1,7 +1,7 @@
-use super::default_crew_write_config;
 use orbit_config::ConfigRoots;
-
 use orbit_config::{ConfigSeed, seed_default_config};
+
+use super::default_crew_write_config;
 
 #[test]
 fn seeded_and_builtin_configs_load_valid_crew_registries() {

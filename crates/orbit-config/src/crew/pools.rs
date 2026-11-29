@@ -1,8 +1,5 @@
 //! Named crew pools for automatic task admission. Empty pools disable selection.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_types::identity::{
@@ -12,6 +9,8 @@ use orbit_types::identity::{
 use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::CrewPurpose;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Separates a pool entry's crew name from its relative draw weight.
 pub(crate) const WEIGHT_SEPARATOR: char = ':';

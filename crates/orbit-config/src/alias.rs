@@ -35,9 +35,8 @@
 //! the layer it had. The doctor rewrite writes the timing explicitly instead,
 //! so the file no longer depends on a key it is about to lose.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use crate::config_document;
 use crate::operation::{

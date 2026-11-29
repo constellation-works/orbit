@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{create_new_private_file, create_private_dir_all};
+
 /// Set to `1` to make durability syncs no-ops in a debug build's test run.
 ///
 /// `.cargo/config.toml` sets it for every process Cargo launches, so test

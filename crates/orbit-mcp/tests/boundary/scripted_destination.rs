@@ -1,15 +1,14 @@
 //! Scripted destinations for the federated mux. The probe stands in for SSH
 //! so routing and lost-answer classification run without a live host.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
-
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_mcp::federated::{Destination, DestinationProbe, DestinationSnapshot, RoutedSession};
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 pub(crate) const OWNER_MACHINE: &str = "hm_owner";
 pub(crate) const REPLICA_MACHINE: &str = "hm_replica";

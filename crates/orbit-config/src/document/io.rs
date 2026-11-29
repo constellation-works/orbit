@@ -5,13 +5,12 @@
 //! validation and atomic save stay with the store; policy, parsing and schema
 //! stay with their owners.
 
-use std::fs;
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::open_read_only_no_follow;
 use orbit_common::security::redaction::redact_home_dir;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 /// Read an admitted config leaf, preserving the distinction between an absent
 /// file and an empty document. Validate before opening, then check the opened

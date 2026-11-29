@@ -14,14 +14,13 @@
 //! earliest first, so [`resolve_civil`](CronDateTime::resolve_civil) keeps only
 //! a reading whose offset the zone itself gives that instant, and orders them.
 
-use std::cmp::Ordering;
-
 use chrono::{
     DateTime, Datelike, LocalResult, NaiveDate, NaiveDateTime, Offset, TimeDelta, TimeZone,
     Timelike,
 };
 use croner::errors::CronError;
 use croner::{CivilDate, CivilDateTime, CivilTime, CronDateTime, Resolution, Weekday};
+use std::cmp::Ordering;
 
 /// A chrono instant as croner searches it.
 #[derive(Clone)]

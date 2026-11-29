@@ -1,14 +1,12 @@
+use fs2::FileExt;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fs2::FileExt;
-
-use crate::fs::io::{create_new_private_file, create_private_dir_all};
-
 #[cfg(doc)]
 use super::probe_file_lock;
+use crate::fs::io::{create_new_private_file, create_private_dir_all};
 
 static LEASE_STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 

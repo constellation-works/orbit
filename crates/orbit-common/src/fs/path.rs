@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::OrbitError;
+
 /// Worker-facing scratch directory under a checkout: `<root>/.orbit/tmp`.
 ///
 /// Gitignored with the rest of `.orbit/`, inside `workspace_root` so

@@ -1,15 +1,13 @@
+use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::{Deserialize, Serialize};
-
-use crate::fs::io::open_private_file;
-
 #[cfg(doc)]
 use super::FileLockOptions;
+use crate::fs::io::open_private_file;
 
 /// Infix after the lock file's name that names a shared holder's record
 /// beside it: `<lock>.holder-<pid>-<seq>`. Records are files, not a

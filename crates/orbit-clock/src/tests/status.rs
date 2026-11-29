@@ -1,5 +1,6 @@
 //! Fault-injected native service state, including a stuck oneshot tick.
 
+use orbit_common::OrbitError;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -8,7 +9,6 @@ use super::super::manager::{
 };
 use super::super::status::{LaunchdHealthProbe, clock_status_with, doctor_clock_not_running_issue};
 use crate::TICK_DEADLINE;
-use orbit_common::OrbitError;
 
 struct Manager {
     enabled: bool,

@@ -1,9 +1,7 @@
+use orbit_common::OrbitError;
 use std::fs;
 use std::path::{Path, PathBuf};
-
 use tempfile::TempDir;
-
-use orbit_common::OrbitError;
 
 use super::super::converge::{
     ClockUnitConvergence, ClockUnitDrift, clock_reload_pending_path, converge_clock_unit_with,

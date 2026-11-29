@@ -1,16 +1,17 @@
 //! Settle the in-flight member attempt against Core's outcome.
 
+use chrono::{DateTime, Duration, Utc};
+use orbit_store::Store;
+use orbit_types::workflow::automation;
+use orbit_types::workflow::automation::{members::*, *};
+use std::collections::BTreeSet;
+
 use super::admission::{fit_failed, retire_attempt};
 use super::evaluate::member_state;
 use super::{MemberAdmission, MemberHost, MemberOutcome};
 use crate::AutomationError;
 use crate::checkpoint::commit;
 use crate::delivery::digest;
-use chrono::{DateTime, Duration, Utc};
-use orbit_store::Store;
-use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::{members::*, *};
-use std::collections::BTreeSet;
 
 pub(super) fn reconcile(
     store: &Store,

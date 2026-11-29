@@ -4,9 +4,8 @@
 //! parse TOML. This leaf only turns those bytes into a document. Policy and
 //! schema stay with their owners.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use crate::config_document;
 use crate::config_io::read_config_file;

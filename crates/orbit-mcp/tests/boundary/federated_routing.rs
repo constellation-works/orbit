@@ -1140,14 +1140,13 @@ mod notice_aggregation {
     }
 }
 
-use std::sync::Arc;
-
 use orbit_common::{HostRegistryCode, OrbitError};
 use orbit_mcp::McpHost;
 use orbit_mcp::federated::{Destination, DestinationSnapshot, FederatedMcpHost};
 use orbit_registry::hosts::{HostEntry, TaskPrefixTable};
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use crate::scripted_destination::{
     OWNER_MACHINE, REPLICA_MACHINE, ScriptedProbe, ScriptedToolResult, destination, workspace,

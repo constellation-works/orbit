@@ -1,13 +1,11 @@
 //! Opening and admitting the lease token store.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::open_private;
-
-use crate::environment::LISTENER_USER;
+use std::path::{Path, PathBuf};
 
 use super::{LEASE_TOKEN_STORE_FILE, LeaseTokenStore, private_access, schema};
+use crate::environment::LISTENER_USER;
 
 impl LeaseTokenStore {
     /// Open the store in `orbit_home` without the execution-environment

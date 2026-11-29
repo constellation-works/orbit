@@ -4,20 +4,18 @@
 //! Both come exclusively from the global `config.toml` `[machine]` table and
 //! `workspaces.json`.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::time::Instant;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::routine::{
     DiscoveredWorkspaces, RoutineLoadError, RoutineMachineIdentity, RoutineStatusReport,
     RoutineWorkspaceProvider, SweepOptions, SweepOutcome,
 };
-use orbit_types::workspace::{WorkspaceCheckoutRole, WorkspaceStatus};
-
 use orbit_registry::machine_identity::{MachineIdentity, load_machine_identity};
 use orbit_registry::workspace_registry;
+use orbit_types::workspace::{WorkspaceCheckoutRole, WorkspaceStatus};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::registry_runtime::RegisteredRuntimeFactory;
 

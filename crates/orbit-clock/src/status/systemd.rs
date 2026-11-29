@@ -2,11 +2,10 @@
 
 use orbit_common::OrbitError;
 
+use super::{manager_error, query};
 use crate::inspect::systemd_recovery_issue;
 use crate::manager::{ClockCommandRunner, ManagerCommand, ManagerCommandOutput};
 use crate::settings::SYSTEMD_UNIT;
-
-use super::{manager_error, query};
 
 struct SystemdServiceHealth {
     running: bool,

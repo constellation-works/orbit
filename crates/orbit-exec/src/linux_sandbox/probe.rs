@@ -1,15 +1,13 @@
-use super::*;
+use orbit_common::process::{BoundedRunError, CapturedOutput, run_bounded_capped_typed};
 #[cfg(target_os = "linux")]
 use std::os::unix::process::CommandExt;
-
 use std::time::Duration;
-
-use orbit_common::process::{BoundedRunError, CapturedOutput, run_bounded_capped_typed};
 
 use super::wrapper::{
     BUNDLED_BWRAP_PATH, BwrapSource, HOST_BWRAP_PATH, verified_bwrap_path,
     verify_root_owned_wrapper,
 };
+use super::*;
 
 /// Namespace setup and `--help` answer in milliseconds; a probe still running
 /// after this is a wedged wrapper, which is not usable either.

@@ -15,15 +15,14 @@
 #![allow(clippy::expect_used, clippy::print_stdout, clippy::unwrap_used)]
 #![cfg(target_os = "macos")]
 
-use std::path::PathBuf;
-use std::process::{Child, Stdio};
-use std::time::Duration;
-
 use orbit_exec::{
     MacosSandboxSpawnRequest, append_macos_subpath_mask, compile_macos_sandbox_profile,
     macos_sandbox_test_guard, spawn_under_macos_sandbox,
 };
 use orbit_types::policy::ResolvedFsProfile;
+use std::path::PathBuf;
+use std::process::{Child, Stdio};
+use std::time::Duration;
 use wait_timeout::ChildExt;
 
 const CHILD_DEADLINE: Duration = Duration::from_secs(30);

@@ -4,13 +4,12 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::{Path, PathBuf};
-
 use orbit_tools::plugin::{
     MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_FILES, MAX_PLUGIN_PAGE_NAME_BYTES,
     PluginValidationPolicy, load_plugin_dir, load_plugin_dir_without_tests, page_digest_diagnostic,
     plugin_pages_unchanged, validate_loaded_plugin,
 };
+use std::path::{Path, PathBuf};
 
 const PAGE_ROOT: &str = "web/overview";
 

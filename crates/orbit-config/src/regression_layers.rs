@@ -4,10 +4,9 @@
 //! wins and the row order is the order breakdowns list layers in. Unset, the
 //! repository-neutral defaults apply: `ci_tests` and `docs_skills`.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// The key as written in `config.toml`.
 const REGRESSION_LAYERS_KEY: &str = "workflow.regression_layers";

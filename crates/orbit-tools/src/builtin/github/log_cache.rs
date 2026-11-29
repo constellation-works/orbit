@@ -38,13 +38,12 @@
 //! prepared ([`remove_legacy_github_run_log_cache`]). Any failure to read or
 //! write the cache is a miss, never a read error.
 
+use orbit_common::security::redaction::redact_all;
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-
-use orbit_common::security::redaction::redact_all;
-use sha2::{Digest, Sha256};
 
 use crate::github_run_log_cache::{GITHUB_RUN_LOG_CACHE_DIR, remove_legacy_github_run_log_cache};
 

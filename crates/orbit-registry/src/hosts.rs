@@ -13,10 +13,6 @@
 //! that writes those ids, so a call addressing one task by id goes to the host
 //! its prefix names and nowhere else [ORB-14449].
 
-use std::collections::HashSet;
-use std::io::{self, Read};
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::fs::io::{atomic_write_text, open_read_only_no_follow, with_exclusive_file_lock};
 use orbit_common::{HostRegistryCode, OrbitError};
 use orbit_types::identity::{
@@ -24,6 +20,9 @@ use orbit_types::identity::{
 };
 use orbit_types::task::task_id_prefix;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
 
 use crate::machine_identity::MachineIdentity;
 use crate::{MachineIdentityState, inspect_machine_identity};

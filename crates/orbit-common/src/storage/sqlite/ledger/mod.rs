@@ -12,12 +12,13 @@
 mod compatibility;
 mod engine;
 
-pub use compatibility::{evaluate_newer_database, read_compat_record};
-pub use engine::{applied_migrations, current_schema_version, run_database_migrations};
 use rusqlite::Connection;
 
 use crate::OrbitError;
 use crate::storage::compatibility::{MigrationCompatibility, StateComponent};
+
+pub use compatibility::{evaluate_newer_database, read_compat_record};
+pub use engine::{applied_migrations, current_schema_version, run_database_migrations};
 
 /// One SQLite database file that evolves through its own migration registry.
 pub struct LedgeredDatabase {

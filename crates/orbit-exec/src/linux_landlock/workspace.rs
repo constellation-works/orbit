@@ -11,11 +11,10 @@
 //! by anyone else sharing the workspace — would inherit that grant. See
 //! [`DenyReach`].
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::policy::{CompiledFsRules, FsOperation, GlobReach, ResolvedFsProfile};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use super::LandlockPathGrant;
 use super::grants::LandlockGrant;

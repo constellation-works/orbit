@@ -1,7 +1,5 @@
 //! MCP machine-local discovery definitions and execution.
 
-use std::collections::BTreeSet;
-
 use orbit_common::protocol::tool_input::optional_csv_or_string_list_alias;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::tool::{
@@ -11,6 +9,7 @@ use orbit_types::tool::{
 use orbit_types::workspace::{Workspace, WorkspaceRegistry, WorkspaceStatus, redact_git_remote};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// Private wire name used by the federated mux to inspect every local checkout.
 ///

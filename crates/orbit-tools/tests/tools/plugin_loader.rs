@@ -4,9 +4,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
-
 use orbit_tools::plugin::{
     PluginLoadError, PluginSourceRequest, PluginValidationPolicy, load_plugin_dir,
     load_plugin_dir_without_tests, load_sidecar_manifest, migrate_sidecars, resolve_plugin_source,
@@ -15,6 +12,8 @@ use orbit_tools::plugin::{
 use orbit_types::plugin::{
     MANIFEST_FILE_NAME, PLUGIN_DIR_NAME, PluginBackendType, PluginMcpScope, SemverRange,
 };
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 const VALID_GOLDEN: &str = "\
 schemaVersion: 1

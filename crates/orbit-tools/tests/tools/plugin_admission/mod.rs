@@ -11,13 +11,12 @@ mod support;
 #[cfg(unix)]
 mod rotation;
 
-use std::path::Path;
-
-use orbit_types::plugin::{PluginFsPermissions, PluginGrant, PluginPermissions};
-
-use self::support::{context, spec};
 use orbit_tools::plugin::PluginBackendSpec;
 use orbit_tools::plugin::physical_with_missing_tail;
+use orbit_types::plugin::{PluginFsPermissions, PluginGrant, PluginPermissions};
+use std::path::Path;
+
+use self::support::{context, spec};
 
 fn fs_state_permissions() -> PluginPermissions {
     PluginPermissions {

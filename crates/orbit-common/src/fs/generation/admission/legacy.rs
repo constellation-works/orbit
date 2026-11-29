@@ -1,8 +1,7 @@
 //! Exact-digest v1 admission and legacy schema/envelope checks.
 
-use std::path::Path;
-
 use fs2::FileExt;
+use std::path::Path;
 
 use super::super::identity::{Access, CompatibilityIdentity, Envelope};
 use super::super::paths::{GENERATION_LOCK, validated_generation_root};

@@ -1,9 +1,6 @@
 //! Live identity reads: this host in-process, a remote over the federated
 //! probe session.
 
-use std::path::Path;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_core::app::host::{local_binary_version, local_protocol_fingerprint};
 use orbit_mcp::federated::{
@@ -13,6 +10,8 @@ use orbit_mcp::federated::{
 use orbit_mcp::{HostFacts, McpSessionAuthority};
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::workspace::Workspace;
+use std::path::Path;
+use std::time::Duration;
 
 // Doctor reports a snapshot, so it does not need the longer routing budget.
 const DOCTOR_PROBE_TIMEOUT: Duration = Duration::from_secs(2);

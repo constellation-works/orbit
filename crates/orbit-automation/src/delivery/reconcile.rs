@@ -1,12 +1,13 @@
 //! Settle minted work against Core's outcome and retire proven-covered prefixes.
 
-use super::{ActionOutcome, DeliveryHost, evidence, observe};
-use crate::AutomationError;
-use crate::checkpoint::commit;
 use chrono::{DateTime, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation;
 use orbit_types::workflow::automation::*;
+
+use super::{ActionOutcome, DeliveryHost, evidence, observe};
+use crate::AutomationError;
+use crate::checkpoint::commit;
 
 /// Host-proven liveness and settlement facts for a claimed or admitted action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

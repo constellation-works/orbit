@@ -2,7 +2,6 @@
 //! obligation retained, and every other edit still holds the consumer and
 //! names why [ORB-14033].
 
-use super::delivery::{CONSUMER, Host, evaluate, landing, now, revision, setup};
 use orbit_automation::delivery::{self, DEFINITION_CHANGED, Evaluation};
 use orbit_store::Store;
 use orbit_types::workflow::automation::members::MemberState;
@@ -10,6 +9,8 @@ use orbit_types::workflow::automation::recovery::{AutomationStall, SYSTEM_ACTOR,
 use orbit_types::workflow::automation::*;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+
+use super::delivery::{CONSUMER, Host, evaluate, landing, now, revision, setup};
 
 /// One edit to a configured trigger.
 type Edit = fn(&mut DeliveryTrigger);

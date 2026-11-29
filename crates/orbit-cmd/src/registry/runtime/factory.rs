@@ -1,12 +1,12 @@
-use super::selection::*;
-use super::*;
-
 use orbit_core::app::plugin::host_plugin_rows;
 use orbit_core::app::workspace::{
     WorkspaceAuthorityAdoption, adopt_workspace_layout_authority, verify_workspace_layout_authority,
 };
 use orbit_runtime::context::ActorIdentity;
 use orbit_types::plugin::InstalledPlugin;
+
+use super::selection::*;
+use super::*;
 
 /// The layered runtime configuration file, read from both `global_root` and
 /// the checkout's `.orbit` directory (`orbit_config::ConfigRoots`).

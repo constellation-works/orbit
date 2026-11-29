@@ -1,9 +1,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::credential_paths::non_empty_env_path;
-
 use super::sbpl_filter::{push_regex_escaped, push_regex_escaped_str, sbpl_escape};
+use crate::credential_paths::non_empty_env_path;
 
 pub(super) fn provider_state_dirs(
     home: Option<&OsStr>,

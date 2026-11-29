@@ -1,9 +1,8 @@
 //! Repository paths used to bind controls and repairs to the candidate.
 
-use std::collections::BTreeSet;
-
 use orbit_common::fs::selector::overlaps;
 use orbit_types::workflow::{FindingDisposition, ReviewFinding, ReviewValidation};
+use std::collections::BTreeSet;
 
 use super::defects::ValidationDefect;
 

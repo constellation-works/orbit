@@ -4,12 +4,11 @@
 //! migration message instead of failing the loader, although their target
 //! job still ships for manual triage [ORB-22844].
 
-use std::fs;
-
 use orbit_automation::routines::loader::{
     ROUTINES_DIR, RoutineCatalogLookup, RoutineSource, collect_routines, retired_trigger_of_reason,
 };
 use orbit_types::workflow::automation::members::StateTriggerKind;
+use std::fs;
 use tempfile::tempdir;
 
 const BLOCK_ROUTINE: &str = "\

@@ -1,8 +1,5 @@
 //! Registry validation: schema/role diagnostics and canonicalization.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::identity::validate_machine_id;
@@ -11,6 +8,8 @@ use orbit_types::workspace::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use super::WorkspaceRegistryMachineContext;
 

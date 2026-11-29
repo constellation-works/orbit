@@ -1,6 +1,3 @@
-use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{
     self, CallerCapabilities, CallerEnvelope, OperationSurface,
@@ -21,6 +18,8 @@ use rmcp::model::{
 };
 use rmcp::service::{RequestContext, RoleServer};
 use serde_json::{Map, Value};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use super::name_map::{advertise_tool_names, advertise_tool_names_in_schema, build_name_map};
 use super::presentation;

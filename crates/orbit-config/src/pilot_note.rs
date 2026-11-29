@@ -7,11 +7,10 @@
 //! replaces the global one of the same label. At most four active notes may be
 //! configured per workspace.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{MAX_PILOT_NOTES, PILOT_NOTES_KEY, validate_pilot_note_label};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::config_document;
 use crate::tag_instructions::repository_path;

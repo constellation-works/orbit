@@ -1,10 +1,6 @@
 //! The attention fan-out on the federated mux: authority per host, unreadable
 //! destinations as items, the outer deadline, and one cursor across hosts.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
 use orbit_common::OrbitError;
 use orbit_mcp::McpHost;
 use orbit_mcp::federated::{
@@ -13,6 +9,9 @@ use orbit_mcp::federated::{
 };
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::scripted_destination::{OWNER_MACHINE, workspace};
 

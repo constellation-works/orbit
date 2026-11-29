@@ -8,9 +8,6 @@
 //! fields that action requires must be present, so a refusal names the
 //! action's fields rather than a handler's first failure.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::tool_schema::tool_input_schema_for;
 use orbit_types::tool::{
@@ -18,6 +15,8 @@ use orbit_types::tool::{
     ToolParam, ToolSchema, tool_family, tool_family_action,
 };
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::{Tool, ToolContext, ToolExecutionKind};
 
