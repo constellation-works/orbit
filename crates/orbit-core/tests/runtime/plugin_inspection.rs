@@ -7,7 +7,7 @@ use orbit_common::fs::io::create_dir_symlink;
 use orbit_core::app::doctor::{ArtifactCondition, ArtifactKind, inspect_definition_artifacts};
 use orbit_core::app::plugin::{
     PluginAddOptions, PluginEnableOptions, PluginUpgradeOptions, enable_plugin, install_plugin,
-    plugin_doctor, sync_plugins, upgrade_plugin,
+    list_plugins, plugin_doctor, show_plugin, sync_plugins, upgrade_plugin,
 };
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
@@ -73,6 +73,18 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
 
     let sync_error = sync_plugins(&runtime, true, &[]).expect_err("shared pins do not parse");
     assert!(matches!(sync_error, OrbitError::InvalidInput(_)));
+    assert!(
+        sync_error
+            .to_string()
+            .contains(shared_root.join("plugins.yaml").to_str().unwrap())
+    );
+    for error in [
+        list_plugins(&runtime).unwrap_err(),
+        show_plugin(&runtime, "unknown").unwrap_err(),
+        enable_plugin(&runtime, "unknown", &PluginEnableOptions::default()).unwrap_err(),
+    ] {
+        assert_eq!(error.to_string(), sync_error.to_string());
+    }
     let rows = plugin_doctor(&runtime).expect("doctor returns a finding for invalid pins");
     assert_eq!(
         rows.len(),
@@ -83,6 +95,24 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     assert_eq!(rows[0].status, PluginStatus::Inactive);
     assert!(!rows[0].intentional);
     assert_eq!(rows[0].message, sync_error.to_string());
+    std::fs::remove_file(shared_root.join("plugins.yaml")).unwrap();
+    std::fs::create_dir(shared_root.join("plugins.yaml")).unwrap();
+    let io_error = list_plugins(&runtime).unwrap_err().to_string();
+    assert!(io_error.contains("plugins.yaml"), "{io_error}");
+    assert_eq!(
+        show_plugin(&runtime, "unknown").unwrap_err().to_string(),
+        io_error
+    );
+    assert_eq!(
+        enable_plugin(&runtime, "unknown", &PluginEnableOptions::default())
+            .unwrap_err()
+            .to_string(),
+        io_error
+    );
+    let rows = plugin_doctor(&runtime).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].message, io_error);
+    std::fs::remove_dir(shared_root.join("plugins.yaml")).unwrap();
     drop(runtime);
 
     // A stale worktree-local file is unrelated to the shared pins in use.
@@ -96,6 +126,39 @@ fn linked_worktree_doctor_validates_shared_pins_and_ignores_local_pins() {
     let runtime = OrbitRuntime::initialize().expect("reload with valid shared pins");
     assert!(plugin_doctor(&runtime).unwrap().is_empty());
     assert!(sync_plugins(&runtime, true, &[]).unwrap().is_empty());
+    assert!(list_plugins(&runtime).unwrap().is_empty());
+    assert!(
+        show_plugin(&runtime, "unknown")
+            .unwrap_err()
+            .to_string()
+            .contains("neither installed")
+    );
+    assert!(
+        enable_plugin(&runtime, "unknown", &PluginEnableOptions::default())
+            .unwrap_err()
+            .to_string()
+            .contains("plugin add")
+    );
+    std::fs::write(
+        shared_root.join("plugins.yaml"),
+        "schemaVersion: 1\nplugins:\n  - name: unknown\n",
+    )
+    .unwrap();
+    assert!(show_plugin(&runtime, "unknown").unwrap().pinned);
+    assert!(
+        enable_plugin(&runtime, "unknown", &PluginEnableOptions::default())
+            .unwrap_err()
+            .to_string()
+            .contains("plugin sync")
+    );
+    std::fs::remove_file(shared_root.join("plugins.yaml")).unwrap();
+    assert!(list_plugins(&runtime).unwrap().is_empty());
+    assert!(
+        show_plugin(&runtime, "unknown")
+            .unwrap_err()
+            .to_string()
+            .contains("neither installed")
+    );
     drop(runtime);
     std::env::set_current_dir(original_cwd).unwrap();
 }

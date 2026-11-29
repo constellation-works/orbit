@@ -181,10 +181,11 @@ fn apply_workspace_toggle(
 }
 
 fn missing_install(runtime: &OrbitRuntime, name: &str) -> OrbitError {
-    let pinned = read_pin_file(&runtime.shared_root())
-        .ok()
-        .flatten()
-        .is_some_and(|pins| pins.plugins.iter().any(|pin| pin.name == name));
+    let pins = match read_pin_file(&runtime.shared_root()) {
+        Ok(pins) => pins,
+        Err(error) => return error,
+    };
+    let pinned = pins.is_some_and(|pins| pins.plugins.iter().any(|pin| pin.name == name));
     if pinned {
         OrbitError::InvalidInput(format!(
             "plugin '{name}' is pinned by this workspace but not installed on this host; run \

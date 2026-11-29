@@ -283,7 +283,13 @@ pub fn plugin_summary_json(
 }
 
 pub fn list_plugins(runtime: &OrbitRuntime) -> Result<Vec<PluginSummary>, OrbitError> {
-    let pinned = pinned_names(runtime);
+    list_plugins_with_pins(runtime, pinned_names(&runtime.shared_root())?)
+}
+
+pub(super) fn list_plugins_with_pins(
+    runtime: &OrbitRuntime,
+    pinned: Vec<String>,
+) -> Result<Vec<PluginSummary>, OrbitError> {
     let mut summaries: Vec<PluginSummary> = runtime
         .stores()
         .host_store()
@@ -585,15 +591,13 @@ fn mcp_scope_label(scope: orbit_types::plugin::PluginMcpScope) -> &'static str {
     }
 }
 
-fn pinned_names(runtime: &OrbitRuntime) -> Vec<String> {
-    read_pin_file(&runtime.shared_root())
-        .ok()
-        .flatten()
+pub(super) fn pinned_names(root: &Path) -> Result<Vec<String>, OrbitError> {
+    Ok(read_pin_file(root)?
         .map(|pins| {
             pins.plugins
                 .into_iter()
                 .map(|pin| pin.name)
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
