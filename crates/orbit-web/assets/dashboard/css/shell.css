@@ -953,13 +953,16 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .phone-scope .rail-scope-label, .phone-scope .host-picker-control > .badge { display: none; }
   /* A select cannot take a pseudo-element, so its 44px box is the touch target
      and its top and bottom band is transparent; the frame is an inset shadow
-     on the 34px inner edge. */
+     on the 34px inner edge. The text is the scale's 16px (--text-lg): Chrome
+     draws the option list at the select's size, and iOS Safari zooms a focused
+     field below 16px (STD-07 R8). */
   .phone-scope .workspace-select,
   .phone-scope .host-picker-control .host-select {
     box-sizing: border-box;
     width: auto;
     max-width: 100%;
     height: 44px;
+    font-size: var(--text-lg);
     border-width: var(--phone-band) 0;
     border-color: transparent;
     border-radius: var(--radius-2xs) / calc(var(--radius-2xs) + var(--phone-band));
