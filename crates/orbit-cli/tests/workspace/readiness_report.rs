@@ -542,6 +542,7 @@ fn replica_readiness_creates_migrates_reconciles_and_audits_nothing() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn replica_readiness_reports_pull_state_read_errors_and_window_states() {
     let replica = Fixture::new(
@@ -555,6 +556,14 @@ fn replica_readiness_reports_pull_state_read_errors_and_window_states() {
         "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, scheduled_at, created_at) VALUES ('jrun-readiness', ?1, 'workspace_pull_pipeline', 1, 'running', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
         [workspace_id],
     ).unwrap();
+    let pid = std::process::id();
+    let token = orbit_common::process::identity::process_start_identity_token(pid)
+        .expect("fixture process identity");
+    db.execute(
+        "UPDATE job_runs SET pid = ?1, pid_start_time = ?2 WHERE run_id = 'jrun-readiness'",
+        rusqlite::params![pid, token],
+    )
+    .unwrap();
     let cache = replica.home.join(".orbit/cache");
     fs::create_dir_all(&cache).unwrap();
     let history = cache.join("host-resource-pressure.json");
@@ -564,6 +573,38 @@ fn replica_readiness_reports_pull_state_read_errors_and_window_states() {
         let report = replica.json(&["workspace", "readiness", "--json"]);
         row(report["rows"].as_array().unwrap(), "drain").clone()
     };
+    db.execute(
+        "UPDATE job_runs SET pid = NULL, pid_start_time = NULL WHERE run_id = 'jrun-readiness'",
+        [],
+    )
+    .unwrap();
+    let unknown = drain();
+    assert_eq!(unknown["state"], "warn", "{unknown}");
+    assert_eq!(unknown["checks"], serde_json::json!(["fleet-drains"]));
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead_pid = child.id();
+    child.wait().unwrap();
+    db.execute(
+        "UPDATE job_runs SET pid = ?1 WHERE run_id = 'jrun-readiness'",
+        [dead_pid],
+    )
+    .unwrap();
+    let dead = drain();
+    assert_eq!(dead["state"], "skipped", "{dead}");
+    assert_eq!(dead["message"], "no pull window is live");
+    let recorded: (String, u32) = db
+        .query_row(
+            "SELECT state, pid FROM job_runs WHERE run_id = 'jrun-readiness'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(recorded, ("running".into(), dead_pid));
+    db.execute(
+        "UPDATE job_runs SET pid = ?1, pid_start_time = ?2 WHERE run_id = 'jrun-readiness'",
+        rusqlite::params![pid, token],
+    )
+    .unwrap();
     let live = drain();
     assert_eq!(live["state"], "pass", "{live}");
     assert_eq!(live["message"], "pull drain jrun-readiness is live");

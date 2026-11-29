@@ -4,12 +4,16 @@
 //!
 //! Every row is read from a check Orbit already has: the registry, doctor's
 //! `hosts`, `forge-remote`, `provider-auth`, `clock-unit` and `pull-*` probes,
-//! the owner preflight `orbit run auto --pull` runs, and `live_pull_drain`'s
-//! read of the replica workspace's running pull-drain record and stored state.
-//! The report adds no check of its own; it maps each check's state onto `pass`,
+//! the owner preflight `orbit run auto --pull` runs, and the replica workspace's
+//! pull-drain record, process identity and stored state. It maps each check onto `pass`,
 //! `warn`, `fail` or `skipped` and keeps its message and fix.
 
+use orbit_common::process::identity::{
+    ProbeOutcome, ProcessLiveness, is_stable_token, probe_process_liveness,
+    probe_process_start_identity, stable_tokens_match,
+};
 use orbit_common::{Env, OrbitError};
+use orbit_types::workflow::JobRunState;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::Serialize;
 use std::time::{Duration, Instant};
@@ -18,8 +22,8 @@ use crate::Core;
 use crate::app::doctor::{
     Host, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
 };
+use crate::application::contracts::PULL_DRAIN_JOB;
 use crate::unit::distributed::resolve_pull_destination;
-use crate::unit::workspace_auto::live_pull_drain;
 
 /// The report's rows, in order.
 pub const READINESS_ROWS: [&str; 8] = [
@@ -43,6 +47,13 @@ const OWNER_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Runs doctor's probe named by its argument, or `None` when this build has
 /// no probe of that name.
 type DoctorProbe<'a> = dyn Fn(&str) -> Option<Vec<WorkspaceDoctorResult>> + Sync + 'a;
+
+/// The report verifies the worker identity without reconciling durable runs.
+enum PullWindow {
+    Live(String, bool),
+    Unknown,
+    None,
+}
 
 /// One row's outcome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -192,21 +203,57 @@ pub(super) fn report(
             })
         });
         let drain = scope.spawn(|| {
-            // The shared lookup tolerates unreadable state for other callers.
-            // Read it strictly here so an unknown stop state cannot look live.
-            drain_row(live_pull_drain(runtime).and_then(|window| {
-                window
-                    .map(|drain| {
-                        let state = runtime.stores().jobs().read_run_state(&drain.run_id)?;
-                        Ok((
-                            drain.run_id,
-                            state.is_some_and(|state| {
-                                state.pull_drain.drain_admissions_stop.is_some()
-                            }),
-                        ))
-                    })
-                    .transpose()
-            }))
+            let read = || -> Result<PullWindow, OrbitError> {
+                let runs = runtime
+                    .stores()
+                    .jobs()
+                    .list_pending_or_running_job_runs(PULL_DRAIN_JOB)?;
+                let mut unknown = false;
+                for run in runs
+                    .into_iter()
+                    .filter(|run| run.state == JobRunState::Running)
+                {
+                    let Some(pid) = run.pid else {
+                        unknown = true;
+                        continue;
+                    };
+                    let token = run.pid_start_time.as_deref();
+                    match probe_process_liveness(pid, token) {
+                        ProcessLiveness::Exited => continue,
+                        ProcessLiveness::Unknown => {
+                            unknown = true;
+                            continue;
+                        }
+                        ProcessLiveness::Alive => {}
+                    }
+                    // The general liveness probe conservatively calls an unverifiable PID
+                    // alive. A public live claim requires a matching process identity.
+                    let verified =
+                        token
+                            .filter(|token| is_stable_token(token))
+                            .is_some_and(|token| match probe_process_start_identity(pid) {
+                                ProbeOutcome::Token(current) => {
+                                    stable_tokens_match(token, &current)
+                                }
+                                _ => false,
+                            });
+                    if !verified {
+                        unknown = true;
+                        continue;
+                    }
+                    let state = runtime.stores().jobs().read_run_state(&run.run_id)?;
+                    return Ok(PullWindow::Live(
+                        run.run_id,
+                        state.is_some_and(|state| state.pull_drain.drain_admissions_stop.is_some()),
+                    ));
+                }
+                Ok(if unknown {
+                    PullWindow::Unknown
+                } else {
+                    PullWindow::None
+                })
+            };
+            drain_row(read())
         });
         [
             owner_host,
@@ -387,14 +434,12 @@ fn owner_probe_row(
     }
 }
 
-/// `drain`: informational, from the replica workspace's running pull-drain
-/// record and stored state read by `live_pull_drain`. The report keeps its
-/// public `fleet-drains` check label.
-fn drain_row(read: Result<Option<(String, bool)>, OrbitError>) -> ReadinessRow {
+/// `drain` retains its public `fleet-drains` check label.
+fn drain_row(read: Result<PullWindow, OrbitError>) -> ReadinessRow {
     let checks = vec!["fleet-drains".to_string()];
     match read {
         Ok(window) => match window {
-            Some((run_id, stopped)) => ReadinessRow {
+            PullWindow::Live(run_id, stopped) => ReadinessRow {
                 name: "drain",
                 state: ReadinessState::Pass,
                 message: if stopped {
@@ -405,7 +450,14 @@ fn drain_row(read: Result<Option<(String, bool)>, OrbitError>) -> ReadinessRow {
                 fix: None,
                 checks,
             },
-            None => ReadinessRow {
+            PullWindow::Unknown => ReadinessRow {
+                name: "drain",
+                state: ReadinessState::Warn,
+                message: "pull window liveness cannot be verified".to_string(),
+                fix: None,
+                checks,
+            },
+            PullWindow::None => ReadinessRow {
                 name: "drain",
                 state: ReadinessState::Skipped,
                 message: "no pull window is live".to_string(),
