@@ -26,6 +26,12 @@ use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 
 const FRICTION: &str = "orbit.friction.add";
 
+struct RecoveryLaunchPath<'a> {
+    name: &'a str,
+    env: &'a [(String, String)],
+    entry_point: ToolEntryPoint,
+}
+
 /// What the engine hands the recovery provider: the crew's allowlisted
 /// environment with any outer broker replaced by this run's own.
 fn provider_env(socket: &Path) -> Vec<(String, String)> {
@@ -99,25 +105,41 @@ fn recovery_friction_reaches_the_owner_from_every_launch_path() {
     // A `proc.spawn` child that runs `orbit tool run`, which itself spawns.
     let respawned = proc_spawn_env(&spawned);
 
-    let paths: [(&str, &[(String, String)], ToolEntryPoint); 6] = [
-        ("provider shell", &provider, ToolEntryPoint::Cli),
-        (
-            "orbit tool run from the shell",
-            &provider,
-            ToolEntryPoint::Cli,
-        ),
-        ("provider MCP server", &provider, ToolEntryPoint::Mcp),
-        ("codex MCP server", &codex_mcp, ToolEntryPoint::Mcp),
-        ("proc.spawn", &spawned, ToolEntryPoint::Cli),
-        (
-            "proc.spawn from a proc.spawn",
-            &respawned,
-            ToolEntryPoint::Cli,
-        ),
+    let paths = [
+        RecoveryLaunchPath {
+            name: "provider shell",
+            env: &provider,
+            entry_point: ToolEntryPoint::Cli,
+        },
+        RecoveryLaunchPath {
+            name: "orbit tool run from the shell",
+            env: &provider,
+            entry_point: ToolEntryPoint::Cli,
+        },
+        RecoveryLaunchPath {
+            name: "provider MCP server",
+            env: &provider,
+            entry_point: ToolEntryPoint::Mcp,
+        },
+        RecoveryLaunchPath {
+            name: "codex MCP server",
+            env: &codex_mcp,
+            entry_point: ToolEntryPoint::Mcp,
+        },
+        RecoveryLaunchPath {
+            name: "proc.spawn",
+            env: &spawned,
+            entry_point: ToolEntryPoint::Cli,
+        },
+        RecoveryLaunchPath {
+            name: "proc.spawn from a proc.spawn",
+            env: &respawned,
+            entry_point: ToolEntryPoint::Cli,
+        },
     ];
-    for (index, (path, env, entry_point)) in paths.into_iter().enumerate() {
-        friction(&fixture, env, entry_point);
-        assert_eq!(recorded(&fixture), index + 1, "{path}");
+    for (index, path) in paths.into_iter().enumerate() {
+        friction(&fixture, path.env, path.entry_point);
+        assert_eq!(recorded(&fixture), index + 1, "{}", path.name);
     }
 }
 
