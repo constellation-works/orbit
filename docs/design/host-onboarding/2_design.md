@@ -150,7 +150,7 @@ Each step lands alone and is useful without the next.
 1. **Membership view — done** [ORB-30349]. The table, the conflict mark, and the command in `not registered` cells.
 2. **Readiness report — done** [ORB-30350]. The operation, the route, `orbit workspace readiness`, and the report in replica cells.
 3. **Register action — done** [ORB-30351]. The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form. Route fields, codes and the audit row: [host commands](../host-registry/specs/host-commands.md#replica-registration-and-the-owners-host-entry).
-4. **Start pulling — done** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.
+4. **Start pulling — done** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target, addressed by the target's machine ID rather than its mutable name, so a renamed or reassigned alias cannot send the drain to another host and a removed machine is refused [ORB-30621].
 
 Verification:
 
