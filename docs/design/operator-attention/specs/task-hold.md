@@ -17,10 +17,10 @@ last_updated: 2026-11-28
 A **hold** records a short reason and release condition for a task tagged `no-drain`,
 along with who set it and when. The first phase accepts and reads holds alongside tag-only
 writes, and the second gives a backlog task that only the tag keeps out of a drain one
-`held_ready` attention item. Both are built; the dashboard remains a later phase. A proposed
-refusal to add `no-drain` without a hold was rejected ([ORB-29662]). The operator approved
-the staged design on 2026-11-28 ([ORB-29623]). The [phasing](#phasing) below tracks attention
-and dashboard work separately.
+`held_ready` attention item. All three phases are built, including the dashboard hold readout
+and the hold prompt in the tag control. A proposed refusal to add `no-drain` without a hold
+was rejected ([ORB-29662]). The operator approved the staged design on 2026-11-28
+([ORB-29623]). The [phasing](#phasing) below records the three shipped phases.
 
 ## Why This Exists
 
@@ -183,8 +183,8 @@ reader who wants only the unexplained holds asks for `--kind held_ready --severi
 
 ## Phasing
 
-The hold record, attention item and dashboard are separate phases. A tag-only write remains
-valid throughout; a writer can add a hold when it has a reason and release condition.
+The hold record, attention item and dashboard shipped in separate phases. A tag-only write
+remains valid; a writer can add a hold when it has a reason and release condition.
 
 1. **The record, with an optional input** ([ORB-29656]). The `hold` field, the `hold` input on
    add and update, the CLI flags, the history events, the readouts in `orbit.task.show`,
