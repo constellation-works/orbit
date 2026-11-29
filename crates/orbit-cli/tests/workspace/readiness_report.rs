@@ -542,6 +542,68 @@ fn replica_readiness_creates_migrates_reconciles_and_audits_nothing() {
     );
 }
 
+#[test]
+fn replica_readiness_reports_pull_state_read_errors_and_window_states() {
+    let replica = Fixture::new(
+        Some("https://github.com/example/readiness.git"),
+        &["--role", "replica", "--owner", OWNER_MACHINE],
+    );
+    let workspace = replica.json(&["workspace", "show", "--json"]);
+    let workspace_id = workspace["workspace"]["id"].as_str().unwrap();
+    let db = rusqlite::Connection::open(replica.home.join(".orbit/orbit.db")).unwrap();
+    db.execute(
+        "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, scheduled_at, created_at) VALUES ('jrun-readiness', ?1, 'workspace_pull_pipeline', 1, 'running', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        [workspace_id],
+    ).unwrap();
+    let cache = replica.home.join(".orbit/cache");
+    fs::create_dir_all(&cache).unwrap();
+    let history = cache.join("host-resource-pressure.json");
+    let lock = cache.join(".host-resource-pressure.json.lock");
+    fs::write(&history, b"existing pressure history").unwrap();
+    let drain = || {
+        let report = replica.json(&["workspace", "readiness", "--json"]);
+        row(report["rows"].as_array().unwrap(), "drain").clone()
+    };
+    let live = drain();
+    assert_eq!(live["state"], "pass", "{live}");
+    assert_eq!(live["message"], "pull drain jrun-readiness is live");
+
+    let mut state = orbit_types::workflow::PipelineState::new(
+        "jrun-readiness".into(),
+        "workspace_pull_pipeline".into(),
+        serde_json::json!({}),
+    );
+    state.set_drain_admissions_stop("operator".into(), None);
+    db.execute(
+        "INSERT INTO job_run_states (workspace_id, run_id, pipeline_state_json) VALUES (?1, 'jrun-readiness', ?2)",
+        rusqlite::params![workspace_id, serde_json::to_string(&state).unwrap()],
+    ).unwrap();
+    let stopped = drain();
+    assert_eq!(stopped["state"], "pass", "{stopped}");
+    assert_eq!(
+        stopped["message"],
+        "pull drain jrun-readiness is live with admissions stopped"
+    );
+
+    db.execute(
+        "UPDATE job_run_states SET pipeline_state_json = '{' \
+         WHERE workspace_id = ?1 AND run_id = 'jrun-readiness'",
+        [workspace_id],
+    )
+    .unwrap();
+    let unreadable = drain();
+    assert_eq!(unreadable["state"], "warn", "{unreadable}");
+    assert!(
+        unreadable["message"]
+            .as_str()
+            .unwrap()
+            .contains("invalid pipeline_state_json"),
+        "{unreadable}"
+    );
+    assert_eq!(fs::read(history).unwrap(), b"existing pressure history");
+    assert!(!lock.exists());
+}
+
 /// Readiness on a replica whose directories are made unwritable with
 /// `dir_mode`, then restored.
 #[cfg(unix)]
