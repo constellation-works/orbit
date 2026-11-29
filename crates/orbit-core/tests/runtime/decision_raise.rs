@@ -893,8 +893,167 @@ fn replica_answer_refuses_at_public_surface_without_reading_or_applying() {
     );
 }
 
+/// Answered plugin request whose apply still reads pending, written by
+/// `writer_pid`, answered `answered_ago` ago with a one-second timeout.
+fn seed_pending_apply(
+    fx: &Fixture,
+    writer_pid: u32,
+    answered_ago: chrono::Duration,
+    outcome: Option<orbit_types::task::DecisionApplyOutcome>,
+) -> String {
+    use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+    use orbit_engine::RunLifecycle;
+    use orbit_types::task::{
+        DECISION_APPLIED_EVENT, DecisionAnswer, DecisionApplied, DecisionApplyRecord,
+        DecisionApplyState, DecisionBinding, DecisionGate, DecisionRequest, DecisionResolution,
+        PluginApply, TaskHistoryEntry,
+    };
+
+    let task_id = fx.task("Pending plugin apply", "dk");
+    let answered_at = chrono::Utc::now() - answered_ago;
+    let request = DecisionRequest::new(
+        task_id.clone(),
+        DecisionGate::PluginRequest,
+        vec![DecisionAnswer::plain("accept", "Accept", "Apply it")],
+        DecisionBinding::PluginObject {
+            plugin: "fixture".into(),
+            subject: "item".into(),
+            revision: "rev".into(),
+            manifest_digest: "digest".into(),
+        },
+        "plugin:fixture".into(),
+        answered_at - chrono::Duration::seconds(1),
+    )
+    .with_plugin_apply(PluginApply {
+        plugin: "fixture".into(),
+        subject: "item".into(),
+        tool: "fixture.apply".into(),
+        manifest_digest: "digest".into(),
+        input: json!({}),
+        revision: "rev".into(),
+        requested_by: None,
+    });
+    let resolution = DecisionResolution {
+        request_id: request.id.clone(),
+        answer_id: "accept".into(),
+        answered_by: "human:operator".into(),
+        provenance: None,
+        note: None,
+        answered_at,
+        precedent: None,
+        model: None,
+        confirmation: None,
+        apply: Some(DecisionApplyRecord {
+            tool: "fixture.apply".into(),
+            input_sha256: "0".repeat(64),
+            revision: "rev".into(),
+            state: DecisionApplyState::Pending,
+            timeout_ms: Some(1_000),
+            writer_pid: Some(writer_pid),
+            code: None,
+            summary: None,
+            finished_at: None,
+        }),
+    };
+    let mut history = vec![
+        request.history_entry("plugin:fixture"),
+        TaskHistoryEntry::new(answered_at, "human:operator", DECISION_ANSWERED_EVENT)
+            .with_note(serde_json::to_string(&resolution).ok())
+            .with_operation_id(Some(request.id.clone())),
+    ];
+    if let Some(outcome) = outcome {
+        history.push(
+            TaskHistoryEntry::new(chrono::Utc::now(), "plugin:fixture", DECISION_APPLIED_EVENT)
+                .with_note(
+                    serde_json::to_string(&DecisionApplied {
+                        request_id: request.id.clone(),
+                        outcome,
+                        code: None,
+                        summary: None,
+                        finished_at: chrono::Utc::now(),
+                    })
+                    .ok(),
+                ),
+        );
+    }
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &task_id,
+            TaskAutomationUpdate {
+                append_history: history,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    task_id
+}
+
+/// A PID that belonged to a process that has exited.
+fn dead_pid() -> u32 {
+    let mut child = git_test_support::command()
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    pid
+}
+
+fn apply_state(runtime: &OrbitRuntime, task_id: &str) -> orbit_types::task::DecisionApplyState {
+    runtime.get_task_decision_requests(task_id).unwrap()[0]
+        .apply()
+        .unwrap()
+        .state
+}
+
+fn pending_apply_reads_by_host_and_outcome() {
+    use orbit_types::task::{DecisionApplyOutcome, DecisionApplyState};
+
+    let _operator = orbit_common::test_env::scoped([("ORBIT_OPERATOR", Some("1"))]);
+    let fx = Fixture::new();
+    let writer = fx.operator();
+    let other_host = || {
+        fx.operator()
+            .with_coordination_write_owner(Some("owner-machine".into()))
+    };
+    let pid = dead_pid();
+    let recent = chrono::Duration::seconds(1);
+
+    // The writer's host sees its own dead writer as unknown, even though the
+    // recorded deadline is still ahead.
+    let dead_writer = seed_pending_apply(&fx, pid, recent, None);
+    assert_eq!(
+        apply_state(&writer, &dead_writer),
+        DecisionApplyState::Unknown
+    );
+    // Another machine cannot probe that PID, so the apply stays pending
+    // until the recorded deadline.
+    assert_eq!(
+        apply_state(&other_host(), &dead_writer),
+        DecisionApplyState::Pending
+    );
+
+    // Past the deadline, both hosts read unknown.
+    let expired = seed_pending_apply(&fx, pid, chrono::Duration::seconds(600), None);
+    assert_eq!(apply_state(&writer, &expired), DecisionApplyState::Unknown);
+    assert_eq!(
+        apply_state(&other_host(), &expired),
+        DecisionApplyState::Unknown
+    );
+
+    // A recorded outcome wins on both hosts.
+    let applied = seed_pending_apply(&fx, pid, recent, Some(DecisionApplyOutcome::Applied));
+    assert_eq!(apply_state(&writer, &applied), DecisionApplyState::Applied);
+    assert_eq!(
+        apply_state(&other_host(), &applied),
+        DecisionApplyState::Applied
+    );
+}
+
 crate::scenario_table!(
     mutable_scenarios,
+    pending_apply_reads_by_host_and_outcome,
     replica_answer_refuses_at_public_surface_without_reading_or_applying,
     raised_decision_risk_and_category_are_stored_and_exposed,
     equivalent_questions_are_deduplicated_only_within_their_task,
