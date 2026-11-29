@@ -30,13 +30,13 @@ Stances Orbit holds across features, with the reason and the cost, one page each
 
 | Principle | Summary |
 | --- | --- |
-| [Orbit Data Handling](./principles/data-handling.md) | Orbit Data Handling — what stays on your machine, what leaves it, and to whom |
-| [Declared Footprints](./principles/declared-footprints.md) | Declared footprints normally keep parallel work on non-overlapping files, with operator overrides for local context-lock waits |
-| [Operator Admission](./principles/operator-admission.md) | Operator admission: agents propose work and the operator controls its admission and authority |
-| [Optimistic Merging](./principles/optimistic-merging.md) | Optimistic Merging: Orbit's preferred delivery mode. Merge fast, review after landing, keep the queue draining |
-| [Pilot Before Promote](./principles/pilot-before-promote.md) | Pilot before promote: a task is checked against the current code before it enters the backlog, and the pilot holds it when the brief contradicts the tree |
-| [Orbit Positioning](./principles/positioning.md) | Orbit Positioning |
-| [Refuse, Not Degrade](./principles/refuse-not-degrade.md) | Refuse, not degrade: when Orbit cannot verify a fact a step depends on, it refuses with a remediation hint and does not substitute a weaker path |
+| [Orbit Positioning](./principles/01-positioning.md) | Orbit Positioning |
+| [Orbit Data Handling](./principles/02-data-handling.md) | Orbit Data Handling — what stays on your machine, what leaves it, and to whom |
+| [Optimistic Merging](./principles/03-optimistic-merging.md) | Optimistic Merging: Orbit's preferred delivery mode. Merge fast, review after landing, keep the queue draining |
+| [Declared Footprints](./principles/04-declared-footprints.md) | Declared footprints normally keep parallel work on non-overlapping files, with operator overrides for local context-lock waits |
+| [Operator Admission](./principles/05-operator-admission.md) | Operator admission: agents propose work and the operator controls its admission and authority |
+| [Pilot Before Promote](./principles/06-pilot-before-promote.md) | Pilot before promote: a task is checked against the current code before it enters the backlog, and the pilot holds it when the brief contradicts the tree |
+| [Refuse, Not Degrade](./principles/07-refuse-not-degrade.md) | Refuse, not degrade: when Orbit cannot verify a fact a step depends on, it refuses with a remediation hint and does not substitute a weaker path |
 
 ### Lessons
 

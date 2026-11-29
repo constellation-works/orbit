@@ -137,7 +137,7 @@ key, the miss and the baseline, and `orbit run show` and `orbit run readiness` p
 `Stuck head:` line while it remains in the current live pass. Retained forecasts do not show this
 present-tense line. Admission is unchanged. `admit_memory_percent`, `profile_window`,
 `horizon_cap_minutes`, `head_max_wait_minutes` and `head_stuck_passes` are
-[deprecated](validation.md#validation-and-errors).
+[deprecated](15-validation.md#validation-and-errors).
 
 **Observing admission.** `orbit run show <drain>` renders an `Admission:`
 line from `pipeline_state.drain_last_pass.admission_forecast`: skipped

@@ -24,9 +24,9 @@ auth-failure attribution to the failing crew account. No committed implementatio
 
 ## 1. Motivation
 
-Bearing: [`[execution.env]`](../../config/execution.md#executionenv--the-agent-subprocess-environment) is an
-allowlist of names, never values; [provider usage limits](../../config/crews.md#provider-usage-limits)
-and [auth recovery probes](../../config/providers.md#executor-authentication-recovery-probes) are keyed by
+Bearing: [`[execution.env]`](../../config/10-execution.md#executionenv--the-agent-subprocess-environment) is an
+allowlist of names, never values; [provider usage limits](../../config/06-crews.md#provider-usage-limits)
+and [auth recovery probes](../../config/08-providers.md#executor-authentication-recovery-probes) are keyed by
 provider account: the provider's default login, or a crew that sets `env`.
 
 ### The gap

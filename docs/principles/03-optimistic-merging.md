@@ -14,7 +14,7 @@ Public write-up: [Delivery philosophy: optimistic merging](https://danieljhk.com
 
 ## Why: throughput
 
-Orbit ordinarily schedules declared file footprints by conflict-free availability, as [declared footprints](declared-footprints.md) sets out: a task with a nonempty `context_files` footprint is admitted when its selectors do not overlap active reservations. A named operator CLI ship can override a local context-lock wait when its reservation conflicts with existing holders; the separate live execution-claim guard still applies. A selector-free task has no file reservation.
+Orbit ordinarily schedules declared file footprints by conflict-free availability, as [declared footprints](04-declared-footprints.md) sets out: a task with a nonempty `context_files` footprint is admitted when its selectors do not overlap active reservations. A named operator CLI ship can override a local context-lock wait when its reservation conflicts with existing holders; the separate live execution-claim guard still applies. A selector-free task has no file reservation.
 
 A long review gate keeps a declared file reservation held while nothing is changing. Every queued task with an overlapping declared footprint waits, concurrency drops, and the queue stalls behind review latency rather than implementation time.
 
@@ -32,11 +32,11 @@ With after-landing review, the required checks pass before merge, then the footp
 Optimistic merging moves control earlier, to admission, rather than removing it.
 
 - **Filing is not starting.** New tasks land in `proposed`. Moving a task to `backlog` is a separate approval.
-- **Declare a footprint for file reservations.** Tasks should carry `context_files` before backlog admission ([why and limits](declared-footprints.md#in-practice)). Orbit still admits selector-free backlog tasks in some paths, but an empty context holds no file lock. Each parallel run gets its own worktree.
+- **Declare a footprint for file reservations.** Tasks should carry `context_files` before backlog admission ([why and limits](04-declared-footprints.md#in-practice)). Orbit still admits selector-free backlog tasks in some paths, but an empty context holds no file lock. Each parallel run gets its own worktree.
 
 ## What fast delivery does not give up
 
-From [Orbit Positioning](positioning.md):
+From [Orbit Positioning](01-positioning.md):
 
 - Every managed change starts as a task, and its `task_id` is in the commit message, so intent stays traceable.
 - Inspectable audit records cover commands, workflow runs, and captured provider/tool activity; the [auditability design](../design/auditability/1_overview.md) describes coverage limits. When auditability conflicts with speed, ergonomics or features, auditability wins.
@@ -44,7 +44,7 @@ From [Orbit Positioning](positioning.md):
 
 ## Other review modes
 
-Optimistic merging is the preferred default, not the only option. Operators who want a gate can enable one review layer before landing (`review.timing` selects one; see [configuration reference](../config/review.md#review-and-operation--automatic-review)):
+Optimistic merging is the preferred default, not the only option. Operators who want a gate can enable one review layer before landing (`review.timing` selects one; see [configuration reference](../config/11-review.md#review-and-operation--automatic-review)):
 
 | Mode | Config | Behaviour |
 | --- | --- | --- |

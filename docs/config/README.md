@@ -8,23 +8,26 @@ last_validated: 2026-11-22
 
 Reference for Orbit's `config.toml`: every fixed key, its default and what it does. `orbit config keys` prints the same keys with descriptions. `orbit init` writes a minimal template, [`crates/orbit-config/assets/default-config.toml`](../../crates/orbit-config/assets/default-config.toml), with the agent environment allowlist, the Codex sandbox mode, review-skip mappings for shipped auto-task provenance tags, and the `[workflow]` table its crew keys go into; this page is the reference. The website has a shorter overview under [Reference › Configuration](https://orbit-cli.com/reference/config/). To add an execution lane rather than configure a shipped one, see the [executor onboarding runbook](../runbooks/RB-08-executor-onboarding.md).
 
+Pages use lowercase, hyphenated names prefixed with a two-digit number. Assign the next free
+number to a new page and never reuse a number. This README keeps its name.
+
 ## Configuration reference
 
-- [Environment variables](environment.md)
-- [Machine configuration](machine.md)
-- [Workflow configuration](workflow.md)
-- [Workflow tags](workflow-tags.md)
-- [Workflow validation](workflow-validation.md)
-- [Crews and crew selection](crews.md)
-- [Crew routing for failure and recovery](crew-recovery.md)
-- [Providers and executors](providers.md)
-- [Sandbox configuration](sandbox.md)
-- [Execution configuration](execution.md)
-- [Review and completion](review.md)
-- [Pull requests, commits, and branches](delivery.md)
-- [Operational settings and limits](operations.md)
-- [Experiments, workspace seeding, and plugins](extensions.md)
-- [Validation and errors](validation.md)
+- [Environment variables](01-environment.md)
+- [Machine configuration](02-machine.md)
+- [Workflow configuration](03-workflow.md)
+- [Workflow tags](04-workflow-tags.md)
+- [Workflow validation](05-workflow-validation.md)
+- [Crews and crew selection](06-crews.md)
+- [Crew routing for failure and recovery](07-crew-recovery.md)
+- [Providers and executors](08-providers.md)
+- [Sandbox configuration](09-sandbox.md)
+- [Execution configuration](10-execution.md)
+- [Review and completion](11-review.md)
+- [Pull requests, commits, and branches](12-delivery.md)
+- [Operational settings and limits](13-operations.md)
+- [Experiments, workspace seeding, and plugins](14-extensions.md)
+- [Validation and errors](15-validation.md)
 
 ## Where config lives
 
@@ -58,7 +61,7 @@ Both config files must be regular files. Runtime loads and workspace plugin-togg
 - **Tables** layer down to individual settings; **scalars and arrays** replace the global value.
 - **Named crews** layer by crew name and field: a workspace `[crews.sol]` holding only `model = "gpt-6-astra"` overrides that one field of the global `sol` crew.
 - **Security keys** (`execution.codex.sandbox`, `execution.codex.approval_policy`, `execution.env.pass`) never inherit from global once a workspace file exists; an omitted one takes its built-in default. A workspace file holding only `[plugin_enablement]` does not count, so those keys keep inheriting.
-- `[machine]` and each crew's [`env`](crews.md#per-crew-credentials-env) are global-only and `[plugin_enablement]` workspace-only; any of them in the wrong file is refused at load, naming the file. A `[plugin_enablement]` table in the global file is a typed `host_configuration` error naming the host and file (not the caller's `invalid_input`), so a follower whose remote call the owner serves is classified by final recovery as transient infrastructure and requeues once the table is removed. `orbit doctor` (and the dashboard's Doctor panel, which runs the same probes) reports it as the `plugin-enablement` check with the exact fix: remove the table from the global file; host enablement is `orbit plugin enable|disable <plugin>` and a per-workspace toggle adds `--scope workspace`. Because the table stops the runtime from opening, a plain `orbit doctor` reads it straight from the global config this invocation would load — `~/.orbit/config.toml` by default, or the config under the resolved `--root`/`ORBIT_ROOT` data directory (including an initialized `<checkout>/.orbit` child for `--root <checkout>`) — and reports that check (plus a `runtime` row saying no other check ran) instead of the bare refusal; every other command, and doctor's repair flags and subcommands, keep failing closed.
+- `[machine]` and each crew's [`env`](06-crews.md#per-crew-credentials-env) are global-only and `[plugin_enablement]` workspace-only; any of them in the wrong file is refused at load, naming the file. A `[plugin_enablement]` table in the global file is a typed `host_configuration` error naming the host and file (not the caller's `invalid_input`), so a follower whose remote call the owner serves is classified by final recovery as transient infrastructure and requeues once the table is removed. `orbit doctor` (and the dashboard's Doctor panel, which runs the same probes) reports it as the `plugin-enablement` check with the exact fix: remove the table from the global file; host enablement is `orbit plugin enable|disable <plugin>` and a per-workspace toggle adds `--scope workspace`. Because the table stops the runtime from opening, a plain `orbit doctor` reads it straight from the global config this invocation would load — `~/.orbit/config.toml` by default, or the config under the resolved `--root`/`ORBIT_ROOT` data directory (including an initialized `<checkout>/.orbit` child for `--root <checkout>`) — and reports that check (plus a `runtime` row saying no other check ran) instead of the bare refusal; every other command, and doctor's repair flags and subcommands, keep failing closed.
 
 `.orbit/config.yaml` (it stores `workspace_id`) is the workspace identity file, not runtime config.
 
@@ -112,6 +115,6 @@ The digest's default window and the ledger-cost span for a decline are fixed at 
 decline suppresses proposals for 30 days by default; `--days` overrides the duration for
 that individual decline. A declined record reopens early only when its cost within the window
 doubles. `resident.evolution.window_days` and `decline_suppress_days`, which set these defaults
-before, are [deprecated](validation.md#validation-and-errors), as are the removed pass's thresholds
+before, are [deprecated](15-validation.md#validation-and-errors), as are the removed pass's thresholds
 (`min_occurrences`, `min_distinct_cycles`, `min_distinct_mandates`, `min_cost_minutes`,
 `max_proposals`).

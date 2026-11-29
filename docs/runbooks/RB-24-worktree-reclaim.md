@@ -72,7 +72,7 @@ declare caches and build output: evidence matching a declaration is reclaimable.
 ## Host validation output
 
 Workspaces opt into managed host output through
-`workflow.validation_env.build_output_env` ([contract](../config/workflow-validation.md#workspace-build-output)).
+`workflow.validation_env.build_output_env` ([contract](../config/05-workflow-validation.md#workspace-build-output)).
 Required validation and host evidence then build into
 `<primary-repository>/.orbit/state/host-validation-targets/<sha256(canonical-checkout)>`,
 outside the checkout ([host build isolation](RB-05-compiler-cache.md#host-validation-builds-apart)).

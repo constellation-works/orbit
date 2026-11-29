@@ -127,7 +127,7 @@ a second time.
 | Operating a blocked review | [Review gate runbook](../../runbooks/RB-16-review-gate.md) | [ORB-13989] |
 | What a validation record establishes | [Design §4](./2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545) | [ORB-11528], [ORB-11545] |
 | After-landing scheduling and coverage consumers | [Delivery automation operations](../automation-triggers/references/operations.md) | [ORB-11331] |
-| `[operation]` key reference | [configuration reference](../../config/review.md#review-and-operation--automatic-review) | [ORB-11333] |
+| `[operation]` key reference | [configuration reference](../../config/11-review.md#review-and-operation--automatic-review) | [ORB-11333] |
 
 ## Task References
 

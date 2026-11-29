@@ -34,7 +34,7 @@ before it runs. The `task_pilot_pipeline` job runs `prepare_task_pilot`, fans `t
 out over partitions of one to five tasks, then validates the results in the deterministic
 `apply_task_pilot_results` step, with one repair pass for invalid assessments. The pilot is
 triggered by the `preparation_eligible` state trigger (`assets/routines/task_pilot.yaml`),
-with freshness governed by [`[workflow.task_pilot_freshness]`](../../../config/workflow.md#workflowtask_pilot_freshness--when-a-task-is-piloted-again). An applied
+with freshness governed by [`[workflow.task_pilot_freshness]`](../../../config/03-workflow.md#workflowtask_pilot_freshness--when-a-task-is-piloted-again). An applied
 assessment is not automatically repeated through the routine after a material change; an `--approve-proposed` drain repilots a stale assessment automatically when its certified description/criteria or other material drifted, and scheduled discovery does so only when its description/criteria drifted (each when no live execution claim holds the task); otherwise use `orbit task repilot` to request another pilot. It runs on the cheap
 `workflow.purpose_crews.task_pilot` pool, is a `require_response_envelope: true` activity,
 and already returns `context_files_after`, the task's lock footprint.

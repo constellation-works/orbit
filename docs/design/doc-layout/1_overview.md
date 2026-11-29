@@ -129,10 +129,10 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 - [ORB-29292] — split `docs/CONFIG.md` into `docs/config/` (done).
 - [ORB-29306] — wrote the original scope, now this overview and its design.
 - [ORB-29310] — created `docs/principles/`, moved the three root pages, and added the Principles index and root rule (done).
-- [ORB-29312] — wrote `docs/principles/declared-footprints.md` (done).
-- [ORB-29313] — wrote `docs/principles/operator-admission.md` and trimmed `docs/principles/positioning.md` (done).
-- [ORB-29314] — wrote `docs/principles/pilot-before-promote.md` (done).
-- [ORB-29315] — wrote `docs/principles/refuse-not-degrade.md` (done).
+- [ORB-29312] — wrote `docs/principles/04-declared-footprints.md` (done).
+- [ORB-29313] — wrote `docs/principles/05-operator-admission.md` and trimmed `docs/principles/01-positioning.md` (done).
+- [ORB-29314] — wrote `docs/principles/06-pilot-before-promote.md` (done).
+- [ORB-29315] — wrote `docs/principles/07-refuse-not-degrade.md` (done).
 - [ORB-29316] — added `docs/development/operating-model.md` (done).
 - [ORB-29729] — linked the Tasks concept from `docs/development/operating-model.md` (done).
 
