@@ -1142,11 +1142,28 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   receipts without that revision leave the task blocked for explicit recovery.
   External prerequisites, `environment` (missing validation tools or
   `validation_route_unavailable`) and `owner_route` (the leaf cannot reach its
-  owner), keep release evidence but also block the task immediately. Read the
-  leaf error in `orbit attention`, resolve the prerequisite and explicitly
-  requeue the task. No automatic blocked-task recovery runs and no release
-  budget is spent on these holds. The remaining classes release the claim: the task goes back to `backlog` with a
-  comment naming the class and the reason. These classes are
+  owner), keep release evidence but also block the task immediately, except an
+  `environment` release that carries an OS requirement (below). Read the leaf
+  error in `orbit attention`, resolve the prerequisite and explicitly requeue
+  the task. No automatic blocked-task recovery runs and no release budget is
+  spent on these holds. An `environment` release with an OS requirement returns
+  the task to `backlog` by itself when all of these hold: the release came from
+  a claimed leaf rather than the owner's own run; the owner understands the
+  field (an older owner holds the task for an operator); the blocker's
+  `requires_os` (`linux`, `macos` or `windows`, see
+  [agent-declared blockers](../config/workflow-validation.md#agent-declared-blockers-stop-the-run))
+  names an OS other than the leaf's host; and the task's `os:` tags are absent
+  or include that OS. The owner keeps the candidate, replaces the task's `os:`
+  tags with that OS's single tag (other tags stay), and records history event
+  `os_requirement_requeued` with the blocker. This is not a host failure: the
+  drain keeps pulling other work, and a host of that OS takes the task once it
+  pulls. No operator step is needed unless no host of that OS is available. The
+  release blocks the task instead, for an operator to fix the cause and requeue,
+  when the run is the owner's own, the owner predates the field, the task's
+  `os:` tags name only other hosts, the blocker names no known OS, or the host
+  already runs the named OS.
+  The remaining classes release the claim: the task goes back to `backlog` with
+  a comment naming the class and the reason. These classes are
   `operator_cancel` (`orbit run cancel <leaf-run>` or the dashboard's cancel,
   with its reason; `--block` fails the claim and blocks the task instead), `provider` (the CLI failed authentication or its model was
   at capacity), `baseline_red` (required validation fails
@@ -1193,7 +1210,9 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   it as `deferred`.
   After `environment` or `owner_route` — failures of the host itself — it requests
   no more work at all for its window (`host_suppressed:` refusal,
-  `crews.host_suppressed`); fix the host and start a new drain. An owner whose
+  `crews.host_suppressed`); fix the host and start a new drain. An `environment`
+  release that requeues its task under an OS requirement is not a host failure
+  and suppresses neither the host nor its crew (above). An owner whose
   store stayed locked is not one of these: its `transient` release backs the
   drain off briefly instead (`owner_busy_backoff`, above), and only repeated
   episodes suppress the host, with guidance to clear the owner's lock holders. In either
