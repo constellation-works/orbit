@@ -75,10 +75,12 @@ orbit workspace init --role replica --owner <owner-machine-id>
 orbit workspace readiness
 ```
 
-`orbit workspace readiness` runs on the replica and checks what must hold
-before the first pull. Its `owner-probe` row asks the owner whether it admits
-this replica, a read-only check that submits nothing, so the report also gives
-the first reason a real pull would be refused. Each row gives its state and,
+`orbit workspace readiness` runs on the replica and reports checks relevant to
+starting a pull. Its `owner-probe` row is an owner preflight: it asks whether
+the owner admits this replica, using a read-only check that submits nothing.
+This diagnostic does not guarantee that the pull will start. Pull startup runs
+earlier local checks, including crew availability and Git protection, which
+can refuse before contacting the owner. Each row reports its own state and,
 when it fails, the command that fixes it. The command exits 1 when a row fails;
 rerun it after each fix, or add `--json` for the full report.
 
