@@ -1,7 +1,7 @@
 ---
 type: pattern
 summary: "Command Pattern"
-last_validated: 2026-11-12
+last_validated: 2026-11-28
 ---
 # Command Pattern
 
@@ -14,7 +14,19 @@ pub trait Tool: Send + Sync {
     fn declared_id_route(&self) -> McpIdRouteDeclaration {
         McpIdRouteDeclaration::Unspecified
     }
+    fn input_aliases(&self) -> Vec<(&'static str, &'static str)> {
+        Vec::new()
+    }
     fn execution_kind(&self) -> ToolExecutionKind { ToolExecutionKind::Mutating }
+    fn execute_with_input_check(
+        &self,
+        ctx: &ToolContext,
+        input: Value,
+        check: &dyn Fn(&Value) -> Result<(), OrbitError>,
+    ) -> Result<Value, OrbitError> {
+        check(&input)?;
+        self.execute(ctx, input)
+    }
     fn execute(&self, ctx: &ToolContext, input: Value) -> Result<Value, OrbitError>;
 }
 ```
@@ -27,8 +39,8 @@ Destructive CLI commands never prompt or read stdin. New irreversible single act
 `--confirm` and refuse before mutation when it is absent. A migration or bulk
 cleanup command is non-destructive by default (report/dry-run) and uses
 `--confirm` to apply. Existing spellings may remain as compatibility aliases
-(`--yes` for worktree and temporary-file GC, `--apply` for audit, runs and
-journal GC, `--yes` for plugin removal). New commands must not introduce
+(`--yes` for worktree, temporary-file and deployment GC, `--apply` for audit,
+runs and journal GC, and `--yes` for plugin removal). New commands must not introduce
 another confirmation spelling. Reversible mutations should
 instead document and test their recovery command.
 
