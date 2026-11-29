@@ -69,11 +69,14 @@ fn held_reviewer_push_fixture() -> (Fixture, PathBuf, String) {
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefOid"] = json!(reviewed);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.record_failure_activity("pr_failure_handoff".into(), SETTLE.into(), output);
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.state = state;
-    let mut run = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let mut run =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     run.state = JobRunState::Held;
     run.pid = None;
     run.pid_start_time = None;
@@ -105,24 +108,29 @@ fn held_reviewer_push_fixture() -> (Fixture, PathBuf, String) {
             )
             .unwrap()
     );
-    f.source = f.runtime.show_job_run_observed(&run.run_id).unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
     f.head = reviewed;
     green_forge(&mut f);
     (f, checkout, published)
 }
 
 fn rewrite_receipt(f: &Fixture, edit: impl FnOnce(&mut Value)) -> Value {
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let original = serde_json::to_value(&state).unwrap();
     edit(&mut state.failure_activity_checkpoint.as_mut().unwrap().output);
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     original
 }
 
 fn restore_receipt(f: &Fixture, original: Value) {
-    f.runtime
-        .write_run_state(&f.source.run_id, &serde_json::from_value(original).unwrap())
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &f.runtime,
+        &f.source.run_id,
+        &serde_json::from_value(original).unwrap(),
+    )
+    .unwrap();
 }
 
 /// Move `branch` in `repo` to `sha` (local ref or, through a push, the remote).
@@ -202,7 +210,8 @@ fn unattested_or_moved_reviewer_heads_stay_refused() {
         restore_receipt(&f, original);
     }
     // An active owner.
-    let stopped = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let stopped =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     let mut live = stopped.clone();
     live.state = JobRunState::Running;
     live.pid = Some(std::process::id());
@@ -295,11 +304,14 @@ fn a_rejected_landing_review_requeue_resumes_the_preserved_fix_commit() {
     answer["headRefOid"] = json!(published);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
 
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.record_failure_activity("pr_failure_handoff".into(), SETTLE.into(), output.clone());
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.state = state;
-    let mut run = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let mut run =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     run.state = JobRunState::Held;
     run.pid = None;
     run.pid_start_time = None;
@@ -331,7 +343,7 @@ fn a_rejected_landing_review_requeue_resumes_the_preserved_fix_commit() {
             )
             .unwrap()
     );
-    f.source = f.runtime.show_job_run_observed(&run.run_id).unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
     green_forge(&mut f);
 
     // Tampered preservation attestation is refused rather than trusted.
@@ -424,7 +436,9 @@ fn failed_landing_fixture(failed: &str) -> (Fixture, PathBuf, String, String) {
         });
         published_owner::checkpoint(&f, &f.source.run_id, 9, VALIDATE, validate_output);
     }
-    f.state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    f.state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
 
     let (activity, message) = if failed == VALIDATE {
         (
@@ -468,18 +482,21 @@ fn failed_landing_fixture(failed: &str) -> (Fixture, PathBuf, String, String) {
     );
 
     escalate(&f, &f.source.run_id);
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.record_failure_activity("pr_failure_handoff".into(), failed.into(), handoff);
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.state = state;
 
-    let mut run = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let mut run =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     run.state = JobRunState::Failed;
     run.pid = None;
     run.pid_start_time = None;
     run.finished_at = Some(Utc::now());
     save_run(&f, &run);
-    f.source = f.runtime.show_job_run_observed(&run.run_id).unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
     green_forge(&mut f);
     (f, checkout, published, reviewed)
 }
@@ -597,16 +614,18 @@ fn failed_landing_refusals(failed: &str) {
     let (f, checkout, published, reviewed) = failed_landing_fixture(failed);
     git(&checkout, &["checkout", "--quiet", "--detach"]);
     let branch = f.branch.clone();
-    let clean_state =
-        serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap();
+    let clean_state = serde_json::to_value(
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+    )
+    .unwrap();
     let clean_answer = std::fs::read_to_string(&f.answer).unwrap();
     let restore = |f: &Fixture| {
-        f.runtime
-            .write_run_state(
-                &f.source.run_id,
-                &serde_json::from_value(clean_state.clone()).unwrap(),
-            )
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            &f.runtime,
+            &f.source.run_id,
+            &serde_json::from_value(clean_state.clone()).unwrap(),
+        )
+        .unwrap();
         std::fs::write(&f.answer, &clean_answer).unwrap();
         force_branch(&f.repo, &branch, &reviewed, false);
         force_branch(&checkout, &branch, &published, true);
@@ -629,9 +648,11 @@ fn failed_landing_refusals(failed: &str) {
         );
     };
     let edit_state = |f: &Fixture, edit: &dyn Fn(&mut orbit_types::workflow::PipelineState)| {
-        let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         edit(&mut state);
-        f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     };
 
     // 1. Completed landing_push (output present and step succeeded, or either alone).
@@ -777,7 +798,8 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     )
     .unwrap();
 
-    let mut run = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let mut run =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     run.input = Some(json!({
         "task_ids": [f.task],
         "completion": "review",
@@ -786,9 +808,11 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     run.state = JobRunState::Success;
     run.finished_at = Some(Utc::now());
     save_run(&f, &run);
-    f.source = f.runtime.show_job_run_observed(&run.run_id).unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
 
-    let mut state = f.runtime.read_run_state(&run.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &run.run_id)
+        .unwrap()
+        .unwrap();
     state.initial_input = run.input.clone().unwrap();
     let steps = [
         (
@@ -815,7 +839,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     }
     assert!(state.compact_for_terminal(JobRunState::Success));
     assert!(state.skipped_steps.is_empty());
-    f.runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &state).unwrap();
     f.state = state;
 
     // The PR went red after `watch_checks`.
@@ -842,9 +866,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     uncompacted_null.step_output_pointers.remove(&12);
     uncompacted_null.record_step(12, JobRunState::Success, Some(Value::Null), None);
     uncompacted_null.record_pipeline_output(LANDING_PUSH, Value::Null);
-    f.runtime
-        .write_run_state(&run.run_id, &uncompacted_null)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &uncompacted_null).unwrap();
     let uncompacted_inspection = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
@@ -860,7 +882,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
         .as_object_mut()
         .unwrap()
         .remove(LANDING_PUSH);
-    f.runtime.write_run_state(&run.run_id, &not_run).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &not_run).unwrap();
     let not_run_inspection = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
@@ -881,7 +903,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
     real_push.step_output_pointers.remove(&12);
     real_push.record_step(12, JobRunState::Success, Some(push_output.clone()), None);
     real_push.record_pipeline_output(LANDING_PUSH, push_output);
-    f.runtime.write_run_state(&run.run_id, &real_push).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &real_push).unwrap();
     let real_push_err = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
@@ -900,9 +922,7 @@ fn review_less_success_after_watch_checks_admits_inspect_and_refuses_real_later_
         .as_object_mut()
         .unwrap()
         .remove(LANDING_PUSH);
-    f.runtime
-        .write_run_state(&run.run_id, &missing_output)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &missing_output).unwrap();
     let missing_output_err = f
         .runtime
         .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))

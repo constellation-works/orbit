@@ -224,7 +224,8 @@ const FOLLOW_UP_TITLE: &str = "Migrate the stored totals";
 /// Leave the fixture's publishing run in `state`. `decision_hold` records the
 /// before-landing review step that ends a delivery `held` instead of `failed`.
 pub(super) fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bool) {
-    let mut run = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let mut run =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     run.state = state;
     if state.is_terminal() {
         run.pid = None;
@@ -263,7 +264,7 @@ pub(super) fn park_source(f: &mut Fixture, state: JobRunState, decision_hold: bo
             .unwrap();
         assert!(recorded, "the review-decision step was recorded");
     }
-    f.source = f.runtime.show_job_run_observed(&run.run_id).unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
 }
 
 /// A block-triage request whose first option splits out a follow-up and, when

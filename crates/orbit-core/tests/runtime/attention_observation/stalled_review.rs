@@ -302,7 +302,7 @@ fn failed_delivery_clears_on_repaired_open_head() {
         "landing_review".into(),
         json!({}),
     );
-    runtime.write_run_state(&run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &run_id, &state).unwrap();
     assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
     assert_eq!(
         projection(&runtime, &id).unwrap()["stalled_kind"],

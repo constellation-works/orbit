@@ -49,7 +49,7 @@ with a minimum of 1 and no maximum
 changes it live with `orbit run concurrency <run> --set N`,
 `orbit run extend --concurrency` or the `orbit_workflow` action `auto` resize action,
 all through `set_drain_worker_limit`
-(`crates/orbit-core/src/application/job/run/worker_limit.rs`). Lowering it
+(`crates/orbit-core/src/app/run/record/worker_limit.rs`). Lowering it
 only stops new admission; nothing is cancelled.
 
 **Occupancy is per workspace.** `occupancy()`

@@ -38,7 +38,7 @@ pub(in crate::app::run::resume::source_repair) fn footprint_held_adopted_source_
     if !footprint_held(run) {
         return Ok(None);
     }
-    let Some(state) = rt.read_run_state(&run.run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt, &run.run_id)? else {
         return Ok(None);
     };
     if OWN_PUBLICATION_KEYS
@@ -61,7 +61,7 @@ pub(super) fn published_source_through_footprint_hold(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<String, OrbitError> {
-    let adopted = match rt.get_job_run_backend(run_id)? {
+    let adopted = match crate::app::run::get_job_run_backend(rt, run_id)? {
         Some(run) => footprint_held_adopted_source(rt, &run)?,
         None => None,
     };
@@ -95,7 +95,7 @@ pub(crate) fn held_forge_observation_source(
     let Some(newest) = newest.first() else {
         return Ok(None);
     };
-    let Some(source) = rt.get_job_run_backend(&newest.run_id)? else {
+    let Some(source) = crate::app::run::get_job_run_backend(rt, &newest.run_id)? else {
         return Ok(None);
     };
     if !held_on_forge_observation(&source)
@@ -182,7 +182,7 @@ pub(crate) fn published_resume(
     // which only adopted this publication [ORB-24993].
     let source_id = published_source_through_footprint_hold(rt, bound_id)?;
     let source_id = source_id.as_str();
-    let Some(source) = rt.get_job_run_backend(source_id)? else {
+    let Some(source) = crate::app::run::get_job_run_backend(rt, source_id)? else {
         return Ok(None);
     };
     if source.job_id != workflow::TASK_PR_PIPELINE_JOB
@@ -226,7 +226,7 @@ pub(crate) fn published_resume(
     {
         return Ok(None);
     }
-    let pull_request = rt.read_run_state(source_id)?.and_then(|state| {
+    let pull_request = crate::app::run::read_run_state(rt, source_id)?.and_then(|state| {
         state.pipeline.get("pr_open")?["pr_number"]
             .as_str()
             .map(str::to_string)
@@ -275,8 +275,7 @@ pub(crate) fn failure_handoff_local_gate_with(
     };
     require_stopped_failed_requeue_source(&source)?;
     require_current_requeue_source(rt, task, &source, &source_id, entries)?;
-    let state = rt
-        .read_run_state(&source_id)?
+    let state = crate::app::run::read_run_state(rt, &source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     if state.failure_activity_checkpoint.is_none() {
         return Err(refuse("the run published no failure-handoff PR"));
@@ -380,7 +379,7 @@ pub(crate) fn unbound_publication_on_record_with(
         return Ok(false);
     }
     if let Some(run_id) = task.job_run_id.as_deref() {
-        let owner_pr = rt.get_job_run_backend(run_id)?.is_some_and(|run| {
+        let owner_pr = crate::app::run::get_job_run_backend(rt, run_id)?.is_some_and(|run| {
             run.job_id == workflow::TASK_PR_PIPELINE_JOB
                 && run
                     .input
@@ -421,8 +420,7 @@ pub(in crate::app::run::resume::source_repair) fn stopped_failed_requeue_source_
         .job_run_id
         .as_deref()
         .ok_or_else(|| refuse(missing_binding))?;
-    let source = rt
-        .get_job_run_backend(source_id)?
+    let source = crate::app::run::get_job_run_backend(rt, source_id)?
         .ok_or_else(|| refuse("the task's run is missing"))?;
     owner_source_identity_with(rt, &source, task, observational)?;
     Ok((source_id.to_string(), source))
@@ -453,7 +451,7 @@ pub(in crate::app::run::resume::source_repair) fn require_current_requeue_source
         if let Some(run) = newest.first().filter(|run| {
             run.state == JobRunState::Held && run.retry_source_run_id.as_deref() == Some(source_id)
         }) {
-            let held = rt.get_job_run_backend(&run.run_id)?;
+            let held = crate::app::run::get_job_run_backend(rt, &run.run_id)?;
             let code = held
                 .as_ref()
                 .and_then(|run| run.steps.last())
@@ -584,10 +582,10 @@ fn published_owner_requeue_source(
     if !rt.task_run_is_local(task) {
         return Ok(None);
     }
-    let Some(source) = rt.get_job_run_backend(run_id)? else {
+    let Some(source) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(None);
     };
-    let Some(state) = rt.read_run_state(run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt, run_id)? else {
         return Ok(None);
     };
     if source.job_id != workflow::TASK_PR_PIPELINE_JOB

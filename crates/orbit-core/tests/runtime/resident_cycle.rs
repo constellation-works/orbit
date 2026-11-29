@@ -1625,10 +1625,10 @@ fn a_cycle_reaches_only_its_granted_rights_and_workspaces() {
 /// The run's recorded state and step errors, then the tail of its worker log,
 /// where the worker's own stderr lands. The run record does not show that log.
 fn leaf_diagnostics(fx: &Fixture, run_id: &str) -> String {
-    let record = match fx
-        .runtime
-        .list_job_runs_observed(orbit_core::application::job::JobRunListParams::default())
-    {
+    let record = match orbit_core::app::run::list_job_runs_observed(
+        &fx.runtime,
+        orbit_core::app::run::JobRunListParams::default(),
+    ) {
         Ok(runs) => match runs.into_iter().find(|run| run.run_id == run_id) {
             Some(run) => {
                 let steps = run
@@ -1713,13 +1713,15 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
             json!({"task_ids": [task], "mode": "local", "workspace": workspace, "model": "codex"}))
         };
     let leaf_runs = || {
-        fx.runtime
-            .list_job_runs(orbit_core::application::job::JobRunListParams::default())
-            .unwrap()
-            .into_iter()
-            .filter(|run| run.job_id != "resident_cycle_pipeline")
-            .map(|run| run.run_id)
-            .collect::<Vec<_>>()
+        orbit_core::app::run::list_job_runs(
+            &fx.runtime,
+            orbit_core::app::run::JobRunListParams::default(),
+        )
+        .unwrap()
+        .into_iter()
+        .filter(|run| run.job_id != "resident_cycle_pipeline")
+        .map(|run| run.run_id)
+        .collect::<Vec<_>>()
     };
 
     let task = leaf("Leaf");
@@ -1747,9 +1749,7 @@ fn a_cycle_with_dispatch_ships_a_leaf_run_and_every_other_caller_is_refused() {
     // that ends without one fails at once, with its own record and log tail.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
-        let finished = fx
-            .runtime
-            .show_job_run_observed(shipped_run)
+        let finished = orbit_core::app::run::show_job_run_observed(&fx.runtime, shipped_run)
             .is_ok_and(|run| run.state.is_terminal());
         if worker_binding.exists() {
             break;

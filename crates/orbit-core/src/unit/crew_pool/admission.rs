@@ -163,7 +163,7 @@ pub(crate) fn install_auto_crew_admission(
     }
     let snapshot = rt.admission_policy_snapshot();
     let parent_input = parent_run_id
-        .map(|run_id| snapshot.get_job_run_backend(run_id))
+        .map(|run_id| snapshot.stores().jobs().get_job_run(run_id))
         .transpose()?
         .flatten()
         .and_then(|run| run.input)
@@ -232,7 +232,12 @@ pub(crate) fn admitted_task_crew_for_input(
     else {
         return Ok(None);
     };
-    let Some(run_input) = rt.get_job_run_backend(run_id)?.and_then(|run| run.input) else {
+    let Some(run_input) = rt
+        .stores()
+        .jobs()
+        .get_job_run(run_id)?
+        .and_then(|run| run.input)
+    else {
         return Ok(None);
     };
     Ok(run_input

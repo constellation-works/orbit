@@ -420,7 +420,7 @@ pub fn submit_workspace_pull_run(
         trigger,
     )?;
     // [ORB-25965] A hand start of a pull drain lifts this replica's pause.
-    rt.record_drain_start_intent(start_trigger);
+    crate::app::run::record_drain_start_intent(rt, start_trigger);
     if let Some(drift) = drift {
         tracing::warn!("pull drain {}: {drift}", submitted.run_id);
     }

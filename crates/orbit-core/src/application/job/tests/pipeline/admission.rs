@@ -37,8 +37,7 @@ fn definition_snapshot_refuses_external_internal_and_dangling_symlinks() {
 
     for target in [&outside, &inside, &missing] {
         std::os::unix::fs::symlink(target, &path).unwrap();
-        runtime
-            .read_run_definition_snapshot(run_id)
+        crate::app::run::read_run_definition_snapshot(&runtime, run_id)
             .expect_err("a snapshot symlink must never supply a definition or catalog fallback");
         assert!(
             std::fs::symlink_metadata(&path)
@@ -114,12 +113,12 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                         .jobs()
                         .mark_job_run_running(&parent.run_id, Utc::now(), std::process::id())
                         .unwrap();
-                    runtime
-                        .write_run_state(
-                            &parent.run_id,
-                            &PipelineState::new(parent.run_id.clone(), parent.job_id, json!({})),
-                        )
-                        .unwrap();
+                    crate::app::run::write_run_state(
+                        runtime,
+                        &parent.run_id,
+                        &PipelineState::new(parent.run_id.clone(), parent.job_id, json!({})),
+                    )
+                    .unwrap();
                     parent_run_id = Some(parent.run_id.clone());
                     crate::app::run::submit_child_pipeline_run(
                         runtime,
@@ -179,7 +178,9 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                     "{entry}: return the persisted run"
                 );
                 if let Some(parent) = parent_run_id {
-                    let state = runtime.read_run_state(&parent).unwrap().unwrap();
+                    let state = crate::app::run::read_run_state(runtime, &parent)
+                        .unwrap()
+                        .unwrap();
                     assert!(
                         state
                             .child_dispatches
@@ -230,7 +231,9 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
     else {
         panic!("fresh action must be admitted");
     };
-    let mut expected = runtime.read_run_state(&run.run_id).unwrap().unwrap();
+    let mut expected = crate::app::run::read_run_state(&runtime, &run.run_id)
+        .unwrap()
+        .unwrap();
     expected.next_step_index = 1;
     expected.step_outputs.insert(0, json!({"checkpoint": true}));
     expected.pull_drain.drain_admissions_stop = Some(DrainAdmissionsStop {
@@ -304,7 +307,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
 
     expected.trigger = Some(JobRunTrigger::cli());
     assert_eq!(
-        runtime.read_run_state(&run.run_id).unwrap(),
+        crate::app::run::read_run_state(&runtime, &run.run_id).unwrap(),
         Some(expected),
         "trigger recording must preserve checkpoints and ORB-11283 operator controls committed before its write"
     );
@@ -338,8 +341,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
     )
     .unwrap();
     assert_eq!(
-        runtime
-            .read_run_state(&admitted.run_id)
+        crate::app::run::read_run_state(&runtime, &admitted.run_id)
             .unwrap()
             .unwrap()
             .trigger,
@@ -356,11 +358,13 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
     // duplicate deliveries; they cannot race this fixture's lifecycle changes.
     jobs.claim_pending_job_run_owner(&run.run_id, std::process::id())
         .unwrap();
-    let mut expected = runtime.read_run_state(&run.run_id).unwrap().unwrap();
+    let mut expected = crate::app::run::read_run_state(&runtime, &run.run_id)
+        .unwrap()
+        .unwrap();
     expected.trigger = Some(JobRunTrigger::cli());
     expected.next_step_index = 1;
     expected.step_outputs.insert(0, json!({"checkpoint": true}));
-    runtime.write_run_state(&run.run_id, &expected).unwrap();
+    crate::app::run::write_run_state(&runtime, &run.run_id, &expected).unwrap();
 
     for state in [
         JobRunState::Pending,
@@ -405,7 +409,7 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
         assert_eq!(repeated.run_id, run.run_id);
         assert_eq!(jobs.get_job_run(&run.run_id).unwrap().unwrap().state, state);
         assert_eq!(
-            runtime.read_run_state(&run.run_id).unwrap(),
+            crate::app::run::read_run_state(&runtime, &run.run_id).unwrap(),
             Some(expected.clone()),
             "repeated {state:?} admission must preserve the original trigger and every checkpoint"
         );

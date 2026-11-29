@@ -146,7 +146,9 @@ fn committed_then_stopped(
              is missing",
         )
     };
-    let mut state = pair.follower.read_run_state(&leaf).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     for (step, output) in steps.as_object().unwrap() {
         state.pipeline[step] = output.clone();
     }
@@ -168,7 +170,7 @@ fn committed_then_stopped(
         failed_step.into(),
         carry.clone(),
     );
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     pair.leaf_fails_with(&leaf, error);
     pair.pass_over(&drain, json!({"window_expired": true}));
     (drain, leaf, head, carry)
@@ -409,7 +411,7 @@ fn owner_run_named(pair: &Pair, run_id: &str, task: &str) {
             "task_spec_digest": owner.get_task(task).unwrap().spec_digest(),
         }),
     );
-    owner.write_run_state(run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(owner, run_id, &state).unwrap();
 }
 
 /// The owner's own `task_pr_pipeline` run through worktree setup, which stamps
@@ -1066,7 +1068,9 @@ fn landing_review_stopped(
     terminal: JobRunState,
 ) -> Value {
     let task = pair.claimed_task(leaf);
-    let mut state = pair.follower.read_run_state(leaf).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
+        .unwrap()
+        .unwrap();
     for (step, output) in steps.as_object().unwrap() {
         state.pipeline[step] = output.clone();
     }
@@ -1088,7 +1092,7 @@ fn landing_review_stopped(
         "landing_review_gate_settle".into(),
         carry.clone(),
     );
-    pair.follower.write_run_state(leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
     let now = Utc::now();
     pair.follower_jobs
         .complete_job_run_step(

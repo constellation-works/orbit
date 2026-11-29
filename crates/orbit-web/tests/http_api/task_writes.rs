@@ -284,9 +284,7 @@ fn dashboard_status_change_on_a_run_owned_task_offers_the_force_override() {
                 "the override is recorded as forced: {forced}"
             );
             assert_eq!(
-                fixture
-                    .runtime
-                    .show_job_run(&run.run_id)
+                orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id)
                     .expect("run")
                     .state,
                 JobRunState::Pending,
@@ -334,9 +332,7 @@ fn dashboard_archive_of_a_run_owned_task_offers_the_force_override() {
                 "the forced archive is recorded as forced: {task}"
             );
             assert_eq!(
-                fixture
-                    .runtime
-                    .show_job_run(&run.run_id)
+                orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id)
                     .expect("run")
                     .state,
                 JobRunState::Pending,

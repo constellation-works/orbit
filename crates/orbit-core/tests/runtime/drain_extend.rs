@@ -6,8 +6,8 @@
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_common::OrbitError;
-use orbit_core::application::job::{DrainWindowExtensionOutcome, DrainWorkerLimitOutcome};
-use orbit_core::application::job::{DrainWindowExtensionRequest, DrainWorkerLimitRequest};
+use orbit_core::app::run::{DrainWindowExtensionOutcome, DrainWorkerLimitOutcome};
+use orbit_core::app::run::{DrainWindowExtensionRequest, DrainWorkerLimitRequest};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -80,9 +80,10 @@ impl Drains {
         run_id: &str,
         window: Duration,
         concurrency: Option<u32>,
-    ) -> Result<orbit_core::application::job::DrainWindowExtensionChange, OrbitError> {
-        self.runtime
-            .extend_drain_window(DrainWindowExtensionRequest {
+    ) -> Result<orbit_core::app::run::DrainWindowExtensionChange, OrbitError> {
+        orbit_core::app::run::extend_drain_window(
+            &self.runtime,
+            DrainWindowExtensionRequest {
                 run_id,
                 for_seconds: window.num_seconds() as u64,
                 max_active_leaf_runs: concurrency,
@@ -90,7 +91,8 @@ impl Drains {
                 actor: "operator",
                 source: "fixture",
                 claim_token: None,
-            })
+            },
+        )
     }
 
     /// The drain's own window answer for the deadline its loop echoes.
@@ -106,7 +108,9 @@ impl Drains {
     }
 
     fn state(&self, run_id: &str) -> PipelineState {
-        self.runtime.read_run_state(run_id).unwrap().unwrap()
+        orbit_core::app::run::read_run_state(&self.runtime, run_id)
+            .unwrap()
+            .unwrap()
     }
 
     /// Completion audits recorded against `run_id`, newest first.
@@ -565,9 +569,9 @@ fn combined_extension_resize_audit_links_to_the_extension_request() {
 
     // Standalone resize pairing remains intact.
     let standalone = drains.running(PULL, 3600, Utc::now() + Duration::minutes(10), |_| {});
-    drains
-        .runtime
-        .set_drain_worker_limit(DrainWorkerLimitRequest {
+    orbit_core::app::run::set_drain_worker_limit(
+        &drains.runtime,
+        DrainWorkerLimitRequest {
             run_id: &standalone,
             max_active_leaf_runs: 4,
             expected_revision: None,
@@ -575,8 +579,9 @@ fn combined_extension_resize_audit_links_to_the_extension_request() {
             actor: "operator",
             source: "fixture",
             claim_token: None,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let requests = drains.audits(
         &standalone,
         WORKERS_REQUEST_AUDIT,

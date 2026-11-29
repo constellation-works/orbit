@@ -69,19 +69,17 @@ use super::command::WorkerCommandConfig;
 use super::exit::note_exit_after_reconciliation;
 use super::scope::WORKER_RESOURCE_LIMIT_ERROR_CODE;
 use super::*;
+use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline::wait::announce_worker_exit;
-use crate::application::job::run::audit_record::{self, PipelineAuditRow, SupervisedRuns};
-use crate::application::job::run::worker_exit::{
-    WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit,
-};
-use crate::application::job::run::worker_scope::WorkerScopeCgroup;
+use crate::app::run::{PipelineAuditRow, SupervisedRuns, diagnostic_step, pipeline_audit};
+use crate::app::run::{WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit};
 use orbit_types::workflow::OPERATOR_STOPPED_ERROR_CODE;
 
-use crate::application::job::run::WORKER_TERMINATED_ERROR_CODE;
+use crate::app::run::WORKER_TERMINATED_ERROR_CODE;
 use crate::runtime::event_bus::EventLog;
 
 #[cfg(unix)]
-use crate::application::job::run::active_cancellation_request;
+use crate::app::run::active_cancellation_request;
 
 /// Whether a failed launch could already have executed the worker.
 #[derive(Debug)]
@@ -154,19 +152,22 @@ impl PipelineRunHost for OrbitRuntime {
     }
 
     fn reconciled_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
-        self.show_job_run(run_id)
+        crate::app::run::show_job_run(self, run_id)
     }
 
     fn providers_stopped(&self, run_id: &str) -> bool {
-        self.provider_evidence_allows_orphan_finalization(
+        crate::app::run::provider_evidence_allows_orphan_finalization(
+            self,
             run_id,
             &orbit_common::process::identity::probe_process_liveness,
         )
     }
 
     fn preserve_rescue_candidate(&self, run_id: &str) -> Option<String> {
-        let run = self.get_job_run_backend(run_id).ok().flatten()?;
-        self.keep_rescue_candidate(&run)
+        let run = crate::app::run::get_job_run_backend(self, run_id)
+            .ok()
+            .flatten()?;
+        crate::app::run::keep_rescue_candidate(self, &run)
     }
 
     fn terminalize_run(
@@ -178,14 +179,15 @@ impl PipelineRunHost for OrbitRuntime {
         // A run a dead worker leaves behind still ran for a measurable time.
         // Storing no duration leaves the record "incomplete", which every
         // later read then tries to repair.
-        let duration_ms = self.get_job_run_backend(run_id)?.map(|run| {
+        let duration_ms = crate::app::run::get_job_run_backend(self, run_id)?.map(|run| {
             let started_at = run.started_at.unwrap_or(run.scheduled_at);
             finished_at
                 .signed_duration_since(started_at)
                 .num_milliseconds()
                 .max(0) as u64
         });
-        self.finalize_job_run_with_reservation_cleanup(
+        crate::app::run::finalize_job_run_with_reservation_cleanup(
+            self,
             run_id,
             state,
             finished_at,
@@ -427,10 +429,7 @@ impl PipelineWorkerSupervisor {
                 let output = read_pipeline_worker_log_tail(&mut worker_log_reader);
                 let worker_exit =
                     WorkerExit::observe(child_pid, &status, scope.as_ref(), output.as_deref());
-                crate::application::job::run::worker_exit::lifecycle::record_worker_reap(
-                    &mut worker_log_reader,
-                    &worker_exit,
-                );
+                crate::app::run::record_worker_reap(&mut worker_log_reader, &worker_exit);
                 log_best_effort(
                     "audit worker exit",
                     run_id,
@@ -841,7 +840,7 @@ impl PipelineWorkerSupervisor {
         message: &str,
         state: JobRunState,
     ) -> Result<(), OrbitError> {
-        audit_record::diagnostic_step(
+        diagnostic_step(
             self.runs.as_ref(),
             run,
             started_at,
@@ -884,7 +883,7 @@ impl PipelineWorkerSupervisor {
         arguments: Value,
         error_message: Option<String>,
     ) -> Result<(), OrbitError> {
-        audit_record::pipeline_audit(
+        pipeline_audit(
             &self.store,
             self.workspace(),
             PipelineAuditRow {

@@ -2,8 +2,8 @@
 //! scheduling, claims, stopping and settlement reuse the CLI/dashboard runtime.
 
 use crate::app::run::AutoDrainSubmissionProfile;
+use crate::app::run::{DrainWorkerLimitChangeProfile, DrainWorkerLimitRequest};
 use crate::app::tool_fields::optional_u32;
-use crate::application::job::{DrainWorkerLimitChangeProfile, DrainWorkerLimitRequest};
 use crate::application::workflow::drain_window_input_error;
 use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, OrbitRuntime};
 use orbit_common::OrbitError;
@@ -134,13 +134,16 @@ pub(super) fn control(
             // The surface word is the call's own provenance, the same one a
             // start records (`mcp`, `cli`), never a fixed desktop label.
             let surface = trigger.kind.as_str();
-            let stopped = runtime.stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
-                actor: surface,
-                source: surface,
-                reason: None,
-                claim_token: claim.as_deref(),
-                force,
-            })?;
+            let stopped = crate::app::run::stop_workspace_auto_admissions(
+                runtime,
+                DrainAdmissionsStopRequest {
+                    actor: surface,
+                    source: surface,
+                    reason: None,
+                    claim_token: claim.as_deref(),
+                    force,
+                },
+            )?;
             // Preserve every unconfirmed stop, including local children,
             // when the request touches more than one coordinator.
             let unstopped = stopped
@@ -206,17 +209,20 @@ fn resize(
     let reason = optional_string(input, "reason")?;
     let run_id = match optional_string(input, "id")? {
         Some(id) => id,
-        None => runtime.active_drain_run_id()?,
+        None => crate::app::run::active_drain_run_id(runtime)?,
     };
-    let change = runtime.set_drain_worker_limit(DrainWorkerLimitRequest {
-        run_id: &run_id,
-        max_active_leaf_runs: concurrency,
-        expected_revision,
-        reason: reason.as_deref(),
-        actor,
-        source: "tool",
-        claim_token: claim,
-    })?;
+    let change = crate::app::run::set_drain_worker_limit(
+        runtime,
+        DrainWorkerLimitRequest {
+            run_id: &run_id,
+            max_active_leaf_runs: concurrency,
+            expected_revision,
+            reason: reason.as_deref(),
+            actor,
+            source: "tool",
+            claim_token: claim,
+        },
+    )?;
     let mut result = change.to_json(DrainWorkerLimitChangeProfile::Standalone);
     if let Value::Object(map) = &mut result {
         map.shift_insert(0, "action".to_string(), json!("resize"));

@@ -1419,9 +1419,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                     "complete_pr".to_string(),
                     json!({}),
                 );
-                fixture
-                    .runtime
-                    .write_run_state(run_id, &state_doc)
+                orbit_core::app::run::write_run_state(&fixture.runtime, run_id, &state_doc)
                     .expect("write run state");
             };
             seed_run(

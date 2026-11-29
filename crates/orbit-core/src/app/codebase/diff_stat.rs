@@ -260,7 +260,7 @@ fn try_record_direct_landing(
     request: &DirectLandingRequest,
 ) -> Result<(), OrbitError> {
     let task_ids: Vec<String> = if request.task_ids.is_empty() {
-        rt.show_job_run(&request.run_id)?
+        crate::app::run::show_job_run(rt, &request.run_id)?
             .input
             .as_ref()
             .map(crate::runtime::run_input::recorded_task_ids)
@@ -441,7 +441,7 @@ fn write_row(
     // the task's own crew when that run is not on this host.
     let run = landing
         .job_run_id
-        .and_then(|run_id| rt.show_job_run(run_id).ok());
+        .and_then(|run_id| crate::app::run::show_job_run(rt, run_id).ok());
     let crew = run
         .as_ref()
         .and_then(|run| run.resolved_crew.clone())

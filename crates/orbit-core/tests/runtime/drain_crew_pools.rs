@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use orbit_core::application::job::DrainAdmissionsStopRequest;
+use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
 use orbit_core::runtime::OrbitRuntime;
@@ -120,12 +120,14 @@ impl LocalDrainFixture {
     }
 
     fn leaf_for(&self, drain: &str, task: &Task) -> Option<JobRun> {
-        let state = self.runtime.read_run_state(drain).unwrap()?;
+        let state = orbit_core::app::run::read_run_state(&self.runtime, drain).unwrap()?;
         state
             .child_dispatches
             .into_iter()
             .filter(|child| child.job_name == LEAF_JOB)
-            .filter_map(|child| self.runtime.show_job_run(&child.child_run_id).ok())
+            .filter_map(|child| {
+                orbit_core::app::run::show_job_run(&self.runtime, &child.child_run_id).ok()
+            })
             .find(|run| {
                 run.input.as_ref().is_some_and(|input| {
                     input["task_ids"]
@@ -292,22 +294,21 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
     );
 
     fixture.settle_leaf(&leaf_c.run_id, &task_c);
-    fixture
-        .runtime
-        .stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
+    orbit_core::app::run::stop_workspace_auto_admissions(
+        &fixture.runtime,
+        DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",
             reason: None,
             claim_token: None,
             force: false,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     executor.join().unwrap().unwrap();
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        fixture
-            .runtime
-            .read_run_state(&drain)
+        orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
             .unwrap()
             .unwrap()
             .child_dispatches

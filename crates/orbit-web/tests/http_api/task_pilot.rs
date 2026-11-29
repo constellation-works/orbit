@@ -1,4 +1,4 @@
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
@@ -47,10 +47,9 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             fixture.save_run(&ship);
 
             let operator = fixture.server(true);
-            let before = fixture
-                .runtime
-                .list_job_runs(JobRunListParams::default())
-                .unwrap();
+            let before =
+                orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+                    .unwrap();
             let pilot_uri = |id: &str| format!("/api/tasks/{id}/pilot?workspace=ws_http_fixture");
 
             let payload = error_code(
@@ -90,9 +89,7 @@ fn run_pilot_refuses_without_submitting_or_changing_the_task() {
             );
 
             assert_eq!(
-                fixture
-                    .runtime
-                    .list_job_runs(JobRunListParams::default())
+                orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
                     .unwrap(),
                 before,
                 "a refused Run pilot must not persist a run"

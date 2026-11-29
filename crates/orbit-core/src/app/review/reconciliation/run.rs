@@ -52,8 +52,7 @@ fn authenticate(
     run_id: Option<&str>,
 ) -> Result<Admitted, OrbitError> {
     let run_id = run_id.ok_or_else(|| refused("a reconciliation step must run inside its run"))?;
-    let run = runtime
-        .get_job_run_backend(run_id)?
+    let run = crate::app::run::get_job_run_backend(runtime, run_id)?
         .ok_or_else(|| refused(format!("run {run_id} is not recorded")))?;
     let admission = run
         .input
@@ -710,7 +709,8 @@ fn conclude(
         },
         None,
     )?;
-    runtime.record_pipeline_audit(
+    crate::app::run::record_pipeline_audit(
+        runtime,
         RECONCILIATION_AUDIT,
         Some(run_id),
         None,

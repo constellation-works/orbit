@@ -55,9 +55,7 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         "review_gate_settle"
     };
     changed.pipeline[settle]["reviewed_head_sha"] = json!(f.base);
-    f.runtime
-        .write_run_state(&f.source.run_id, &changed)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
     let error = execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(&f.runtime),
         "candidate_resume",
@@ -75,9 +73,7 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
         std::fs::read_to_string(checkout.join("source.txt")).unwrap(),
         "base\n"
     );
-    f.runtime
-        .write_run_state(&f.source.run_id, &f.state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
     let resumed = f.action("candidate_resume", json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"]}));
     assert_eq!(resumed["reused_head_sha"], f.head);
     assert_eq!(resumed["reused_branch"], f.branch);
@@ -213,9 +209,7 @@ fn tampered_reviewer_publications_refuse_before_reservation() {
             } else {
                 f.state.pipeline[step][key] = value;
             }
-            f.runtime
-                .write_run_state(&f.source.run_id, &f.state)
-                .unwrap();
+            orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
             std::fs::write(&job_path, serde_yaml::to_string(&job).unwrap()).unwrap();
             for (action, input) in [
                 ("inspect", f.request("inspect")),
@@ -312,7 +306,9 @@ fn unreviewed_pushed_head_holds_the_owner_resume() {
         .iter()
         .position(|step| step["id"] == "push")
         .unwrap() as u32;
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let implementation = state.pipeline["review_gate_settle"]["implementation_head_sha"]
         .as_str()
         .unwrap()

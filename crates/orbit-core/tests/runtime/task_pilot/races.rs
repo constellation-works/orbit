@@ -441,7 +441,7 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     );
     let runs = workspace.jobs.list_job_runs("task_auto_pipeline").unwrap();
     assert_eq!(runs.len(), 1);
-    let audit = workspace.runtime.show_job_run(&runs[0].run_id).unwrap();
+    let audit = orbit_core::app::run::show_job_run(&workspace.runtime, &runs[0].run_id).unwrap();
     assert_eq!(audit.state, JobRunState::Failed);
     assert!(
         format!("{audit:?}").contains("active_pilot_preparation"),
@@ -572,7 +572,7 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
             json!({"run_ids": [mixed.run_id], "timeout_seconds": 60}),
         )
         .unwrap();
-    let audit = workspace.runtime.show_job_run(&mixed.run_id).unwrap();
+    let audit = orbit_core::app::run::show_job_run(&workspace.runtime, &mixed.run_id).unwrap();
     assert_eq!(audit.state, JobRunState::Failed, "{audit:?}");
     assert!(
         format!("{audit:?}").contains("active_pilot_preparation"),

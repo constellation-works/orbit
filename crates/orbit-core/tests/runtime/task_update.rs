@@ -1176,7 +1176,9 @@ fn run_owned_status_refusal_adapts_recovery_by_caller_class() {
         TaskStatus::Backlog
     );
     assert_eq!(
-        runtime.show_job_run(&run.run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&runtime, &run.run_id)
+            .unwrap()
+            .state,
         JobRunState::Running
     );
 }

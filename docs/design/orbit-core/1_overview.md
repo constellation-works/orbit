@@ -139,7 +139,7 @@ source scan, enforces the runtime direction.
 | Job-owned drain and pull-settlement ports | `crates/orbit-core/src/application/job/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
 | Crew-pool-owned drain and experiment ports | `crates/orbit-core/src/unit/crew_pool/port.rs` (`CrewPoolDrainPort`, `CrewPoolExperimentPort`), implemented in `distributed/job_port.rs` and `experiment/job_port.rs`, bound in `app/port.rs` | [ORB-30484] |
 | Job-owned automation, admission and auto-concurrency ports | `crates/orbit-core/src/application/job/{automation,admission,auto_concurrency}_port.rs`, implemented in `automation/job_port.rs`, `admission/job_port.rs` and `workspace_auto/job_port.rs` | [ORB-17938] |
-| Run-owned audit writer, worker-exit evidence and definition reads, below the pipeline (`app/run/pipeline`) | `crates/orbit-core/src/application/job/run/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
+| Run-owned audit writer, worker-exit evidence and definition reads, below the pipeline (`app/run/pipeline`) | `crates/orbit-core/src/app/run/record/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
 | Automation-, review- and distributed-owned ports to the modules above them | `crates/orbit-core/src/app/automation/review_port.rs`, `review/distributed_port.rs` and `distributed/admission_port.rs`, implemented in `review/automation_port.rs`, `distributed/review_port.rs` and `admission/distributed_port.rs` | [ORB-17939] |
 | Distributed-owned experiment capture port | `crates/orbit-core/src/unit/distributed/experiment_port.rs` (`DistributedExperimentPort`), implemented in `experiment/distributed_port.rs` over the capture in `experiment/overlay.rs` | [ORB-22416] |
 | Tag-instruction-owned experiment overlay port | `crates/orbit-core/src/application/tag_instructions.rs` (`TagInstructionExperimentPort`), implemented in `experiment/tag_instruction_port.rs` | [ORB-23019] |
@@ -507,10 +507,10 @@ stay a legal `experiment -> tag_instructions` edge [ORB-23019]. Executor
 host-OS wait that resolves the draw's candidates is
 `job::crew_pools::host_os_wait`.
 
-Within `job`, `run` sits below `pipeline` [ORB-24781]. `job/run` owns the run
+Within `app::run`, `record` sits below `pipeline` [ORB-24781]. It owns the run
 record's lifecycle and the evidence about it: the job-run audit writer
 (`audit_record.rs`: `PipelineAuditRow`, `pipeline_audit`, `diagnostic_step` and
-the `record_pipeline_audit` and `record_pipeline_diagnostic_step` methods that
+the `record_pipeline_audit` and `record_pipeline_diagnostic_step` functions that
 `gc`, `review`, `job/exec`, orphan adoption, upgrade resume and composition
 call), the persisted worker-exit record format and its readers
 (`worker_exit/`, split from `worker_exit.rs` [ORB-25303]), the read side of a worker's containment scope
@@ -522,13 +522,11 @@ worker execution; `app/run/pipeline` since [ORB-28440]) imports those and
 keeps what writes or changes state: the supervisor's exit observation and
 amendment, signal-sender capture, scope creation, placement and teardown,
 and the definition snapshot writer. The guard refuses a path, grouped tree
-or `super::` chain from production code under `job/run` that names
+or `super::` chain from production code under `app/run/record` that names
 `app::run::pipeline` or a name `app/run/mod.rs` re-exports from it; the
 names are derived from that file, so a new export is covered without being
 listed. Row shapes, audit tool names, the exit-record JSON and the snapshot
-layout are unchanged; `app::run::pipeline::run_definition_snapshot_path`
-stays as a test-only re-export shim until its remaining callers import
-`job::run::definition`, a follow-up.
+layout are unchanged. The pipeline and its tests use the snapshot path exported by `app::run`.
 This cuts the direct `run` ↔ `pipeline` cycle, not the larger strongly
 connected component both modules still sit in.
 

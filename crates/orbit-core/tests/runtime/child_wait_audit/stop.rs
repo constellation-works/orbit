@@ -101,8 +101,10 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
                     // invoke_and_wait already durably linked the blocking
                     // child. Legacy cancellation of this pending parent is
                     // intentional and must keep working.
-                    runtime.cancel_job_run(&fixture.parent).unwrap();
-                    let state = runtime.read_run_state(&fixture.parent).unwrap().unwrap();
+                    orbit_core::app::run::cancel_job_run(runtime, &fixture.parent).unwrap();
+                    let state = orbit_core::app::run::read_run_state(runtime, &fixture.parent)
+                        .unwrap()
+                        .unwrap();
                     let dispatch = state
                         .child_dispatches
                         .iter()
@@ -192,7 +194,9 @@ fn child_stop_refusal_preserves_owner_candidate_reservation_and_lineage() {
             }),
             "cancellation evidence must reflect {identity}"
         );
-        let state = fixture.runtime.read_run_state(&child).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&fixture.runtime, &child)
+            .unwrap()
+            .unwrap();
         assert!(state.failure_activity_checkpoint.is_none());
         assert_eq!(
             state.pipeline["worktree"]["workspace_path"],

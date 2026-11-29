@@ -276,7 +276,7 @@ fn record_verified_repair(
         })),
         None,
     );
-    runtime.write_run_state(&job.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime, &job.run_id, &state).unwrap();
     let record = |revision: &str, exit_code: i32, outcome: &str, output: &str| {
         json!({
             "schema_version": 1, "task_id": owner, "revision": revision,

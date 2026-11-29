@@ -229,7 +229,7 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
         })
         .unwrap();
     assert!(pruned > 0, "the claim's mutation receipts existed");
-    assert!(owner.show_job_run(&fixture.leaf).is_err());
+    assert!(orbit_core::app::run::show_job_run(owner, &fixture.leaf).is_err());
     let accepted_coverage = || {
         RunLifecycle::accepted_automation_coverage(
             &orbit_core::test_support::EngineHost::new(owner),

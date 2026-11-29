@@ -16,7 +16,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 
 use crate::OrbitRuntime;
-use crate::application::job::DrainAdmissionWindow;
+use crate::app::run::DrainAdmissionWindow;
 
 const WAITING_STATUSES: [TaskStatus; 2] = [TaskStatus::Backlog, TaskStatus::Proposed];
 
@@ -65,7 +65,7 @@ pub(crate) fn drain_idle_with_work(
         .and_hms_opt(0, 0, 0)
         .map_or(now, |midnight| midnight.and_utc());
     let windows = merge(
-        rt.drain_admission_windows_since(since, now)?
+        crate::app::run::drain_admission_windows_since(rt, since, now)?
             .into_iter()
             .map(
                 |DrainAdmissionWindow {

@@ -44,10 +44,10 @@ pub(crate) fn read_owner_publication_binding_with(
     observational: bool,
     history: Option<&[TaskHistoryEntry]>,
 ) -> Result<Option<SourceRepairBinding>, OrbitError> {
-    let Some(run) = rt.get_job_run_backend(run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(None);
     };
-    let Some(state) = rt.read_run_state(run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt, run_id)? else {
         return Ok(None);
     };
     let Some(output) = state.pipeline.get("resume_candidate") else {
@@ -123,11 +123,9 @@ pub(crate) fn read_owner_publication_binding_with(
     {
         return Err(refuse("published adoption authority changed"));
     }
-    let source = rt
-        .get_job_run_backend(&binding.source_run_id)?
+    let source = crate::app::run::get_job_run_backend(rt, &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
-    let source_state = rt
-        .read_run_state(&binding.source_run_id)?
+    let source_state = crate::app::run::read_run_state(rt, &binding.source_run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
     let definition = source_repair_definition(rt, &source)?;
     if binding.workspace_id != rt.workspace_id()?
@@ -148,7 +146,7 @@ fn resolve_owner_published_candidate(
         return Ok(None);
     }
     let current = match &task.job_run_id {
-        Some(id) => rt.get_job_run_backend(id)?,
+        Some(id) => crate::app::run::get_job_run_backend(rt, id)?,
         None => None,
     };
     // Claimed and local-only deliveries retain their existing candidate
@@ -191,7 +189,7 @@ fn resolve_owner_published_candidate(
         // they adopted, and must all name it [ORB-24993].
         let mut adopted = Vec::new();
         for run in runs.iter().skip(1) {
-            let Some(run) = rt.get_job_run_backend(&run.run_id)? else {
+            let Some(run) = crate::app::run::get_job_run_backend(rt, &run.run_id)? else {
                 return Err(refuse("published predecessor is missing"));
             };
             if let Some(source) = footprint_held_adopted_source(rt, &run)? {
@@ -223,7 +221,7 @@ fn resolve_owner_published_candidate(
         }
         None => return Ok(None),
     };
-    let source = rt.get_job_run_backend(source_id)?;
+    let source = crate::app::run::get_job_run_backend(rt, source_id)?;
     if source.as_ref().is_some_and(|run| {
         run.job_id
             .starts_with(workflow::CLAIMED_DELIVERY_LEAF_PREFIX)
@@ -231,7 +229,7 @@ fn resolve_owner_published_candidate(
     }) {
         return Ok(None);
     }
-    let state = rt.read_run_state(source_id)?;
+    let state = crate::app::run::read_run_state(rt, source_id)?;
     let published = state.as_ref().is_some_and(|s| {
         ["push", "pr_open"]
             .iter()
@@ -320,8 +318,7 @@ fn resolve_owner_published_candidate(
         ));
     }
     if matching[0].1.failure_handoff {
-        let state = rt
-            .read_run_state(source_id)?
+        let state = crate::app::run::read_run_state(rt, source_id)?
             .ok_or_else(|| refuse("source checkpoints missing"))?;
         if state.failure_activity_checkpoint.is_none() {
             return Err(refuse("preserved failure-handoff receipt disappeared"));
@@ -379,7 +376,7 @@ fn discard_survives_unpublished_successors(
         let [member, older] = pair else {
             return Ok(false);
         };
-        let Some(member) = rt.get_job_run_backend(&member.run_id)? else {
+        let Some(member) = crate::app::run::get_job_run_backend(rt, &member.run_id)? else {
             return Ok(false);
         };
         let Some(resumed) = unpublished_fresh_attempt(rt, task, &member, &older.run_id, records)?
@@ -398,15 +395,16 @@ fn discard_survives_unpublished_successors(
             && resumed["source_run_id"] == older.run_id.as_str();
         let found_none =
             resumed["reason_code"] == "no_candidate" && resumed["source_run_id"].is_null();
-        let Some(publisher) = rt.get_job_run_backend(&older.run_id)? else {
+        let Some(publisher) = crate::app::run::get_job_run_backend(rt, &older.run_id)? else {
             return Ok(false);
         };
-        let published = rt.read_run_state(&publisher.run_id)?.is_some_and(|state| {
-            state.run_id == publisher.run_id
-                && ["push", "pr_open"]
-                    .iter()
-                    .any(|k| state.pipeline.get(k).is_some_and(|v| !v.is_null()))
-        });
+        let published =
+            crate::app::run::read_run_state(rt, &publisher.run_id)?.is_some_and(|state| {
+                state.run_id == publisher.run_id
+                    && ["push", "pr_open"]
+                        .iter()
+                        .any(|k| state.pipeline.get(k).is_some_and(|v| !v.is_null()))
+            });
         return Ok((names_discarded || found_none)
             && published
             && owner_source_identity(rt, &publisher, task).is_ok()
@@ -440,7 +438,7 @@ fn unpublished_fresh_attempt(
     {
         return Ok(None);
     }
-    let Some(state) = rt.read_run_state(&member.run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt, &member.run_id)? else {
         return Ok(None);
     };
     // A failure handoff commits and publishes whatever the run left; only

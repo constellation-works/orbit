@@ -459,7 +459,9 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
         owned.release_and_wait(std::slice::from_ref(&run));
         assert!(orbit_core::test_support::pipeline_worker_observer_completed(&repo, &run, pid));
         assert_eq!(
-            runtime.show_job_run(&run).unwrap().state,
+            orbit_core::app::run::show_job_run(&runtime, &run)
+                .unwrap()
+                .state,
             JobRunState::Success
         );
     }

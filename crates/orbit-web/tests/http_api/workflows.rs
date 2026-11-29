@@ -1,5 +1,5 @@
 use chrono::Utc;
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::test_support::fixture_store;
@@ -131,10 +131,9 @@ wf_test!(
         resume.retry_source_run_id = Some(source.run_id.clone());
         fixture.save_run(&resume);
         let server = fixture.server(false);
-        let before = fixture
-            .runtime
-            .list_job_runs(JobRunListParams::default())
-            .unwrap();
+        let before =
+            orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+                .unwrap();
         // Repeated clicks must continue naming the incumbent, without another receipt.
         for _ in 0..2 {
             let payload = ecode!(server.send( "POST", &ship_uri(), json!({"task_ids":[task.id],"mode":"local"}), ) => 409, "ship_run_in_flight");
@@ -142,10 +141,9 @@ wf_test!(
             let payload = ecode!(server.send( "POST", &format!( "/api/job-runs/{}/resume?workspace=ws_http_fixture", source.run_id ), json!({}), ) => 409, "resume_run_in_flight");
             check!(payload, "/run_id": resume.run_id, "/source_run_id": source.run_id);
         }
-        let after = fixture
-            .runtime
-            .list_job_runs(JobRunListParams::default())
-            .unwrap();
+        let after =
+            orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default())
+                .unwrap();
         eq!(after => before, "refused ship/resume clicks must not persist or change any run");
     }
 );
@@ -227,9 +225,7 @@ wf_test!(auto_stop_is_idempotent_and_preserves_in_flight_children, {
     );
     check!(first, "/outcome": "stopped", "/coordinators/0/run_id": coordinator.run_id);
     eq!(first["coordinators"][0] => json!({ "run_id": coordinator.run_id, "job_id": "workspace_auto_pipeline", "outcome": "stopped", "remaining_children": [{ "run_id": child.run_id, "job_name": "task_auto_pipeline", "phase": "submitted", "child_status": "running", }], "forced_runs": [], }), "the dashboard returns the stop projection CLI and MCP return: {first}");
-    let stopped = fixture
-        .runtime
-        .read_run_state(&coordinator.run_id)
+    let stopped = orbit_core::app::run::read_run_state(&fixture.runtime, &coordinator.run_id)
         .unwrap()
         .unwrap();
     assert!(stopped.admissions_stopped());
@@ -399,13 +395,13 @@ fn cfg_global(fixture: &Fixture, content: &str) {
     std::fs::write(fixture.global.join("config.toml"), content).unwrap();
 }
 fn save_state(fixture: &Fixture, run_id: &str, state: &PipelineState) {
-    fixture.runtime.write_run_state(run_id, state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, run_id, state).unwrap();
 }
 fn saved_state(fixture: &Fixture, run_id: &str) -> Option<PipelineState> {
-    fixture.runtime.read_run_state(run_id).unwrap()
+    orbit_core::app::run::read_run_state(&fixture.runtime, run_id).unwrap()
 }
 fn show_run(fixture: &Fixture, run_id: &str) -> JobRun {
-    fixture.runtime.show_job_run(run_id).unwrap()
+    orbit_core::app::run::show_job_run(&fixture.runtime, run_id).unwrap()
 }
 fn fixture_task(
     fixture: &Fixture,
@@ -442,10 +438,7 @@ fn run_ids(fixture: &Fixture) -> BTreeSet<String> {
         .collect()
 }
 fn listed_runs(fixture: &Fixture) -> Vec<JobRun> {
-    fixture
-        .runtime
-        .list_job_runs(JobRunListParams::default())
-        .unwrap()
+    orbit_core::app::run::list_job_runs(&fixture.runtime, JobRunListParams::default()).unwrap()
 }
 wf_test!(
     malformed_bodies_do_not_select_defaults_and_auto_requires_workspace,

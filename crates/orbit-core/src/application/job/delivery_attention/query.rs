@@ -10,7 +10,7 @@ use orbit_types::workflow::{self, JobRun, JobRunState};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::job::{run_display_steps, run_error_step};
+use crate::app::run::{run_display_steps, run_error_step};
 use crate::application::task::TaskRow;
 
 use crate::runtime::run_input::carried_task_ids;
@@ -238,7 +238,7 @@ impl OrbitRuntime {
 }
 
 pub(super) fn failed_step_id(runtime: &OrbitRuntime, run: &JobRun) -> Option<String> {
-    if let Ok(Some(state)) = runtime.read_run_state(&run.run_id)
+    if let Ok(Some(state)) = crate::app::run::read_run_state(runtime, &run.run_id)
         && let Some(checkpoint) = &state.failure_activity_checkpoint
     {
         return Some(checkpoint.failed_step_id.clone());

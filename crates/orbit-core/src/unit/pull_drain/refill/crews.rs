@@ -16,8 +16,7 @@ pub(crate) fn crew_window(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<PullCrewWindow, OrbitError> {
-    let stored = runtime
-        .read_run_state(run_id)?
+    let stored = crate::app::run::read_run_state(runtime, run_id)?
         .and_then(|state| state.pull_drain.pull_crew_preflight);
     let preflight = match stored {
         Some(preflight) => preflight,

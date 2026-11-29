@@ -275,7 +275,9 @@ fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirem
         }
     });
     assert!(
-        fx.runtime.workspace_drain_intent().unwrap().is_none(),
+        orbit_core::app::run::workspace_drain_intent(&fx.runtime)
+            .unwrap()
+            .is_none(),
         "refused drain controls must write no drain intent"
     );
 

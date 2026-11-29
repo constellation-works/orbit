@@ -65,7 +65,7 @@ impl StepContext {
         run_id: &str,
         step_id: &str,
     ) -> Result<Self, OrbitError> {
-        let state = runtime.read_run_state(run_id)?.ok_or_else(|| {
+        let state = crate::app::run::read_run_state(runtime, run_id)?.ok_or_else(|| {
             OrbitError::InvalidInput(format!("run {run_id} has no state; nothing was admitted"))
         })?;
         state

@@ -316,16 +316,16 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
             None,
         )
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &drain.run_id,
-            &PipelineState::new(
-                drain.run_id.clone(),
-                "workspace_auto_pipeline".into(),
-                json!({}),
-            ),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &drain.run_id,
+        &PipelineState::new(
+            drain.run_id.clone(),
+            "workspace_auto_pipeline".into(),
+            json!({}),
+        ),
+    )
+    .unwrap();
     let selection = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .run_deterministic(
             "select_proposed_approvals",

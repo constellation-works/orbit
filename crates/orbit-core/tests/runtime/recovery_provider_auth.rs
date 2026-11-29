@@ -54,12 +54,12 @@ fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
     let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run("fixture_draw", 1, Utc::now(), Some(json!({})), None)
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .unwrap();
     orbit_core::test_support::EngineHost::new(&fx.runtime)
         .agent_crew_config_for_input(&json!({
             "job_run_id":run.run_id, "crew_config_key":"workflow.purpose_crews.failure_recovery",
@@ -83,7 +83,7 @@ fn success(
     let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run("fixture_success", 1, Utc::now(), None, None)
         .unwrap();
-    let mut stored = fx.runtime.show_job_run(&run.run_id).unwrap();
+    let mut stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     // Execution location is immutable on upsert; insert a distinct evidence row.
     stored.run_id.push_str("-evidence");
     stored.executed_on = host.map(|name| ExecutionLocation {
@@ -182,7 +182,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
     orbit_core::test_support::EngineHost::new(&fx.runtime)
         .finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1))
         .unwrap();
-    let primary = fx.runtime.show_job_run(&run).unwrap();
+    let primary = orbit_core::app::run::show_job_run(&fx.runtime, &run).unwrap();
     assert_eq!(primary.state, JobRunState::Failed);
     assert_eq!(primary.steps[0].error_code.as_deref(), Some("STEP_FAILED"));
     assert_eq!(

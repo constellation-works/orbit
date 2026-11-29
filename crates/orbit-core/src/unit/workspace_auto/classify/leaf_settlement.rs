@@ -4,7 +4,7 @@
 //! observers then record a child run that has ended: the dispatch phase
 //! becomes terminal and `child_status` is the run's final status.
 //! - The drain's admission pass, on every iteration.
-//! - A reconciling read of the drain run ([`OrbitRuntime::show_job_run`],
+//! - A reconciling read of the drain run ([`crate::app::run::show_job_run`],
 //!   behind `orbit run show`, HTTP and MCP). A leaf can finish after the
 //!   drain's last pass: a window that expired while it ran, or a default
 //!   single-tick drain whose leaves all outlive it. No pass runs after the
@@ -34,7 +34,7 @@ impl JobDrainLeafPort for DrainLeafPort<'_> {
 
 /// Advance each open leaf dispatch whose child run has already ended.
 pub(super) fn settle_terminal_leaf_dispatches(runtime: &OrbitRuntime, run_id: &str) {
-    let state = match runtime.read_run_state(run_id) {
+    let state = match crate::app::run::read_run_state(runtime, run_id) {
         Ok(Some(state)) => state,
         Ok(None) => return,
         Err(error) => {

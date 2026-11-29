@@ -69,7 +69,7 @@ pub(super) fn held_completion_retry_lineage(
     {
         return Ok(None);
     }
-    let Some(source_state) = rt.read_run_state(&source.run_id)? else {
+    let Some(source_state) = crate::app::run::read_run_state(rt, &source.run_id)? else {
         return Ok(None);
     };
     if source_state.run_id != source.run_id
@@ -112,8 +112,7 @@ pub(super) fn held_completion_retry_lineage(
         if !seen.insert(parent_id.to_string()) {
             return Err(refuse("held completion retry lineage repeats a run"));
         }
-        let parent = rt
-            .get_job_run_backend(parent_id)?
+        let parent = crate::app::run::get_job_run_backend(rt, parent_id)?
             .ok_or_else(|| refuse("held completion retry ancestor is missing"))?;
         if parent.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB
             || parent.created_at >= child.created_at
@@ -138,16 +137,14 @@ pub(super) fn held_completion_retry_lineage(
         if parent.run_id == owner_id {
             break parent;
         }
-        let parent_state = rt
-            .read_run_state(parent_id)?
+        let parent_state = crate::app::run::read_run_state(rt, parent_id)?
             .ok_or_else(|| refuse("held completion retry ancestor checkpoints missing"))?;
         if parent_state.failure_activity_checkpoint.is_some() {
             return Ok(None);
         }
         child = parent;
     };
-    let owner_state = rt
-        .read_run_state(&owner.run_id)?
+    let owner_state = crate::app::run::read_run_state(rt, &owner.run_id)?
         .ok_or_else(|| refuse("checkpoint owner state is missing"))?;
     if owner_state.run_id != owner.run_id
         || owner_state.job_id != owner.job_id
@@ -226,8 +223,7 @@ fn observe_publication_checkpoints_with(
     } = reads;
     let source_id = source.run_id.as_str();
     let task_id = task.id.as_str();
-    let state = rt
-        .read_run_state(source_id)?
+    let state = crate::app::run::read_run_state(rt, source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     if state.run_id != source_id || state.job_id != source.job_id {
         return Err(refuse("source checkpoint identity or claim mismatch"));

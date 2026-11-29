@@ -483,8 +483,7 @@ fn run_in_lineage(
         if run_id == producer_run_id {
             return Ok(true);
         }
-        cursor = runtime
-            .get_job_run_backend(&run_id)
+        cursor = crate::app::run::get_job_run_backend(runtime, &run_id)
             .map_err(|error| format!("cannot be checked: run {run_id}: {error}"))?
             .and_then(|run| run.retry_source_run_id);
     }

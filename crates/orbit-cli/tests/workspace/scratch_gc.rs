@@ -198,9 +198,7 @@ impl Fixture {
         ).unwrap();
         let mut state = PipelineState::new("jrun-scratch-retrying".into(), "fixture".into(), input);
         state.record_pipeline_output("saved", json!({"artifact": self.tmp().join("from-state")}));
-        runtime
-            .write_run_state("jrun-scratch-retrying", &state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&runtime, "jrun-scratch-retrying", &state).unwrap();
     }
 
     /// Run the shipped worktree GC job and return the reap step's output.

@@ -77,7 +77,8 @@ pub(crate) fn reclaim_worktrees_on_admission(rt: &OrbitRuntime) {
                 tracing::info!(run_id = %run.run_id, bytes = result.bytes_reclaimed,
                     reports = ?result.reports, "admission reclaimed oldest kept worktree output");
                 if result.bytes_reclaimed > 0
-                    && let Err(error) = rt.record_pipeline_audit(
+                    && let Err(error) = crate::app::run::record_pipeline_audit(
+                        rt,
                         "worktree.reclaim",
                         Some(&run.run_id),
                         None,
@@ -99,7 +100,7 @@ pub(crate) fn reclaim_worktrees_on_admission(rt: &OrbitRuntime) {
 /// Every recorded run, without step rows. Worktree GC classifies live
 /// worktrees from non-terminal runs and never reads `agent_response_json`.
 pub(crate) fn list_job_runs_for_worktree_gc(rt: &OrbitRuntime) -> Result<Vec<JobRun>, OrbitError> {
-    rt.reconcile_stale_job_runs(None)?;
+    crate::app::run::reconcile_stale_job_runs(rt, None)?;
     rt.stores().jobs().list_job_runs_filtered(&JobRunQuery {
         include_steps: false,
         input_keys: Some(WORKTREE_IDENTITY_INPUT_KEYS),
@@ -114,7 +115,7 @@ pub(crate) fn cleanup_delivered_worktree(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<WorktreeGcResult>, OrbitError> {
-    let run = rt.show_job_run(run_id)?;
+    let run = crate::app::run::show_job_run(rt, run_id)?;
     if !crate::app::run::load_v2_job_asset_by_name(rt, &run.job_id)?
         .1
         .owns_task_worktree

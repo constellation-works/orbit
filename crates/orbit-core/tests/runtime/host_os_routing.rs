@@ -89,12 +89,12 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
     let run = jobs
         .insert_job_run(job, 1, chrono::Utc::now(), Some(input), None)
         .expect("run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .expect("run state");
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .expect("run state");
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .expect("running");
     run.run_id
@@ -161,8 +161,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         "{wave}"
     );
     // `orbit run show` reads the wait off the drain's last pass.
-    let pass = linux
-        .read_run_state(&drain)
+    let pass = orbit_core::app::run::read_run_state(&linux, &drain)
         .unwrap()
         .unwrap()
         .pull_drain

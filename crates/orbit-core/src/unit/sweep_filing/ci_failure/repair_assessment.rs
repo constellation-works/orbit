@@ -233,13 +233,9 @@ impl<'a> Assessor<'a> {
     }
 
     fn verify_delivery(&self, owner: &Task, assessment: &RepairAssessment) -> AssessmentResult<()> {
-        let run = self
-            .runtime
-            .show_job_run(&assessment.delivery_run_id)
+        let run = crate::app::run::show_job_run(self.runtime, &assessment.delivery_run_id)
             .map_err(|_| "delivery_run_unavailable")?;
-        let state = self
-            .runtime
-            .read_run_state(&assessment.delivery_run_id)
+        let state = crate::app::run::read_run_state(self.runtime, &assessment.delivery_run_id)
             .map_err(|_| "delivery_state_unavailable")?
             .ok_or("delivery_state_missing")?;
         let completion = state

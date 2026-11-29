@@ -23,9 +23,9 @@ use orbit_types::workflow::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::JobRunListParams;
 use super::automation_port::JobAutomationPort;
 use crate::OrbitRuntime;
+use crate::app::run::JobRunListParams;
 use crate::app::run::PipelineInvokeResult;
 use crate::application::task::pilot_assessable_status;
 
@@ -338,17 +338,20 @@ impl OrbitRuntime {
     }
 
     fn live_pilot_run_for_task(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
-        let named = self.list_job_runs(JobRunListParams {
-            job_id: Some(TASK_PILOT_PIPELINE_JOB.to_string()),
-            task_id: Some(task_id.to_string()),
-            states: vec![
-                JobRunState::Pending,
-                JobRunState::Running,
-                JobRunState::Retrying,
-            ],
-            limit: Some(PILOT_SCAN_LIMIT),
-            ..Default::default()
-        })?;
+        let named = crate::app::run::list_job_runs(
+            self,
+            JobRunListParams {
+                job_id: Some(TASK_PILOT_PIPELINE_JOB.to_string()),
+                task_id: Some(task_id.to_string()),
+                states: vec![
+                    JobRunState::Pending,
+                    JobRunState::Running,
+                    JobRunState::Retrying,
+                ],
+                limit: Some(PILOT_SCAN_LIMIT),
+                ..Default::default()
+            },
+        )?;
         if let Some(run) = named.into_iter().next() {
             return Ok(Some(run.run_id));
         }

@@ -6,13 +6,12 @@
 //! a scripted provider that counts its invocations. Only delivery leaves are
 //! settled by the test.
 
+use orbit_core::app::run::DrainAdmissionsStopRequest;
+use orbit_types::workflow::ExecutorSandboxKind;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-
-use orbit_core::application::job::DrainAdmissionsStopRequest;
-use orbit_types::workflow::ExecutorSandboxKind;
 
 use super::step_graph::PILOT_JOB;
 use super::*;
@@ -113,8 +112,7 @@ fn run_drain_pilots(
     std::thread::spawn(move || {
         let mut ran = Vec::new();
         while !stop.load(Ordering::SeqCst) {
-            let children = runtime
-                .read_run_state(&drain)
+            let children = orbit_core::app::run::read_run_state(&runtime, &drain)
                 .unwrap()
                 .map(|state| state.child_dispatches)
                 .unwrap_or_default();
@@ -134,9 +132,7 @@ fn run_drain_pilots(
 }
 
 fn prepared(workspace: &Workspace, run_id: &str) -> Value {
-    workspace
-        .runtime
-        .read_run_state(run_id)
+    orbit_core::app::run::read_run_state(&workspace.runtime, run_id)
         .unwrap()
         .unwrap()
         .pipeline["prepare"]
@@ -213,9 +209,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
         })
     };
     let first_pass = workspace.wait_for(&drain, "a drain pass over the piloted task", || {
-        workspace
-            .runtime
-            .read_run_state(&drain)
+        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
             .unwrap()?
             .pull_drain
             .drain_approvals
@@ -259,16 +253,17 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
     );
 
     workspace.settle_leaf(&leaf, &task);
-    workspace
-        .runtime
-        .stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
+    orbit_core::app::run::stop_workspace_auto_admissions(
+        &workspace.runtime,
+        DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",
             reason: None,
             claim_token: None,
             force: false,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     executor.join().unwrap().unwrap();
     stop.store(true, Ordering::SeqCst);
     let drain_pilots = drain_pilots.join().unwrap();
@@ -276,9 +271,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
     // before the release marker and temporary root are removed.
     let mut expected_workers = vec![explicit.clone(), drain.clone()];
     expected_workers.extend(
-        workspace
-            .runtime
-            .read_run_state(&drain)
+        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
             .unwrap()
             .unwrap()
             .child_dispatches
@@ -309,9 +302,7 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
         .find(|held| held.task_id == task.id)
         .unwrap_or_else(|| panic!("the first pass held the task: {first_pass:?}"));
     assert_eq!(held.reason.as_deref(), Some("pilot_running"), "{held:?}");
-    let report = workspace
-        .runtime
-        .read_run_state(&drain)
+    let report = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
         .unwrap()
         .unwrap()
         .pull_drain

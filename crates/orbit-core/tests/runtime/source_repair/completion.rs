@@ -230,7 +230,9 @@ fn run_tail_expect(
         .unwrap()
         .spec,
     );
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         &f.repo.join(".orbit/tmp/tail-audit"),
         orbit_store::Store::open_in_memory().unwrap(),
@@ -277,7 +279,9 @@ fn run_tail_expect(
 }
 
 fn insert_refreshed_preparation(f: &Fixture) {
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let initial = state.rebase_recovery_checkpoints["prepare_branch"].clone();
     state.rebase_recovery_checkpoints.insert(
         "sync_base_preparation".into(),
@@ -297,12 +301,14 @@ fn insert_refreshed_preparation(f: &Fixture) {
             "recovery_attempt": 1,
         }),
     );
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
 }
 
 fn insert_managed_sync_recovery(f: &Fixture) {
     use orbit_core::runtime::recovery_authority::RecoveryAuthority;
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.pipeline["sync_base"]["decision"] = json!("reused_recovery");
     let sync_index = 3;
     state
@@ -337,7 +343,7 @@ fn insert_managed_sync_recovery(f: &Fixture) {
     state
         .rebase_recovery_checkpoints
         .insert("sync_base".into(), checkpoint);
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
 }
 
 pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
@@ -349,7 +355,9 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap()
     );
-    let original = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let original = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     for key in [
         "head_sha",
         "head_sha_before",
@@ -369,9 +377,7 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
         } else {
             json!("foreign")
         };
-        f.runtime
-            .write_run_state(&f.source.run_id, &changed)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
         assert!(
             orbit_core::test_support::EngineHost::new(&f.runtime)
                 .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
@@ -387,17 +393,13 @@ pub(super) fn managed_sync_recovery_refuses_unproven_or_changed_evidence() {
     changed
         .rebase_recovery_checkpoints
         .insert("complete_pr".into(), checkpoint);
-    f.runtime
-        .write_run_state(&f.source.run_id, &changed)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
     assert!(
         orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .is_err()
     );
-    f.runtime
-        .write_run_state(&f.source.run_id, &original)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &original).unwrap();
 }
 
 /// A published candidate whose only preparation history is the host's
@@ -414,8 +416,7 @@ pub(super) fn refreshed_preparation_retry_admits_unchanged_and_refuses_drift() {
     let outcome = outcome.unwrap_or_else(|error| {
         panic!(
             "{error}; recovery: {:?}",
-            f.runtime
-                .read_run_state(&f.source.run_id)
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
                 .unwrap()
                 .unwrap()
                 .final_recovery
@@ -497,7 +498,9 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
         configure_review(&mut f, &checkout);
     }
     let calls = tail_forge(&f, "lost_read");
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let preparation = &state.rebase_recovery_checkpoints["prepare_branch"];
     assert_eq!(preparation["kind"], "delivery_preparation");
     assert_eq!(preparation["decision"], "rebase_required");
@@ -509,8 +512,7 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
     let outcome = outcome.unwrap_or_else(|error| {
         panic!(
             "{error}; recovery: {:?}",
-            f.runtime
-                .read_run_state(&f.source.run_id)
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
                 .unwrap()
                 .unwrap()
                 .final_recovery
@@ -531,7 +533,9 @@ fn unchanged_publication_tail(auto_fix: bool, review: bool) {
         f.runtime.get_task(&f.task).unwrap().status,
         TaskStatus::Done
     );
-    let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     for (index, output) in prefix {
         assert_eq!(
             after.step_output(index),
@@ -607,8 +611,7 @@ pub(super) fn moved_base_and_empty_requirements_retry_unchanged_completion() {
         let outcome = outcome.unwrap_or_else(|error| {
             panic!(
                 "required commands {required_commands}: {error}; recovery: {:?}",
-                f.runtime
-                    .read_run_state(&f.source.run_id)
+                orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
                     .unwrap()
                     .unwrap()
                     .final_recovery
@@ -697,7 +700,9 @@ pub(super) fn repeated_observation_failure_holds_after_one_retry() {
         ),
         "{outcome:?}"
     );
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     assert!(
         matches!(
             state.final_recovery.as_ref().unwrap().decision,
@@ -756,7 +761,9 @@ pub(super) fn completion_reuse_refuses_drift() {
                 .unwrap(),
             "control"
         );
-        let before = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let before = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         match case {
             "meaning" => {
                 f.runtime
@@ -833,7 +840,8 @@ pub(super) fn completion_reuse_refuses_drift() {
                 } else {
                     state.pipeline["review_gate_settle"]["reviewer_fixed"] = json!(true);
                 }
-                f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state)
+                    .unwrap();
             }
             "prior_recovery" | "invalid_preparation" | "unknown_preparation" => {
                 let mut state = before.clone();
@@ -846,7 +854,8 @@ pub(super) fn completion_reuse_refuses_drift() {
                 state
                     .rebase_recovery_checkpoints
                     .insert(step.into(), json!({"kind":kind,"head_sha":f.head}));
-                f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state)
+                    .unwrap();
             }
             "failure_activity" => {
                 let mut state = before.clone();
@@ -856,7 +865,8 @@ pub(super) fn completion_reuse_refuses_drift() {
                         failed_step_id: "complete_pr".into(),
                         output: json!({}),
                     });
-                f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state)
+                    .unwrap();
             }
             "retry_ancestor" => {
                 f.source.retry_source_run_id = Some("prior-attempt".into());
@@ -907,7 +917,9 @@ pub(super) fn completion_reuse_refuses_drift() {
             }
             _ => unreachable!(),
         }
-        let expected = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let expected = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap_err();
@@ -923,7 +935,9 @@ pub(super) fn completion_reuse_refuses_drift() {
             assert!(refusal.to_string().contains(condition), "{case}: {refusal}");
         }
         assert_eq!(
-            f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap(),
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+                .unwrap()
+                .unwrap(),
             expected,
             "refusal does not rewrite receipts: {case}"
         );
@@ -1045,7 +1059,9 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
         deadline,
         "lost replies never renew the deadline"
     );
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     assert!(
         orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
@@ -1079,7 +1095,9 @@ pub(super) fn concurrent_and_lost_admission_keep_one_completion_budget() {
             orbit_engine::FinalRecoveryApplied::Resume
         ));
     }
-    let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(after.completion_deadlines, state.completion_deadlines);
     assert_eq!(
         after.step_outputs, state.step_outputs,
@@ -1203,9 +1221,7 @@ pub(super) fn configured_review_requires_unchanged_host_certificate() {
         )
         .unwrap_err();
     assert!(refused.to_string().contains("reserved"));
-    let mut changed = f
-        .runtime
-        .read_run_state(&f.source.run_id)
+    let mut changed = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
         .unwrap()
         .unwrap()
         .pipeline["review_gate_settle"]
@@ -1236,7 +1252,9 @@ pub(super) fn refused_receipts_stop_before_agent_or_republication() {
         started.iter().all(|step_id| step_id == "complete_pr"),
         "a refused receipt must not start an agent, commit, validation, or publication step: {started:?}"
     );
-    let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     assert!(
         matches!(state.final_recovery.unwrap().decision,
         Some(orbit_types::workflow::FinalRecoveryDecision::Escalate { diagnosis, .. })

@@ -123,9 +123,7 @@ fn repaired_publication(timing: &str) -> Fixture {
     record(&mut fixture, 5, "push", push);
     record(&mut fixture, 6, "pr_open", pr);
     hold_completion(&mut fixture, DeliveryRefusal::CheckEvidenceInconclusive);
-    fixture
-        .runtime
-        .write_run_state(&fixture.source.run_id, &fixture.state)
+    orbit_core::app::run::write_run_state(&fixture.runtime, &fixture.source.run_id, &fixture.state)
         .unwrap();
     fixture
 }
@@ -165,9 +163,7 @@ fn before_pr_review_starts_from_the_validated_repair() {
     // checkpoint still authenticates its own receipt through the archive.
     let reviewer_validation = run_validation(&fixture).unwrap();
     record(&mut fixture, 6, "review_validate", reviewer_validation);
-    fixture
-        .runtime
-        .write_run_state(&fixture.source.run_id, &fixture.state)
+    orbit_core::app::run::write_run_state(&fixture.runtime, &fixture.source.run_id, &fixture.state)
         .unwrap();
     assert_eq!(fixture.inspect()["head_sha"], fixture.head);
 }
@@ -266,17 +262,17 @@ fn unauthorized_validation_repairs_refuse_without_writes() {
         if case != "missing_checkpoint" {
             record(&mut fixture, 4, "validate", validation);
         }
-        fixture
-            .runtime
-            .write_run_state(&fixture.source.run_id, &fixture.state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            &fixture.runtime,
+            &fixture.source.run_id,
+            &fixture.state,
+        )
+        .unwrap();
         assert_refused(&fixture, &binding, case, reason);
     }
 
     fixture.state = original;
-    fixture
-        .runtime
-        .write_run_state(&fixture.source.run_id, &fixture.state)
+    orbit_core::app::run::write_run_state(&fixture.runtime, &fixture.source.run_id, &fixture.state)
         .unwrap();
     let archive_prefix = format!("validation/{}/attempts/", fixture.source.run_id);
     let manifest = fixture
@@ -428,16 +424,16 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
     run.state = JobRunState::Running;
     run.pid = Some(std::process::id());
     published_owner::save_run(&f, &run);
-    f.runtime
-        .write_run_state(
-            &run.run_id,
-            &orbit_types::workflow::PipelineState::new(
-                run.run_id.clone(),
-                run.job_id.clone(),
-                run.input.clone().unwrap(),
-            ),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &f.runtime,
+        &run.run_id,
+        &orbit_types::workflow::PipelineState::new(
+            run.run_id.clone(),
+            run.job_id.clone(),
+            run.input.clone().unwrap(),
+        ),
+    )
+    .unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
@@ -624,14 +620,16 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
     .unwrap_err();
     std::fs::write(&gh, healthy).unwrap();
 
-    let mut state = f.runtime.read_run_state(&run.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &run.run_id)
+        .unwrap()
+        .unwrap();
     state.record_step(
         failed_index,
         JobRunState::Failed,
         None,
         Some(json!(error.to_string())),
     );
-    f.runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &state).unwrap();
     f.source = run.clone();
     escalate(&f, &run.run_id);
     if preservation {
@@ -655,13 +653,13 @@ fn handoff_after_validation_repair(with_review: bool, preservation: bool) -> (Fi
         "pr_open".into(),
         handoff.clone(),
     );
-    f.runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &run.run_id, &state).unwrap();
     f.head = handoff["head_sha"].as_str().unwrap().into();
     let mut answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     answer["headRefName"] = json!(f.branch);
     answer["headRefOid"] = json!(f.head);
     std::fs::write(&f.answer, answer.to_string()).unwrap();
-    run = f.runtime.show_job_run_observed(&run.run_id).unwrap();
+    run = orbit_core::app::run::show_job_run_observed(&f.runtime, &run.run_id).unwrap();
     run.state = JobRunState::Failed;
     run.pid = None;
     run.finished_at = Some(Utc::now());
@@ -740,10 +738,12 @@ fn failure_handoff_refuses_unauthenticated_validation_repair_without_writes() {
             }
             _ => unreachable!(),
         }
-        fixture
-            .runtime
-            .write_run_state(&fixture.source.run_id, &fixture.state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            &fixture.runtime,
+            &fixture.source.run_id,
+            &fixture.state,
+        )
+        .unwrap();
         let task = fixture.runtime.get_task(&fixture.task).unwrap();
         let history = fixture.runtime.get_task_history(&fixture.task).unwrap();
         for request in [fixture.request("inspect"), fixture.submit(binding.clone())] {
@@ -770,9 +770,7 @@ fn failure_handoff_refuses_unauthenticated_validation_repair_without_writes() {
     }
 
     fixture.state = original;
-    fixture
-        .runtime
-        .write_run_state(&fixture.source.run_id, &fixture.state)
+    orbit_core::app::run::write_run_state(&fixture.runtime, &fixture.source.run_id, &fixture.state)
         .unwrap();
     let archive_prefix = format!("validation/{}/attempts/", fixture.source.run_id);
     let manifest = fixture

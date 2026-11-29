@@ -211,9 +211,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
                 recovery_run.job_id.clone(),
                 json!({"task_id": task.id}),
             );
-            fixture
-                .runtime
-                .write_run_state(&recovery_run.run_id, &state)
+            orbit_core::app::run::write_run_state(&fixture.runtime, &recovery_run.run_id, &state)
                 .unwrap();
             await_notice(&mut stream, "delivery before recovery", |n| {
                 kind(n) == "run" && n["id"] == recovery_run.run_id.as_str()
@@ -226,9 +224,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
                 }))
                 .unwrap(),
             );
-            fixture
-                .runtime
-                .write_run_state(&recovery_run.run_id, &state)
+            orbit_core::app::run::write_run_state(&fixture.runtime, &recovery_run.run_id, &state)
                 .unwrap();
             await_notice(&mut stream, "recovery started", |n| {
                 kind(n) == "task" && n["id"] == task.id.as_str()
@@ -238,9 +234,7 @@ fn change_stream_notices_other_process_writes_and_resumes_after_reconnect() {
                     step_id: "implement_bundle".into(),
                     rationale: "Continue repaired work".into(),
                 });
-            fixture
-                .runtime
-                .write_run_state(&recovery_run.run_id, &state)
+            orbit_core::app::run::write_run_state(&fixture.runtime, &recovery_run.run_id, &state)
                 .unwrap();
             await_notice(&mut stream, "recovery ended", |n| {
                 kind(n) == "task" && n["id"] == task.id.as_str()
@@ -366,7 +360,7 @@ fn active_triage_scan_reads_run_state_once_and_skips_a_bad_checkpoint() {
                     0,
                     json!({"proceed": true, "recovery": {"task_id": task.id}}),
                 );
-                fixture.runtime.write_run_state(&run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
                 expected.push(json!({"run_id": run_id, "crew": "recoverer"}));
             }
             let server = fixture.counted_run_state_server();

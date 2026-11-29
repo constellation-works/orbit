@@ -13,12 +13,12 @@ use serde_json::{Value, json};
 use std::str::FromStr;
 
 use crate::OrbitRuntime;
-use crate::app::run::{RunListFilter, RunListProfile};
-use crate::application::job::{
+use crate::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RunStepSource,
     add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer, job_run_query,
     project_job_run, run_display_steps, run_execution_progress_to_json,
 };
+use crate::app::run::{RunListFilter, RunListProfile};
 use crate::runtime::audit::run_logs::{
     BOUNDED_EXCERPT_MAX_BYTES, RunCliInvocationProfile, bounded_redacted_text,
 };
@@ -242,10 +242,10 @@ fn run(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Orb
     let id = required_string(input, &["id"], "id")?;
     let offset = number(input, "log_offset", 0)?;
     prefix_bound(offset, MAX_LOG_PREFIX, "log_offset")?;
-    let run = runtime.show_job_run_observed(&id)?;
+    let run = crate::app::run::show_job_run_observed(runtime, &id)?;
     let url = runtime.run_permalink_url(&run);
     let mut value = run_summary(&run, url.as_deref());
-    let state = runtime.read_run_state(&id).ok().flatten();
+    let state = crate::app::run::read_run_state(runtime, &id).ok().flatten();
     // Progress and the log page come from one bounded audit read; its total
     // is a store count, so a long history pages honestly.
     let page_limit = offset

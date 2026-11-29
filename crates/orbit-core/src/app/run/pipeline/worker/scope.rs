@@ -50,7 +50,7 @@ use orbit_common::security::child_env::allowlisted_child_env;
 use orbit_config::{MemoryLimit, WorkerContainmentSettings};
 use orbit_types::workflow::activity_job::ScriptGrantLimits;
 
-use crate::application::job::run::worker_scope::{
+use crate::app::run::{
     SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, WorkerScopeCgroup, event_count, stat_value,
 };
 /// Inherited by a coordinator's child workers so one CLI invocation keeps its

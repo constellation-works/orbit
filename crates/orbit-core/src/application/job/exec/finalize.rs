@@ -59,7 +59,7 @@ impl OrbitRuntime {
         // ceiling, or window extension) written before the worker seeded this
         // document. Replacing the whole state would silently resume
         // admissions.
-        if let Some(existing) = self.read_run_state(&run.run_id)? {
+        if let Some(existing) = crate::app::run::read_run_state(self, &run.run_id)? {
             if initial_state.pull_drain.drain_worker_limit.is_none() {
                 initial_state.pull_drain.drain_worker_limit =
                     existing.pull_drain.drain_worker_limit;
@@ -108,11 +108,9 @@ impl OrbitRuntime {
     ) -> Result<(), OrbitError> {
         // A gracefully cancelled pull drain ends itself `cancelled` from its
         // last pass; the engine finishes after that with nothing to record.
-        if self
-            .get_job_run_backend(&run.run_id)?
+        if crate::app::run::get_job_run_backend(self, &run.run_id)?
             .is_some_and(|current| current.state == JobRunState::Cancelled)
-            && self
-                .read_run_state(&run.run_id)?
+            && crate::app::run::read_run_state(self, &run.run_id)?
                 .is_some_and(|state| state.drain_cancelling())
         {
             return Ok(());
@@ -135,7 +133,8 @@ impl OrbitRuntime {
                 log_best_effort(
                     "record held step",
                     &run.run_id,
-                    self.record_pipeline_diagnostic_step(
+                    crate::app::run::record_pipeline_diagnostic_step(
+                        self,
                         run,
                         started_at,
                         finished_at,
@@ -158,7 +157,8 @@ impl OrbitRuntime {
                 log_best_effort(
                     "record held step",
                     &run.run_id,
-                    self.record_pipeline_diagnostic_step(
+                    crate::app::run::record_pipeline_diagnostic_step(
+                        self,
                         run,
                         started_at,
                         finished_at,
@@ -246,7 +246,8 @@ impl OrbitRuntime {
                 log_best_effort(
                     "record failure step",
                     &run.run_id,
-                    self.record_pipeline_diagnostic_step(
+                    crate::app::run::record_pipeline_diagnostic_step(
+                        self,
                         run,
                         started_at,
                         finished_at,
@@ -260,7 +261,7 @@ impl OrbitRuntime {
                         final_state,
                     ),
                 );
-                self.record_held_deferral(run, held, &message);
+                crate::app::run::record_held_deferral(self, run, held, &message);
                 final_state
             }
             Err(error) => {
@@ -284,7 +285,8 @@ impl OrbitRuntime {
                 log_best_effort(
                     "record failure step",
                     &run.run_id,
-                    self.record_pipeline_diagnostic_step(
+                    crate::app::run::record_pipeline_diagnostic_step(
+                        self,
                         run,
                         started_at,
                         finished_at,
@@ -293,11 +295,12 @@ impl OrbitRuntime {
                         final_state,
                     ),
                 );
-                self.record_held_deferral(run, held, &message);
+                crate::app::run::record_held_deferral(self, run, held, &message);
                 final_state
             }
         };
-        self.finalize_job_run_with_reservation_cleanup(
+        crate::app::run::finalize_job_run_with_reservation_cleanup(
+            self,
             &run.run_id,
             final_state,
             finished_at,
@@ -337,7 +340,7 @@ impl OrbitRuntime {
             }),
         };
 
-        let Ok(Some(mut state)) = self.read_run_state(run_id) else {
+        let Ok(Some(mut state)) = crate::app::run::read_run_state(self, run_id) else {
             tracing::warn!(
                 run_id,
                 "delivery cleanup completed but its report could not read the pipeline state",
@@ -346,7 +349,7 @@ impl OrbitRuntime {
         };
         if let Some(object) = state.pipeline.as_object_mut() {
             object.insert("worktree_cleanup".to_string(), cleanup);
-            if let Err(error) = self.write_run_state(run_id, &state) {
+            if let Err(error) = crate::app::run::write_run_state(self, run_id, &state) {
                 tracing::warn!(
                     run_id,
                     %error,
@@ -364,7 +367,7 @@ impl OrbitRuntime {
         final_state: JobRunState,
         options: V2RunFinalizationOptions,
     ) -> Result<(), OrbitError> {
-        let mut state = self.read_run_state(&run.run_id)?.unwrap_or_else(|| {
+        let mut state = crate::app::run::read_run_state(self, &run.run_id)?.unwrap_or_else(|| {
             PipelineState::new(run.run_id.clone(), run.job_id.clone(), input.clone())
         });
         state.sync_pipeline(result.pipeline.clone());
@@ -399,7 +402,7 @@ impl OrbitRuntime {
         // Cancellation diagnostics used to append after any stored steps;
         // keep that history while successful summaries retain step 0.
         let step_index = if state == JobRunState::Cancelled {
-            self.get_job_run_backend(&run.run_id)?
+            crate::app::run::get_job_run_backend(self, &run.run_id)?
                 .and_then(|current| current.steps.iter().map(|step| step.step_index).max())
                 .map_or(0, |index| index.saturating_add(1) as usize)
         } else {
@@ -440,7 +443,7 @@ impl OrbitRuntime {
         finished_at: chrono::DateTime<chrono::Utc>,
         result: &V2JobRunResult,
     ) -> Result<(), OrbitError> {
-        let current = self.get_job_run_backend(&run.run_id)?;
+        let current = crate::app::run::get_job_run_backend(self, &run.run_id)?;
         if current.is_some_and(|stored| !stored.steps.is_empty()) {
             return Ok(());
         }

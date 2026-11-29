@@ -8,10 +8,10 @@
 use serde_json::{Map, Value, json};
 
 use crate::app::run::failure_root_line;
+use crate::app::run::run_display_steps;
 use crate::application::job::delivery_attention::{
     LANDING_REVIEW_SETTLE_STEP, landing_review_gate_facts,
 };
-use crate::application::job::run_display_steps;
 use crate::application::task::TaskRow;
 use crate::{JobRun, JobRunState, OrbitError, OrbitRuntime, Task, TaskStatus};
 
@@ -69,7 +69,7 @@ fn landing_review(runtime: &OrbitRuntime, run: Option<&JobRun>) -> Value {
     let Some(run) = run else {
         return json!({ "availability": "unavailable" });
     };
-    let state = match runtime.read_run_state(&run.run_id) {
+    let state = match crate::app::run::read_run_state(runtime, &run.run_id) {
         Ok(state) => state,
         Err(error) => {
             tracing::warn!(

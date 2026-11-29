@@ -270,10 +270,11 @@ impl Pass<'_, '_> {
         if !done || single_pass {
             return done;
         }
-        match self
-            .runtime
-            .close_pull_window(&self.refill.run_id, self.refill.forwarded_expired)
-        {
+        match crate::app::run::close_pull_window(
+            self.runtime,
+            &self.refill.run_id,
+            self.refill.forwarded_expired,
+        ) {
             Ok(closed) => closed,
             Err(failure) => {
                 ledger.note(failure);

@@ -395,7 +395,7 @@ fn build_runtime(
     let runtime = OrbitRuntime::from_kernel(kernel);
     let _generation = generation;
     if !read_only && !write_free && !managed_run_context_from_env(&env) {
-        runtime.reconcile_stale_job_runs_on_open();
+        crate::app::run::reconcile_stale_job_runs_on_open(&runtime);
     }
     if !write_free && !read_only && !managed_run_context_from_env(&env) {
         // Records an earlier release wrote with pre-family tool names

@@ -1085,7 +1085,7 @@ fn a_replica_refuses_foreground_and_detached_replay_before_persisting_a_run() {
         json!({"task_ids": ["some-task"]}),
     );
     let replica = runtime.with_coordination_write_owner(Some("owner-machine".into()));
-    let before = replica.list_job_runs(Default::default()).unwrap();
+    let before = orbit_core::app::run::list_job_runs(&replica, Default::default()).unwrap();
     let foreground = replica.replay_job_run(&source).unwrap_err();
     let detached = replica
         .submit_replay_run(&source, None, None, JobRunTrigger::dashboard())
@@ -1096,7 +1096,10 @@ fn a_replica_refuses_foreground_and_detached_replay_before_persisting_a_run() {
             "{error:?}"
         );
     }
-    assert_eq!(replica.list_job_runs(Default::default()).unwrap(), before);
+    assert_eq!(
+        orbit_core::app::run::list_job_runs(&replica, Default::default()).unwrap(),
+        before
+    );
 }
 
 /// An expired claim stops gating dispatch with no release. The lease is long
@@ -1533,20 +1536,19 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .expect("run state");
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .expect("run state");
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("running");
     run.run_id
 }
 
 fn last_pass(runtime: &OrbitRuntime, drain: &str) -> orbit_types::workflow::DrainAdmissionPass {
-    runtime
-        .read_run_state(drain)
+    orbit_core::app::run::read_run_state(runtime, drain)
         .unwrap()
         .unwrap()
         .pull_drain

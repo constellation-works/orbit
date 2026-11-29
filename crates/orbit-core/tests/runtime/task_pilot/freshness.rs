@@ -420,7 +420,7 @@ fn meaning_edit_during_a_pilot_is_reassessed_after_the_hold_ends() {
     );
     assert_eq!(discover(&workspace)["task_ids"], json!([]));
 
-    workspace.runtime.cancel_job_run(&holder).unwrap();
+    orbit_core::app::run::cancel_job_run(&workspace.runtime, &holder).unwrap();
     let reassessment = discover(&workspace);
     assert_eq!(reassessment["task_ids"], json!([task.id]), "{reassessment}");
 }
@@ -562,7 +562,7 @@ fn automatic_discovery_retries_failed_repilot_only_after_new_requirements() {
             json!([]),
             "the fresh pilot's live preparation must prevent duplicate selection"
         );
-        workspace.runtime.cancel_job_run(&holder).unwrap();
+        orbit_core::app::run::cancel_job_run(&workspace.runtime, &holder).unwrap();
         let applied = workspace.action(
             "apply_task_pilot_results",
             apply_input(&workspace, &retried),
@@ -658,7 +658,7 @@ fn explicit_repilot_tool_and_update_submit_once_with_live_dedup() {
                 .len(),
             1
         );
-        workspace.runtime.cancel_job_run(&runs[0].run_id).unwrap();
+        orbit_core::app::run::cancel_job_run(&workspace.runtime, &runs[0].run_id).unwrap();
     }
 }
 
@@ -751,7 +751,7 @@ fn decision_rewrite_repilots_before_dispatch() {
     );
     assert_eq!(applied["applied_count"], 1, "{applied}");
     workspace.record_steps(&run.run_id, &[("prepare", &prepared), ("apply", &applied)]);
-    runtime.cancel_job_run(&run.run_id).unwrap();
+    orbit_core::app::run::cancel_job_run(runtime, &run.run_id).unwrap();
     assert_eq!(
         RunLifecycle::admit_task_for_workflow(
             &orbit_core::test_support::EngineHost::new(runtime),
@@ -804,7 +804,7 @@ fn a_never_piloted_task_is_automatically_admitted_once() {
     let applied = apply_claim(&workspace, &attempt, &prepared);
     assert_eq!(applied["applied_count"], 1, "{applied}");
     workspace.record_steps(&run_id, &[("prepare", &prepared), ("apply", &applied)]);
-    workspace.runtime.cancel_job_run(&run_id).unwrap();
+    orbit_core::app::run::cancel_job_run(&workspace.runtime, &run_id).unwrap();
     for minutes in [15, 60, 1440] {
         let evaluated = evaluate_routine(
             &workspace.runtime,
@@ -926,7 +926,7 @@ fn held_warning_keeps_one_decision_until_explicit_decision_repilot() {
         1
     );
     let runs = workspace.jobs.list_job_runs("task_pilot_pipeline").unwrap();
-    workspace.runtime.cancel_job_run(&runs[0].run_id).unwrap();
+    orbit_core::app::run::cancel_job_run(&workspace.runtime, &runs[0].run_id).unwrap();
 }
 
 #[cfg(unix)]

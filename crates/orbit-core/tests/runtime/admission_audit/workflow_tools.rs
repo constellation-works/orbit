@@ -189,9 +189,11 @@ fn managed_run_environment_denies_ship_and_resume_end_to_end() {
 
     // The denial is the guard's, so nothing was dispatched: the seeded source
     // run is still the only run in the workspace.
-    let runs = runtime
-        .list_job_runs(orbit_core::application::job::JobRunListParams::default())
-        .expect("list runs");
+    let runs = orbit_core::app::run::list_job_runs(
+        &runtime,
+        orbit_core::app::run::JobRunListParams::default(),
+    )
+    .expect("list runs");
     assert_eq!(
         runs.iter().map(|run| &run.run_id).collect::<Vec<_>>(),
         vec![&source_run_id],

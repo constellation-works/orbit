@@ -131,8 +131,7 @@ fn trusted_run(runtime: &OrbitRuntime, task: &Task) -> Result<(String, Option<St
             .map(|at| at.machine_id.clone());
         return Ok((run_id, machine));
     }
-    let run = runtime
-        .get_job_run_backend(&run_id)
+    let run = crate::app::run::get_job_run_backend(runtime, &run_id)
         .map_err(|error| format!("run {run_id} is unreadable: {error}"))?
         .ok_or_else(|| format!("run {run_id} of task {} does not exist", task.id))?;
     let carries_task = run

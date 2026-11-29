@@ -6,7 +6,7 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::JobRunState;
 
 use crate::OrbitRuntime;
-use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 
 /// Hand every due parked run a worker. The run stays the same logical
 /// execution: the worker adopts it under the store's compare-and-set and
@@ -25,8 +25,7 @@ pub(crate) fn wake_parked_job_runs(
         {
             continue;
         }
-        let due = rt
-            .read_run_state(&run.run_id)?
+        let due = crate::app::run::read_run_state(rt, &run.run_id)?
             .and_then(|state| state.auto_task)
             .is_some_and(|checkpoint| checkpoint.parked_due(now));
         if !due {

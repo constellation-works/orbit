@@ -121,7 +121,9 @@ fn require_localhost_origin_rejects_prefix_match() {
                     .unwrap();
                 assert_eq!(response.status(), StatusCode::FORBIDDEN);
                 assert_eq!(
-                    fixture.runtime.show_job_run(&run.run_id).unwrap().state,
+                    orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id)
+                        .unwrap()
+                        .state,
                     JobRunState::Pending
                 );
             }
@@ -347,8 +349,7 @@ fn dashboard_cancel_requeues_with_reason_by_default_and_can_keep_blocked_state()
                     task_after_cancel.context_files,
                     vec!["file:src/candidate.rs".to_string()]
                 );
-                let policy = runtime
-                    .read_run_state(&run.run_id)
+                let policy = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
                     .expect("run state")
                     .and_then(|state| state.task_cancellation_policy)
                     .expect("durable cancellation policy");
@@ -489,7 +490,7 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
                     Utc::now(),
                 ));
             }
-            runtime.write_run_state(&drain.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(&runtime, &drain.run_id, &state).unwrap();
             let response = server.send(
                 "POST",
                 &format!(
@@ -511,8 +512,7 @@ fn force_cancel_exposes_stopped_and_unstopped_local_children() {
                     .contains("could not confirm")
             );
             assert_eq!(
-                runtime
-                    .show_job_run(&failed.run_id)
+                orbit_core::app::run::show_job_run(&runtime, &failed.run_id)
                     .unwrap()
                     .state
                     .to_string(),

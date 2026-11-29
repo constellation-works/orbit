@@ -88,10 +88,7 @@ fn drain_and_pilot(workspace: &Workspace) -> (String, String) {
         false,
         Utc::now(),
     ));
-    workspace
-        .runtime
-        .write_run_state(&drain.run_id, &state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&workspace.runtime, &drain.run_id, &state).unwrap();
     (drain.run_id, pilot)
 }
 

@@ -18,7 +18,7 @@ use orbit_types::tool::WorkerInvocation;
 fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
     // The real worker performs admission and persists the selection. An empty
     // job snapshot isolates that boundary from providers and delivery actions.
-    let mut run = pair.follower.show_job_run_observed(run_id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(&pair.follower, run_id).unwrap();
     std::fs::create_dir_all(&pair.follower.paths().job_runs_dir).unwrap();
     std::fs::write(pair.follower.paths().job_runs_dir.join(format!("{run_id}.job.yaml")),
         format!("schemaVersion: 2\nkind: Job\nmetadata:\n  name: {}\nspec:\n  state: enabled\n  steps: []\n", run.job_id)).unwrap();
@@ -195,8 +195,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             )
             .unwrap();
         execute_empty_claim_worker(&pair, &bound, &first);
-        let selection = bound
-            .read_run_state(&first)
+        let selection = orbit_core::app::run::read_run_state(&bound, &first)
             .unwrap()
             .unwrap()
             .crew_selection
@@ -209,8 +208,7 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
         // A restarted worker uses its persisted selection after conclusion.
         execute_empty_claim_worker(&pair, &bound, &first);
         assert_eq!(
-            bound
-                .read_run_state(&first)
+            orbit_core::app::run::read_run_state(&bound, &first)
                 .unwrap()
                 .unwrap()
                 .crew_selection,
@@ -564,8 +562,7 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
         Some("fixture"),
     )
     .unwrap();
-    let owner_capture = owner
-        .show_job_run(&owner_run.run_id)
+    let owner_capture = orbit_core::app::run::show_job_run(owner, &owner_run.run_id)
         .unwrap()
         .input
         .unwrap()["experiment_capture"]
@@ -632,8 +629,7 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
         "disabling crew memory leaves the captured receipt usable and unchanged"
     );
     assert_eq!(
-        owner
-            .show_job_run(&owner_run.run_id)
+        orbit_core::app::run::show_job_run(owner, &owner_run.run_id)
             .unwrap()
             .input
             .unwrap()["experiment_capture"],

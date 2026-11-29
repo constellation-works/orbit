@@ -236,7 +236,7 @@ pub(super) fn live_cycle_home_grant_local(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Option<(BTreeSet<String>, ResidentCycleGrant)> {
-    let run = rt.show_job_run_observed(run_id).ok()?;
+    let run = crate::app::run::show_job_run_observed(rt, run_id).ok()?;
     if run.job_id != RESIDENT_CYCLE_JOB {
         return None;
     }
@@ -261,7 +261,7 @@ fn live_cycle_home_grant(
     if run_id.is_empty() {
         return None;
     }
-    match rt.show_job_run_observed(run_id) {
+    match crate::app::run::show_job_run_observed(rt, run_id) {
         Ok(_) => live_cycle_home_grant_local(rt, run_id),
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,
@@ -374,7 +374,7 @@ fn check_resident_cycle_grant(
     let Some(run_id) = run_id.map(str::trim).filter(|id| !id.is_empty()) else {
         return Ok(ResidentCallAdmission::Proceed);
     };
-    let run = match rt.show_job_run_observed(run_id) {
+    let run = match crate::app::run::show_job_run_observed(rt, run_id) {
         Ok(run) => run,
         Err(error) => {
             // Only a run that does not exist is not a resident cycle.

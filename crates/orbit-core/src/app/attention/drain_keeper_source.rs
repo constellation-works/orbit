@@ -40,7 +40,7 @@ pub(super) fn drain_keeper_items(
     if !settings.enabled || runtime.role().is_replica() {
         return Ok(Vec::new());
     }
-    let Some(intent) = runtime.workspace_drain_intent()? else {
+    let Some(intent) = crate::app::run::workspace_drain_intent(runtime)? else {
         return Ok(Vec::new());
     };
     let mut items = Vec::new();

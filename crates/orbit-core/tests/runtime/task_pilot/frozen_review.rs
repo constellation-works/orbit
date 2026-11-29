@@ -227,16 +227,15 @@ fn admit_incomplete_review(
 /// Terminalize the review's run in `state`. The task blocks through the run's
 /// `workflow_run_failed` event whatever the state.
 fn end_run(workspace: &Workspace, review: &IncompleteReview, state: JobRunState) {
-    workspace
-        .runtime
-        .finalize_job_run_with_reservation_cleanup(
-            &review.run_id,
-            state,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .unwrap();
+    orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+        &workspace.runtime,
+        &review.run_id,
+        state,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
     let blocked = workspace.runtime.get_task(&review.review).unwrap();
     assert_eq!(blocked.status, TaskStatus::Blocked, "{blocked:?}");
     assert!(

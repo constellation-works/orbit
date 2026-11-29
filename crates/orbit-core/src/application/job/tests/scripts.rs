@@ -219,7 +219,7 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
     state
         .script_output_sets
         .insert(0, [("render".to_string(), set.clone())].into());
-    runtime.write_run_state(&run_id, &state).unwrap();
+    crate::app::run::write_run_state(&runtime, &run_id, &state).unwrap();
     let context = orbit_tools::ToolContext {
         reservation_owner: Some(orbit_tools::ReservationOwnerContext {
             owner_run_id: run_id.clone(),

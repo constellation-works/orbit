@@ -44,7 +44,8 @@ use orbit_types::workflow::{DRAIN_JOBS, JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::job::{ReviewAdmissionHook, RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
+use crate::application::job::ReviewAdmissionHook;
 use crate::runtime::upgrade_handover::{
     ADOPT_RUN_ENV, UPGRADE_QUIESCE_ERROR_CODE, bound_worker_run, pending_switch_for_worker,
 };
@@ -230,7 +231,8 @@ impl OrbitRuntime {
                 .max(0),
         )
         .ok();
-        let changed = self.finalize_job_run_with_reservation_cleanup_and_diagnostic(
+        let changed = crate::app::run::finalize_job_run_with_reservation_cleanup_and_diagnostic(
+            self,
             run_id,
             JobRunState::Interrupted,
             finished_at,
@@ -241,7 +243,8 @@ impl OrbitRuntime {
         if !changed {
             return Ok(());
         }
-        self.record_pipeline_diagnostic_step(
+        crate::app::run::record_pipeline_diagnostic_step(
+            self,
             &run,
             started_at,
             finished_at,
@@ -477,7 +480,7 @@ impl OrbitRuntime {
             return Ok(Skip::new("review_admission_changed", detail));
         }
 
-        let state = self.read_run_state(&run.run_id)?;
+        let state = crate::app::run::read_run_state(self, &run.run_id)?;
         if DRAIN_JOBS.contains(&run.job_id.as_str()) {
             if state
                 .as_ref()
@@ -539,8 +542,7 @@ impl OrbitRuntime {
             }
             let same_routine = match routine {
                 None => true,
-                Some(routine) => self
-                    .read_run_state(&candidate.run_id)?
+                Some(routine) => crate::app::run::read_run_state(self, &candidate.run_id)?
                     .and_then(|state| state.trigger)
                     .and_then(|trigger| trigger.routine)
                     .is_some_and(|name| name == routine),
@@ -564,7 +566,8 @@ impl OrbitRuntime {
         super::log_best_effort(
             "record upgrade resume audit",
             &run.run_id,
-            self.record_pipeline_audit(
+            crate::app::run::record_pipeline_audit(
+                self,
                 UPGRADE_RESUME_AUDIT,
                 Some(&run.run_id),
                 Some(CLOCK_ACTOR),
@@ -580,7 +583,7 @@ impl OrbitRuntime {
 /// an operator extended it to [ORB-15383]. A run that never stamped one gets a
 /// window opened at its start, so replaying `open_window` cannot stretch it.
 fn drain_window_deadline(run: &JobRun, state: Option<&PipelineState>) -> DateTime<Utc> {
-    if let Some(deadline) = state.and_then(super::drain_deadline) {
+    if let Some(deadline) = state.and_then(crate::app::run::drain_deadline) {
         return deadline;
     }
     let opened = run.started_at.unwrap_or(run.created_at);

@@ -7,9 +7,9 @@
 //! reported as accepted on a drain that has already decided to end.
 
 use chrono::{DateTime, Duration, SecondsFormat};
-use orbit_core::application::job::DrainWindowExtensionChange;
-use orbit_core::application::job::DrainWindowExtensionOutcome;
-use orbit_core::application::job::DrainWindowExtensionRequest;
+use orbit_core::app::run::DrainWindowExtensionChange;
+use orbit_core::app::run::DrainWindowExtensionOutcome;
+use orbit_core::app::run::DrainWindowExtensionRequest;
 use orbit_engine::Dispatch;
 
 use super::*;
@@ -32,9 +32,11 @@ fn timed_drain(pair: &Pair, deadline: DateTime<Utc>) -> String {
 }
 
 fn stamp_window(follower: &OrbitRuntime, drain: &str, deadline: DateTime<Utc>) {
-    let mut state = follower.read_run_state(drain).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(follower, drain)
+        .unwrap()
+        .unwrap();
     state.record_pipeline_output("open_window", json!({"deadline": stamp(deadline)}));
-    follower.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(follower, drain, &state).unwrap();
 }
 
 fn extend(
@@ -42,15 +44,18 @@ fn extend(
     drain: &str,
     concurrency: Option<u32>,
 ) -> Result<DrainWindowExtensionChange, OrbitError> {
-    follower.extend_drain_window(DrainWindowExtensionRequest {
-        run_id: drain,
-        for_seconds: 3600,
-        max_active_leaf_runs: concurrency,
-        reason: Some("overnight backlog"),
-        actor: "operator",
-        source: "fixture",
-        claim_token: None,
-    })
+    orbit_core::app::run::extend_drain_window(
+        follower,
+        DrainWindowExtensionRequest {
+            run_id: drain,
+            for_seconds: 3600,
+            max_active_leaf_runs: concurrency,
+            reason: Some("overnight backlog"),
+            actor: "operator",
+            source: "fixture",
+            claim_token: None,
+        },
+    )
 }
 
 /// The drain's own window answer for the stamp its loop echoes.
@@ -66,7 +71,9 @@ fn window(pair: &Pair, drain: &str, echoed: DateTime<Utc>) -> Value {
 }
 
 fn state(pair: &Pair, drain: &str) -> PipelineState {
-    pair.follower.read_run_state(drain).unwrap().unwrap()
+    orbit_core::app::run::read_run_state(&pair.follower, drain)
+        .unwrap()
+        .unwrap()
 }
 
 /// The window answers expired, the operator extends, and the pass the job
@@ -154,15 +161,17 @@ fn a_closed_pull_window_ends_the_drain_and_refuses_a_later_extension() {
 
     let open = Utc::now() + Duration::minutes(10);
     let stopped = timed_drain(&pair, open);
-    pair.follower
-        .stop_workspace_auto_admissions(orbit_core::application::job::DrainAdmissionsStopRequest {
+    orbit_core::app::run::stop_workspace_auto_admissions(
+        &pair.follower,
+        orbit_core::app::run::DrainAdmissionsStopRequest {
             actor: "operator",
             source: "run_auto_stop",
             reason: None,
             claim_token: None,
             force: false,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(window(&pair, &stopped, open)["expired"], true);
     let pass = pair.pass_over(&stopped, stale_expired());
     assert_eq!(pass["done"], true, "{pass}");

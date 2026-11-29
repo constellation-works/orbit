@@ -76,8 +76,7 @@ mod outcomes {
         // Reap every substitute before inspecting results or dropping its roots.
         let deadline = Instant::now() + Duration::from_secs(60);
         for row in &report.rows {
-            let run = runtime
-                .show_job_run(row.run_id.as_deref().unwrap())
+            let run = orbit_core::app::run::show_job_run(&runtime, row.run_id.as_deref().unwrap())
                 .unwrap();
             while !pipeline_worker_observer_completed(
                 &runtime.paths().repo_root,
@@ -193,7 +192,7 @@ mod outcomes {
 }
 
 use orbit_common::OrbitError;
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::runtime::OrbitRuntime;
 use tempfile::TempDir;
 
@@ -283,7 +282,8 @@ fn explicit_able_then_incapable_crew_submits_no_probe_run() {
             "refusal should name the incapable executor and its reason: {message}"
         );
 
-        let runs = runtime.list_job_runs(JobRunListParams::default()).unwrap();
+        let runs =
+            orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default()).unwrap();
         assert!(
             runs.is_empty(),
             "refused probe submitted {} pipeline run(s) before failing",

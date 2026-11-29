@@ -37,7 +37,7 @@ pub(crate) fn resident_cycle_mandate_of_run(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<String, OrbitError> {
-    let run = rt.show_job_run_observed(run_id)?;
+    let run = crate::app::run::show_job_run_observed(rt, run_id)?;
     if run.job_id != RESIDENT_CYCLE_JOB {
         return Err(OrbitError::PolicyDenied(format!(
             "run {run_id} is not a {RESIDENT_CYCLE_JOB} run"
@@ -814,7 +814,7 @@ fn resolve_synthesized_checkpoint_error(
     cycle: &ResidentLiveCycle,
     fallback: &str,
 ) -> String {
-    if let Ok(Some(state)) = rt.read_run_state(&cycle.run_id)
+    if let Ok(Some(state)) = crate::app::run::read_run_state(rt, &cycle.run_id)
         && let Some(refusal) = state
             .resident_checkpoint_refusal
             .as_ref()

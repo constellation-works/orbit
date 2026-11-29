@@ -56,8 +56,7 @@ fn dashboard_archive_rechecks_run_ownership_after_its_guard_and_preserves_force(
         "the forced archive is recorded as forced"
     );
     assert!(
-        !runtime
-            .show_job_run(&run_id)
+        !crate::app::run::show_job_run(&runtime, &run_id)
             .expect("owning run")
             .state
             .is_terminal(),

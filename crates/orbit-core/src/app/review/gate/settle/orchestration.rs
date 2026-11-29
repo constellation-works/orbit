@@ -133,23 +133,23 @@ pub(crate) fn review_gate_settle(
             Some(error.to_string()),
         ),
     };
-    runtime
-        .record_pipeline_audit(
-            REVIEW_AUDIT,
-            Some(&context.run_id),
-            Some("system"),
-            status,
-            json!({
-                "phase": "settle",
-                "run_id": context.run_id,
-                "task_ids": context.task_ids,
-                "attempt_id": attempt_id,
-                "outcome": decision,
-                "recorded_at": Utc::now().to_rfc3339(),
-            }),
-            error,
-        )
-        .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    crate::app::run::record_pipeline_audit(
+        runtime,
+        REVIEW_AUDIT,
+        Some(&context.run_id),
+        Some("system"),
+        status,
+        json!({
+            "phase": "settle",
+            "run_id": context.run_id,
+            "task_ids": context.task_ids,
+            "attempt_id": attempt_id,
+            "outcome": decision,
+            "recorded_at": Utc::now().to_rfc3339(),
+        }),
+        error,
+    )
+    .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
 
     match outcome {
         Ok(Settled::Passed(value)) => Ok(value),

@@ -8,8 +8,8 @@
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use orbit_core::app::automation::evaluate_routine;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::contracts::PULL_DRAIN_JOB;
-use orbit_core::application::job::JobRunListParams;
 use orbit_engine::Recovery;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::automation::AutomationDiagnostic;
@@ -307,14 +307,15 @@ fn evaluate(workspace: &Workspace, at: DateTime<Utc>, dry_run: bool) -> Automati
 }
 
 fn pilot_count(workspace: &Workspace) -> usize {
-    workspace
-        .runtime
-        .list_job_runs(JobRunListParams {
+    orbit_core::app::run::list_job_runs(
+        &workspace.runtime,
+        JobRunListParams {
             job_id: Some("task_pilot_pipeline".into()),
             ..Default::default()
-        })
-        .unwrap()
-        .len()
+        },
+    )
+    .unwrap()
+    .len()
 }
 
 fn withhold_reason(diagnostic: &AutomationDiagnostic, task_id: &str) -> String {

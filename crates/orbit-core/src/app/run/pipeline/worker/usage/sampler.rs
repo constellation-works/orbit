@@ -47,8 +47,8 @@ use orbit_types::workflow::JobRun;
 use super::super::scope::ScopeUsage;
 use super::tree::TreeSampler;
 use crate::OrbitRuntime;
+use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline::worker::class_capture::DeliveryResourceClass;
-use crate::application::job::run::worker_scope::WorkerScopeCgroup;
 use crate::runtime::host_resource::{
     HostUsageReading, RESOURCE_SAMPLE_INTERVAL as SAMPLE_INTERVAL, read_host_usage,
 };

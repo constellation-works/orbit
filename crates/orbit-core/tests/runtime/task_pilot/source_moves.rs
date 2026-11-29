@@ -314,10 +314,11 @@ fn a_head_move_supersedes_the_overlapping_task_and_reclaims_it_at_the_head() {
         now + Duration::minutes(1),
     )
     .unwrap();
-    let run = workspace
-        .runtime
-        .show_job_run(attempt.action_id.as_deref().unwrap())
-        .unwrap();
+    let run = orbit_core::app::run::show_job_run(
+        &workspace.runtime,
+        attempt.action_id.as_deref().unwrap(),
+    )
+    .unwrap();
     assert_eq!(run.state, JobRunState::Success, "no failed pilot run");
     let members = workspace.routine_state().members.unwrap();
     assert!(members.active.is_none());
@@ -600,10 +601,11 @@ fn context_and_instruction_edits_skip_stale_partitions_and_requeue_without_failu
             now + Duration::minutes(1),
         )
         .unwrap();
-        let run = workspace
-            .runtime
-            .show_job_run(attempt.action_id.as_deref().unwrap())
-            .unwrap();
+        let run = orbit_core::app::run::show_job_run(
+            &workspace.runtime,
+            attempt.action_id.as_deref().unwrap(),
+        )
+        .unwrap();
         assert_eq!(run.state, JobRunState::Success);
         let members = workspace.routine_state().members.unwrap();
         assert!(members.active.is_none(), "no retry of stale preparation");

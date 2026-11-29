@@ -501,7 +501,9 @@ fn rejected_checkpoint_surfaces_cause_and_field_on_exited_and_unknown_cycles() {
         checkpoints_for_cycle(&dead_cycle).is_empty(),
         "validation refusal wrote no checkpoint"
     );
-    let run_state = fx.runtime.read_run_state(&dead_run).unwrap().unwrap();
+    let run_state = orbit_core::app::run::read_run_state(&fx.runtime, &dead_run)
+        .unwrap()
+        .unwrap();
     let recorded_refusal = run_state.resident_checkpoint_refusal.unwrap();
     assert_eq!(recorded_refusal.cycle, dead_cycle);
     assert_eq!(recorded_refusal.code, "resident_record_invalid");
@@ -821,7 +823,9 @@ fn still_live_invalid_checkpoint_correction_preserves_prior_actions_once() {
         comments_after_action,
         "correcting the checkpoint must not repeat the earlier action"
     );
-    let run_state = fx.runtime.read_run_state(&run).unwrap().unwrap();
+    let run_state = orbit_core::app::run::read_run_state(&fx.runtime, &run)
+        .unwrap()
+        .unwrap();
     assert!(
         run_state.resident_checkpoint_refusal.is_none(),
         "accepted retry clears the pending refusal"

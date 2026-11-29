@@ -2054,7 +2054,7 @@ fn record_owner_landing(rt: &OrbitRuntime, task_id: &str, landed: &str) {
             && e.note.as_deref().is_some_and(|n| n.contains(landed))
     };
     assert!(hist.iter().any(ok), "{hist:?}");
-    assert!(rt.observe_task_delivery(task_id, None).is_err());
+    assert!(orbit_core::app::run::observe_task_delivery(rt, task_id, None).is_err());
 }
 
 /// Record a successful delivery run that committed and merged `task_id` at `landed`.
@@ -2085,7 +2085,7 @@ fn record_landing(rt: &OrbitRuntime, task_id: &str, base: &str, landed: &str) {
         state.record_step(idx, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output(step_id, output);
     }
-    rt.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(rt, &run.run_id, &state).unwrap();
 }
 
 /// A red run that completes after its repair landed is not filed again [ORB-14422] / [ORB-20664].

@@ -621,7 +621,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                 );
             });
             let (_, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
-                runtime.cancel_job_run(child).unwrap();
+                orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
             });
             assert_eq!(payload(&row)["status"], "cancelled");
             assert_eq!(row.status, AuditEventStatus::Success);
@@ -684,7 +684,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
 
     // An operator cancel ends the parent cancelled, not failed.
     let (child, row, _) = fixture.observe(json!([]), 60, |runtime, child| {
-        runtime.cancel_job_run(child).unwrap();
+        orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
     });
     let recorded = payload(&row);
     assert_eq!(recorded["status"], "cancelled", "{recorded}");
@@ -758,7 +758,7 @@ fn a_child_wait_row_names_the_child_and_why_and_only_failures_are_incidents() {
                 );
             }
             let _ = fixture.observe(json!([]), 60, |runtime, child| {
-                runtime.cancel_job_run(child).unwrap();
+                orbit_core::app::run::cancel_job_run(runtime, child).unwrap();
             });
             let root = fixture.root.path().to_path_buf();
             let pids = fixture.worker_pids();

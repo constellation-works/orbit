@@ -106,9 +106,9 @@ pub(super) fn release_abandoned(
     };
     let now = Utc::now();
     let holder_end = match attempt.holder_run_id() {
-        Some(holder) => runtime
-            .get_job_run_backend(holder)?
-            .and_then(|run| run.finished_at),
+        Some(holder) => {
+            crate::app::run::get_job_run_backend(runtime, holder)?.and_then(|run| run.finished_at)
+        }
         None => None,
     };
     let bound = holder_end.unwrap_or(now).min(now);
@@ -179,7 +179,8 @@ fn audit_release(runtime: &OrbitRuntime, run_id: &str, ledger: &ReviewLedger, no
         .filter(|attempt| attempt.released_at == Some(now))
         .map(|attempt| json!({ "attempt_id": attempt.attempt_id, "charged_seconds": attempt.elapsed_seconds }))
         .collect::<Vec<_>>();
-    if let Err(error) = runtime.record_pipeline_audit(
+    if let Err(error) = crate::app::run::record_pipeline_audit(
+        runtime,
         REVIEW_AUDIT,
         Some(run_id),
         Some("system"),

@@ -59,7 +59,7 @@ pub(crate) fn stopped_native_settlement_proof(
     let Some(run_id) = task.job_run_id.as_deref() else {
         return Ok(None);
     };
-    let Some(source) = rt.get_job_run_backend(run_id)? else {
+    let Some(source) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(None);
     };
     let backlog = task.status == TaskStatus::Backlog;
@@ -77,7 +77,7 @@ pub(crate) fn stopped_native_settlement_proof(
     {
         return Ok(None);
     }
-    let Some(state) = rt.read_run_state(run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt, run_id)? else {
         return Ok(None);
     };
     if state.pipeline.get("pr_open").is_none_or(Value::is_null) {
@@ -145,7 +145,7 @@ pub(crate) fn desktop_native_publication_proof(
     if rt.automation_machine_identity() != Some(machine.machine_id.as_str()) {
         return Err(refuse("native machine binding disagrees"));
     }
-    let source = rt.show_job_run_observed(run_id)?;
+    let source = crate::app::run::show_job_run_observed(rt, run_id)?;
     if source.run_id != run_id
         || source.state != JobRunState::Success
         || source.finished_at.is_none()
@@ -170,8 +170,7 @@ pub(crate) fn desktop_native_publication_proof(
             "native publication requires the task's successful bound run",
         ));
     }
-    let state = rt
-        .read_run_state(run_id)?
+    let state = crate::app::run::read_run_state(rt, run_id)?
         .ok_or_else(|| refuse("native publication checkpoints missing"))?;
     if state.run_id != run_id || state.job_id != source.job_id {
         return Err(refuse("native publication checkpoint identity disagrees"));
@@ -393,7 +392,7 @@ pub(super) fn authenticate_publication_chain_with(
         return Err(refuse("task, source branch and published PR disagree"));
     }
     checkpoint("commit", "git_commit")?;
-    let commit = rt.observe_task_delivery(task_id, Some(source_id))?.commit;
+    let commit = crate::app::run::observe_task_delivery(rt, task_id, Some(source_id))?.commit;
     if !matches!(
         commit.status,
         CommitObservationStatus::Committed | CommitObservationStatus::AlreadyCommitted

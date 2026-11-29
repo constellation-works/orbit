@@ -138,7 +138,7 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
         )
         .unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let before = runtime.show_job_run(&source.run_id).unwrap();
+        let before = orbit_core::app::run::show_job_run(&runtime, &source.run_id).unwrap();
         let replay = runtime
             .submit_replay_run(&source.run_id, None, None, JobRunTrigger::dashboard())
             .unwrap();
@@ -190,6 +190,9 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
             replay.retry_source_run_id.as_deref(),
             Some(source.run_id.as_str())
         );
-        assert_eq!(runtime.show_job_run(&source.run_id).unwrap(), before);
+        assert_eq!(
+            orbit_core::app::run::show_job_run(&runtime, &source.run_id).unwrap(),
+            before
+        );
     }
 }

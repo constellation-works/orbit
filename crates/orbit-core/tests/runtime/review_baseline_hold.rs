@@ -294,9 +294,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
     );
 
     // The executor records the handoff as the run's failure activity.
-    let mut state = fixture
-        .runtime
-        .read_run_state(&run_id)
+    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
         .unwrap()
         .unwrap_or_else(|| {
             PipelineState::new(run_id.clone(), "task_pr_pipeline".into(), json!({}))
@@ -306,7 +304,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
         "review_gate_settle".into(),
         handoff,
     );
-    fixture.runtime.write_run_state(&run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
 
     // The base turns green: the hold lifts, and the next delivery resumes
     // the kept candidate without implementing again.
@@ -322,7 +320,7 @@ fn a_check_failing_identically_on_the_pinned_base_holds_the_kept_candidate() {
         "baseline_red_hold",
         "a base where the check passes lifts the hold"
     );
-    let previous = fixture.runtime.show_job_run(&run_id).unwrap();
+    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();

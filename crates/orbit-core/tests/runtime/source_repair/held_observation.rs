@@ -3,15 +3,16 @@
 //! requeue the held source would refuse, names the resume that keeps the
 //! candidate, and an older requeue answer is refused with that resume.
 
-use super::decision_answer::{answer, park_source, raise_block_triage, recorded_by_anyone};
-use super::failed_publication::escalated_completion_fixture;
-use super::handoff_requeue::status;
-use super::*;
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_types::task::{
     CANDIDATE_DISCARDED_EVENT, DecisionAction, DecisionGate, DecisionRequest, DecisionRequestState,
 };
+
+use super::decision_answer::{answer, park_source, raise_block_triage, recorded_by_anyone};
+use super::failed_publication::escalated_completion_fixture;
+use super::handoff_requeue::status;
+use super::*;
 
 /// The run the incident left: a published owner delivery whose completion
 /// could not read the forge. Final recovery parks it through the host with
@@ -99,7 +100,7 @@ fn hold_on_forge_observation(f: &mut Fixture) {
             )
             .unwrap()
     );
-    f.source = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
 }
 
 fn open_request(f: &Fixture) -> DecisionRequest {
@@ -120,12 +121,10 @@ fn held_snapshot(f: &Fixture) -> (Value, Value, JobRunState, usize) {
     (
         serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap(),
         serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap(),
-        f.runtime
-            .show_job_run_observed(&f.source.run_id)
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id)
             .unwrap()
             .state,
-        f.runtime
-            .list_job_runs(JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(&f.runtime, JobRunListParams::default())
             .unwrap()
             .len(),
     )
@@ -202,7 +201,7 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
     // published candidate and readmits the task to its delivery.
     let resumed =
         orbit_core::app::run::submit_resume_run(&f.runtime, run, Some("operator"), None).unwrap();
-    let resumed = f.runtime.show_job_run_observed(&resumed.run_id).unwrap();
+    let resumed = orbit_core::app::run::show_job_run_observed(&f.runtime, &resumed.run_id).unwrap();
     assert_eq!(resumed.retry_source_run_id.as_deref(), Some(run.as_str()));
     let task = f.runtime.get_task(&f.task).unwrap();
     assert!(

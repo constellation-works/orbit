@@ -336,7 +336,8 @@ impl PullLauncher for LeafPullLauncher<'_> {
             }
             None => return Ok(()),
         }
-        self.runtime.cancel_job_run_with_reason(
+        crate::app::run::cancel_job_run_with_reason(
+            self.runtime,
             run_id,
             "pull_drain",
             "pull_drain_release",

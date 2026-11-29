@@ -46,9 +46,7 @@ fn labelled_claims_go_only_to_a_follower_that_carries_every_label() {
         pulls.iter().all(|pull| pull.get("labels").is_none()),
         "{pulls:?}"
     );
-    let recorded = pair
-        .follower
-        .read_run_state(&drain)
+    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -118,9 +116,7 @@ fn a_follower_carrying_one_of_two_required_labels_is_not_handed_the_task() {
         json!(["gpu"]),
         "the partial carrier declares only the label it has"
     );
-    let recorded = pair
-        .follower
-        .read_run_state(&drain)
+    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -413,9 +409,7 @@ fn configured_fixture_labels_gate_ui_claims_and_local_admission() {
         "a browser cannot run the fixture: {idle}"
     );
     assert!(!pair.owner_has_claim_for_task(&ui));
-    let recorded = pair
-        .follower
-        .read_run_state(&drain)
+    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .unwrap()
         .pull_drain

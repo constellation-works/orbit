@@ -107,7 +107,8 @@ impl Leaf {
                 None,
             )
             .unwrap();
-        host.write_run_state(
+        crate::app::run::write_run_state(
+            &host,
             &drain.run_id,
             &PipelineState::new(drain.run_id.clone(), drain.job_id.clone(), json!({})),
         )
@@ -196,7 +197,8 @@ impl Leaf {
         }
         let leaf = record.leaf_run_id.clone().expect("the leaf run");
         let run = jobs.get_job_run(&leaf).unwrap().expect("the leaf record");
-        host.write_run_state(
+        crate::app::run::write_run_state(
+            &host,
             &leaf,
             &PipelineState::new(leaf.clone(), run.job_id.clone(), json!({})),
         )

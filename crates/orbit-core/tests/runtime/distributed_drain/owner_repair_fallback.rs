@@ -44,12 +44,12 @@ fn hold_owner_leaf(owner: &OrbitRuntime, task: &str) -> Worker {
             None,
         )
         .unwrap();
-    owner
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        owner,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .unwrap();
     jobs.mark_job_run_running(&run.run_id, Utc::now(), worker.pid)
         .unwrap();
     worker
@@ -162,12 +162,12 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
     let auto = owner_jobs
         .insert_job_run("workspace_auto_pipeline", 1, Utc::now(), None, None)
         .unwrap();
-    owner
-        .write_run_state(
-            &auto.run_id,
-            &PipelineState::new(auto.run_id.clone(), auto.job_id, json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &owner,
+        &auto.run_id,
+        &PipelineState::new(auto.run_id.clone(), auto.job_id, json!({})),
+    )
+    .unwrap();
     let auto = auto.run_id;
     let mut held_workers = Vec::new();
     if busy {
@@ -190,8 +190,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
                 ToolContext::default(),
             )
             .expect("classify");
-        let pass = owner
-            .read_run_state(&auto)
+        let pass = orbit_core::app::run::read_run_state(&owner, &auto)
             .unwrap()
             .unwrap()
             .pull_drain
@@ -295,13 +294,16 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             1
         );
 
-        if owner.read_run_state(&pull).unwrap().is_none() {
-            owner
-                .write_run_state(
-                    &pull,
-                    &PipelineState::new(pull.clone(), "workspace_pull_pipeline".into(), json!({})),
-                )
-                .unwrap();
+        if orbit_core::app::run::read_run_state(&owner, &pull)
+            .unwrap()
+            .is_none()
+        {
+            orbit_core::app::run::write_run_state(
+                &owner,
+                &pull,
+                &PipelineState::new(pull.clone(), "workspace_pull_pipeline".into(), json!({})),
+            )
+            .unwrap();
         }
         let input = owner_jobs
             .get_job_run(&pull)
@@ -358,12 +360,12 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
             let competitor = owner_jobs
                 .insert_job_run("workspace_pull_pipeline", 1, Utc::now(), None, None)
                 .unwrap();
-            owner
-                .write_run_state(
-                    &competitor.run_id,
-                    &PipelineState::new(competitor.run_id.clone(), competitor.job_id, json!({})),
-                )
-                .unwrap();
+            orbit_core::app::run::write_run_state(
+                &owner,
+                &competitor.run_id,
+                &PipelineState::new(competitor.run_id.clone(), competitor.job_id, json!({})),
+            )
+            .unwrap();
             let claims_before = pair.owner_claims().len();
             let full = orbit_core::test_support::EngineHost::new(&owner)
                 .run_deterministic(
@@ -611,12 +613,12 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
     let auto = owner_jobs
         .insert_job_run("workspace_auto_pipeline", 1, Utc::now(), None, None)
         .unwrap();
-    broken_owner
-        .write_run_state(
-            &auto.run_id,
-            &PipelineState::new(auto.run_id.clone(), auto.job_id, json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &broken_owner,
+        &auto.run_id,
+        &PipelineState::new(auto.run_id.clone(), auto.job_id, json!({})),
+    )
+    .unwrap();
 
     let pull = orbit_core::test_support::with_repair_owner_fallback_elapsed(|| {
         let wave = orbit_core::test_support::EngineHost::new(&broken_owner)
@@ -653,8 +655,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
         JobRunState::Failed,
         "durable run state must distinguish routing failure from successful delivery: {run:#?}"
     );
-    let state = broken_owner
-        .read_run_state(&pull)
+    let state = orbit_core::app::run::read_run_state(&broken_owner, &pull)
         .unwrap()
         .expect("repair pull durable state");
     let last_pass = state

@@ -1,10 +1,11 @@
 //! Claim/bind replay and settlement delivery: lost replies, owner refusals and backoff, outages and the clock sweep.
 
-use super::*;
-use orbit_core::application::job::JobRunCancelOutcome;
+use orbit_core::app::run::JobRunCancelOutcome;
 use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
 use orbit_core::unit::crew_pool;
 use orbit_engine::HostEnvironment;
+
+use super::*;
 
 /// The session machine fences bind/settle even when the caller knows the
 /// claim and bound run. A refused attempt must leave the owner unchanged.
@@ -152,17 +153,16 @@ fn operator_cancelled_claimed_leaf_returns_to_backlog_with_reason() {
         })
         .unwrap();
 
-    let cancelled = pair
-        .follower
-        .cancel_job_run_with_options_and_policy(
-            &leaf,
-            "operator",
-            "cli",
-            Some(cancel_reason),
-            false,
-            false,
-        )
-        .expect("cancel claimed leaf");
+    let cancelled = orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &pair.follower,
+        &leaf,
+        "operator",
+        "cli",
+        Some(cancel_reason),
+        false,
+        false,
+    )
+    .expect("cancel claimed leaf");
     assert_eq!(cancelled.outcome, JobRunCancelOutcome::Cancelled);
     assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
     assert_eq!(pair.owner_status(&task), "backlog");
@@ -667,10 +667,15 @@ fn a_pending_settlement_is_retried_after_an_owner_outage_before_the_drain_ends()
     let pair = Pair::new(2);
     let drain = pair.run_drain();
     let leaf = pair.running_leaf(&drain, 1);
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", None, false)
-        .expect("cancel");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        None,
+        false,
+    )
+    .expect("cancel");
     assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelling);
 
     pair.leaf_hands_off(&leaf);
@@ -740,10 +745,15 @@ fn a_forced_release_the_owner_missed_is_delivered_by_the_clock_sweep() {
     let task = pair.claimed_task(&leaf);
 
     *pair.wire.unreachable.lock().unwrap() = true;
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", Some("host maintenance"), true)
-        .expect("forced cancel");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        Some("host maintenance"),
+        true,
+    )
+    .expect("forced cancel");
     assert_eq!(cancel.forced_runs, vec![leaf.clone()]);
     assert!(worker.stopped());
     assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
@@ -1323,9 +1333,16 @@ fn a_follower_reports_its_leafs_recorded_effort_on_settlement() {
         })
         .unwrap();
 
-    pair.follower
-        .cancel_job_run_with_options_and_policy(&leaf, "operator", "cli", None, false, false)
-        .expect("cancel claimed leaf");
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &pair.follower,
+        &leaf,
+        "operator",
+        "cli",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel claimed leaf");
     let settles = pair.wire.calls("orbit.drain.claim.settle");
     assert_eq!(settles.len(), 1, "{settles:?}");
     assert_eq!(settles[0]["reasoning_effort"], "high", "{:#}", settles[0]);

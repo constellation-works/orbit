@@ -62,7 +62,7 @@ impl PilotSteps {
         // The run's pinned snapshot when it has one, otherwise the catalog
         // asset. A job no catalog ships any more (the retired triage job)
         // offers no step, so its runs settle as stopped without evidence.
-        let mut job = match runtime.resolve_run_definition(run) {
+        let mut job = match crate::app::run::resolve_run_definition(runtime, run) {
             Ok((_, job)) => job,
             Err(OrbitError::NotFound {
                 kind: NotFoundKind::Job,

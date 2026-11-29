@@ -23,7 +23,7 @@ impl LeaseNoticeFeed {
 }
 
 pub(super) fn request(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    core.runtime().request_lease(input, None, None)
+    crate::app::run::request_lease(core.runtime(), input, None, None)
 }
 
 pub(super) fn renew(core: &Core, input: Value) -> Result<Value, OrbitError> {
@@ -31,7 +31,7 @@ pub(super) fn renew(core: &Core, input: Value) -> Result<Value, OrbitError> {
 }
 
 pub(super) fn expand(core: &Core, input: Value) -> Result<Value, OrbitError> {
-    core.runtime().expand_lease(input, None, None)
+    crate::app::run::expand_lease(core.runtime(), input, None, None)
 }
 
 pub(super) fn release(core: &Core, input: Value) -> Result<Value, OrbitError> {
@@ -57,9 +57,13 @@ pub(super) fn notices(core: &Core, input: Value) -> Result<Value, OrbitError> {
 pub(super) fn intake(core: &Core, intake: Intake) -> Result<Value, OrbitError> {
     let runtime = core.runtime();
     match intake {
-        Intake::Request(input, grant) => runtime.request_lease_with_token(input, &grant),
+        Intake::Request(input, grant) => {
+            crate::app::run::request_lease_with_token(runtime, input, &grant)
+        }
         Intake::Renew(input, grant) => lease::renew_with_token(runtime, input, &grant),
-        Intake::Expand(input, grant) => runtime.expand_lease_with_token(input, &grant),
+        Intake::Expand(input, grant) => {
+            crate::app::run::expand_lease_with_token(runtime, input, &grant)
+        }
         Intake::Release(input) => lease::release(runtime, input, None, None),
         Intake::Show(input) => lease::show(runtime, input),
         Intake::List => lease::list(runtime),

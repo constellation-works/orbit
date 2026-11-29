@@ -451,7 +451,7 @@ pub fn submit_workspace_auto_run(
         request.trigger,
     )?;
     // [ORB-25965] A hand start lifts a pause; it changes nothing else.
-    rt.record_drain_start_intent(trigger);
+    crate::app::run::record_drain_start_intent(rt, trigger);
     Ok(submitted)
 }
 
@@ -512,10 +512,13 @@ pub(crate) fn in_flight_ship_run_for_tasks(
         return Ok(None);
     }
     let delivery_jobs = rt.task_delivery_job_ids()?;
-    let runs = rt.list_job_runs(crate::application::job::JobRunListParams {
-        limit: Some(SHIP_IN_FLIGHT_SCAN_LIMIT),
-        ..Default::default()
-    })?;
+    let runs = crate::app::run::list_job_runs(
+        rt,
+        crate::app::run::JobRunListParams {
+            limit: Some(SHIP_IN_FLIGHT_SCAN_LIMIT),
+            ..Default::default()
+        },
+    )?;
     Ok(runs.into_iter().find_map(|run| {
         if run.state.is_terminal() || !delivery_jobs.contains(&run.job_id) {
             return None;

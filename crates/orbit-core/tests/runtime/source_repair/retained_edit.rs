@@ -123,7 +123,7 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
     let id = result["run_id"].as_str().unwrap().to_string();
     assert_eq!(result["completion"], "review");
     f.wait(&id);
-    let run = f.runtime.show_job_run_observed(&id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, &id).unwrap();
     let admitted = run.input.as_ref().unwrap();
     assert_eq!(admitted["completion"], "review");
     assert_eq!(admitted["auto_fix"], false);
@@ -163,8 +163,11 @@ fn retained_final_recovery_edits_reach_a_fresh_same_pr_repair() {
         "{merged}"
     );
     assert!(merged.ends_with("final recovery edit"), "{merged}");
-    let resumed =
-        f.runtime.read_run_state(&id).unwrap().unwrap().pipeline["resume_candidate"].clone();
+    let resumed = orbit_core::app::run::read_run_state(&f.runtime, &id)
+        .unwrap()
+        .unwrap()
+        .pipeline["resume_candidate"]
+        .clone();
     assert_eq!(resumed["reused_branch"], f.branch);
     assert_eq!(resumed["reused_head_sha"], f.head);
     assert_eq!(resumed["prior_pull_request"], "17");

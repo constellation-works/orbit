@@ -265,7 +265,7 @@ impl OrbitRuntime {
             .jobs()
             .get_job_run(run_id)?
             .is_some_and(|run| run.state == JobRunState::Running);
-        let deciding = self.read_run_state(run_id)?.is_some_and(|state| {
+        let deciding = crate::app::run::read_run_state(self, run_id)?.is_some_and(|state| {
             state.final_recovery.is_some_and(|checkpoint| {
                 checkpoint.key.run_id == run_id
                     && checkpoint.task_id == leaf.claim.task_id

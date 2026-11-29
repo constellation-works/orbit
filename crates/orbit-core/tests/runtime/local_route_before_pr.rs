@@ -188,12 +188,12 @@ fn running_drain(runtime: &OrbitRuntime) -> String {
             None,
         )
         .expect("drain run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .expect("run state");
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .expect("run state");
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .expect("running");
     run.run_id
@@ -234,8 +234,7 @@ fn assert_held(runtime: &OrbitRuntime, task: &str, source: &str) {
         )
         .expect("classify");
     assert_eq!(wave["loose_task_ids"], json!([]), "{wave}");
-    let pass = runtime
-        .read_run_state(&drain)
+    let pass = orbit_core::app::run::read_run_state(runtime, &drain)
         .unwrap()
         .unwrap()
         .pull_drain

@@ -234,9 +234,9 @@ pub(super) fn observe_handoff_publication_with(
         authenticated_checkpoint(definition, state, "commit", "git_commit")?;
     }
     let commit = if observational {
-        rt.observe_run_delivery_for_task(&owner.run_id, &task)?
+        crate::app::run::observe_run_delivery_for_task(rt, &owner.run_id, &task)?
     } else {
-        rt.observe_task_delivery(&task.id, Some(&owner.run_id))?
+        crate::app::run::observe_task_delivery(rt, &task.id, Some(&owner.run_id))?
     }
     .commit;
     let mut allowed = vec![field(worktree, "base_sha")?.to_string()];

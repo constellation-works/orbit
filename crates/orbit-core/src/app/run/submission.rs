@@ -3,7 +3,7 @@ use crate::app::run::{
     AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt, AutoDrainSubmissionSource,
     JobCatalogEntry, JobCatalogFilter, ShipSubmissionProfile, ShipSubmissionReceipt,
 };
-use crate::application::job::{
+use crate::app::run::{
     DrainAdmissionsStopResult, DrainWindowExtensionChange, DrainWorkerLimitChange,
     JobRunCancelResult,
 };
@@ -43,7 +43,8 @@ impl<'a> Command<'a, JobRunCancelResult> {
             operation: Operation::command("run", "cancel")
                 .target(Some("job_run"), Some(id.to_owned())),
             flow: Box::new(move |core| {
-                let result = core.runtime().cancel_job_run_with_options_and_policy(
+                let result = crate::app::run::cancel_job_run_with_options_and_policy(
+                    core.runtime(),
                     id,
                     "cli",
                     "run_cancel",
@@ -70,7 +71,7 @@ impl<'a> Command<'a, DrainWorkerLimitChange> {
         Self::new(
             Operation::command("run", "concurrency")
                 .target(Some("job_run"), Some(request.run_id.to_owned())),
-            move |core| core.runtime().set_drain_worker_limit(request),
+            move |core| crate::app::run::set_drain_worker_limit(core.runtime(), request),
         )
     }
 }
@@ -81,7 +82,7 @@ impl<'a> Command<'a, DrainWindowExtensionChange> {
         Self::new(
             Operation::command("run", "extend")
                 .target(Some("job_run"), Some(request.run_id.to_owned())),
-            move |core| core.runtime().extend_drain_window(request),
+            move |core| crate::app::run::extend_drain_window(core.runtime(), request),
         )
     }
 }
@@ -91,7 +92,7 @@ impl<'a> Command<'a, DrainAdmissionsStopResult> {
     pub fn stop(request: DrainAdmissionsStopRequest<'a>) -> Self {
         Self::new(
             Operation::command("run", "auto").target(Some("workflow"), Some("auto".into())),
-            move |core| core.runtime().stop_workspace_auto_admissions(request),
+            move |core| crate::app::run::stop_workspace_auto_admissions(core.runtime(), request),
         )
     }
 }

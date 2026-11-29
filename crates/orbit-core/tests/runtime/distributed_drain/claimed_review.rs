@@ -394,19 +394,13 @@ impl ReviewedLeaf {
         } else {
             "review_gate_settle"
         };
-        let mut state = self
-            .pair
-            .follower
-            .read_run_state(&self.leaf)
+        let mut state = orbit_core::app::run::read_run_state(&self.pair.follower, &self.leaf)
             .unwrap()
             .unwrap_or_else(|| {
                 PipelineState::new(self.leaf.clone(), LEAF_JOB.to_string(), json!({}))
             });
         state.pipeline[step] = json!({"gate": "awaiting_evidence", "evidence_hold": hold});
-        self.pair
-            .follower
-            .write_run_state(&self.leaf, &state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&self.pair.follower, &self.leaf, &state).unwrap();
         let now = Utc::now();
         jobs.complete_job_run_step(
             &self.leaf,

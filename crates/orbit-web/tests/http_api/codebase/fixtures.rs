@@ -711,7 +711,7 @@ pub(in super::super) fn pilot_run(
             auto_effort: None,
         },
     );
-    fixture.runtime.write_run_state(run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, run_id, &state).unwrap();
 }
 
 /// A pilot run with invocation evidence under its actual worker step id.

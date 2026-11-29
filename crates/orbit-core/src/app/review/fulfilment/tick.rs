@@ -222,8 +222,7 @@ fn next_fulfilment_attempt(
         if !run.state.is_terminal() {
             return Ok(None);
         }
-        let retryable = rt
-            .read_run_state(&run.run_id)?
+        let retryable = crate::app::run::read_run_state(rt, &run.run_id)?
             .and_then(|state| state.pipeline.get(FULFIL_STEP).cloned())
             .is_none_or(|output| output.get("retryable").and_then(Value::as_bool) == Some(true));
         if !retryable {

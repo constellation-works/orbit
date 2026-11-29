@@ -12,7 +12,7 @@ mod reuse;
 mod shared_completion;
 
 use orbit_core::app::auto_task::AutoTaskAddParams;
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::test_support::impl_test_host;
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
@@ -163,8 +163,7 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
     orbit_core::app::run::submit_job_run(&runtime, "release-readiness", json!({}), None)
         .expect_err("a disabled job must not be submitted");
     assert!(
-        runtime
-            .list_job_runs(JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default())
             .unwrap()
             .is_empty(),
         "a refused submission must record no run"
@@ -444,8 +443,7 @@ fn receipts_respect_step_expiry_after_downtime() {
             None,
         )
         .unwrap();
-        let result = runtime
-            .read_run_state(&run.run_id)
+        let result = orbit_core::app::run::read_run_state(&runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .auto_task
@@ -720,8 +718,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             )
             .expect("approve the minted child before resume admission");
         let history = runtime.get_task_history(&task_id).unwrap();
-        let original = runtime
-            .read_run_state(&source.run_id)
+        let original = orbit_core::app::run::read_run_state(&runtime, &source.run_id)
             .unwrap()
             .unwrap()
             .auto_task
@@ -777,8 +774,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         jobs.mark_job_run_running(&resumed.run_id, Utc::now(), pid)
             .unwrap();
         owned_workers.push((runtime.clone(), resumed.run_id.clone(), socket, pid));
-        let seeded = runtime
-            .read_run_state(&resumed.run_id)
+        let seeded = orbit_core::app::run::read_run_state(&runtime, &resumed.run_id)
             .unwrap()
             .unwrap()
             .auto_task
@@ -802,7 +798,9 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         };
         assert_eq!(rebound, task_id);
         // A retry link alone cannot authorize a reset obligation.
-        let saved = runtime.read_run_state(&resumed.run_id).unwrap().unwrap();
+        let saved = orbit_core::app::run::read_run_state(&runtime, &resumed.run_id)
+            .unwrap()
+            .unwrap();
         let mut changed = saved.clone();
         changed.auto_task.as_mut().unwrap().expires_at += Duration::hours(1);
         jobs.write_run_state(&resumed.run_id, &changed).unwrap();

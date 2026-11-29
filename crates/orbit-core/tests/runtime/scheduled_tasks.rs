@@ -11,8 +11,8 @@ use orbit_core::application::task::TaskAddParams;
 use std::collections::BTreeSet;
 
 use orbit_common::OrbitError;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::job::JobRunListParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
@@ -134,8 +134,7 @@ fn ship_tool(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> 
 }
 
 fn runs(runtime: &OrbitRuntime) -> usize {
-    runtime
-        .list_job_runs(JobRunListParams::default())
+    orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default())
         .unwrap()
         .len()
 }

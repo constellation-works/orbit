@@ -338,6 +338,8 @@ fn run_selected_crew(
         return Ok(Some(crew));
     }
     Ok(rt
+        .stores()
+        .jobs()
         .read_run_state(&run.run_id)?
         .and_then(|state| selected(state.crew_selection.as_ref())))
 }

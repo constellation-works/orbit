@@ -84,9 +84,11 @@ fn incident() -> (Fixture, PathBuf, String, String) {
     .unwrap();
     let checkout = publication(&mut f);
     let published = f.head.clone();
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.final_recovery = Some(resume_receipt(&f));
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     record_admitted_attempt(&f, 1, &published);
     let repaired = move_published_branch(&f, &checkout, "repaired check\n");
     record_auto_fix_push(&f, "system", &published, &repaired, &f.source.run_id);
@@ -98,7 +100,9 @@ fn incident() -> (Fixture, PathBuf, String, String) {
     assert_eq!(output["decision"], "review_completion_failure");
     assert_eq!(output["candidate_preserved"], true);
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), repaired);
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.completion_deadlines.insert("17".into(), 1);
     state.record_step(
         7,
@@ -107,7 +111,7 @@ fn incident() -> (Fixture, PathBuf, String, String) {
         Some(json!("completion deadline expired")),
     );
     state.record_failure_activity("pr_failure_handoff".into(), "complete_pr".into(), output);
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.source.state = JobRunState::Failed;
     f.source.pid = None;
     f.source.finished_at = Some(Utc::now());
@@ -137,7 +141,9 @@ fn history_events(f: &Fixture, event: &str) -> usize {
 fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     let (f, _, published, repaired) = incident();
     assert_ne!(published, repaired);
-    let original = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let original = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let ledger = f.runtime.get_task_history(&f.task).unwrap();
     let inspection = f
         .runtime
@@ -170,7 +176,7 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     assert_eq!(result["completion"], "review");
     assert_eq!(result["replayed"], false);
     f.wait(id);
-    let run = f.runtime.show_job_run_observed(id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
     let admitted = run.input.as_ref().unwrap();
     assert_eq!(
         run.retry_source_run_id.as_deref(),
@@ -184,14 +190,18 @@ fn resumed_in_place_publication_gets_fresh_same_pr_repair() {
     // generation is the third and resets nothing.
     assert_eq!(admitted["__source_repair"]["attempt"], 3);
     assert_eq!(admitted["review"], admitted["__source_repair"]["review"]);
-    let fresh = f.runtime.read_run_state(id).unwrap().unwrap();
+    let fresh = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap();
     assert!(fresh.step_states.is_empty());
     assert!(fresh.completion_deadlines.is_empty());
     assert!(fresh.final_recovery.is_none());
 
     // The historical receipt, expired deadline, hook and every ledger entry
     // stay exactly as the host wrote them.
-    let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(after, original);
     assert_eq!(after.completion_deadlines["17"], 1);
     assert_eq!(after.final_recovery, Some(resume_receipt_of(&original)));
@@ -233,7 +243,9 @@ fn resume_receipt_of(state: &orbit_types::workflow::PipelineState) -> FinalRecov
 fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
     let (mut f, checkout, published, repaired) = incident();
     let request = rework(&f);
-    let original = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let original = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
 
     // The resume receipt is the only thing that makes this failed run
     // repairable here; every other receipt shape keeps the refusal.
@@ -269,32 +281,22 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
             }
             _ => unreachable!(),
         }
-        f.runtime
-            .write_run_state(&f.source.run_id, &changed)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
         refused_without_effects(&f, f.request("inspect"), case);
         refused_without_effects(&f, request.clone(), case);
-        f.runtime
-            .write_run_state(&f.source.run_id, &original)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &original).unwrap();
     }
     // The failure hook's kept receipt is required as well.
     let mut changed = original.clone();
     changed.failure_activity_checkpoint = None;
-    f.runtime
-        .write_run_state(&f.source.run_id, &changed)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
     refused_without_effects(&f, f.request("inspect"), "missing kept receipt");
     // So is the host publication proof.
     let mut changed = original.clone();
     changed.pipeline.as_object_mut().unwrap().remove("push");
-    f.runtime
-        .write_run_state(&f.source.run_id, &changed)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
     refused_without_effects(&f, f.request("inspect"), "missing publication proof");
-    f.runtime
-        .write_run_state(&f.source.run_id, &original)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &original).unwrap();
 
     // Active, claimed, unfinished and foreign sources refuse.
     for case in ["active", "claimed", "unfinished"] {
@@ -402,7 +404,9 @@ fn resumed_in_place_publication_refuses_unproven_shapes_without_effects() {
     f.inspect();
     // Nothing above reset the source's historical evidence.
     assert_eq!(
-        f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap(),
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap(),
         original
     );
     reload(&mut f);

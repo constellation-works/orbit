@@ -45,10 +45,7 @@ fn seed_candidate(fixture: &Fixture, id: &str, name: &str, state: JobRunState) {
         run.input.clone().unwrap(),
     );
     pipeline.pipeline["push"] = json!({"branch":"orbit/fixture", "head_sha":"abc"});
-    fixture
-        .runtime
-        .write_run_state(&run.run_id, &pipeline)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &run.run_id, &pipeline).unwrap();
 }
 
 #[test]
@@ -182,9 +179,7 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 assert_eq!(after["published_candidate"], false, "{after}");
             }
             assert_eq!(
-                fixture
-                    .runtime
-                    .show_job_run("jrun-resume-held")
+                orbit_core::app::run::show_job_run(&fixture.runtime, "jrun-resume-held")
                     .unwrap()
                     .state,
                 JobRunState::Held
@@ -229,7 +224,9 @@ fn discard_candidate_from_open_states_and_refuse_live_run() {
                 history.len()
             );
             assert_eq!(
-                fixture.runtime.show_job_run("jrun-live").unwrap().state,
+                orbit_core::app::run::show_job_run(&fixture.runtime, "jrun-live")
+                    .unwrap()
+                    .state,
                 JobRunState::Running
             );
         },
@@ -248,7 +245,9 @@ fn running_run_without_owner_after_grace_reconciles_to_interrupted() {
             run.started_at = Some(Utc::now() - chrono::Duration::seconds(60));
             fixture.save_run(&run);
             assert_eq!(
-                fixture.runtime.show_job_run("jrun-unowned").unwrap().state,
+                orbit_core::app::run::show_job_run(&fixture.runtime, "jrun-unowned")
+                    .unwrap()
+                    .state,
                 JobRunState::Interrupted
             );
         },

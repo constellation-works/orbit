@@ -2,10 +2,9 @@ use super::leaves::{DrainLeafSummary, held_review_leaf, summarize_drain_leaves};
 use super::lock_holders::{LockHolders, waiting_lock_holders};
 use super::read::{resolve_run, resolve_run_step};
 use super::{Command, Operation, RunRead};
-use crate::application::job::{
+use crate::app::run::{
     ActivityInvocationEvidence, RunDisplayStep, RunDisplaySteps, RunFailureCause,
-    RunFailureContextProfile, RunFailureRead, job_run_task_ids, pull_drain_detail,
-    run_display_steps,
+    RunFailureContextProfile, RunFailureRead, job_run_task_ids, run_display_steps,
 };
 use crate::runtime::audit::run::{RunProviderProcess, RunRecoveryAttempts, RunScriptExecution};
 use crate::runtime::audit::tag_instructions::RunTagInstructions;
@@ -36,7 +35,7 @@ pub struct RunDetail {
     pub lock_holders: LockHolders,
     pub drain_summary: Option<DrainLeafSummary>,
     pub catalog_layers: Vec<CatalogReferenceLayer>,
-    pub pull: pull_drain_detail::RunPullDrainEvidence,
+    pub pull: super::RunPullDrainEvidence,
     pub effort_evidence: Vec<ActivityInvocationEvidence>,
     pub auto_concurrency: Option<Value>,
     pub task_titles: BTreeMap<String, String>,
@@ -98,7 +97,8 @@ fn inspect_run(
     // An unreadable checkpoint is one section, as on HTTP and MCP. The run
     // record, steps, and provider processes stay readable; failing the whole
     // command hid them behind a store error.
-    let (state, checkpoint_unreadable) = match runtime.read_run_state(&run.run_id) {
+    let (state, checkpoint_unreadable) = match crate::app::run::read_run_state(runtime, &run.run_id)
+    {
         Ok(state) => (state, false),
         Err(error) => {
             tracing::warn!(
@@ -161,8 +161,8 @@ fn inspect_run(
 
     let catalog_layers =
         crate::app::run::catalog_reference_layers(runtime, &run.job_id).unwrap_or_default();
-    let pull = pull_drain_detail::read_run_pull_drain_evidence(
-        pull_drain_detail::RunPullDrainSource::Registered(runtime),
+    let pull = super::read_run_pull_drain_evidence(
+        super::RunPullDrainSource::Registered(runtime),
         &run.run_id,
         state.as_ref(),
     );
@@ -170,9 +170,8 @@ fn inspect_run(
         tracing::warn!(target: "orbit.cli.run", run_id = %run.run_id,
                 section = warning.section, error = %warning.error, "run detail omitted a section");
     }
-    let effort_evidence = runtime
-        .activity_invocation_evidence(&run.run_id)
-        .unwrap_or_default();
+    let effort_evidence =
+        crate::app::run::activity_invocation_evidence(runtime, &run.run_id).unwrap_or_default();
     let auto_concurrency = (run.job_id == "workspace_auto_pipeline")
         .then(|| crate::unit::workspace_auto::run_auto_concurrency(runtime, &run.run_id))
         .transpose()?;
@@ -333,7 +332,9 @@ fn leaf_resume_target(
     warn: &mut impl FnMut(String),
 ) -> Option<String> {
     let leaf = read.show(runtime, leaf_run_id).ok()?;
-    let state = runtime.read_run_state(&leaf.run_id).ok().flatten();
+    let state = crate::app::run::read_run_state(runtime, &leaf.run_id)
+        .ok()
+        .flatten();
     let causes = collect_failed_leaf_causes(runtime, &leaf, state.as_ref(), read, warn).ok()?;
     if let Some(cause) = causes.iter().find(|cause| {
         cause.run_id != leaf.run_id
@@ -366,7 +367,8 @@ fn collect_failed_leaf_causes(
         RunRead::Reconcile => RunFailureRead::Reconcile,
         RunRead::Observe => RunFailureRead::Observe,
     };
-    let context = runtime.run_failure_context(
+    let context = crate::app::run::run_failure_context(
+        runtime,
         run,
         state,
         RunFailureContextProfile::AllFailedLeaves(read),

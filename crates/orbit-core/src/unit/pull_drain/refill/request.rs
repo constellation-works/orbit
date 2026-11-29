@@ -142,7 +142,7 @@ impl Pass<'_, '_> {
         probed: &Cell<bool>,
     ) -> Result<bool, OrbitError> {
         let run_id = &self.refill.run_id;
-        let stopped = self.runtime.read_run_state(run_id)?.is_some_and(|state| {
+        let stopped = crate::app::run::read_run_state(self.runtime, run_id)?.is_some_and(|state| {
             state.pull_drain.drain_admissions_stop.is_some()
                 || state.pull_drain.drain_cancel.is_some()
         });

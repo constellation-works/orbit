@@ -48,16 +48,16 @@ fn mixed_host_lock_readiness() {
         .unwrap();
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .unwrap();
-    owner
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(
-                run.run_id.clone(),
-                run.job_id,
-                json!({"task_ids": [holder.id, second.id]}),
-            ),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &owner,
+        &run.run_id,
+        &PipelineState::new(
+            run.run_id.clone(),
+            run.job_id,
+            json!({"task_ids": [holder.id, second.id]}),
+        ),
+    )
+    .unwrap();
     let connection = rusqlite::Connection::open(owner.global_root().join("orbit.db")).unwrap();
     let capability = ExecutorCapability {
         os: Some(HostOs::Macos),

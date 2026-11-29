@@ -7,7 +7,7 @@ use super::source::{
 };
 use crate::{
     OrbitRuntime,
-    application::job::{self, RunOwnerLiveness},
+    app::run::{self, RunOwnerLiveness},
 };
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::{OrbitError, governance::attention::cursor};
@@ -159,15 +159,14 @@ impl RuntimeAttention<'_> {
                     || orbit_types::workflow::activity_job::run_input_declares_trusted_host(input)
             })
             || (run.state == JobRunState::Interrupted
-                && job::run_owner_liveness(run) == RunOwnerLiveness::Alive)
+                && run::run_owner_liveness(run) == RunOwnerLiveness::Alive)
         {
             return Ok(false);
         }
-        Ok(self
-            .runtime
-            .read_run_definition_snapshot(&run.run_id)?
-            .is_some()
-            || crate::app::run::load_v2_job_asset_by_name(self.runtime, &run.job_id).is_ok())
+        Ok(
+            crate::app::run::read_run_definition_snapshot(self.runtime, &run.run_id)?.is_some()
+                || crate::app::run::load_v2_job_asset_by_name(self.runtime, &run.job_id).is_ok(),
+        )
     }
 
     // Verify a newer delivery for this task; a watch's parent predates it.
@@ -231,7 +230,7 @@ impl RuntimeAttention<'_> {
                 last_progress = last_progress.max(at);
             }
         }
-        let mut deadline = state.as_ref().and_then(job::drain_deadline);
+        let mut deadline = state.as_ref().and_then(run::drain_deadline);
         if let Some(input) = &run.input {
             for key in ["deadline", "deadline_at", "expires_at", "window_deadline"] {
                 if let Some(text) = input.get(key).and_then(Value::as_str)
@@ -379,7 +378,7 @@ impl RuntimeAttention<'_> {
                             .max_by_key(|step| step.step_index)
                             .map(|step| (step.target_id.to_string(), step.state));
                         let cause = if (run.pid.is_some() || run.state == JobRunState::Running)
-                            && job::run_owner_liveness(run) == RunOwnerLiveness::Stopped
+                            && run::run_owner_liveness(run) == RunOwnerLiveness::Stopped
                         {
                             "dead_owner"
                         } else {

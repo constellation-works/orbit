@@ -42,15 +42,13 @@ fn stopped_on_pair(pair: Pair, blocker: Value, committed: bool) -> (Pair, String
     let leaf = pair.running_leaf(&drain, 1);
     let task = pair.claimed_task(&leaf);
     if committed {
-        let mut state = pair
-            .follower
-            .read_run_state(&leaf)
+        let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
             .unwrap()
             .expect("the leaf's pipeline state");
         state.pipeline["commit"] = json!({"commit_sha": HEAD});
         state.pipeline["prepare_branch"] =
             json!({"head": BRANCH, "head_sha": HEAD, "base": "main", "base_sha": "b0"});
-        pair.follower.write_run_state(&leaf, &state).unwrap();
+        orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     }
     let blocker =
         agent_blocker_from_output(&json!({ "blocker": blocker })).expect("a well-formed blocker");

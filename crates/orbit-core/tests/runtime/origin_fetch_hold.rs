@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -92,12 +92,14 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
         assert_origin_hold(&runtime, task_id, run_id);
     }
 
-    let held_history = runtime
-        .list_job_runs(JobRunListParams {
+    let held_history = orbit_core::app::run::list_job_runs(
+        &runtime,
+        JobRunListParams {
             state: Some(JobRunState::Held),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert!(
         admitted
             .iter()
@@ -119,7 +121,9 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     let retry = submit_setup_run(&runtime, &admitted[0].0, "recovered", "agent-main");
     let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &retry);
     assert_eq!(
-        runtime.show_job_run(&retry).unwrap().state,
+        orbit_core::app::run::show_job_run(&runtime, &retry)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
     assert_eq!(
@@ -131,7 +135,8 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     let in_progress_run =
         submit_setup_run(&runtime, &admitted[0].0, "in-progress-outage", "agent-main");
     let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &in_progress_run);
-    let in_progress_outage = runtime.show_job_run(&in_progress_run).unwrap();
+    let in_progress_outage =
+        orbit_core::app::run::show_job_run(&runtime, &in_progress_run).unwrap();
     assert_eq!(
         in_progress_outage.state,
         JobRunState::Failed,
@@ -151,7 +156,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     let auth_task = add_backlog_task(&runtime, 3);
     let auth_run = submit_setup_run(&runtime, &auth_task, "auth-refused", "agent-main");
     let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &auth_run);
-    let auth = runtime.show_job_run(&auth_run).unwrap();
+    let auth = orbit_core::app::run::show_job_run(&runtime, &auth_run).unwrap();
     assert_eq!(auth.state, JobRunState::Failed, "{:?}", auth.steps);
     assert_ne!(
         auth.steps[0].error_code.as_deref(),
@@ -167,7 +172,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     let missing_task = add_backlog_task(&runtime, 4);
     let missing_run = submit_setup_run(&runtime, &missing_task, "missing-base", "agent-main");
     let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &missing_run);
-    let missing = runtime.show_job_run(&missing_run).unwrap();
+    let missing = orbit_core::app::run::show_job_run(&runtime, &missing_run).unwrap();
     assert_eq!(missing.state, JobRunState::Failed, "{:?}", missing.steps);
     assert_ne!(
         missing.steps[0].error_code.as_deref(),
@@ -322,12 +327,12 @@ fn submit_setup_run(runtime: &OrbitRuntime, task_id: &str, run_id: &str, base: &
     let run = orbit_core::test_support::EngineHost::new(runtime)
         .insert_job_run(JOB, 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, input),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, input),
+    )
+    .unwrap();
     run.run_id
 }
 
@@ -336,7 +341,7 @@ fn assert_origin_hold(
     task_id: &str,
     run_id: &str,
 ) -> orbit_types::workflow::JobRun {
-    let run = runtime.show_job_run(run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(runtime, run_id).unwrap();
     assert_eq!(run.state, JobRunState::Held, "{run_id}: {:?}", run.steps);
     assert_eq!(
         run.steps[0].error_code.as_deref(),

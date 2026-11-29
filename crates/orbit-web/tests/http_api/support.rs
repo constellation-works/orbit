@@ -986,7 +986,7 @@ pub(super) fn execute_replay_worker() {
                 .map(orbit_core::composition::Opening::into_runtime)
                 .unwrap();
         // The read-only lookup: NotFound from any other workspace's store.
-        if runtime.show_job_run_observed(&run_id).is_ok() {
+        if orbit_core::app::run::show_job_run_observed(&runtime, &run_id).is_ok() {
             orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run_id).unwrap();
             return;
         }
@@ -1177,7 +1177,7 @@ pub(super) fn make_job_run(
 }
 
 pub(super) fn write_state(fixture: &Fixture, run: &JobRun, state: &PipelineState) {
-    fixture.runtime.write_run_state(&run.run_id, state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &run.run_id, state).unwrap();
 }
 
 pub(super) fn pipeline_for(run: &JobRun) -> PipelineState {

@@ -239,7 +239,8 @@ impl HostOutput {
                 "fixture host output"
             );
         }
-        let active_run = self.runtime.show_job_run(&self.active_run).unwrap();
+        let active_run =
+            orbit_core::app::run::show_job_run(&self.runtime, &self.active_run).unwrap();
         assert_eq!(active_run.state, JobRunState::Running);
         assert_eq!(
             fs::read_to_string(self.retained_source.join(".orbit/tmp/evidence.json")).unwrap(),
@@ -284,7 +285,7 @@ impl Drop for HostOutput {
 }
 
 fn attach_run(runtime: &OrbitRuntime, workspace: &Workspace, run_id: &str) -> PathBuf {
-    let run = runtime.show_job_run(run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(runtime, run_id).unwrap();
     let source =
         fixture_engine::run_worktree_paths(&orbit_common::Env::capture(), &workspace.repo, &run)
             .unwrap()

@@ -103,8 +103,7 @@ pub fn pull_drain_claimed_leaves(
         if run.state.is_terminal() {
             continue;
         }
-        let stage = if rt
-            .read_run_state(leaf)?
+        let stage = if crate::app::run::read_run_state(rt, leaf)?
             .is_some_and(|state| state.in_landing_review())
         {
             ClaimedLeafStage::Reviewing
@@ -166,8 +165,7 @@ pub fn claimed_leaf_stage_for_task(
         if run.state.is_terminal() {
             continue;
         }
-        let stage = if rt
-            .read_run_state(leaf)?
+        let stage = if crate::app::run::read_run_state(rt, leaf)?
             .is_some_and(|state| state.in_landing_review())
         {
             ClaimedLeafStage::Reviewing
@@ -201,8 +199,7 @@ pub fn pull_drain_crew_window(
         Some(run) if run.job_id == crate::application::contracts::PULL_DRAIN_JOB => {}
         _ => return Ok(None),
     }
-    let preflight = rt
-        .read_run_state(drain_run_id)?
+    let preflight = crate::app::run::read_run_state(rt, drain_run_id)?
         .and_then(|state| state.pull_drain.pull_crew_preflight);
     crew_window_from(rt, drain_run_id, preflight).map(Some)
 }
@@ -218,8 +215,7 @@ pub(crate) fn crew_window_from(
         .as_ref()
         .map(|preflight| preflight.excluded.clone())
         .unwrap_or_default();
-    let stored_recovery = rt
-        .read_run_state(drain_run_id)?
+    let stored_recovery = crate::app::run::read_run_state(rt, drain_run_id)?
         .map(|state| state.pull_drain.pull_auth_recovery)
         .unwrap_or_default();
     let mut auth_exclusions = Vec::new();

@@ -10,8 +10,8 @@
 use std::path::Path;
 
 use orbit_common::OrbitError;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::job::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -150,17 +150,19 @@ fn refusal(result: Result<orbit_core::app::run::PipelineInvokeResult, OrbitError
 /// The newest run of `job`: an admitted submission whose worker could not
 /// start still persisted it.
 fn submitted(runtime: &OrbitRuntime, job: &str) -> String {
-    runtime
-        .list_job_runs(JobRunListParams {
+    orbit_core::app::run::list_job_runs(
+        runtime,
+        JobRunListParams {
             job_id: Some(job.to_string()),
             limit: Some(1),
             ..Default::default()
-        })
-        .unwrap()
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| panic!("no {job} run was persisted"))
-        .run_id
+        },
+    )
+    .unwrap()
+    .into_iter()
+    .next()
+    .unwrap_or_else(|| panic!("no {job} run was persisted"))
+    .run_id
 }
 
 fn layer(runtime: &OrbitRuntime, run_id: &str) -> Value {
@@ -168,8 +170,7 @@ fn layer(runtime: &OrbitRuntime, run_id: &str) -> Value {
 }
 
 fn runs(runtime: &OrbitRuntime) -> usize {
-    runtime
-        .list_job_runs(JobRunListParams::default())
+    orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default())
         .unwrap()
         .len()
 }
@@ -247,7 +248,10 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
     // routed to local delivery is held rather than admitted to be refused.
     let live = running_drain(
         &runtime,
-        runtime.show_job_run(&window).unwrap().input.unwrap(),
+        orbit_core::app::run::show_job_run(&runtime, &window)
+            .unwrap()
+            .input
+            .unwrap(),
     );
     let context = ToolContext {
         reservation_owner: Some(ReservationOwnerContext {
@@ -494,7 +498,10 @@ fn the_pre_landing_pool_names_the_captured_reviewer() {
         for review in [ReviewLayer::BeforeLanding, ReviewLayer::BeforePr] {
             ship(&runtime, ShipMode::Pr, Some(review)).expect_err("the worker never starts");
             let run = submitted(&runtime, "task_auto_pipeline");
-            let input = runtime.show_job_run(&run).unwrap().input.unwrap();
+            let input = orbit_core::app::run::show_job_run(&runtime, &run)
+                .unwrap()
+                .input
+                .unwrap();
             let admission = ReviewAdmission::from_run_input(&input)
                 .unwrap()
                 .expect("the run captures a review admission");

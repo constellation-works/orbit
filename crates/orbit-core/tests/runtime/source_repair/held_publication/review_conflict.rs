@@ -71,7 +71,10 @@ fn resident_resumes_conflicting_review_delivery_through_fresh_checks_and_review(
     );
     // The leaf is a fresh delivery: no auto-fix or completion authority
     // survives, and review admission is captured now under before-PR policy.
-    let input = f.runtime.show_job_run_observed(id).unwrap().input.unwrap();
+    let input = orbit_core::app::run::show_job_run_observed(&f.runtime, id)
+        .unwrap()
+        .input
+        .unwrap();
     let reservation: SourceRepairAdmission =
         serde_json::from_value(input[SOURCE_REPAIR_KEY].clone()).unwrap();
     assert_eq!(reservation.request_key, key);

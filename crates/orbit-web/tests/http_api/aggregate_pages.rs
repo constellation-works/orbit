@@ -138,7 +138,7 @@ fn fleet_drains_exposes_idle_ready_work_beside_a_live_workspace() {
                 }))
                 .unwrap(),
             );
-            alpha.write_run_state(&drain.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(&alpha, &drain.run_id, &state).unwrap();
             // A second window started while that one runs waits behind it.
             let mut queued = seed_run(
                 &alpha,
@@ -673,8 +673,7 @@ fn check_aggregate_job_runs_pages(measure_latency: bool) {
     }
     assert_eq!(all["items"].as_array().expect("items").len(), 50);
     assert_eq!(failed["items"][0]["run_id"], "jrun-incomplete");
-    let stored = alpha
-        .show_job_run_observed("jrun-incomplete")
+    let stored = orbit_core::app::run::show_job_run_observed(&alpha, "jrun-incomplete")
         .expect("incomplete run");
     assert_eq!(
         (stored.state, stored.finished_at),

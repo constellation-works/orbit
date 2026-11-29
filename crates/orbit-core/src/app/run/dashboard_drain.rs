@@ -1,7 +1,7 @@
 use super::exec::require;
 use super::{Command, Operation};
+use crate::app::run::DrainAdmissionsStopResult;
 use crate::app::run::{AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt};
-use crate::application::job::DrainAdmissionsStopResult;
 use crate::unit::crew_pool;
 use crate::{
     AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, DrainEntryPoint, OrbitRuntime,
@@ -52,15 +52,16 @@ impl<'a, E: 'a> Command<'a, Result<DrainAdmissionsStopResult, E>> {
                     Ok(fields) => fields,
                     Err(error) => return Ok(Err(error)),
                 };
-                let result =
-                    core.runtime()
-                        .stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
-                            actor: "dashboard",
-                            source: "dashboard",
-                            reason: reason.as_deref(),
-                            claim_token: claim.as_deref(),
-                            force: false,
-                        })?;
+                let result = crate::app::run::stop_workspace_auto_admissions(
+                    core.runtime(),
+                    DrainAdmissionsStopRequest {
+                        actor: "dashboard",
+                        source: "dashboard",
+                        reason: reason.as_deref(),
+                        claim_token: claim.as_deref(),
+                        force: false,
+                    },
+                )?;
                 Ok(Ok(result))
             },
         )

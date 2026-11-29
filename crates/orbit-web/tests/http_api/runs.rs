@@ -217,7 +217,7 @@ fn child_dispatches_body(fixture: &Fixture) {
     let dispatches = detail["run"]["child_dispatches"].as_array().unwrap();
     assert_eq!(dispatches.len(), children.len() + 1);
     for (dispatch, child) in dispatches.iter().zip(&children) {
-        let stored = fixture.runtime.show_job_run(&child.run_id).unwrap();
+        let stored = orbit_core::app::run::show_job_run(&fixture.runtime, &child.run_id).unwrap();
         assert_eq!(dispatch["child_run_id"], stored.run_id);
         assert_eq!(dispatch["state"], json!(stored.state));
         assert_eq!(dispatch["started_at"], json!(stored.started_at));
@@ -1392,7 +1392,9 @@ fn cancel_and_replay_body(fixture: &Fixture) {
         json!({}),
     ));
     assert_eq!(
-        second.show_job_run("jrun-held-running").unwrap().state,
+        orbit_core::app::run::show_job_run(&second, "jrun-held-running")
+            .unwrap()
+            .state,
         JobRunState::Cancelled,
         "cancel must act on the holding workspace's run"
     );
@@ -1404,14 +1406,14 @@ fn cancel_and_replay_body(fixture: &Fixture) {
     let replay_id = replay["run_id"].as_str().unwrap();
     assert_ne!(replay_id, "jrun-held-source", "{replay}");
     assert!(
-        second.show_job_run(replay_id).is_ok(),
+        orbit_core::app::run::show_job_run(&second, replay_id).is_ok(),
         "replay must be submitted to the holding workspace: {replay}"
     );
     // The replay's owner executes it: the substitute worker resolves the run in
     // the holding workspace, so the run finishes there rather than only existing.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let finished = loop {
-        let run = second.show_job_run(replay_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&second, replay_id).unwrap();
         if run.state.is_terminal() || std::time::Instant::now() >= deadline {
             break run;
         }
@@ -1423,7 +1425,7 @@ fn cancel_and_replay_body(fixture: &Fixture) {
         "the holding workspace's worker executes the replay: {finished:?}"
     );
     assert!(
-        fixture.runtime.show_job_run(replay_id).is_err(),
+        orbit_core::app::run::show_job_run(&fixture.runtime, replay_id).is_err(),
         "the selected workspace must not receive the replay: {replay}"
     );
 }

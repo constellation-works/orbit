@@ -94,7 +94,8 @@ pub(crate) fn fulfil_evidence(
         "retryable": refusal.is_some_and(FulfilmentRefusal::retryable),
         "requeued": requeued,
     });
-    rt.record_pipeline_audit(
+    crate::app::run::record_pipeline_audit(
+        rt,
         EVIDENCE_FULFILMENT_AUDIT,
         Some(run_id),
         Some(SYSTEM_ACTOR_LABEL),

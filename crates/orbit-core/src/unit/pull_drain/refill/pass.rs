@@ -60,14 +60,12 @@ impl Pass<'_, '_> {
     }
 
     pub(super) fn read_state(&self) -> Result<Option<PipelineState>, DispatchError> {
-        self.runtime
-            .read_run_state(&self.refill.run_id)
-            .map_err(|error| {
-                deterministic_failure(
-                    self.action,
-                    format!("pull drain could not read cancellation and pass health: {error}"),
-                )
-            })
+        crate::app::run::read_run_state(self.runtime, &self.refill.run_id).map_err(|error| {
+            deterministic_failure(
+                self.action,
+                format!("pull drain could not read cancellation and pass health: {error}"),
+            )
+        })
     }
 
     /// Whether the drain's last pass latched degraded. A pass the drain's

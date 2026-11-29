@@ -264,7 +264,7 @@ fn claimed_friction_model(runtime: &OrbitRuntime, binding: &WorkerInvocation) ->
     let bound_run_is_local =
         runtime.automation_machine_identity() == Some(binding.execution.machine_id.as_str());
     if bound_run_is_local
-        && let Ok(Some(run)) = runtime.get_job_run_backend(&binding.bound_run_id)
+        && let Ok(Some(run)) = crate::app::run::get_job_run_backend(runtime, &binding.bound_run_id)
         && let Some(model) = run.crew_model.as_deref().and_then(trimmed)
     {
         return model;

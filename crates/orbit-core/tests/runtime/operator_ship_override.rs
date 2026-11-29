@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use orbit_common::OrbitError;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::job::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
@@ -165,7 +165,7 @@ fn an_operator_ship_overrides_the_drains_readiness_gates() {
     );
 
     ship(&runtime, &bare.id, true).expect("the operator's ship admits the task");
-    let runs = runtime.list_job_runs(JobRunListParams::default()).unwrap();
+    let runs = orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default()).unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(
         runs[0].input.as_ref().unwrap()["operator_readiness_override"],

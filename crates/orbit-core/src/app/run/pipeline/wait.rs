@@ -252,7 +252,8 @@ pub(crate) fn wait_pipeline_runs_with_clock(
         "run_ids": run_ids,
         "timeout_seconds": timeout_seconds,
     });
-    rt.record_pipeline_audit(
+    crate::app::run::record_pipeline_audit(
+        rt,
         "pipeline.wait.started",
         None,
         actor,
@@ -268,7 +269,7 @@ pub(crate) fn wait_pipeline_runs_with_clock(
         let exits_seen = worker_exits_seen();
         // One stale-run pass per poll tick; the cheap check then reads
         // awaited states without repeating per-run owner probes.
-        rt.reconcile_stale_job_runs(None)?;
+        crate::app::run::reconcile_stale_job_runs(rt, None)?;
         if pipeline_wait_runs_settled(rt, run_ids)? {
             let result = PipelineWaitResult {
                 results: collect_pipeline_wait_entries(rt, run_ids, false)?,
@@ -312,7 +313,7 @@ pub fn normalize_pipeline_wait_poll_interval(raw: Option<u64>) -> u64 {
 /// true or the deadline passes.
 fn pipeline_wait_runs_settled(rt: &OrbitRuntime, run_ids: &[String]) -> Result<bool, OrbitError> {
     for run_id in run_ids {
-        let Some(state) = rt.get_job_run_state_backend(run_id)? else {
+        let Some(state) = crate::app::run::get_job_run_state_backend(rt, run_id)? else {
             continue;
         };
         if !PipelineWaitStatus::from(state).is_settled() {
@@ -330,7 +331,7 @@ fn collect_pipeline_wait_entries(
     run_ids
         .iter()
         .map(|run_id| {
-            let run = match rt.get_job_run_backend(run_id) {
+            let run = match crate::app::run::get_job_run_backend(rt, run_id) {
                 Ok(Some(run)) => run,
                 Ok(None) => {
                     return Ok(PipelineWaitEntry {
@@ -357,7 +358,7 @@ fn collect_pipeline_wait_entries(
             let pipeline = if wait_incomplete {
                 None
             } else {
-                rt.read_run_state(run_id)?.map(|state| state.pipeline)
+                crate::app::run::read_run_state(rt, run_id)?.map(|state| state.pipeline)
             };
             let error = if matches!(
                 run.state,
@@ -413,7 +414,8 @@ fn record_pipeline_wait_finished(
         }
     }
 
-    rt.record_pipeline_audit(
+    crate::app::run::record_pipeline_audit(
+        rt,
         "pipeline.wait.finished",
         None,
         actor,

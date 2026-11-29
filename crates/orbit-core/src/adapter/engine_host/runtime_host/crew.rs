@@ -139,8 +139,7 @@ pub(super) fn resolved_crew_model(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<String>, OrbitError> {
-    Ok(runtime
-        .get_job_run_backend(run_id)?
+    Ok(crate::app::run::get_job_run_backend(runtime, run_id)?
         .and_then(|run| run.crew_model)
         .and_then(|model| {
             let model = model.trim();

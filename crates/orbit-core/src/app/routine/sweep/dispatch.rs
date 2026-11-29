@@ -13,7 +13,7 @@ use super::super::loader;
 use super::{RoutineDispatch, RunOwnerLiveness};
 use crate::OrbitRuntime;
 use crate::app::automation::SourceCache;
-use crate::application::job::run_owner_liveness;
+use crate::app::run::run_owner_liveness;
 
 /// Production dispatch over the per-workspace runtimes discovered this pass.
 pub(super) struct RuntimeDispatch<'a> {
@@ -122,9 +122,9 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             // An unreadable run is not evidence that its worker stopped.
             .map_or(RunOwnerLiveness::Unknown, |run| {
                 match run_owner_liveness(&run) {
-                    crate::application::job::RunOwnerLiveness::Alive => RunOwnerLiveness::Alive,
-                    crate::application::job::RunOwnerLiveness::Stopped => RunOwnerLiveness::Stopped,
-                    crate::application::job::RunOwnerLiveness::Unknown => RunOwnerLiveness::Unknown,
+                    crate::app::run::RunOwnerLiveness::Alive => RunOwnerLiveness::Alive,
+                    crate::app::run::RunOwnerLiveness::Stopped => RunOwnerLiveness::Stopped,
+                    crate::app::run::RunOwnerLiveness::Unknown => RunOwnerLiveness::Unknown,
                 }
             })
     }
@@ -203,7 +203,7 @@ impl RuntimeDispatch<'_> {
         let run = self
             .runtimes
             .get(source_orbit_dir)
-            .and_then(|runtime| runtime.show_job_run(run_id).ok())?;
+            .and_then(|runtime| crate::app::run::show_job_run(runtime, run_id).ok())?;
         self.shown_runs.borrow_mut().insert(key, run.clone());
         Some(run)
     }

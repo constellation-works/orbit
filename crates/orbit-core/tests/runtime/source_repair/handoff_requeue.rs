@@ -14,7 +14,7 @@ use super::published_owner::{checkpoint, next, save_run};
 use super::*;
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
 use orbit_engine::ReviewGate;
 use orbit_engine::RunLifecycle;
@@ -146,7 +146,10 @@ fn step_index(f: &Fixture, id: &str) -> u32 {
 /// The next run adopts the published candidate and carries it, unchanged,
 /// through commit, validation, push and the same pull request.
 pub(super) fn assert_next_run_resumes_the_published_candidate(f: &Fixture) {
-    let before = serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap();
+    let before = serde_json::to_value(
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+    )
+    .unwrap();
     let (run, setup) = next(f);
     let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
     let resumed = f.action(
@@ -196,7 +199,10 @@ pub(super) fn assert_next_run_resumes_the_published_candidate(f: &Fixture) {
     assert_eq!(opened["pr_reused"], true, "no new pull request");
     assert_eq!(opened["pr_number"], "17");
     assert_eq!(
-        serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+        )
+        .unwrap(),
         before,
         "the stopped run's receipts are immutable"
     );
@@ -207,7 +213,10 @@ pub(super) fn assert_next_run_resumes_the_published_candidate(f: &Fixture) {
 pub(super) fn refused(f: &Fixture, discard: bool, case: &str) -> String {
     let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
     let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
-    let state = serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap();
+    let state = serde_json::to_value(
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+    )
+    .unwrap();
     let error = requeue(f, discard)
         .err()
         .unwrap_or_else(|| panic!("{case}: unexpectedly requeued"));
@@ -222,7 +231,10 @@ pub(super) fn refused(f: &Fixture, discard: bool, case: &str) -> String {
         "{case}: history written"
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+        )
+        .unwrap(),
         state,
         "{case}: receipt rewritten"
     );
@@ -262,7 +274,8 @@ fn operator_requeue_resumes_the_failure_handoff_candidate_and_pull_request() {
 /// requeue and with nothing written.
 fn requeue_keeps_the_published_owner_refusals() {
     let (f, _) = escalated_handoff_fixture(None, None);
-    let stopped = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let stopped =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     let set_origin = |run: &orbit_types::workflow::JobRun| {
         // Ordinary upsert preserves the trusted execution origin; model hostile
         // persisted evidence explicitly in this isolated fixture.
@@ -330,7 +343,7 @@ fn requeue_refuses_a_newer_different_publication() {
             newer.job_id.clone(),
             newer.input.clone().unwrap(),
         );
-        f.runtime.write_run_state(&newer.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &newer.run_id, &state).unwrap();
         checkpoint(
             &f,
             &newer.run_id,
@@ -829,9 +842,11 @@ fn a_repeated_requeue_of_a_changed_task_is_refused_with_a_discard_exit() {
 /// the discard exit, as the next admission would refuse it.
 fn a_requeue_without_a_receipt_refuses_an_unbound_pull_request() {
     let (f, _) = escalated_handoff_fixture(None, None);
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.failure_activity_checkpoint = None;
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     assert!(
         f.runtime
             .get_task(&f.task)
@@ -1004,9 +1019,11 @@ fn plain_status_update_refuses_changed_publication_and_discard_closes_it() {
 /// its discard route instead of a stopped successor.
 fn plain_status_update_refuses_an_unbound_pull_request() {
     let (f, _) = escalated_handoff_fixture(None, None);
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.failure_activity_checkpoint = None;
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     let error = plain_refused(&f, "unbound pull request");
     assert!(error.contains("--discard-candidate"), "{error}");
     let resume_error = orbit_core::test_support::EngineHost::new(&f.runtime)
@@ -1112,7 +1129,9 @@ fn a_backlog_return_that_redraws_the_crew_keeps_the_candidate_resumable() {
 /// The fixture records one by hand; this returns the run to the shape a real
 /// validate failure leaves, and names the failed step.
 fn forget_the_failed_step_state(f: &Fixture) -> String {
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let failed = state
         .failure_activity_checkpoint
         .as_ref()
@@ -1127,15 +1146,17 @@ fn forget_the_failed_step_state(f: &Fixture) -> String {
             .is_some_and(|s| s == JobRunState::Failed),
         "the fixture recorded the failed step by hand"
     );
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     failed
 }
 
 /// Rewrite one field of the failure-handoff receipt a run persisted.
 fn tamper_receipt(f: &Fixture, key: &str, value: Value) {
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.failure_activity_checkpoint.as_mut().unwrap().output[key] = value;
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
 }
 
 /// The incident (ORB-21216): a run failed at `validate`, its failure handoff
@@ -1152,12 +1173,14 @@ fn requeue_resumes_a_validate_failure_handoff_whose_failed_step_has_no_recorded_
 }
 
 fn task_run_count(f: &Fixture) -> u64 {
-    f.runtime
-        .count_job_runs_observed(JobRunListParams {
+    orbit_core::app::run::count_job_runs_observed(
+        &f.runtime,
+        JobRunListParams {
             task_id: Some(f.task.clone()),
             ..Default::default()
-        })
-        .unwrap()
+        },
+    )
+    .unwrap()
 }
 
 fn requeue_recovers_the_owner_commit_after_sync_fails_with_output() {
@@ -1303,9 +1326,7 @@ fn failed_sync_handoff_still_requires_owner_evidence_and_publication_identity() 
         tamper_receipt(&f, field, value);
         let error = refused(&f, false, field);
         assert!(error.contains(expected), "{field}: {error}");
-        f.runtime
-            .write_run_state(&f.source.run_id, &f.state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
     }
     let mut changed_forge = forge.clone();
     changed_forge["headRefOid"] = json!(owner_commit);
@@ -1336,7 +1357,7 @@ fn failed_sync_handoff_still_requires_owner_evidence_and_publication_identity() 
     state.pipeline.as_object_mut().unwrap().remove("commit");
     state.step_states.remove(&1);
     state.step_outputs.remove(&1);
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     let error = refused(&f, false, "missing owner commit");
     assert!(
         error.contains("lacks an authenticated preservation parent"),
@@ -1353,7 +1374,7 @@ fn failed_sync_handoff_still_requires_owner_evidence_and_publication_identity() 
         "head_sha":f.head,"rewritten":true});
     state.step_outputs.insert(3, alleged_sync.clone());
     state.record_pipeline_output("sync_base", alleged_sync);
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     let error = refused(&f, false, "head supported only by failed sync output");
     assert!(
         error.contains("sync_base checkpoint is not authenticated success"),
@@ -1415,11 +1436,13 @@ fn a_refused_handoff_names_the_condition_that_disagreed() {
     case(
         "failed step",
         &|f| {
-            let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+            let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+                .unwrap()
+                .unwrap();
             state
                 .step_states
                 .insert(step_index(f, "validate"), JobRunState::Success);
-            f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
         },
         "failed step disagrees",
     );

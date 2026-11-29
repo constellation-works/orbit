@@ -49,6 +49,8 @@ mod pr_repair;
 
 mod read;
 
+mod record;
+
 mod resume;
 
 mod script;
@@ -128,7 +130,7 @@ pub(crate) use pipeline::{
 #[cfg(test)]
 pub(crate) use pipeline::{
     PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger,
-    run_definition_snapshot_path, wait_pipeline_runs_with_clock,
+    wait_pipeline_runs_with_clock,
 };
 pub use pipeline::{
     execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
@@ -147,6 +149,63 @@ pub(crate) use pr_repair::{
 pub(crate) use pr_repair::{handed_back_hold, held_refusal};
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub use read::RunRead;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use record::watchdog_diagnostic_step;
+pub use record::{
+    ActivityInvocationEvidence, BOUNDED_RUN_ANSWER_MAX_BYTES, BOUNDED_RUN_STEP_LIMIT,
+    DrainAdmissionsStopChange, DrainAdmissionsStopOutcome, DrainAdmissionsStopRequest,
+    DrainAdmissionsStopResult, DrainWindowExtensionChange, DrainWindowExtensionOutcome,
+    DrainWindowExtensionRequest, DrainWorkerLimitChange, DrainWorkerLimitChangeProfile,
+    DrainWorkerLimitOutcome, DrainWorkerLimitRequest, JOB_FAILURE_STREAK_WARN, JobFailureStreak,
+    JobRunCancelOutcome, JobRunCancelResult, JobRunCancelResultProfile, JobRunHolder,
+    JobRunListParams, JobRunListStates, JobRunOrder, JobRunProjectionEvidence,
+    JobRunProjectionProfile, RecordedJobRun, RemainingDrainChild, RunDisplayStep, RunDisplaySteps,
+    RunFailureCause, RunFailureContext, RunFailureContextProfile, RunFailureContextWarning,
+    RunFailureEvidence, RunFailureRead, RunIncident, RunPullDrainEvidence, RunPullDrainSource,
+    RunPullDrainWarning, RunStepSource, StreakErrorAgreement, UnstoppedChild, UnstoppedLeaf,
+    active_drain_run_id, activity_invocation_evidence, add_bounded_display_steps_to_json,
+    archive_job_run, bound_bounded_agent_invocation_answer, build_budget_capacity_warnings,
+    cancel_job_run, cancel_job_run_with_context, cancel_job_run_with_options,
+    cancel_job_run_with_options_and_policy, cancel_job_run_with_reason, cancel_queued_job_run,
+    count_job_runs, count_job_runs_observed, delete_job_run,
+    display_steps_with_agent_execution_to_json, expand_lease, expand_lease_with_token,
+    extend_drain_window, finalize_job_run_with_reservation_cleanup,
+    finalize_job_run_with_reservation_cleanup_and_diagnostic, fold_run_incidents,
+    get_job_runs_by_id, grant_after_stale_owner_reconcile, job_failure_streaks, job_history,
+    job_run_holder, job_run_recording_workspaces, job_run_task_ids, job_run_to_json,
+    job_run_to_json_with_activity_provenance, list_job_run_durations, list_job_runs,
+    list_job_runs_observed, list_orphaned_pending_job_runs, list_orphaned_running_job_runs,
+    list_stale_task_reservations, observe_run_delivery, observe_task_delivery, project_job_run,
+    read_job_run_list_states, read_run_pull_drain_evidence, read_run_state, read_run_states,
+    read_run_states_exact, reconcile_stale_owned_reservations_for_files, recorded_job_run,
+    release_stale_task_reservations, request_lease, request_lease_with_token, reserve_task_locks,
+    run_display_steps, run_error_step, run_execution_progress_to_json, run_failure_cause,
+    run_failure_context, run_root_cause, run_upgrade_paused, set_drain_worker_limit, show_job_run,
+    show_job_run_observed, show_job_run_without_drain_leaf_settlement,
+    stop_workspace_auto_admissions, trim_full_show_agent_invocation_answer, workspace_drain_intent,
+    write_run_state,
+};
+#[cfg(unix)]
+pub(crate) use record::{CANCELLATION_WORKER_EXIT_AUDIT, active_cancellation_request};
+pub(crate) use record::{
+    CodebaseDeliveryScan, DrainAdmissionWindow, NO_EXIT_OBSERVED, PipelineAuditRow,
+    RunOwnerLiveness, SCOPE_UNIT_PREFIX, SCOPE_UNIT_SUFFIX, ScopeEvidence, SignalSender,
+    SupervisedRuns, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WORKER_TERMINATED_ERROR_CODE,
+    WorkerExit, WorkerLifetime, WorkerScopeCgroup, cancel_timed_out_child, close_pull_window,
+    complete_graceful_drain_cancel, diagnostic_step, drain_admission_windows_since,
+    drain_admissions_stopped, drain_deadline, drain_intent_json, event_count, find_task_delivery,
+    get_job_run_backend, get_job_run_state_backend, job_run_query, keep_rescue_candidate,
+    kept_candidate, kept_clause, observe_claimed_leaf_delivery, observe_codebase_task_delivery,
+    observe_run_delivery_for_task, pipeline_audit, pipeline_worker_file_name,
+    provider_evidence_allows_orphan_finalization, pull_window_closed, read_run_definition_snapshot,
+    read_run_state_json, read_run_state_jsons, reconcile_stale_job_run, reconcile_stale_job_runs,
+    reconcile_stale_job_runs_on_open, record_drain_start_intent, record_held_deferral,
+    record_pipeline_audit, record_pipeline_diagnostic_step, record_run_deferral,
+    record_run_root_cause, record_worker_reap, record_workspace_pipeline_audit,
+    recovery_run_descends_from, resolve_run_definition, run_definition_snapshot_path,
+    run_outcome_reason, run_owner_liveness, running_run_has_verified_owner,
+    running_run_owner_is_stale, stat_value, validate_step_recovery_mutation,
+};
 pub use resume::submit_resume_run;
 pub(crate) use resume::{PublishedResume, ResumePlan, task_ids_from_input};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
@@ -172,16 +231,7 @@ pub use crate::application::contracts::{
     ClaimedLeafStage, DrainClaimedLeaf, PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome,
     SUPERVISOR_LOCAL_REVIEW_SCOPE,
 };
-pub use crate::application::job::{
-    ActivityInvocationEvidence, DrainAdmissionsStopOutcome, DrainAdmissionsStopRequest,
-    DrainWindowExtensionOutcome, DrainWindowExtensionRequest, DrainWorkerLimitChangeProfile,
-    DrainWorkerLimitOutcome, DrainWorkerLimitRequest, EscalationTriageSubmitError,
-    JobFailureStreak, JobRunCancelOutcome, JobRunCancelResultProfile, JobRunHolder,
-    JobRunListParams, JobRunOrder, JobRunProjectionEvidence, JobRunProjectionProfile,
-    RunDisplayStep, RunFailureCause, RunStepSource, agent_invoke_result,
-    display_steps_with_agent_execution_to_json, fold_run_incidents, job_run_task_ids,
-    project_job_run, run_error_step, run_upgrade_paused,
-};
+pub use crate::application::job::{EscalationTriageSubmitError, agent_invoke_result};
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
 pub use crate::unit::distributed::{
@@ -221,6 +271,8 @@ pub use pipeline::{
     WorkerReapPhase, install_worker_reap_hook, pipeline_worker_observer_completed,
     pipeline_workers_spawned,
 };
+#[cfg(feature = "test-support")]
+pub use record::with_run_root_cause_write_hook;
 
 /// A run operation whose result has type `T`.
 pub struct Command<'a, T> {

@@ -123,7 +123,9 @@ pub(super) fn admitted_crew_pool(
         // An unreadable checkpoint leaves admission evidence
         // unavailable for this run rather than failing the readout.
         if (selection.is_none() || pools.is_none())
-            && let Some(state) = rt.read_run_state(&run.run_id.to_string()).ok().flatten()
+            && let Some(state) = crate::app::run::read_run_state(rt, &run.run_id.to_string())
+                .ok()
+                .flatten()
         {
             if selection.is_none() {
                 selection = state.crew_selection.filter(|selection| {
@@ -488,7 +490,7 @@ fn captured_memory_from_runs(
                 .cloned()
             {
                 Some(raw) => Some(raw),
-                None => match rt.read_run_state(&run.run_id.to_string()) {
+                None => match crate::app::run::read_run_state(rt, &run.run_id.to_string()) {
                     Ok(state) => state
                         .as_ref()
                         .and_then(|state| state.initial_input.get("experiment_capture"))

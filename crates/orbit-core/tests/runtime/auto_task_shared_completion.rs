@@ -269,7 +269,9 @@ pub(super) fn complete_with_evidence(
         .unwrap();
     jobs.finalize_job_run(&execution.run_id, JobRunState::Success, Utc::now(), None)
         .unwrap();
-    let state = runtime.read_run_state(run).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(runtime, run)
+        .unwrap()
+        .unwrap();
     let digest = &state.auto_task.unwrap().frozen_targets[TARGET].digest;
     let report = "{\"findings\": []}";
     let candidate = json!({

@@ -62,7 +62,7 @@ pub(super) fn cancelling_pass(
         &mut error,
     );
     let mut done = unsettled == Some(0);
-    if done && let Err(failure) = runtime.complete_graceful_drain_cancel(run_id) {
+    if done && let Err(failure) = crate::app::run::complete_graceful_drain_cancel(runtime, run_id) {
         // The drain stays running and the next pass tries again.
         error.get_or_insert(failure.to_string());
         done = false;

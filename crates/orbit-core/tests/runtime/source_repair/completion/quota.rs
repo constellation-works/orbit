@@ -144,7 +144,7 @@ fn held_fixture(exercise_dispatch: bool) -> (Fixture, PathBuf) {
         },
     )
     .unwrap();
-    f.source = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     f.source.state = JobRunState::Held;
     f.source.finished_at = Some(Utc::now());
     f.source.pid = None;
@@ -261,19 +261,21 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
             .unwrap()
     };
     let original_review = history(&f);
-    let prefix = f.runtime.read_run_state(&source).unwrap().unwrap();
+    let prefix = orbit_core::app::run::read_run_state(&f.runtime, &source)
+        .unwrap()
+        .unwrap();
     let original_pr = std::fs::read(&f.answer).unwrap();
 
     capacity(&f, 0);
     let mut changed = prefix.clone();
     changed.pipeline["validate"]["forged"] = json!(true);
-    f.runtime.write_run_state(&source, &changed).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &source, &changed).unwrap();
     let refusal = resident_call(&f, "edited-checkpoint", &["recover"], false).unwrap_err();
     assert!(
         refusal.contains("quota hold checkpoints changed"),
         "{refusal}"
     );
-    f.runtime.write_run_state(&source, &prefix).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &source, &prefix).unwrap();
     for (label, rights, expected) in [
         ("limited-right", &["refresh"][..], "resident_right_refused"),
         (
@@ -344,8 +346,10 @@ pub(crate) fn resident_resumes_expired_core_hold_once() {
     let run_id = submission["run_id"].as_str().unwrap();
     f.wait(run_id);
     f.start_actions(run_id);
-    f.source = f.runtime.show_job_run_observed(run_id).unwrap();
-    let seeded = f.runtime.read_run_state(run_id).unwrap().unwrap();
+    f.source = orbit_core::app::run::show_job_run_observed(&f.runtime, run_id).unwrap();
+    let seeded = orbit_core::app::run::read_run_state(&f.runtime, run_id)
+        .unwrap()
+        .unwrap();
     assert!(!seeded.completion_deadlines.contains_key("17"));
     for step in [
         "worktree",

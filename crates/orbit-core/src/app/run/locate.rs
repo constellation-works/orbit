@@ -3,7 +3,7 @@
 use super::detail::{job_run_detail_to_json, recorded_run_detail_to_json};
 use super::exec::Session;
 use super::{Command, Operation};
-use crate::application::job::{JobRunCancelResult, JobRunHolder, RecordedJobRun};
+use crate::app::run::{JobRunCancelResult, JobRunHolder, RecordedJobRun};
 use crate::runtime::audit::run_events::{RunEventsPage, RunEventsPageResult};
 use crate::runtime::audit::run_logs::RunCliInvocationProfile;
 use crate::{Core, JobRun, NotFoundKind, OrbitError, OrbitRuntime, PipelineInvokeResult};
@@ -26,9 +26,9 @@ impl RunLookup<'_> {
         let reader = reader.runtime();
         let read = |rt: &OrbitRuntime| {
             if settle {
-                rt.show_job_run(self.id)
+                crate::app::run::show_job_run(rt, self.id)
             } else {
-                rt.show_job_run_without_drain_leaf_settlement(self.id)
+                crate::app::run::show_job_run_without_drain_leaf_settlement(rt, self.id)
             }
         };
         if self.selected {
@@ -41,10 +41,10 @@ impl RunLookup<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
-        let holders = reader.job_run_recording_workspaces(self.id)?;
+        let holders = crate::app::run::job_run_recording_workspaces(reader, self.id)?;
         let chosen = match holders.as_slice() {
             [] => {
-                let holder = reader.job_run_holder(self.id).unwrap_or_else(|error| {
+                let holder = super::job_run_holder(reader, self.id).unwrap_or_else(|error| {
                     tracing::warn!(run_id=self.id,%error,"run holder unreadable; reporting the run as not found");
                     None
                 });
@@ -60,8 +60,7 @@ impl RunLookup<'_> {
             let rt = core.runtime();
             return Ok(Located::Registered(rt.clone(), Box::new(read(rt)?)));
         }
-        reader
-            .recorded_job_run(chosen, self.id)?
+        crate::app::run::recorded_job_run(reader, chosen, self.id)?
             .map(|record| Located::Recorded(reader.clone(), Box::new(record)))
             .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, self.id.to_owned()).into())
     }
@@ -165,9 +164,17 @@ impl<'a> Command<'a, Result<Result<JobRunCancelResult, OrbitError>, LookupError>
                 let located = lookup.locate(core, false)?;
                 let rt = located.writable()?;
                 Ok(if queued_only {
-                    rt.cancel_queued_job_run(lookup.id, "dashboard", "web", reason, block)
+                    crate::app::run::cancel_queued_job_run(
+                        &rt,
+                        lookup.id,
+                        "dashboard",
+                        "web",
+                        reason,
+                        block,
+                    )
                 } else {
-                    rt.cancel_job_run_with_options_and_policy(
+                    crate::app::run::cancel_job_run_with_options_and_policy(
+                        &rt,
                         lookup.id,
                         "dashboard",
                         "web",
@@ -190,7 +197,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, LookupError>> {
             Ok((|| {
                 let located = lookup.locate(core, false)?;
                 let rt = located.writable()?;
-                let source = rt.show_job_run(lookup.id)?;
+                let source = crate::app::run::show_job_run(&rt, lookup.id)?;
                 if source
                     .input
                     .as_ref()

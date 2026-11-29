@@ -185,7 +185,7 @@ pub(super) fn delivery(
         )));
     }
     let run_id = input.optional_string("run_id")?;
-    let observation = runtime.observe_task_delivery(id, run_id.as_deref())?;
+    let observation = crate::app::run::observe_task_delivery(runtime, id, run_id.as_deref())?;
     serde_json::to_value(observation).map_err(serialize_error("serialize task delivery"))
 }
 

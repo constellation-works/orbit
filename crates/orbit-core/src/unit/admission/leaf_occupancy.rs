@@ -229,7 +229,7 @@ fn read_dispatch_lineage(
         if frontier.is_empty() {
             break;
         }
-        let states = runtime.read_run_states(&frontier)?;
+        let states = crate::app::run::read_run_states(runtime, &frontier)?;
         let mut next = BTreeSet::new();
         for (run_id, state) in states {
             let Some(state) = state else {

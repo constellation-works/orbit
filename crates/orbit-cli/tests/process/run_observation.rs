@@ -260,10 +260,12 @@ impl Fixture {
         .expect("registered fixture runtime")
     }
     fn store(&self, runtime: &OrbitRuntime, id: &str, state: &PipelineState) {
-        runtime.write_run_state(id, state).unwrap();
+        orbit_core::app::run::write_run_state(runtime, id, state).unwrap();
     }
     fn load_state(&self, runtime: &OrbitRuntime, id: &str) -> PipelineState {
-        runtime.read_run_state(id).unwrap().unwrap()
+        orbit_core::app::run::read_run_state(runtime, id)
+            .unwrap()
+            .unwrap()
     }
     fn doctor_row(&self, check: &str) -> Value {
         let out = self.orbit().args(["doctor", "--json"]).output().unwrap();
@@ -283,7 +285,7 @@ impl Fixture {
         input: Value,
     ) -> PipelineState {
         let state = PipelineState::new(id.into(), job.into(), input);
-        runtime.write_run_state(id, &state).unwrap();
+        orbit_core::app::run::write_run_state(runtime, id, &state).unwrap();
         state
     }
     fn empty_state(&self, runtime: &OrbitRuntime, id: &str, job: &str) -> PipelineState {
@@ -307,7 +309,7 @@ impl Fixture {
     ) -> (OrbitRuntime, PipelineState) {
         let (runtime, mut state) = self.seed_running(id, job, serde_json::json!({}));
         state.pull_drain.drain_last_pass = Some(pass);
-        runtime.write_run_state(id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
         (runtime, state)
     }
     fn set_run_state(&self, id: &str, state: &str) {
@@ -445,7 +447,7 @@ fn successful_security_sweep_shows_filing_floor_source_and_excluded_alerts() {
             output["min_severity_source"] = serde_json::json!(source);
         }
         state.record_pipeline_output("file", output);
-        runtime.write_run_state(&id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, &id, &state).unwrap();
         let text = fixture.show_text(&id);
         contains(&text, "filed=1");
         contains(
@@ -1573,7 +1575,7 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish() {
                 now,
             );
         }
-        runtime.write_run_state(&id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, &id, &state).unwrap();
         id
     };
     let spec = json!({"job": "task_local_pipeline", "status": "running", "input": {"task_ids": [tasks[0]]}, "children": []});
@@ -1608,8 +1610,7 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish() {
         "the stop lists the coordinator's open child dispatch: {stopped}"
     );
     assert!(
-        runtime
-            .read_run_state(&old)
+        orbit_core::app::run::read_run_state(&runtime, &old)
             .unwrap()
             .unwrap()
             .pull_drain
@@ -1662,7 +1663,7 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish() {
         "dispatch",
         chrono::Utc::now(),
     );
-    runtime.write_run_state(&replacement, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &replacement, &state).unwrap();
     verify(3, 2, 0, 3);
     fixture.set_run_state(&own_wrapper, "success");
     verify(3, 2, 0, 3);
@@ -1707,7 +1708,12 @@ fn run_concurrency_updates_persisted_revision_and_refuses_stale_writes() {
     let error = fixture.conc_err(id, "4", Some("0"));
     assert!(error["error"].as_str().unwrap().contains("revision"));
     assert_eq!(fixture.load_state(&runtime, id), before);
-    assert_eq!(runtime.show_job_run(id).unwrap().input, Some(input));
+    assert_eq!(
+        orbit_core::app::run::show_job_run(&runtime, id)
+            .unwrap()
+            .input,
+        Some(input)
+    );
     assert_eq!(fixture.run_state(id), "running");
 }
 fn run_extend_lengthens_a_live_drain_and_a_repeat_start_still_queues() {
@@ -1720,7 +1726,7 @@ fn run_extend_lengthens_a_live_drain_and_a_repeat_start_still_queues() {
     let stamped =
         (now + chrono::Duration::minutes(10)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     state.record_pipeline_output("open_window", serde_json::json!({"deadline": stamped}));
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     let changed = fixture.extend(id, "3h", Some("4"), Some("CLI fixture"));
     let expected_json =
         serde_json::json!({"outcome": "extended", "previous_deadline": stamped, "revision": 1});
@@ -1793,7 +1799,12 @@ fn run_concurrency_retunes_a_pull_drain_past_the_former_leaf_ceiling() {
     assert_fields(&changed, expected_json);
     let state = fixture.load_state(&runtime, id);
     assert_eq!(state.effective_max_active_leaf_runs(5), 24);
-    assert_eq!(runtime.show_job_run(id).unwrap().input, Some(input));
+    assert_eq!(
+        orbit_core::app::run::show_job_run(&runtime, id)
+            .unwrap()
+            .input,
+        Some(input)
+    );
     let refused = fixture.conc_err(FAILED, "24", None);
     assert!(refused["error"].as_str().unwrap().contains("fixture_job"));
 }
@@ -1990,7 +2001,7 @@ fn run_show_names_the_tasks_a_pull_drains_owner_kept_off_this_host() {
         .as_mut()
         .unwrap()
         .consecutive_idle_passes = 1;
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     let text = fixture.show_text(id);
     assert!(text.contains("Task ORB-101:"));
     assert!(!text.contains("idle:"));
@@ -2052,7 +2063,7 @@ fn run_show_names_the_pull_breaker() {
     );
     state.pull_drain.pull_breaker.as_mut().unwrap().half_open_at =
         now - chrono::Duration::minutes(1);
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     let probing = fixture.show_text(id);
     assert!(probing.contains("half-open since"));
 }
@@ -2075,7 +2086,7 @@ fn run_show_exposes_degraded_pull_pass_health() {
     pass.last_pass_error =
         Some("protocol_skew: caller and owner request fingerprints differ".into());
     let skew_message = pass.last_pass_error.clone();
-    runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
     fixture.db().execute("INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at, error_code, error_message) VALUES (?1, ?2, 0, 'job', 'workspace_pull_pipeline', 'failed', ?3, ?3, 'protocol_skew', ?4)", params![fixture.workspace_id(), id, now.to_rfc3339(), skew_message]).unwrap();
     orbit_core::test_support::fixture_engine::RunLifecycle::finalize_job_run(
         &orbit_core::test_support::EngineHost::new(&runtime),
@@ -2129,7 +2140,7 @@ fn force_cancel_reports_unstopped_local_children_and_exits_one() {
         for child in [failed, stopped] {
             dispatch(&mut state, child, "task_auto_pipeline", "dispatch", now);
         }
-        runtime.write_run_state(drain, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
         let mut command = fixture.orbit();
         command.args(["run", "cancel", drain, "--confirm", "--force"]);
         if as_json {

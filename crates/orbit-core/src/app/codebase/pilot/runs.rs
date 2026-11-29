@@ -115,8 +115,7 @@ impl RunRecord {
         let mut slot = self.state.borrow_mut();
         if slot.is_none() {
             *slot = Some(
-                runtime
-                    .read_run_state_json(&self.run.run_id)
+                crate::app::run::read_run_state_json(runtime, &self.run.run_id)
                     .ok()
                     .flatten()
                     .and_then(|raw| serde_json::from_str(&raw).ok()),
@@ -221,14 +220,16 @@ impl PilotRuns {
         };
         let runs = ids
             .into_iter()
-            .filter_map(|id| match runtime.get_job_run_backend(id) {
-                Ok(Some(run)) if run.job_id == TASK_PILOT_PIPELINE_JOB => Some(run),
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::warn!(run_id = id, %error, "pilot identity: run unreadable");
-                    None
-                }
-            })
+            .filter_map(
+                |id| match crate::app::run::get_job_run_backend(runtime, id) {
+                    Ok(Some(run)) if run.job_id == TASK_PILOT_PIPELINE_JOB => Some(run),
+                    Ok(_) => None,
+                    Err(error) => {
+                        tracing::warn!(run_id = id, %error, "pilot identity: run unreadable");
+                        None
+                    }
+                },
+            )
             .collect();
         Self::from_runs(runtime, runs)
     }
@@ -303,7 +304,7 @@ impl PilotRuns {
             let mut loaded = Vec::new();
             for chunk in part.chunks(CHUNK) {
                 let ids: Vec<String> = chunk.iter().map(|(_, run_id)| run_id.clone()).collect();
-                let Ok(mut texts) = runtime.read_run_state_jsons(&ids) else {
+                let Ok(mut texts) = crate::app::run::read_run_state_jsons(runtime, &ids) else {
                     continue;
                 };
                 for (index, run_id) in chunk {

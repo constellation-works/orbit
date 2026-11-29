@@ -196,7 +196,7 @@ fn write_gate_not_applicable(runtime: &OrbitRuntime, run_id: &str, admitted: &Re
         "landing_review_gate_admit",
         serde_json::to_value(output).expect("gate output"),
     );
-    runtime.write_run_state(run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime, run_id, &state).unwrap();
 }
 
 /// Plant checkpoint bytes in this fixture's own store. The preserved
@@ -897,18 +897,28 @@ fn unreadable_historical_checkpoint_keeps_forecast_and_marks_review_unknown() {
             "readable or missing evidence is not an unreadable gap: {run_id}"
         );
     }
-    assert!(runtime.read_run_state(&quiet_runs[0]).unwrap().is_none());
-    assert!(runtime.read_run_state(&skipped_run).unwrap().is_some());
+    assert!(
+        orbit_core::app::run::read_run_state(&runtime, &quiet_runs[0])
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        orbit_core::app::run::read_run_state(&runtime, &skipped_run)
+            .unwrap()
+            .is_some()
+    );
     for run_id in [&empty_run, &malformed_run, &running_run] {
-        let error = runtime.read_run_state(run_id).unwrap_err();
+        let error = orbit_core::app::run::read_run_state(&runtime, run_id).unwrap_err();
         assert!(
             error.to_string().contains("invalid pipeline_state_json"),
             "{error}"
         );
     }
-    let exact = runtime
-        .read_run_states_exact(&[empty_run.clone(), malformed_run.clone()])
-        .unwrap_err();
+    let exact = orbit_core::app::run::read_run_states_exact(
+        &runtime,
+        &[empty_run.clone(), malformed_run.clone()],
+    )
+    .unwrap_err();
     assert!(
         exact.to_string().contains("invalid pipeline_state_json"),
         "{exact}"

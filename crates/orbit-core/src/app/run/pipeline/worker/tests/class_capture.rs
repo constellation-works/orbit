@@ -69,12 +69,12 @@ fn persisted_run(runtime: &OrbitRuntime, job: &str, input: Value) -> JobRun {
         .jobs()
         .insert_job_run(job, 1, Utc::now(), Some(input.clone()), None)
         .expect("insert run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
-        )
-        .expect("seed run state");
+    crate::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id.clone(), input),
+    )
+    .expect("seed run state");
     run
 }
 
@@ -243,7 +243,7 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
     )) {
         return;
     }
-    use crate::application::job::run::worker_scope::WorkerScopeCgroup;
+    use crate::app::run::WorkerScopeCgroup;
 
     let (root, runtime) = runtime();
     let task = runtime

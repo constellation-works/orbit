@@ -11,7 +11,7 @@ use super::super::drain::{BreakerGate, ReconciliationHold, breaker_gate, settle_
 use super::pass::{Pass, deterministic_failure};
 use super::record::refused_settlements;
 use crate::app::gc;
-use crate::application::job::pull_window_closed;
+use crate::app::run::pull_window_closed;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
 

@@ -208,7 +208,7 @@ fn hold_and_receive(fixture: &mut Fixture) -> (ReviewEvidenceHold, Value) {
 
 /// The task's next delivery run, admitted and linked as worktree setup does.
 fn next_run(fixture: &mut Fixture, hold: &ReviewEvidenceHold) -> String {
-    let previous = fixture.runtime.show_job_run(&hold.run_id).unwrap();
+    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
     let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
@@ -331,13 +331,13 @@ fn an_evidence_receipt_resumes_the_held_candidate_and_its_review_finds_the_evide
 
     review(&fixture, &mut report);
     assert_eq!(
-        fixture.runtime.show_job_run(&next).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, &next)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
     assert_eq!(
-        fixture
-            .runtime
-            .read_run_state(&next)
+        orbit_core::app::run::read_run_state(&fixture.runtime, &next)
             .unwrap()
             .unwrap()
             .pipeline["review_gate_settle"]["gate"],
@@ -375,7 +375,9 @@ fn evidence_carries_across_a_rebase_only_while_the_patch_is_unchanged() {
 
     review(&fixture, &mut report);
     assert_eq!(
-        fixture.runtime.show_job_run(&next).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, &next)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
     let certificate: ReviewCertificate = artifact(&fixture, REVIEW_GATE_ARTIFACT);
@@ -394,12 +396,14 @@ fn evidence_carries_across_a_rebase_only_while_the_patch_is_unchanged() {
     git(&fixture.repo, &["rebase", "--quiet", "main"]);
     let rebased = git(&fixture.repo, &["rev-parse", "HEAD"]);
     assert_ne!(rebased, reviewed);
-    let mut state = fixture.runtime.read_run_state(&next).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &next)
+        .unwrap()
+        .unwrap();
     state.pipeline["complete_pr"] = json!({
         "re_review_required": true,
         "rebased": {"head_sha": rebased, "base_sha": newer},
     });
-    fixture.runtime.write_run_state(&next, &state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &next, &state).unwrap();
     let mut rereview = fixture.input.clone();
     rereview["re_review_after"] = json!("complete_pr");
     rereview["completion"] = json!("done");
@@ -435,7 +439,7 @@ fn evidence_carries_across_a_rebase_only_while_the_patch_is_unchanged() {
     );
     let resolved = git(&fixture.repo, &["rev-parse", "HEAD"]);
     state.pipeline["complete_pr"]["rebased"]["head_sha"] = json!(resolved);
-    fixture.runtime.write_run_state(&next, &state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &next, &state).unwrap();
     let admitted = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "review_gate_admit",
@@ -498,7 +502,9 @@ fn a_resumed_candidate_whose_patch_changed_is_held_again_for_its_own_evidence() 
 
     review(&fixture, &mut report);
     assert_eq!(
-        fixture.runtime.show_job_run(&next).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, &next)
+            .unwrap()
+            .state,
         JobRunState::Held
     );
     let again: ReviewEvidenceHold = artifact(&fixture, REVIEW_EVIDENCE_HOLD_ARTIFACT);

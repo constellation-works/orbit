@@ -63,7 +63,7 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
         decision: None,
         outcome: None,
     });
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     let scratch = pair.follower_repo.join(".orbit/tmp");
     std::fs::create_dir_all(&scratch).unwrap();
     std::fs::write(scratch.join("repair.log"), b"verified claimed repair\n").unwrap();
@@ -109,7 +109,7 @@ fn final_recovery_handoff_persists_only_its_claimed_tasks_evidence() {
             step_id: "implement".into(),
             rationale: "repair complete".into(),
         });
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     assert!(
         persist(&task).is_err(),
         "decided recovery has no evidence-write authority"
@@ -222,7 +222,7 @@ impl_test_host! {
         }
 
         fn read_run_state(&self, run: &str) -> Result<Option<PipelineState>, OrbitError> {
-            self.bound.read_run_state(run)
+            orbit_core::app::run::read_run_state(&self.bound, run)
         }
 
         fn get_job_run(
@@ -469,11 +469,7 @@ fn run_refused_recovery_commit(fixture: &ClaimedRecoveryFixture, audit_root: &Pa
         })),
         None,
     );
-    fixture
-        .pair
-        .follower
-        .write_run_state(&fixture.leaf, &state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&fixture.pair.follower, &fixture.leaf, &state).unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         audit_root,
         orbit_store::Store::open_in_memory().unwrap(),
@@ -492,9 +488,7 @@ fn run_refused_recovery_commit(fixture: &ClaimedRecoveryFixture, audit_root: &Pa
         outcome.is_err(),
         "refused recovery commit must fail: {outcome:?}"
     );
-    let checkpoint = fixture
-        .bound
-        .read_run_state(&fixture.leaf)
+    let checkpoint = orbit_core::app::run::read_run_state(&fixture.bound, &fixture.leaf)
         .unwrap()
         .unwrap()
         .final_recovery

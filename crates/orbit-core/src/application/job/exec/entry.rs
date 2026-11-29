@@ -128,7 +128,7 @@ impl OrbitRuntime {
         claim_token: Option<&str>,
     ) -> Result<(JobRun, Value), OrbitError> {
         self.require_workspace_claim("orbit.job.replay", claim_token)?;
-        let source = self.show_job_run(source_run_id)?;
+        let source = crate::app::run::show_job_run(self, source_run_id)?;
         let mut input = source.input.clone().unwrap_or_else(|| json!({}));
         let task_ids: Vec<String> = crate::app::run::task_ids_from_input(&input)
             .unwrap_or_default()
@@ -359,8 +359,7 @@ impl OrbitRuntime {
         self.record_event(OrbitEvent::ActivityRunStarted {
             id: asset.name.clone(),
         })?;
-        let audit_job_name = self
-            .read_run_state(&run_id)
+        let audit_job_name = crate::app::run::read_run_state(self, &run_id)
             .ok()
             .flatten()
             .and_then(|state| state.trigger)

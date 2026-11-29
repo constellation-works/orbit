@@ -848,16 +848,16 @@ impl OwnerLocal {
         let runtime = &self.pair.wire.owner;
         match terminal {
             JobRunState::Cancelled => {
-                let result = runtime
-                    .cancel_job_run_with_options_and_policy(
-                        run,
-                        "operator",
-                        "fixture",
-                        Some("stop the owned landing"),
-                        false,
-                        false,
-                    )
-                    .unwrap();
+                let result = orbit_core::app::run::cancel_job_run_with_options_and_policy(
+                    runtime,
+                    run,
+                    "operator",
+                    "fixture",
+                    Some("stop the owned landing"),
+                    false,
+                    false,
+                )
+                .unwrap();
                 assert_eq!(result.final_state, "cancelled", "{result:?}");
             }
             JobRunState::Failed => {
@@ -1039,7 +1039,8 @@ impl Drop for OwnerLocal {
                         .get_job_run(&run)?
                         .is_some_and(|r| !r.state.is_terminal())
                     {
-                        runtime.cancel_job_run_with_options_and_policy(
+                        orbit_core::app::run::cancel_job_run_with_options_and_policy(
+                            runtime,
                             &run,
                             "operator",
                             "fixture",

@@ -78,11 +78,11 @@ impl CompletedRepairEnv for RuntimeRepairEnv<'_> {
         &self,
         task_id: &str,
     ) -> Result<Option<RunDeliveryObservation>, OrbitError> {
-        self.runtime.find_task_delivery(task_id)
+        crate::app::run::find_task_delivery(self.runtime, task_id)
     }
 
     fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
-        self.runtime.read_run_state(run_id)
+        crate::app::run::read_run_state(self.runtime, run_id)
     }
 
     fn is_ancestor(&self, older: &str, newer: &str) -> bool {

@@ -141,7 +141,9 @@ pub(super) fn live_admissions_stop(
 /// id. Absent or unreadable state reads as no operator control at all.
 pub(super) fn live_drain_state(runtime: &OrbitRuntime, input: &Value) -> Option<PipelineState> {
     let run_id = drain_run_id(input)?;
-    runtime.read_run_state(run_id).ok().flatten()
+    crate::app::run::read_run_state(runtime, run_id)
+        .ok()
+        .flatten()
 }
 
 /// The leaf-run ceiling the live drain admits under, and where it comes
@@ -353,8 +355,7 @@ pub(super) fn live_leaf_runs(
     // by a reboot or an OOM — would occupy a slot forever, and the drain
     // would keep shipping at a quietly lower parallelism, which is exactly
     // the kind of thing nobody notices [ORB-12649].
-    runtime
-        .reconcile_stale_job_runs(None)
+    crate::app::run::reconcile_stale_job_runs(runtime, None)
         .map_err(|error| PassError::store(action, "reconcile stale job runs", error))?;
     read_live_leaf_runs(runtime)
         .map_err(|error| PassError::store(action, format!("list live {LEAF_JOB_NAME} runs"), error))

@@ -342,10 +342,10 @@ pub(crate) fn resident_cycle_dead(
     if live.expires_at <= now {
         return Ok(true);
     }
-    match rt.show_job_run(&live.run_id) {
+    match crate::app::run::show_job_run(rt, &live.run_id) {
         Ok(run) => Ok(run.state.is_terminal()
-            && crate::application::job::run_owner_liveness(&run)
-                == crate::application::job::RunOwnerLiveness::Stopped),
+            && crate::app::run::run_owner_liveness(&run)
+                == crate::app::run::RunOwnerLiveness::Stopped),
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,
             ..

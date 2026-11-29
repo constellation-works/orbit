@@ -288,7 +288,9 @@ fn decode_drain_window_request(
 
 fn read_drain_state(runtime: &OrbitRuntime, run_id: Option<&str>) -> Option<PipelineState> {
     let run_id = run_id?;
-    runtime.read_run_state(run_id).ok().flatten()
+    crate::app::run::read_run_state(runtime, run_id)
+        .ok()
+        .flatten()
 }
 
 fn seconds_to_delta(action: &str, seconds: f64) -> Result<TimeDelta, DispatchError> {

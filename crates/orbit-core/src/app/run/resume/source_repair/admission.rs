@@ -30,8 +30,9 @@ use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
 use crate::app::run::resume::plan::ResumePlan;
 use crate::app::run::resume::resume_lineage_run_ids;
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::application::contracts::{ConflictSourceRepairRoute, EngineHostPort};
-use crate::application::job::{ReviewAdmissionHook, RunOwnerLiveness, run_owner_liveness};
+use crate::application::job::ReviewAdmissionHook;
 use crate::runtime::run_input::carried_task_ids;
 
 #[derive(Deserialize)]
@@ -121,11 +122,11 @@ pub(crate) fn pipeline_conflict_source_repair_route(
     let Some(source_id) = task.job_run_id.as_deref() else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
     };
-    let Some(source) = rt.get_job_run_backend(source_id)? else {
+    let Some(source) = crate::app::run::get_job_run_backend(rt, source_id)? else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state: None });
     };
     let source_state = Some(source.state);
-    let Some(state) = rt.read_run_state(source_id)? else {
+    let Some(state) = crate::app::run::read_run_state(rt, source_id)? else {
         return Ok(ConflictSourceRepairRoute::Unavailable { source_state });
     };
     if !repairable_published_source(rt, &source, &task.id)? {
@@ -219,8 +220,7 @@ pub(crate) fn validate_source_repair_admission(
             "claimed executions cannot apply operator source repair",
         ));
     }
-    let run = rt
-        .get_job_run_backend(run_id)?
+    let run = crate::app::run::get_job_run_backend(rt, run_id)?
         .ok_or_else(|| refuse("repair run missing"))?;
     let record: SourceRepairAdmission = serde_json::from_value(
         run.input
@@ -232,11 +232,9 @@ pub(crate) fn validate_source_repair_admission(
     .map_err(|e| refuse(e.to_string()))?;
     let binding = &record.binding;
     let task = rt.get_task(&binding.task_id)?;
-    let source = rt
-        .get_job_run_backend(&binding.source_run_id)?
+    let source = crate::app::run::get_job_run_backend(rt, &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
-    let state = rt
-        .read_run_state(&binding.source_run_id)?
+    let state = crate::app::run::read_run_state(rt, &binding.source_run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
     let definition = source_repair_definition(rt, &source)?;
     if super::inline_publication::requires_fresh_rework_authority(&source, &state)
@@ -360,8 +358,7 @@ pub(crate) fn source_repair_request(
                 None,
                 false,
             )?;
-            let source_state = rt
-                .read_run_state(&source_id)?
+            let source_state = crate::app::run::read_run_state(rt, &source_id)?
                 .ok_or_else(|| refuse("source checkpoints missing"))?;
             let policy_digest = if super::inline_publication::requires_fresh_rework_authority(
                 &source,
@@ -582,8 +579,7 @@ fn submit_source_repair(
     if let Some(hold) = rt.schedule_hold(&task)? {
         return Err(hold.refusal(&task.id));
     }
-    let source_state = rt
-        .read_run_state(source_id)?
+    let source_state = crate::app::run::read_run_state(rt, source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     if super::inline_publication::requires_fresh_rework_authority(&source, &source_state) {
         if request.unmet_acceptance.is_none()
@@ -803,7 +799,7 @@ pub(super) fn source_repair_definition(
     rt: &OrbitRuntime,
     source: &JobRun,
 ) -> Result<JobV2, OrbitError> {
-    let mut job = match rt.read_run_definition_snapshot(&source.run_id)? {
+    let mut job = match crate::app::run::read_run_definition_snapshot(rt, &source.run_id)? {
         Some((job, _)) => job,
         None => crate::app::run::load_v2_job_asset_by_name(rt, &source.job_id)?.1,
     };
@@ -826,8 +822,7 @@ fn observe_source_repair(
     reserved: bool,
     adopt_retained: bool,
 ) -> Result<(JobRun, Task, SourceRepairBinding), OrbitError> {
-    let source = rt
-        .get_job_run_backend(source_id)?
+    let source = crate::app::run::get_job_run_backend(rt, source_id)?
         .ok_or_else(|| refuse("source run missing"))?;
     let task = rt.get_task(task_id)?;
     let local = rt
@@ -891,8 +886,7 @@ fn observe_source_repair(
             "a resumed source's task must remain bound to its original checkpoint owner",
         ));
     }
-    let state = rt
-        .read_run_state(source_id)?
+    let state = crate::app::run::read_run_state(rt, source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     let inline = source.state == JobRunState::Failed
         && super::inline_publication::kept_inline_publication(&state);

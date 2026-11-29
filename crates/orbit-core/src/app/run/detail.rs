@@ -1,9 +1,8 @@
 //! Run detail JSON and supplementary audit projections.
 
-use crate::application::job::{
+use crate::app::run::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RecordedJobRun,
-    display_steps_with_agent_execution_to_json, project_job_run, pull_drain_detail,
-    run_display_steps,
+    display_steps_with_agent_execution_to_json, project_job_run, run_display_steps,
 };
 use crate::runtime::audit::run::{RunAuditView, RunProviderProcess};
 use crate::{JobRun, NotFoundKind, OrbitError, OrbitRuntime};
@@ -46,9 +45,13 @@ pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Va
     // it entirely, so the dashboard could not see the waiting reasons or the
     // child-dispatch lineage the CLI already showed.
     let run_id = run.run_id.as_str();
-    let state = or_warn(runtime.read_run_state(run_id), run_id, "pipeline state");
+    let state = or_warn(
+        crate::app::run::read_run_state(runtime, run_id),
+        run_id,
+        "pipeline state",
+    );
     let evidence = or_warn(
-        runtime.activity_invocation_evidence(run_id),
+        crate::app::run::activity_invocation_evidence(runtime, run_id),
         run_id,
         "invocation evidence",
     );
@@ -136,8 +139,8 @@ pub(super) fn job_run_detail_to_json(runtime: &OrbitRuntime, run: &JobRun) -> Va
         }
     };
 
-    let pull = pull_drain_detail::read_run_pull_drain_evidence(
-        pull_drain_detail::RunPullDrainSource::Registered(runtime),
+    let pull = super::read_run_pull_drain_evidence(
+        super::RunPullDrainSource::Registered(runtime),
         run_id,
         state.as_ref(),
     );
@@ -199,11 +202,8 @@ pub(super) fn recorded_run_detail_to_json(
     );
     super::task_labels::add_tasks(&mut full, run, &titles);
     let steps = run_display_steps(run, Vec::new);
-    let pull = pull_drain_detail::read_run_pull_drain_evidence(
-        pull_drain_detail::RunPullDrainSource::Recorded,
-        run_id,
-        state,
-    );
+    let pull =
+        super::read_run_pull_drain_evidence(super::RunPullDrainSource::Recorded, run_id, state);
     let mut detail = json!({
         "run": full,
         "recorded_workspace": {
@@ -220,14 +220,14 @@ pub(super) fn recorded_run_detail_to_json(
 
 /// Steps-free rows for `child_ids`, indexed by run id.
 ///
-/// A non-terminal row is replaced by [`OrbitRuntime::show_job_run`] so a
+/// A non-terminal row is replaced by [`crate::app::run::show_job_run`] so a
 /// dead leaf does not stay running. A row that cannot be read is left out,
 /// and the dispatch renders with null state and task labels.
 fn load_child_runs(runtime: &OrbitRuntime, child_ids: &[String]) -> HashMap<String, JobRun> {
     if child_ids.is_empty() {
         return HashMap::new();
     }
-    let loaded = match runtime.get_job_runs_by_id(child_ids) {
+    let loaded = match crate::app::run::get_job_runs_by_id(runtime, child_ids) {
         Ok(runs) => runs,
         Err(error) => {
             for id in child_ids {
@@ -247,7 +247,7 @@ fn load_child_runs(runtime: &OrbitRuntime, child_ids: &[String]) -> HashMap<Stri
         .map(|(id, _)| id.clone())
         .collect();
     for id in live {
-        match runtime.show_job_run(&id) {
+        match crate::app::run::show_job_run(runtime, &id) {
             Ok(run) => {
                 runs.insert(run.run_id.clone(), run);
             }

@@ -77,7 +77,7 @@ impl Delivery {
         state.record_pipeline_output("implement", implementation);
         state.record_step(3, JobRunState::Success, Some(Value::Null), None);
         state.record_pipeline_output("promote_no_diff", Value::Null);
-        runtime.write_run_state(&run, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, &run, &state).unwrap();
         orbit_core::test_support::EngineHost::new(&runtime)
             .apply_task_automation_update(&task, TaskAutomationUpdate {
             status: Some(TaskStatus::InProgress), job_run_id: Some(run.clone()),
@@ -139,19 +139,23 @@ impl Delivery {
         )
         .unwrap();
         assert_eq!(self.status(), TaskStatus::Review);
-        let mut state = self.runtime.read_run_state(&self.run).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&self.runtime, &self.run)
+            .unwrap()
+            .unwrap();
         state.record_step(2, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output("promote_tasks", output);
-        self.runtime.write_run_state(&self.run, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &self.run, &state).unwrap();
     }
 
     /// The early-implementation shape: promotion is not a reused checkpoint,
     /// so a lineage block readmits `in-progress` rather than restoring review.
     fn skip_promotion(&self) {
-        let mut state = self.runtime.read_run_state(&self.run).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&self.runtime, &self.run)
+            .unwrap()
+            .unwrap();
         state.step_states.insert(2, JobRunState::Skipped);
         state.step_outputs.remove(&2);
-        self.runtime.write_run_state(&self.run, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &self.run, &state).unwrap();
         let path = self
             .cli
             .home
@@ -221,7 +225,7 @@ impl Delivery {
         let expected_state: JobRunState = expected.parse().unwrap();
         let poll_deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            let shown = self.runtime.show_job_run_observed(&run).unwrap();
+            let shown = orbit_core::app::run::show_job_run_observed(&self.runtime, &run).unwrap();
             if shown.state == expected_state {
                 break;
             }
@@ -231,7 +235,7 @@ impl Delivery {
             );
             std::thread::sleep(Duration::from_millis(100));
         }
-        let completed = self.runtime.show_job_run(&run).unwrap();
+        let completed = orbit_core::app::run::show_job_run(&self.runtime, &run).unwrap();
         assert_eq!(completed.retry_source_run_id.as_deref(), Some(source));
         // The terminal run write precedes task cleanup. Wait for the worker
         // to finish that cleanup before asserting task status or history;
@@ -332,7 +336,9 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
     );
     fx.block(&fx.run);
     fx.fail(&fx.run);
-    let original_state = fx.runtime.read_run_state(&fx.run).unwrap().unwrap();
+    let original_state = orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+        .unwrap()
+        .unwrap();
     let original_history = fx.runtime.get_task_history(&fx.task).unwrap();
 
     // First retry restores review, but the forge still refuses completion.
@@ -362,10 +368,14 @@ fn completion_resume_restores_review_and_completes_merged_pr() {
         Some(fx.run.as_str())
     );
     assert_eq!(
-        fx.runtime.read_run_state(&fx.run).unwrap().unwrap(),
+        orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+            .unwrap()
+            .unwrap(),
         original_state
     );
-    let state = fx.runtime.read_run_state(&completed).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&fx.runtime, &completed)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         state.pipeline["complete_pr"]["completed_task_ids"],
         json!([fx.task])
@@ -594,7 +604,9 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
             fx.block(&fx.run);
         }
         fx.fail(&fx.run);
-        let mut state = fx.runtime.read_run_state(&fx.run).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+            .unwrap()
+            .unwrap();
         match case {
             "early" | "missing_checkpoint" => {
                 state.step_states.insert(2, JobRunState::Skipped);
@@ -684,7 +696,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
             }
             _ => {}
         }
-        fx.runtime.write_run_state(&fx.run, &state).unwrap();
+        orbit_core::app::run::write_run_state(&fx.runtime, &fx.run, &state).unwrap();
         let before = fx.runtime.get_task(&fx.task).unwrap();
         // A task bound to a run outside this lineage is a foreign claim.
         // Resume refuses before it copies checkpoints; it does not start a
@@ -743,8 +755,7 @@ fn completion_resume_cannot_invent_review_or_reverse_withdrawal() {
         let retry = fx.resume(&fx.run, if not_promotable { "held" } else { "failed" });
         if not_promotable {
             assert_eq!(
-                fx.runtime
-                    .show_job_run(&retry)
+                orbit_core::app::run::show_job_run(&fx.runtime, &retry)
                     .unwrap()
                     .steps
                     .last()
@@ -871,7 +882,9 @@ fn resume_preserves_promotion_across_non_completion_tails() {
             "default_input": {"result": {"status": "failed", "run_id": "tail-sentinel"}},
             "spec": {"type": "deterministic", "action": "pipeline_success_guard", "config": {}}
         });
-        let mut state = fx.runtime.read_run_state(&fx.run).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+            .unwrap()
+            .unwrap();
         let tail_index = if case == "post_completion_tail" {
             // Successful PR completion may request re-review while leaving
             // the task in review, as the shipped workflow does after a rebase.
@@ -892,7 +905,7 @@ fn resume_preserves_promotion_across_non_completion_tails() {
         } else {
             state.record_step(tail_index, JobRunState::Failed, None, None);
         }
-        fx.runtime.write_run_state(&fx.run, &state).unwrap();
+        orbit_core::app::run::write_run_state(&fx.runtime, &fx.run, &state).unwrap();
         let original_history = fx.runtime.get_task_history(&fx.task).unwrap();
         let before = fx.runtime.get_task(&fx.task).unwrap();
         fx.resume(
@@ -910,7 +923,9 @@ fn resume_preserves_promotion_across_non_completion_tails() {
             "{case}"
         );
         assert_eq!(
-            fx.runtime.read_run_state(&fx.run).unwrap().unwrap(),
+            orbit_core::app::run::read_run_state(&fx.runtime, &fx.run)
+                .unwrap()
+                .unwrap(),
             state,
             "{case}"
         );

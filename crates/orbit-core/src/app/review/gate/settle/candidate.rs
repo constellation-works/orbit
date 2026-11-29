@@ -53,7 +53,7 @@ pub(super) fn carry_evidence_candidate(
     let Some(task_id) = context.task_ids.first() else {
         return Ok(None);
     };
-    let state = runtime.read_run_state(&context.run_id)?;
+    let state = crate::app::run::read_run_state(runtime, &context.run_id)?;
     let published_sha = state.as_ref().and_then(|state| {
         ["landing_push", "push"].into_iter().find_map(|step| {
             state

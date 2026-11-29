@@ -160,12 +160,12 @@ fn running_run(runtime: &OrbitRuntime) -> String {
             None,
         )
         .expect("run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .expect("run state");
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .expect("run state");
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .expect("running");
     run.run_id
@@ -228,8 +228,7 @@ fn a_linux_host_waits_on_a_muse_crew_and_a_macos_host_admits_it() {
         )
         .expect("classify");
     assert_eq!(wave["loose_task_ids"], json!([drawn.id]), "{wave}");
-    let pass = linux
-        .read_run_state(&drain)
+    let pass = orbit_core::app::run::read_run_state(&linux, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -726,8 +725,7 @@ fn activity_defaults_and_unrestricted_crews_remain_consistent() {
             .expect_err("unsupported activity default is refused");
         assert!(refused.to_string().contains(WAIT), "{refused}");
         assert!(
-            linux
-                .read_run_state(&run)
+            orbit_core::app::run::read_run_state(&linux, &run)
                 .unwrap()
                 .unwrap()
                 .activity_crew_draws

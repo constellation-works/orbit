@@ -1,5 +1,5 @@
 use super::{Command, Operation};
-use crate::application::job::JobRunListParams;
+use crate::app::run::JobRunListParams;
 use crate::metric::aggregate;
 use crate::metric::reliability::JobDefinitionReads;
 
@@ -44,10 +44,13 @@ impl<'a> Command<'a, KnowledgeStatsSummary> {
         Self::new(
             Operation::dashboard_read("run", "knowledge-metrics"),
             move |core| {
-                let runs = core.runtime().list_job_runs(JobRunListParams {
-                    limit: Some(limit),
-                    ..Default::default()
-                })?;
+                let runs = crate::app::run::list_job_runs(
+                    core.runtime(),
+                    JobRunListParams {
+                        limit: Some(limit),
+                        ..Default::default()
+                    },
+                )?;
                 Ok(aggregate(&runs))
             },
         )

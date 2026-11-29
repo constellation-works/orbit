@@ -169,7 +169,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
         .unwrap();
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
-    let run = f.runtime.show_job_run_observed(id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
     assert_eq!(
         run.retry_source_run_id.as_deref(),
         Some(f.source.run_id.as_str())
@@ -192,7 +192,9 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     );
     assert_eq!(run.input.as_ref().unwrap()["completion"], "review");
     assert_eq!(run.input.as_ref().unwrap()["auto_fix"], false);
-    let state = f.runtime.read_run_state(id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap();
     assert!(
         state.step_states.is_empty(),
         "no review/validation/commit checkpoint is inherited"
@@ -386,8 +388,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                             .insert(index, f.state.pipeline[step].clone());
                     }
                 }
-                f.runtime
-                    .write_run_state(&f.source.run_id, &f.state)
+                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state)
                     .unwrap();
                 // Re-inspection also refuses a self-consistent but foreign chain.
                 let error = f
@@ -454,8 +455,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
             }
             "missing_checkpoint" => {
                 f.state.pipeline.as_object_mut().unwrap().remove("push");
-                f.runtime
-                    .write_run_state(&f.source.run_id, &f.state)
+                orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state)
                     .unwrap();
             }
             "foreign" => {
@@ -564,7 +564,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             .unwrap();
         let id = result["run_id"].as_str().unwrap();
         f.wait(id);
-        let run = f.runtime.show_job_run_observed(id).unwrap();
+        let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
         assert_eq!(run.input.as_ref().unwrap()["review"]["timing"], timing);
         assert_eq!(
             run.input.as_ref().unwrap()["__source_repair"]["review"],
@@ -656,10 +656,12 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
                     .contains("lacks this run's successful publication"),
                 "{refused}"
             );
-            let mut state = f.runtime.read_run_state(id).unwrap().unwrap();
+            let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+                .unwrap()
+                .unwrap();
             state.record_step(4, JobRunState::Success, Some(pushed.clone()), None);
             state.record_pipeline_output("push", pushed);
-            f.runtime.write_run_state(id, &state).unwrap();
+            orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
             f.action("candidate_validate",json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}));
             let published = f.action("git_push", followup);
             assert_eq!(published["force_with_lease"], true);
@@ -736,7 +738,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
     assert_eq!(results.0["run_id"], results.1["run_id"]);
     let id = results.0["run_id"].as_str().unwrap();
     f.wait(id);
-    let mut run = f.runtime.show_job_run_observed(id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
     run.state = JobRunState::Cancelled;
     run.finished_at = Some(Utc::now());
     f.runtime
@@ -868,7 +870,7 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
         let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
         let before = git(&checkout, &["branch", "--show-current"]);
         if case == "cancelled" {
-            let mut run = f.runtime.show_job_run_observed(id).unwrap();
+            let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
             run.state = JobRunState::Cancelled;
             run.finished_at = Some(Utc::now());
             f.runtime

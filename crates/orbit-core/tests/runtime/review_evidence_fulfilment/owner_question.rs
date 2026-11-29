@@ -265,9 +265,7 @@ fn linux_host_requirements_are_recorded_and_fulfilled_while_the_question_is_open
         )
         .unwrap();
         execute(&fixture, &run.run_id);
-        let output = fixture
-            .runtime
-            .read_run_state(&run.run_id)
+        let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"]
@@ -335,9 +333,7 @@ fn an_answered_question_stays_blocked_until_the_host_evidence_is_recorded() {
         )
         .unwrap();
         execute(&fixture, &run.run_id);
-        let output = fixture
-            .runtime
-            .read_run_state(&run.run_id)
+        let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"]

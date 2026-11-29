@@ -8,8 +8,7 @@ pub fn execute_pipeline_run_worker(rt: &OrbitRuntime, run_id: &str) -> Result<()
     // [ORB-18166] Before anything can be killed mid-run, so a terminating
     // signal's sender reaches the supervisor's exit record.
     super::exit::capture_terminating_signal_senders();
-    let lifetime =
-        crate::application::job::run::worker_exit::lifecycle::WorkerLifetime::enter(run_id);
+    let lifetime = crate::app::run::WorkerLifetime::enter(run_id);
     let outcome = execute_pipeline_worker_body(rt, run_id);
     lifetime.record_return(outcome.as_ref().err());
     outcome
@@ -38,8 +37,9 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
     // worker bound to a different claim is refused too.
     if let Some(admission) = rt.claimed_leaf_admission(run_id)? {
         rt.authorize_claimed_leaf(run_id, admission)?;
-    } else if orbit_types::workflow::is_claimed_delivery_leaf_job(&rt.show_job_run(run_id)?.job_id)
-    {
+    } else if orbit_types::workflow::is_claimed_delivery_leaf_job(
+        &crate::app::run::show_job_run(rt, run_id)?.job_id,
+    ) {
         // A claimed definition submitted by hand has no claim to execute
         // for. Refuse here rather than after `worktree_setup` and an
         // implementation step that can never reach a handoff.
@@ -69,7 +69,7 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
         );
     }
     loop {
-        let run = rt.show_job_run(run_id)?;
+        let run = crate::app::run::show_job_run(rt, run_id)?;
         match run.state {
             JobRunState::Pending => {}
             JobRunState::Running
@@ -87,12 +87,12 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
             }
         }
 
-        let (yaml_path, spec) = rt.resolve_run_definition(&run)?;
+        let (yaml_path, spec) = crate::app::run::resolve_run_definition(rt, &run)?;
         if spec.state != JobScheduleState::Enabled {
             log_best_effort(
                 "cancel disabled job run",
                 &run.run_id,
-                rt.cancel_job_run(&run.run_id),
+                crate::app::run::cancel_job_run(rt, &run.run_id),
             );
             return Err(OrbitError::InvalidInput(format!(
                 "job '{}' is disabled",
@@ -105,12 +105,12 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
             log_best_effort(
                 "cancel run after workspace mismatch",
                 &run.run_id,
-                rt.cancel_job_run(&run.run_id),
+                crate::app::run::cancel_job_run(rt, &run.run_id),
             );
             return Err(error);
         }
 
-        rt.reconcile_stale_job_runs(Some(&run.job_id))?;
+        crate::app::run::reconcile_stale_job_runs(rt, Some(&run.job_id))?;
         let active_runs = rt
             .stores()
             .jobs()
@@ -194,8 +194,7 @@ pub(super) fn execute_started_pipeline_run(
             super::usage::tree::session_tree_reader(std::process::id()),
         )?;
         if orbit_types::workflow::is_claimed_delivery_leaf_job(&run.job_id) {
-            if let Some(selection) = rt
-                .read_run_state(&run.run_id)?
+            if let Some(selection) = crate::app::run::read_run_state(rt, &run.run_id)?
                 .and_then(|state| state.crew_selection)
             {
                 input["crew"] = selection["crew"].clone();
@@ -232,7 +231,7 @@ pub(super) fn execute_started_pipeline_run(
         // successful steps are skipped, never re-dispatched.
         // [ORB-20158] An auto-task run's checkpoint carries its frozen
         // bindings and branch results even before any step succeeded.
-        let resume = rt.read_run_state(&run.run_id)?.filter(|state| {
+        let resume = crate::app::run::read_run_state(rt, &run.run_id)?.filter(|state| {
             state.auto_task.is_some()
                 || state
                     .step_states
@@ -276,14 +275,13 @@ fn due_parked_run(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<chrono::DateTime<Utc>>, OrbitError> {
-    let Some(run) = rt.get_job_run_backend(run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(None);
     };
     if run.state != JobRunState::Running {
         return Ok(None);
     }
-    Ok(rt
-        .read_run_state(run_id)?
+    Ok(crate::app::run::read_run_state(rt, run_id)?
         .and_then(|state| state.parked_wait().cloned())
         .filter(|park| park.wake_at <= Utc::now())
         .map(|park| park.parked_at))
@@ -310,21 +308,21 @@ fn resume_parked_pipeline_run(
         );
         return Ok(());
     }
-    let run = rt.show_job_run(run_id)?;
+    let run = crate::app::run::show_job_run(rt, run_id)?;
     let enabled = crate::app::run::load_v2_job_asset_by_name(rt, &run.job_id)
         .is_ok_and(|(_, spec)| spec.state == JobScheduleState::Enabled);
     if !enabled {
         log_best_effort(
             "cancel parked run of a disabled job",
             &run.run_id,
-            rt.cancel_job_run(&run.run_id),
+            crate::app::run::cancel_job_run(rt, &run.run_id),
         );
         return Err(OrbitError::InvalidInput(format!(
             "job '{}' is disabled or missing; its parked run was cancelled",
             run.job_id
         )));
     }
-    let (yaml_path, _) = rt.resolve_run_definition(&run)?;
+    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt, &run)?;
     let started_at = run.started_at.unwrap_or(run.scheduled_at);
     execute_started_pipeline_run(rt, &run, &yaml_path, started_at, false)
 }

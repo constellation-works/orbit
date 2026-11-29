@@ -350,7 +350,7 @@ pub(crate) fn recorded_run_crews<'a>(
         return Ok(RunCrewLookup(HashMap::new()));
     }
     Ok(RunCrewLookup(
-        rt.read_run_states(&ids)?
+        crate::app::run::read_run_states(rt, &ids)?
             .into_iter()
             .filter_map(|(id, state)| state.map(|state| (id, state)))
             .collect(),

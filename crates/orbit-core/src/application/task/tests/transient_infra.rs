@@ -43,15 +43,15 @@ fn transient_infra_deferral_redacts_the_authentication_error() {
         .jobs()
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), None, None)
         .expect("insert run");
-    runtime
-        .finalize_job_run_with_reservation_cleanup(
-            &run.run_id,
-            JobRunState::Interrupted,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .expect("stop the run");
+    crate::app::run::finalize_job_run_with_reservation_cleanup(
+        &runtime,
+        &run.run_id,
+        JobRunState::Interrupted,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .expect("stop the run");
     let mut state = orbit_types::workflow::PipelineState::new(
         run.run_id.clone(),
         run.job_id.clone(),

@@ -1,5 +1,6 @@
 use super::{Command, Operation, Outcome};
-use crate::application::job::{V2JobRunResult, run_error_step};
+use crate::app::run::run_error_step;
+use crate::application::job::V2JobRunResult;
 use crate::{
     JobRunState, OrbitError, OrbitRuntime, PipelineInvokeResult, PipelineWaitEntry,
     PipelineWaitStatus, find_workflow,
@@ -297,7 +298,7 @@ fn wait_for_run(
         .ok_or_else(|| {
             OrbitError::Execution(format!("wait returned no result for run '{run_id}'"))
         })?;
-    let run = runtime.show_job_run(run_id)?;
+    let run = crate::app::run::show_job_run(runtime, run_id)?;
     let wait_timeout =
         entry.status == PipelineWaitStatus::Timeout && run.state != JobRunState::Timeout;
     entry.status = run.state.into();
@@ -328,9 +329,8 @@ fn dispatch_pilot(
     };
 
     let (wait_entry, wait_timeout) = wait_for_run(runtime, &invoke.run_id, timeout_seconds)?;
-    let run = runtime.show_job_run(&invoke.run_id)?;
-    let run_details = runtime
-        .job_history(workflow.job_id)?
+    let run = crate::app::run::show_job_run(runtime, &invoke.run_id)?;
+    let run_details = crate::app::run::job_history(runtime, workflow.job_id)?
         .into_iter()
         .find(|entry| entry.run_id == run.run_id);
     Ok(WorkflowDispatchResult {

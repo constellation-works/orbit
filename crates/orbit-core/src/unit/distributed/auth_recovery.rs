@@ -128,8 +128,7 @@ pub(crate) fn recover_pull_auth_exclusions(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<(), OrbitError> {
-    let stored = rt
-        .read_run_state(run_id)?
+    let stored = crate::app::run::read_run_state(rt, run_id)?
         .map(|state| state.pull_drain.pull_auth_recovery)
         .unwrap_or_default();
     let mut incidents = BTreeMap::new();

@@ -163,7 +163,7 @@ impl OrbitRuntime {
                 reason: "not_owner",
             }));
         }
-        let intent = self.workspace_drain_intent()?;
+        let intent = crate::app::run::workspace_drain_intent(self)?;
         if let Some(reason) = self.standing_drain_keeper_skip(&settings, intent.as_ref(), now)? {
             self.record_keeper_skip(reason, &settings, AuditEventStatus::Success, None);
             return Ok(Some(KeeperDecision::Skipped { reason }));
@@ -361,7 +361,7 @@ impl OrbitRuntime {
                 last_decision: None,
             });
         }
-        let intent = self.workspace_drain_intent()?;
+        let intent = crate::app::run::workspace_drain_intent(self)?;
         Ok(StandingDrainKeeperView {
             settings,
             breaker: Some(self.standing_drain_keeper_breaker(
@@ -445,15 +445,18 @@ impl OrbitRuntime {
         super::log_best_effort(
             "record standing drain keeper audit",
             run_id.unwrap_or(STANDING_DRAIN_KEEPER),
-            self.record_workspace_pipeline_audit(super::run::audit_record::PipelineAuditRow {
-                tool_name: tool,
-                target_id: run_id,
-                actor: Some(STANDING_DRAIN_KEEPER),
-                status,
-                arguments,
-                error_message: error,
-                workspace_id: None,
-            }),
+            crate::app::run::record_workspace_pipeline_audit(
+                self,
+                crate::app::run::PipelineAuditRow {
+                    tool_name: tool,
+                    target_id: run_id,
+                    actor: Some(STANDING_DRAIN_KEEPER),
+                    status,
+                    arguments,
+                    error_message: error,
+                    workspace_id: None,
+                },
+            ),
         );
     }
 }

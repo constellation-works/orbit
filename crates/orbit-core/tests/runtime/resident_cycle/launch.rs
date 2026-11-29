@@ -237,7 +237,11 @@ print(json.dumps({{"schemaVersion": 1, "status": "success", "result": {{"outcome
             assert_eq!(replies["status"]["output"]["controls_authorized"], false);
         }
         assert_eq!(replies["control"]["ok"], false, "{replies}");
-        assert!(fx.runtime.workspace_drain_intent().unwrap().is_none());
+        assert!(
+            orbit_core::app::run::workspace_drain_intent(&fx.runtime)
+                .unwrap()
+                .is_none()
+        );
         for action in ["land", "recover"] {
             assert_eq!(replies[action]["ok"], false, "{case}: {replies}");
             if !granted {

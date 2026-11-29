@@ -1,6 +1,6 @@
 //! Dashboard task labels derived from persisted run input.
 
-use crate::application::job::job_run_task_ids as task_ids;
+use crate::app::run::job_run_task_ids as task_ids;
 use crate::{JobRun, OrbitError, OrbitRuntime};
 use orbit_types::task::is_valid_orb_task_id;
 use serde_json::{Value, json};

@@ -11,8 +11,7 @@ pub(super) fn source_repair_admission(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::SourceRepairAdmission>, OrbitError> {
-    runtime
-        .get_job_run_backend(run_id)?
+    crate::app::run::get_job_run_backend(runtime, run_id)?
         .and_then(|run| run.input)
         .and_then(|input| input.get(orbit_types::workflow::SOURCE_REPAIR_KEY).cloned())
         .map(serde_json::from_value)
@@ -43,7 +42,7 @@ pub(super) fn validate_step_recovery_mutation(
     task_ids: &[String],
     workspace_path: &std::path::Path,
 ) -> Result<(), OrbitError> {
-    OrbitRuntime::validate_step_recovery_mutation(
+    crate::app::run::validate_step_recovery_mutation(
         runtime,
         run_id,
         step_id,

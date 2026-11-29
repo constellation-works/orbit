@@ -63,7 +63,7 @@ pub(crate) mod pipeline_worker_log_test_hook {
 }
 
 use super::*;
-use crate::application::job::run::definition::pipeline_worker_file_name;
+use crate::app::run::pipeline_worker_file_name;
 use orbit_common::env_vars;
 
 const PIPELINE_WORKER_LOG_TAIL_BYTES: u64 = 16 * 1024;

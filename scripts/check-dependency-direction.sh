@@ -1682,7 +1682,7 @@ fi
 
 # These job flows moved from `application::job` to `app::run`; the job rules
 # below follow them there.
-job_moved=(app/run/pipeline app/run/pipeline_action app/run/catalog app/run/resume app/run/pr_repair)
+job_moved=(app/run/pipeline app/run/pipeline_action app/run/catalog app/run/resume app/run/pr_repair app/run/record)
 
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
@@ -1738,13 +1738,12 @@ fi
 # assignment readout and the provider-limit gate's experiment-pool check go
 # only through `TaskExperimentPort`, bound in `app::port`. `app::agent` reads
 # task data for agent reporting, so task cannot call it directly.
-# The job pipelines, pipeline actions and catalog are functions in `app::run`;
+# The moved job flows are functions in `app::run`;
 # a `crate::app::run` path from task is the same upward edge.
 task_upper_modules='job|tag_instructions'
 # Same-named methods on other types are not upper inherent methods; only
-# these exact lines are allowed: store reads through `stores().jobs()` and
-# `stores().tasks()`.
-task_upper_store_allowed='^task/steering\.rs:[0-9]+:.*stores\(\)\.jobs\(\)\.read_run_state|^task/steering\.rs:[0-9]+:\s+\.read_run_state\(run_id\)|^task/steering\.rs:[0-9]+:\s+\.read_run_state\(&source\.run_id\)|^task/pilot/drain_promotion\.rs:[0-9]+:\s+\.read_run_state\(run_id\)|^task/external_merge/candidate\.rs:[0-9]+:\s+\.landing_start_requests\(\)'
+# the store read through `stores().tasks()` is allowed.
+task_upper_store_allowed='^task/external_merge/candidate\.rs:[0-9]+:\s+\.landing_start_requests\(\)'
 task_upper_paths="$(dependency_matches -n "crate::application::(${task_upper_modules})\\b" \
   "$app_src/task" -g '*.rs' -g '!**/tests/**' || true)"
 if { [[ -n "$task_upper_paths" ]] && printf '%s\n' "$task_upper_paths"; } ||
@@ -2155,6 +2154,7 @@ for retired_path in \
   "$core_src/application/job/pipeline" \
   "$core_src/application/job/pipeline_actions" \
   "$core_src/application/job/catalog" \
+  "$core_src/application/job/run" \
   "$repo_root/crates/orbit-runtime/src/orbit_tool_host" \
   "$repo_root/crates/orbit-runtime/src/engine/runtime_host.rs"; do
   if [[ -e "$retired_path" ]]; then
@@ -2425,14 +2425,14 @@ if ! super_chains_into "$engine_src/activity_job" "" DECLARED_FAILURE_EVIDENCE_K
   fail=1
 fi
 
-# [ORB-24781] `job::run` (a run record's lifecycle: queries, cancellation,
+# [ORB-24781] `app::run::record` (a run record's lifecycle: queries, cancellation,
 # reconciliation and drain controls) sits below the pipeline (submission,
 # admission and worker execution), which lives in `app::run::pipeline` and is
 # reached through the names `app/run/mod.rs` re-exports from it. Run owns its
 # audit trail (`audit_record`), worker-exit evidence and scope reads
 # (`worker_exit`, `worker_scope`) and definition reads (`definition`); pipeline
 # imports those and never the reverse. A path, a grouped tree or a `super::`
-# chain from production code under `job/run` that names `app::run::pipeline` or
+# chain from production code under `app/run/record` that names `app::run::pipeline` or
 # one of those re-exports (derived, so a new export is covered without being
 # listed) is a reintroduced edge. The catalog re-exports of `app::run` stay
 # legal for run.
@@ -2453,8 +2453,8 @@ for tree in re.findall(r"\buse\s+pipeline::([^;]+);", source):
 print("|".join(["crate::app::run::pipeline", *(f"crate::app::run::{name}" for name in sorted(set(names)))]))
 PY
 )"
-  if ! super_chains_into "$app_src" job/run "$run_pipeline_paths" named-path; then
-    echo "orbit-core job::run must not reach app::run::pipeline; run owns its audit writer, worker-exit evidence and definition reads"
+  if ! super_chains_into "$core_src" app/run/record "$run_pipeline_paths" named-path; then
+    echo "orbit-core app::run::record must not reach app::run::pipeline; run owns its audit writer, worker-exit evidence and definition reads"
     fail=1
   fi
 fi

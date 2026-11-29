@@ -130,7 +130,7 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn cancel_job_run(&self, run_id: &str) -> Result<(), OrbitError> {
-        OrbitRuntime::cancel_job_run(self.runtime, run_id).map(|_| ())
+        crate::app::run::cancel_job_run(self.runtime, run_id).map(|_| ())
     }
 
     fn resolved_agent_model_pair(&self, agent_cli: &str) -> Option<AgentModelPair> {

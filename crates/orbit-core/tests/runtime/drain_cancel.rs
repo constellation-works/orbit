@@ -1,8 +1,8 @@
 //! Forced local drain cancellation preserves the operator's task disposition.
 
 use chrono::Utc;
-use orbit_core::application::job::DrainAdmissionsStopRequest;
-use orbit_core::application::job::{DrainAdmissionsStopOutcome, JobRunCancelOutcome};
+use orbit_core::app::run::DrainAdmissionsStopRequest;
+use orbit_core::app::run::{DrainAdmissionsStopOutcome, JobRunCancelOutcome};
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
@@ -81,15 +81,17 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
 
         let reason = "host maintenance";
         let forced_runs = if stop_admissions {
-            let stopped = runtime
-                .stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
+            let stopped = orbit_core::app::run::stop_workspace_auto_admissions(
+                &runtime,
+                DrainAdmissionsStopRequest {
                     actor: "operator",
                     source: "fixture",
                     reason: Some(reason),
                     claim_token: None,
                     force: true,
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             assert_eq!(stopped.outcome, DrainAdmissionsStopOutcome::ForceCancelled);
             assert_eq!(stopped.coordinators.len(), 1);
             let change = &stopped.coordinators[0];
@@ -97,16 +99,16 @@ fn forced_local_cancel_and_admissions_stop_preserve_task_disposition() {
             assert!(change.unstopped_children.is_empty());
             change.forced_runs.clone()
         } else {
-            let cancelled = runtime
-                .cancel_job_run_with_options_and_policy(
-                    &parent.run_id,
-                    "operator",
-                    "fixture",
-                    Some(reason),
-                    true,
-                    block,
-                )
-                .unwrap();
+            let cancelled = orbit_core::app::run::cancel_job_run_with_options_and_policy(
+                &runtime,
+                &parent.run_id,
+                "operator",
+                "fixture",
+                Some(reason),
+                true,
+                block,
+            )
+            .unwrap();
             assert_eq!(cancelled.outcome, JobRunCancelOutcome::Cancelled);
             assert!(cancelled.unstopped_children.is_empty());
             cancelled.forced_runs

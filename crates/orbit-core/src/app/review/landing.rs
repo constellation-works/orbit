@@ -67,7 +67,8 @@ pub(crate) fn record_review_landing(
         ),
     };
     store.write(|tx| tx.review().insert_landing(&landing))?;
-    runtime.record_pipeline_audit(
+    crate::app::run::record_pipeline_audit(
+        runtime,
         REVIEW_AUDIT,
         Some(&request.run_id),
         Some("system"),

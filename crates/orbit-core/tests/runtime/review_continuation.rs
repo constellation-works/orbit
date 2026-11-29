@@ -70,7 +70,7 @@ pub(super) fn interrupted_report(fixture: &Fixture) -> Value {
 }
 
 fn fresh_review(fixture: &mut Fixture, hold: &ReviewEvidenceHold) -> String {
-    let previous = fixture.runtime.show_job_run(&hold.run_id).unwrap();
+    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
     let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
@@ -350,10 +350,11 @@ fn add_origin(fixture: &Fixture) {
 
 /// Start a fresh delivery run for the task, as a requeue does.
 fn start_fresh_run(fixture: &mut Fixture) {
-    let previous = fixture
-        .runtime
-        .show_job_run(fixture.input["job_run_id"].as_str().unwrap())
-        .unwrap();
+    let previous = orbit_core::app::run::show_job_run(
+        &fixture.runtime,
+        fixture.input["job_run_id"].as_str().unwrap(),
+    )
+    .unwrap();
     let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
@@ -647,20 +648,21 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
                 .content,
         )
         .unwrap();
-        let run = fixture.runtime.show_job_run(&hold.run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
         assert_eq!(
             run.state,
             JobRunState::Held,
             "ORB-14313: evidence holds must not fail delivery"
         );
         assert!(run.finished_at.is_some());
-        let terminal_runs = fixture
-            .runtime
-            .list_job_runs_observed(orbit_core::application::job::JobRunListParams {
+        let terminal_runs = orbit_core::app::run::list_job_runs_observed(
+            &fixture.runtime,
+            orbit_core::app::run::JobRunListParams {
                 terminal_only: true,
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert!(
             terminal_runs
                 .iter()
@@ -729,7 +731,9 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
         );
         orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, &hold.run_id).unwrap();
         assert_eq!(
-            fixture.runtime.show_job_run(&hold.run_id).unwrap().state,
+            orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id)
+                .unwrap()
+                .state,
             JobRunState::Held
         );
         assert_eq!(
@@ -871,13 +875,13 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
         fixture.put_report(&report);
         run_review_pipeline(&fixture);
         assert_eq!(
-            fixture.runtime.show_job_run(&next_run).unwrap().state,
+            orbit_core::app::run::show_job_run(&fixture.runtime, &next_run)
+                .unwrap()
+                .state,
             JobRunState::Success
         );
         assert_eq!(
-            fixture
-                .runtime
-                .read_run_state(&next_run)
+            orbit_core::app::run::read_run_state(&fixture.runtime, &next_run)
                 .unwrap()
                 .unwrap()
                 .pipeline["review_gate_settle"]["gate"],
@@ -1011,7 +1015,9 @@ fn received_external_evidence_does_not_cover_a_reviewer_repair_on_another_tree()
     fixture.put_report(&report);
     run_review_pipeline(&fixture);
     assert_eq!(
-        fixture.runtime.show_job_run(&next_run).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, &next_run)
+            .unwrap()
+            .state,
         JobRunState::Held
     );
     let changed: ReviewEvidenceHold = serde_json::from_slice(

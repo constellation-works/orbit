@@ -158,7 +158,7 @@ fn multi_package_hold_is_fulfilled_only_by_canonical_candidate_evidence() {
         fixture.runtime.get_task(&fixture.task_id).unwrap().status,
         TaskStatus::Backlog
     );
-    let previous = fixture.runtime.show_job_run(&hold.run_id).unwrap();
+    let previous = orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id).unwrap();
     let next = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .insert_job_run("task_pr_pipeline", 1, Utc::now(), previous.input, None)
         .unwrap();
