@@ -1,15 +1,18 @@
 //! The `dashboard.operations` row of a governed dashboard write.
 
-use std::time::Instant;
-
-use orbit_common::OrbitError;
+use orbit_common::governance::authorization::{CallerProvenance, GovernedOperation};
 use orbit_common::observability::audit_id::audit_execution_id;
+use orbit_common::{Env, OrbitError};
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::tool::McpCapability;
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::time::Instant;
 
 use crate::app::exec::operation::DashboardRowSpec;
-use crate::app::exec::{App, Session};
+use crate::app::exec::{App, DashboardOrigin, Session};
 use crate::{Core, Error};
 
 /// What a dashboard operation's one audit row records once it has run.
@@ -67,11 +70,12 @@ impl DashboardAudit {
                 DashboardRow {
                     failure: Some(denial.to_string()),
                     target: None,
-                    arguments: spec.arguments,
+                    arguments: spec.arguments.clone(),
                 },
             ),
             result => {
-                let Some(recorded) = A::dashboard_row(result, &spec.target, spec.arguments) else {
+                let Some(recorded) = A::dashboard_row(result, &spec.target, spec.arguments.clone())
+                else {
                     return;
                 };
                 let caller = session.capabilities();
@@ -88,41 +92,151 @@ impl DashboardAudit {
             }
         };
         let runtime = core.runtime();
-        let workspace = spec.origin.workspace.unwrap_or_else(|| {
+        let workspace = spec.origin.workspace.clone().unwrap_or_else(|| {
             runtime
                 .workspace_id()
                 .unwrap_or_else(|_| runtime.shared_root().display().to_string())
         });
-        let requested_target = spec.target;
-        let recorded_as = spec.recorded_as.unwrap_or(spec.governed.id);
-        let row = AuditEventInsertParams {
-            subcommand: Some(provenance.to_string()),
-            target_type: Some(recorded_as.to_string()),
-            target_id: Some(recorded.target.unwrap_or_else(|| requested_target.clone())),
-            role: "operator".to_string(),
-            status,
-            exit_code: i32::from(status != AuditEventStatus::Success),
-            duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
-            working_directory: runtime
-                .workspace_runtime_binding()
-                .map(|binding| binding.repo_root.display().to_string())
-                .unwrap_or_else(|| runtime.shared_root().display().to_string()),
-            arguments_json: serde_json::to_string(&recorded.arguments).ok(),
-            error_message: recorded.failure,
-            host: spec.origin.host,
-            workspace_id: Some(workspace),
-            caller_machine_name: Some(spec.origin.machine_name.clone()),
-            process_machine_name: Some(spec.origin.machine_name),
-            effective_capabilities: capabilities,
-            session_id: spec.origin.session,
-            ..super::unattributed_row(
-                audit_execution_id("dashboard-operations"),
-                "dashboard.operations",
-            )
-        };
+        let working_directory = runtime
+            .workspace_runtime_binding()
+            .map(|binding| binding.repo_root.display().to_string())
+            .unwrap_or_else(|| runtime.shared_root().display().to_string());
+        let row = insert_params(
+            spec,
+            started,
+            (status, provenance, capabilities, recorded),
+            workspace,
+            working_directory,
+        );
         if let Err(error) = crate::app::audit::record_audit_event(runtime, &row) {
-            tracing::error!(operation = recorded_as, target = requested_target, %error,
+            tracing::error!(operation = ?row.target_type, target = ?row.target_id, %error,
                 "failed to persist dashboard operation audit");
         }
+    }
+}
+
+/// The `dashboard.operations` row of a governed dashboard write that opens no
+/// workspace, written to the machine's global store.
+pub(crate) struct GlobalDashboardAudit(DashboardAudit);
+
+impl GlobalDashboardAudit {
+    /// Declare the row of the write `session` is about to make.
+    pub(crate) fn start(
+        session: Session,
+        governed: &'static GovernedOperation,
+        target: String,
+        arguments: Value,
+        origin: DashboardOrigin,
+    ) -> Self {
+        Self(DashboardAudit::start(
+            session,
+            DashboardRowSpec {
+                governed,
+                target,
+                arguments,
+                origin,
+                recorded_as: None,
+            },
+        ))
+    }
+
+    /// Write the row of an admitted write: a failure when `failure` names
+    /// why it did not apply, and a success otherwise. `target` names the
+    /// subject where the outcome knows another than the request did.
+    pub(crate) fn finish(
+        self,
+        global_root: &Path,
+        env: &Env,
+        target: Option<String>,
+        failure: Option<String>,
+    ) {
+        let DashboardAudit {
+            session,
+            spec,
+            started,
+        } = self.0;
+        let caller = session.capabilities();
+        let status = if failure.is_some() {
+            AuditEventStatus::Failure
+        } else {
+            AuditEventStatus::Success
+        };
+        let arguments = spec.arguments.clone();
+        let workspace = spec
+            .origin
+            .workspace
+            .clone()
+            .unwrap_or_else(|| global_root.display().to_string());
+        let row = insert_params(
+            spec,
+            started,
+            (
+                status,
+                caller.provenance(),
+                caller.grants().clone(),
+                DashboardRow {
+                    failure,
+                    target,
+                    arguments,
+                },
+            ),
+            workspace,
+            global_root.display().to_string(),
+        );
+        let written = orbit_config::resolved_audit_db_path(
+            env,
+            &orbit_config::ConfigRoots::global_only(global_root),
+        )
+        .and_then(|audit_db| {
+            // No workspace has opened the store yet when the dashboard serves
+            // only this edit, so make the database the row goes to.
+            if !audit_db.exists() {
+                orbit_store::compose::ensure_sqlite_store_ready(&audit_db)?;
+            }
+            orbit_store::Store::append_audit_event_at_path(&audit_db, &row, Default::default())
+        });
+        if let Err(error) = written {
+            tracing::error!(operation = ?row.target_type, target = ?row.target_id, %error,
+                "failed to persist dashboard operation audit");
+        }
+    }
+}
+
+/// The `dashboard.operations` row `spec` declared, as `recorded` says it
+/// ended.
+fn insert_params(
+    spec: DashboardRowSpec,
+    started: Instant,
+    (status, provenance, capabilities, recorded): (
+        AuditEventStatus,
+        CallerProvenance,
+        BTreeSet<McpCapability>,
+        DashboardRow,
+    ),
+    workspace: String,
+    working_directory: String,
+) -> AuditEventInsertParams {
+    let recorded_as = spec.recorded_as.unwrap_or(spec.governed.id);
+    AuditEventInsertParams {
+        subcommand: Some(provenance.to_string()),
+        target_type: Some(recorded_as.to_string()),
+        target_id: Some(recorded.target.unwrap_or(spec.target)),
+        role: "operator".to_string(),
+        status,
+        exit_code: i32::from(status != AuditEventStatus::Success),
+        duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
+        working_directory,
+        arguments_json: serde_json::to_string(&recorded.arguments).ok(),
+        error_message: recorded.failure,
+        host: spec.origin.host,
+        workspace_id: Some(workspace),
+        caller_machine_name: Some(spec.origin.machine_name.clone()),
+        process_machine_name: Some(spec.origin.machine_name),
+        effective_capabilities: capabilities,
+        session_id: spec.origin.session,
+        ..super::unattributed_row(
+            audit_execution_id("dashboard-operations"),
+            "dashboard.operations",
+        )
     }
 }
