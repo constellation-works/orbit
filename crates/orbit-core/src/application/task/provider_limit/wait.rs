@@ -18,7 +18,7 @@ use orbit_store::contract::{
 };
 use orbit_types::identity::{Crew, same_crew_family};
 use orbit_types::task::{CrewSource, ExecutorOsLimit, TagLabelRequirements, Task, TaskStatus};
-use orbit_types::workflow::provider_account_label;
+use orbit_types::workflow::{CrewExclusionSource, provider_account_label};
 use serde::Serialize;
 
 use super::gate::ProviderLimitGate;
@@ -110,15 +110,57 @@ impl ProviderLimitWaits<'_> {
             {
                 return Ok(None);
             }
-            if let Some(exclusion) = crews.provider_limit_exclusion(task.crew.as_deref())
-                && let Some(until) = exclusion.until.filter(|until| *until > self.now)
-            {
-                held.push(Held {
-                    crew: exclusion.crew.clone(),
-                    reading: exclusion.reason.clone(),
-                    host: row.machine_id.clone(),
-                    until,
-                });
+            // Replay the claim at each reset, retaining other exclusions and
+            // the executor's OS. This uses the same pool and pin policy as a
+            // fresh pull instead of guessing which excluded crews are eligible.
+            let mut resets = crews
+                .excluded
+                .iter()
+                .filter(|entry| entry.source == CrewExclusionSource::ProviderLimit)
+                .filter_map(|entry| entry.until.filter(|until| *until > self.now))
+                .collect::<Vec<_>>();
+            resets.sort_unstable();
+            resets.dedup();
+            for until in resets {
+                let mut future = crews.clone();
+                let expired = future
+                    .excluded
+                    .iter()
+                    .filter(|entry| {
+                        entry.source == CrewExclusionSource::ProviderLimit
+                            && entry.until.is_some_and(|reset| reset <= until)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                future.excluded.retain(|entry| !expired.contains(entry));
+                if let Some(runnable) = &mut future.runnable {
+                    runnable.extend(expired.iter().map(|entry| entry.crew.clone()));
+                }
+                let chosen = if future.unrunnable_reason(task.crew.as_deref()).is_none() {
+                    task.crew.clone().or_else(|| future.default_crew.clone())
+                } else {
+                    runtime
+                        .executor_pool_redraw(
+                            task,
+                            &future,
+                            capability.os,
+                            &format!("wait:{}:{}", row.machine_id, task.id),
+                        )?
+                        .and_then(|view| view.crew)
+                };
+                if let Some(exclusion) = chosen.as_deref().and_then(|crew| {
+                    expired.iter().find(|entry| {
+                        same_crew_family(&entry.crew, crew) && entry.until == Some(until)
+                    })
+                }) {
+                    held.push(Held {
+                        crew: exclusion.crew.clone(),
+                        reading: exclusion.reason.clone(),
+                        host: row.machine_id.clone(),
+                        until,
+                    });
+                    break;
+                }
             }
         }
         if !own_row && let Some(local) = self.local_wait(task)? {
@@ -135,15 +177,14 @@ impl ProviderLimitWaits<'_> {
             return Ok(None);
         };
         let provider = self
-            .configured_crew(task.crew.as_deref().unwrap_or(&crew))
-            .or_else(|| self.configured_crew(&crew))
+            .configured_crew(&crew)
             .map(|crew| provider_account_label(&crew.assignment.provider, crew.account()));
         let pool_drawn = runtime
             .recorded_crew_source(task)?
             .as_ref()
             .is_some_and(CrewSource::is_automatic);
         Ok(Some(ProviderLimitWait {
-            crew: task.crew.clone().unwrap_or(crew),
+            crew,
             provider,
             reading,
             resets_at,
@@ -153,30 +194,14 @@ impl ProviderLimitWaits<'_> {
     }
 
     /// The owner's own readings as one more executor: the task waits when
-    /// every crew it may run as here is limited, until the task's crew's
-    /// limit resets.
+    /// every crew it may run as here is limited, until one can run.
     fn local_wait(&self, task: &Task) -> Result<Option<Held>, OrbitError> {
         let runtime = self.runtime;
         if self.gate.is_empty() {
             return Ok(None);
         }
-        let Some(reading) = runtime.provider_limit_deferral(task, &self.pools, &self.gate)? else {
-            return Ok(None);
-        };
-        let crew = task
-            .crew
-            .as_deref()
-            .map(str::trim)
-            .filter(|crew| !crew.is_empty())
-            .map(str::to_string)
-            .or_else(|| runtime.settings().default_crew().map(str::to_string));
-        let Some(crew) = crew else {
-            return Ok(None);
-        };
-        let Some(until) = self
-            .configured_crew(&crew)
-            .and_then(|configured| self.gate.limit_for(configured))
-            .map(|limit| limit.until)
+        let Some((crew, reading, until)) =
+            runtime.first_local_limit_reset(task, &self.pools, &self.gate)?
         else {
             return Ok(None);
         };
