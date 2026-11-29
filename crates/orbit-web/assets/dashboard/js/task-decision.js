@@ -143,23 +143,30 @@ function applyLine(request) {
   return el("span", { class: `decision-answered-apply decision-apply-${state}`, text });
 }
 
-// Answered decisions for a task, read from the closed-inclusive list:
+// Answered decisions for a task, read in bounded pages:
 // the picked option label, who answered and when. Only a successful empty
 // read removes the enclosing block; failures keep an unavailable note and
 // Retry. Works in the federated view via taskWorkspacePath.
 export function buildAnsweredDecisions(task) {
   const wrap = el("div", { class: "decision-answered-list" });
   const visit = captureWorkspaceVisit();
-  const path = taskShared.taskWorkspacePath(task, `/api/decisions?task_id=${encodeURIComponent(task.id)}&include_closed=true`);
+  const path = taskShared.taskWorkspacePath(task, `/api/decisions?task_id=${encodeURIComponent(task.id)}&state=answered`);
+  let offset = 0;
+  let hasAnswers = false;
   const load = () => {
-    const pendingBlock = wrap.closest(".field-block"); if (pendingBlock) pendingBlock.hidden = true;
-    wrap.replaceChildren(el("p", { class: "field-empty", text: "Loading decision history…", role: "status" }));
-    return fetchJson(path).then((payload) => {
+    const pendingBlock = wrap.closest(".field-block"); if (pendingBlock && !hasAnswers) pendingBlock.hidden = true;
+    wrap.querySelector(".decision-history-control")?.remove();
+    const status = el("p", { class: "field-empty decision-history-control", text: "Loading decision history…", role: "status" });
+    wrap.appendChild(status);
+    return fetchJson(`${path}&offset=${offset}`).then((payload) => {
       if (!visit.isCurrent()) return;
-      wrap.replaceChildren();
+      status.remove();
       const items = Array.isArray(payload?.items) ? payload.items : [];
       const answered = items.filter((r) => r && r.resolution && (r.state === "answered" || r.resolution.answer_id));
-      if (!answered.length) { const block = wrap.closest(".field-block"); const container = block?.parentElement; if (block) block.remove(); if (container && !container.children.length) container.remove(); return; }
+      if (payload.truncated && !items.length) throw new Error("The decision history page did not advance.");
+      offset += items.length;
+      hasAnswers ||= answered.length > 0;
+      if (!hasAnswers && !payload.truncated) { const block = wrap.closest(".field-block"); const container = block?.parentElement; if (block) block.remove(); if (container && !container.children.length) container.remove(); return; }
       const shownBlock = wrap.closest(".field-block"); if (shownBlock) shownBlock.hidden = false;
       for (const request of answered) {
         const res = request.resolution;
@@ -173,15 +180,21 @@ export function buildAnsweredDecisions(task) {
           applyLine(request),
         ]));
       }
+      if (payload.truncated) {
+        const more = el("button", { class: "action decision-history-control", type: "button", text: "Load older decisions" });
+        more.addEventListener("click", (event) => { event.stopPropagation(); load(); });
+        wrap.appendChild(more);
+      }
     }).catch((error) => {
       if (!visit.isCurrent()) return;
+      status.remove();
       const errorBlock = wrap.closest(".field-block"); if (errorBlock) errorBlock.hidden = false;
       const retry = el("button", { class: "action", type: "button", text: "Retry" });
       retry.addEventListener("click", (event) => { event.stopPropagation(); load(); });
-      wrap.replaceChildren(
+      wrap.appendChild(el("div", { class: "decision-history-control" }, [
         el("p", { class: "action-error", role: "alert", text: `Decision history unavailable: ${error.message || String(error)}` }),
         retry,
-      );
+      ]));
     });
   };
   load();
