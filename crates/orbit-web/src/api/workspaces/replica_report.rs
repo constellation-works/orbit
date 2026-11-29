@@ -1,7 +1,8 @@
 //! `GET /api/workspaces/{id}/replica-readiness`: the replica readiness report
 //! of one workspace checkout on this host [ORB-30350], the same JSON as
 //! `orbit workspace readiness --json`. Another dashboard reads it through the
-//! host forward, `/api/on/<host>/workspaces/<id>/replica-readiness`.
+//! host forward, `/api/on-id/<machine-id>/workspaces/<id>/replica-readiness`,
+//! addressed by machine ID so a reassigned alias cannot answer for another host.
 
 use axum::extract::{Path as UrlPath, State};
 use axum::response::{IntoResponse, Json, Response};
