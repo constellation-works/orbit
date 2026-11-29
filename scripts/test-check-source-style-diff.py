@@ -365,6 +365,8 @@ class SourceStyleRules(unittest.TestCase):
         files = {
             "src/plain.rs": "pub use std::fmt; use std::io;\n",
             "src/attribute.rs": "pub use std::fmt; #[allow(\n    unused_imports\n)]\nuse std::io;\n",
+            "src/closing.rs": "pub use std::fmt; #[allow(\n    unused_imports\n)] use std::io;\n",
+            "src/ordered.rs": "use std::io;\n\npub use std::fmt; #[allow(\n    unused_imports\n)] pub use std::env;\n",
             "src/sorted.rs": "use std::io;\n\n#[allow(\n    unused_imports\n)]\npub use std::fmt;\n",
             "src/items.rs": "pub use std::fmt; #[allow(\n    dead_code\n)]\nfn run() {}\n",
         }
@@ -372,7 +374,9 @@ class SourceStyleRules(unittest.TestCase):
         findings = check(root)
         self.assertTrue(any("src/plain.rs:1: R27:" in line for line in findings), findings)
         self.assertTrue(any("src/attribute.rs:1: R27:" in line for line in findings), findings)
-        self.assertFalse(any("src/sorted.rs" in line or "src/items.rs" in line for line in findings),
+        self.assertTrue(any("src/closing.rs:1: R27:" in line for line in findings), findings)
+        self.assertFalse(any(name in line for line in findings
+                             for name in ("src/ordered.rs", "src/sorted.rs", "src/items.rs")),
                          findings)
 
     def test_mod_sharing_a_line_with_a_multiline_neighbor_is_left_intact(self):

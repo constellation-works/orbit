@@ -637,6 +637,11 @@ def shared_use_follows(lines, row, rest):
         rest += "\n" + lines[row].code_text
 
 
+def shared_use_head(rest):
+    """True when `rest`, the code after a multiline attribute closes, opens with a `use`."""
+    return bool(USE_HEAD.match(strip_attributes(rest)))
+
+
 def split_shared_use_lines(lines):
     """Make shared-line use items visible to R27, retaining their original row numbers."""
     expanded = []
@@ -648,9 +653,16 @@ def split_shared_use_lines(lines):
         for index, char in enumerate(code):
             if char in "{([":
                 depth += 1
-            elif char in "})]":
+                continue
+            if char in "})]":
                 depth -= 1
-            elif char == ";" and depth == 0 and shared_use_follows(lines, row, code[index + 1:]):
+            closes_attribute = (
+                char == "]" and depth == 0 and line.start_depth > 0
+                and shared_use_head(code[index + 1:])
+            )
+            if closes_attribute or (
+                char == ";" and depth == 0 and shared_use_follows(lines, row, code[index + 1:])
+            ):
                 expanded.append(line.text[start:index + 1])
                 origins.append(row + 1)
                 start = index + 1
