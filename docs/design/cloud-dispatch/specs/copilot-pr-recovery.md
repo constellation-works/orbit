@@ -84,7 +84,7 @@ footprint rules. Extend the existing repair record with a remote executor;
 do not build a second competing auto-fix service or another repair budget.
 Relevant current anchors are:
 
-- `crates/orbit-core/src/application/job/pr_repair/task_auto_fix.rs`: operator
+- `crates/orbit-core/src/app/run/pr_repair/task_auto_fix.rs`: operator
   readiness/start, live-run refusal, and completion authority.
 - `crates/orbit-engine/src/executor/automation/vcs/pr/auto_fix/admission.rs`:
   admitted, duplicate and exhausted repair decisions.

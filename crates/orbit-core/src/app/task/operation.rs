@@ -170,8 +170,9 @@ pub(super) fn dispatch(
                     "delivery recovery requires the cycle run's agent identity".into(),
                 )
             })?;
-            let response =
-                runtime.submit_resident_delivery_recovery(&id, &run_id, &diagnosis, key, &actor)?;
+            let response = crate::app::run::submit_resident_delivery_recovery(
+                runtime, &id, &run_id, &diagnosis, key, &actor,
+            )?;
             Ok((response, Some(id)))
         }
         TaskVerb::BlockTriage => block_triage(runtime, caller, &input),

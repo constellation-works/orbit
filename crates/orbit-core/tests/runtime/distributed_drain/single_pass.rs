@@ -523,10 +523,10 @@ fn a_legacy_zero_window_checkpoint_resumed_through_the_job_api_cannot_claim() {
         .finalize_job_run(&source, JobRunState::Failed, Utc::now(), Some(1))
         .unwrap();
 
-    let resumed = follower
-        .submit_resume_run(&source, Some("review-test"), None)
-        .expect("resume through the supported job API")
-        .run_id;
+    let resumed =
+        orbit_core::app::run::submit_resume_run(&follower, &source, Some("review-test"), None)
+            .expect("resume through the supported job API")
+            .run_id;
     let run = pair
         .follower_jobs
         .get_job_run(&resumed)

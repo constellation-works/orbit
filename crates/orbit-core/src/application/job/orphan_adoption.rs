@@ -450,7 +450,7 @@ impl OrbitRuntime {
                 format!("load the activity catalog: {error}"),
             ));
         }
-        match self.plan_job_run_resume(&run.run_id) {
+        match crate::app::run::plan_job_run_resume(self, &run.run_id) {
             Ok(_) => Verdict::Adopt(number),
             // Validation is the planner's answer about this run; anything
             // else (a store read, an unsettled claim journal) may answer
@@ -515,7 +515,12 @@ impl OrbitRuntime {
         if let Err(skip) = self.tasks_wait_on_run(&task_ids) {
             return Verdict::Skip(skip);
         }
-        match self.submit_resume_run(&run.run_id, Some(authority.drain_run_id), None) {
+        match crate::app::run::submit_resume_run(
+            self,
+            &run.run_id,
+            Some(authority.drain_run_id),
+            None,
+        ) {
             Ok(invoke) => {
                 tracing::info!(
                     target: "orbit.core.drain",

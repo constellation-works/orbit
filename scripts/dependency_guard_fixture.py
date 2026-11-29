@@ -47,6 +47,8 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/app/run/pipeline",
     "crates/orbit-core/src/app/run/pipeline_action",
     "crates/orbit-core/src/app/run/catalog",
+    "crates/orbit-core/src/app/run/resume",
+    "crates/orbit-core/src/app/run/pr_repair",
     "crates/orbit-core/src/app/notice",
     "crates/orbit-core/src/app/search",
     "crates/orbit-core/src/app/evolution",

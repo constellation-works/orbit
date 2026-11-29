@@ -295,10 +295,13 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
             "// first repair\n"
         );
 
-        let resumed = fx
-            .runtime
-            .submit_resume_run(&source.run_id, Some("operator"), None)
-            .expect("resume the interrupted owner from its checkpoints");
+        let resumed = orbit_core::app::run::submit_resume_run(
+            &fx.runtime,
+            &source.run_id,
+            Some("operator"),
+            None,
+        )
+        .expect("resume the interrupted owner from its checkpoints");
         let mut seeded = fx.jobs.read_run_state(&resumed.run_id).unwrap().unwrap();
         assert_eq!(seeded.step_output(0), first_state.step_output(0));
         assert!(
@@ -458,10 +461,9 @@ fn resume_refuses_a_task_bound_to_another_machines_run_before_any_step() {
     let history_before = fx.runtime.get_task_history(&task).unwrap();
     let artifacts_before = fx.runtime.get_task_artifacts(&task).unwrap();
 
-    let error = fx
-        .runtime
-        .submit_resume_run(&source, Some("operator"), None)
-        .expect_err("a foreign binding must refuse resume");
+    let error =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .expect_err("a foreign binding must refuse resume");
 
     let OrbitError::JobValidation(message) = error else {
         panic!("resume must refuse before inserting a run: {error}");
@@ -555,10 +557,9 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
     );
     fx.jobs.write_run_state(&source, &source_state).unwrap();
     fx.bind(&source_task, &source);
-    let admitted = fx
-        .runtime
-        .submit_resume_run(&source, Some("operator"), None)
-        .expect("a task bound to its source run still resumes");
+    let admitted =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+            .expect("a task bound to its source run still resumes");
     let seeded = fx.jobs.read_run_state(&admitted.run_id).unwrap().unwrap();
     assert_eq!(
         seeded.run_id, admitted.run_id,
@@ -618,10 +619,9 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
         Some(ancestor.as_str()),
     );
     fx.bind(&batch_task, &descendant);
-    let resumed = fx
-        .runtime
-        .submit_resume_run(&descendant, Some("operator"), None)
-        .expect("a lineage restamp still resumes");
+    let resumed =
+        orbit_core::app::run::submit_resume_run(&fx.runtime, &descendant, Some("operator"), None)
+            .expect("a lineage restamp still resumes");
     let seeded = fx.jobs.read_run_state(&resumed.run_id).unwrap().unwrap();
     assert_eq!(
         seeded.step_output(0).unwrap()["job_run_id"],
@@ -735,10 +735,9 @@ fn resume_handoff_admission_cases() {
             .unwrap();
         let before = fx.runtime.get_task(&task).unwrap();
         let history = fx.runtime.get_task_history(&task).unwrap();
-        let resumed = fx
-            .runtime
-            .submit_resume_run(&source, Some("operator"), None)
-            .unwrap();
+        let resumed =
+            orbit_core::app::run::submit_resume_run(&fx.runtime, &source, Some("operator"), None)
+                .unwrap();
         let after = fx.runtime.get_task(&task).unwrap();
         let after_history = fx.runtime.get_task_history(&task).unwrap();
         assert_eq!(

@@ -155,7 +155,12 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                         .jobs()
                         .finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(0))
                         .unwrap();
-                    runtime.submit_resume_run(&source.run_id, Some("operator"), None)
+                    crate::app::run::submit_resume_run(
+                        runtime,
+                        &source.run_id,
+                        Some("operator"),
+                        None,
+                    )
                 }
                 _ => unreachable!(),
             });

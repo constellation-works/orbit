@@ -26,10 +26,13 @@ fn incident() -> (Fixture, JobRun) {
             },
         )
         .unwrap();
-    let retry = f
-        .runtime
-        .submit_resume_run(&f.source.run_id, Some("operator"), None)
-        .unwrap();
+    let retry = orbit_core::app::run::submit_resume_run(
+        &f.runtime,
+        &f.source.run_id,
+        Some("operator"),
+        None,
+    )
+    .unwrap();
     f.wait(&retry.run_id);
     f.start_actions(&retry.run_id);
     let expired = execute_deterministic_action(
@@ -169,10 +172,8 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
     save_run(&f, &retry);
     f.runtime.write_run_state(id, &state).unwrap();
     super::inline_completion_retry::audit_started(&f, &retry, "complete_pr");
-    let inherited = f
-        .runtime
-        .submit_resume_run(id, Some("operator"), None)
-        .unwrap();
+    let inherited =
+        orbit_core::app::run::submit_resume_run(&f.runtime, id, Some("operator"), None).unwrap();
     f.wait(&inherited.run_id);
     let mut held = f.runtime.show_job_run_observed(&inherited.run_id).unwrap();
     held.state = JobRunState::Held;

@@ -9,7 +9,7 @@ use orbit_types::workflow::ResourceThrottle;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::application::job::PublishedResume;
+use crate::app::run::PublishedResume;
 use crate::runtime::stored::locks::UnlockedContextPaths;
 use crate::unit::admission::{
     AdmissionHolders, AdmissionSelection, BacklogSnapshot, CPU_LIGHT_LEAVES, FootprintGuard,

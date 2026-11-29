@@ -1,0 +1,89 @@
+//! Authenticate and admit owner-local published-candidate recovery.
+
+mod admission;
+mod adoption;
+mod certified_rebase;
+mod completion;
+mod escalated_publication;
+mod handoff;
+mod identity;
+mod inline_publication;
+mod observation;
+mod proof;
+mod publication;
+mod published_owner;
+mod reconciliation;
+mod resident;
+mod resumed_recovery;
+mod successor;
+
+use chrono::Utc;
+use orbit_common::OrbitError;
+use orbit_common::security::release::sha256_hex;
+use orbit_store::contract::JobRunQuery;
+use orbit_types::task::{Task, TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::{
+    ActivityV2Spec, CommitObservationStatus, JobRun, JobRunState, JobV2, JobV2StepBody,
+    PipelineState, SOURCE_REPAIR_KEY, SOURCE_REPAIR_LINKED, SourceRepairAdmission,
+    SourceRepairBinding,
+};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+use crate::OrbitRuntime;
+use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
+use crate::runtime::run_input::carried_task_ids;
+use admission::source_repair_definition;
+use admission::{
+    RepairLink, digest, field, refuse, refuse_operator_decision, refuse_run_state,
+    run_evidence_digest, task_digest, task_pr_association,
+};
+use adoption::source_repair_adopted_binding_with;
+use certified_rebase::certified_rebase_tip;
+use completion::authenticate_quota_completion;
+use handoff::{observe_handoff_publication, observe_handoff_publication_with};
+use identity::bind_source_publication_with;
+use inline_publication::{
+    observe_inline_repair_lineage, observe_retained_patch, retained_patch_unchanged,
+};
+use observation::{
+    held_completion_retry_lineage, observe_escalated_publication_with, observe_held_retry_source,
+    observe_published_source,
+};
+use proof::authenticate_publication_chain_with;
+use published_owner::{
+    footprint_held_adopted_source_with, owner_source_identity, published_owner_requeue_record_with,
+    read_owner_publication_binding_with, require_current_requeue_source,
+    stopped_failed_requeue_source_with,
+};
+use reconciliation::{source_repair_linked_run, source_repair_reservation_digests};
+use resident::{
+    check_resident_delivery_recovery, require_resident_review_conflict,
+    submit_resident_quota_completion,
+};
+use resumed_recovery::{resumed_recovery, source_owner_unchanged};
+use successor::{
+    observe_source_successor, observe_successor_member, repairable_published_source,
+    source_successor_unchanged,
+};
+
+pub(crate) use admission::{
+    pipeline_conflict_source_repair_route, source_repair_request,
+    submit_resident_delivery_recovery, validate_source_repair_admission,
+};
+pub(crate) use completion::{
+    authenticate_published_completion, classify_published_completion, published_completion_policy,
+};
+pub(crate) use escalated_publication::{
+    escalated_publication_local_gate, escalated_publication_requeue_record_with,
+};
+pub(crate) use inline_publication::source_repair_retained_patch;
+pub(crate) use proof::{desktop_native_publication_proof, stopped_native_settlement_proof};
+pub(crate) use published_owner::PublishedResume;
+pub(crate) use published_owner::{
+    failure_handoff_local_gate, failure_handoff_requeue_record_with, held_forge_observation_source,
+    owner_publication_binding, owner_published_candidate, preservation_to_append_with,
+    published_owner_requeue_record, published_owner_requeue_refusal, published_resume,
+    read_owner_publication_binding, unbound_publication_on_record_with,
+};
+pub(crate) use resident::record_completion_core_quota_hold;

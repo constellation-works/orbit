@@ -52,7 +52,7 @@ impl TaskJobPort for OrbitRuntime {
                     .jobs()
                     .get_job_run(&run.run_id)?
                     .as_ref()
-                    .and_then(super::pr_repair::held_refusal);
+                    .and_then(crate::app::run::held_refusal);
                 // [ORB-26389] A held run never merges on the hold's own
                 // missing evidence: a later read must show a required check
                 // passed on the head, not merely none failed or pending. A
@@ -60,7 +60,7 @@ impl TaskJobPort for OrbitRuntime {
                 // whose read reports none required) reads as no blocker at
                 // all, which merged a held pull request before its CI ran.
                 needs_passed_check = true;
-                refusal.is_some_and(super::pr_repair::handed_back_hold)
+                refusal.is_some_and(crate::app::run::handed_back_hold)
             }
             _ => false,
         };
@@ -201,7 +201,7 @@ impl TaskJobPort for OrbitRuntime {
     }
 
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError> {
-        self.unbound_publication_on_record_with(task, None)
+        crate::app::run::unbound_publication_on_record_with(self, task, None)
     }
 
     fn observe_unbound_publication(
@@ -209,19 +209,19 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         history: &[TaskHistoryEntry],
     ) -> Result<bool, OrbitError> {
-        self.unbound_publication_on_record_with(task, Some(history))
+        crate::app::run::unbound_publication_on_record_with(self, task, Some(history))
     }
 
     fn check_failure_handoff_requeue(&self, task: &Task) -> Result<(), OrbitError> {
-        self.failure_handoff_local_gate(task).map(|_| ())
+        crate::app::run::failure_handoff_local_gate(self, task).map(|_| ())
     }
 
     fn check_escalated_publication_requeue(&self, task: &Task) -> Result<(), OrbitError> {
-        self.escalated_publication_local_gate(task).map(|_| ())
+        crate::app::run::escalated_publication_local_gate(self, task).map(|_| ())
     }
 
     fn held_forge_observation_resume(&self, task: &Task) -> Result<Option<String>, OrbitError> {
-        self.held_forge_observation_source(task)
+        crate::app::run::held_forge_observation_source(self, task)
     }
 
     fn candidate_validation_gates(&self) -> HostValidationGates {
@@ -275,7 +275,7 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         run_id: &str,
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        self.published_owner_requeue_record(task, run_id)
+        crate::app::run::published_owner_requeue_record(self, task, run_id)
     }
 
     fn published_requeue_identity_refusal(
@@ -283,14 +283,14 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         run_id: &str,
     ) -> Result<Option<OwnerSourceIdentityRefusal>, OrbitError> {
-        self.published_owner_requeue_refusal(task, run_id)
+        crate::app::run::published_owner_requeue_refusal(self, task, run_id)
     }
 
     fn failure_handoff_preservation(
         &self,
         task: &Task,
     ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-        self.failure_handoff_requeue_record_with(task, None, false)
+        crate::app::run::failure_handoff_requeue_record_with(self, task, None, false)
     }
 
     fn observe_failure_handoff_preservation(
@@ -298,14 +298,14 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         history: &[TaskHistoryEntry],
     ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-        self.failure_handoff_requeue_record_with(task, Some(history), true)
+        crate::app::run::failure_handoff_requeue_record_with(self, task, Some(history), true)
     }
 
     fn escalated_publication_preservation(
         &self,
         task: &Task,
     ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-        self.escalated_publication_requeue_record_with(task, None, false)
+        crate::app::run::escalated_publication_requeue_record_with(self, task, None, false)
     }
 
     fn observe_escalated_publication_preservation(
@@ -313,14 +313,14 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         history: &[TaskHistoryEntry],
     ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError> {
-        self.escalated_publication_requeue_record_with(task, Some(history), true)
+        crate::app::run::escalated_publication_requeue_record_with(self, task, Some(history), true)
     }
 
     fn conflict_source_repair_route(
         &self,
         task: &Task,
     ) -> Result<ConflictSourceRepairRoute, OrbitError> {
-        self.pipeline_conflict_source_repair_route(task)
+        crate::app::run::pipeline_conflict_source_repair_route(self, task)
     }
 
     fn preservation_append(
@@ -328,7 +328,7 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         entry: TaskHistoryEntry,
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        self.preservation_to_append_with(task, entry, None)
+        crate::app::run::preservation_to_append_with(self, task, entry, None)
     }
 
     fn observe_preservation_append(
@@ -337,7 +337,7 @@ impl TaskJobPort for OrbitRuntime {
         entry: TaskHistoryEntry,
         history: &[TaskHistoryEntry],
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        self.preservation_to_append_with(task, entry, Some(history))
+        crate::app::run::preservation_to_append_with(self, task, entry, Some(history))
     }
 
     fn inspection_default_crew(&self, tier: TaskComplexity) -> Result<Crew, OrbitError> {
@@ -417,19 +417,18 @@ impl TaskJobPort for OrbitRuntime {
         &self,
         task: &Task,
     ) -> Result<NativePublicationIdentity, OrbitError> {
-        self.desktop_native_publication_proof(task).map(Into::into)
+        crate::app::run::desktop_native_publication_proof(self, task).map(Into::into)
     }
 
     fn stopped_publication_identity(
         &self,
         task: &Task,
     ) -> Result<Option<NativePublicationIdentity>, OrbitError> {
-        Ok(self.stopped_native_settlement_proof(task)?.map(Into::into))
+        Ok(crate::app::run::stopped_native_settlement_proof(self, task)?.map(Into::into))
     }
 
     fn preserved_owner_settlement_pr(&self, task: &Task) -> Result<Option<u64>, OrbitError> {
-        Ok(self
-            .published_resume(task)?
+        Ok(crate::app::run::published_resume(self, task)?
             .filter(|resume| task.job_run_id.as_deref() == Some(resume.source_run_id.as_str()))
             .and_then(|resume| resume.pull_request)
             .and_then(|number| number.parse().ok()))
@@ -489,7 +488,7 @@ impl TaskJobPort for OrbitRuntime {
         actor: Option<&str>,
         claim_token: Option<&str>,
     ) -> Result<String, OrbitError> {
-        self.submit_resume_run(source_run_id, actor, claim_token)
+        crate::app::run::submit_resume_run(self, source_run_id, actor, claim_token)
             .map(|invoke| invoke.run_id)
     }
 

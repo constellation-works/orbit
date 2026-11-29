@@ -32,7 +32,7 @@ use super::{
     sort_tasks_for_automatic_dispatch,
 };
 use crate::OrbitRuntime;
-use crate::application::job::PublishedResume;
+use crate::app::run::PublishedResume;
 use crate::application::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::{
@@ -656,16 +656,18 @@ pub(super) fn backlog_snapshot_in_mode(
     let published_resumes: BTreeMap<String, PublishedResume> = backlog
         .iter()
         .filter(|_| mode == ShipMode::Pr)
-        .filter_map(|task| match runtime.published_resume(task) {
-            Ok(resume) => resume.map(|resume| (task.id.clone(), resume)),
-            Err(error) => {
-                tracing::warn!(
-                    "could not read {}'s preserved publication; it waits on its locks: {error}",
-                    task.id
-                );
-                None
-            }
-        })
+        .filter_map(
+            |task| match crate::app::run::published_resume(runtime, task) {
+                Ok(resume) => resume.map(|resume| (task.id.clone(), resume)),
+                Err(error) => {
+                    tracing::warn!(
+                        "could not read {}'s preserved publication; it waits on its locks: {error}",
+                        task.id
+                    );
+                    None
+                }
+            },
+        )
         .collect();
     // A no-diff claim holds no surface, but it still prevents a second
     // dispatch of its own task, independently of context-lock conflicts.

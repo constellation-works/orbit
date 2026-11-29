@@ -126,7 +126,7 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     reserving or readmitting a backlog task; a linked replay reconciles its
     existing run first. An unlinked reservation waits until the hold lifts.
   - **Cannot start a scheduled task.** Job resume
-    (`reclaim_task_for_resumed_run` in `application/job/resume/plan.rs`)
+    (`reclaim_task_for_resumed_run` in `app/run/resume/plan.rs`)
     readmits a `backlog` task only for a completion repair of a requeue made
     by its own lineage's final recovery, that is, a task that had already
     started. Source repair can also readmit `review`, `in-progress`, `blocked`,

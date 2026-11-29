@@ -447,9 +447,13 @@ fn successful_publication_requires_fresh_same_pr_implementation() {
             ..Default::default()
         }, None, Some("codex".into())).unwrap();
     assert!(
-        f.runtime
-            .submit_resume_run(&f.source.run_id, Some("operator"), None)
-            .is_err()
+        orbit_core::app::run::submit_resume_run(
+            &f.runtime,
+            &f.source.run_id,
+            Some("operator"),
+            None
+        )
+        .is_err()
     );
     assert!(
         orbit_core::test_support::EngineHost::new(&f.runtime)

@@ -3,7 +3,7 @@
 //! pass-output and readiness assertions. The scenarios live in the parent
 //! module, `out_of_run_auto_fix.rs`.
 
-use orbit_core::application::job::{TaskAutoFixError, TaskAutoFixRefusal};
+use orbit_core::app::run::{TaskAutoFixError, TaskAutoFixRefusal};
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, PullRequestBlockers};
 use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
@@ -601,8 +601,7 @@ impl Fixture {
 
     /// The single-task Fix PR readiness of `task`.
     pub(in super::super) fn fix_pr_readiness(&self, task: &str, completion_done: bool) -> Value {
-        self.runtime
-            .task_pr_auto_fix_readiness(task, completion_done)
+        orbit_core::app::run::task_pr_auto_fix_readiness(&self.runtime, task, completion_done)
             .unwrap()
     }
 
@@ -612,8 +611,12 @@ impl Fixture {
         task: &str,
         completion_done: bool,
     ) -> Result<Value, TaskAutoFixError> {
-        self.runtime
-            .start_task_pr_auto_fix(task, completion_done, Some("dashboard"))
+        orbit_core::app::run::start_task_pr_auto_fix(
+            &self.runtime,
+            task,
+            completion_done,
+            Some("dashboard"),
+        )
     }
 
     /// Asserts that Fix PR readiness and the dashboard start both refuse `leaf`

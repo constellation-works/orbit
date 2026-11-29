@@ -17,16 +17,16 @@
 mod refreshed_head;
 mod support;
 
-use super::*;
-use orbit_core::application::job::TaskAutoFixError;
+use orbit_core::app::run::TaskAutoFixError;
 use orbit_engine::Dispatch;
 use orbit_types::workflow::{DeliveryRefusal, PR_AUTO_FIX_ADMITTED_EVENT};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+
+use super::*;
 use support::*;
 
 pub(super) use support::{LeafEnd, Shelf, fixture, repair_skip, started};
-
-use std::sync::atomic::{AtomicUsize, Ordering};
-use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 /// Records `rounds` as the checkpoints of steps 4.. as production writes them:
 /// each is a Success, and a step that failed or never ran has no entry.

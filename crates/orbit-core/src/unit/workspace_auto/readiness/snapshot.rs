@@ -583,7 +583,7 @@ pub(super) fn readiness_snapshot_with_detail(
     }
     // Keep the existing live-repair entries and add the latest completed
     // pass's refusals. This is recorded history, never a new forge scan.
-    let mut repairs = match runtime.live_out_of_run_auto_fixes() {
+    let mut repairs = match crate::app::run::live_out_of_run_auto_fixes(runtime) {
         Ok(repairs) => repairs,
         Err(error) => {
             tracing::warn!("readiness shows no live out-of-run auto-fix: {error}");

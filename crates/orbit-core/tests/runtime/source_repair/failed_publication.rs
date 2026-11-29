@@ -114,9 +114,7 @@ fn failed_after_push_gets_fresh_authority_without_replaying_the_attempt() {
         .run_tool_as_human("orbit.workflow.run.resume", first_input)
         .unwrap();
     assert_eq!(old_replay["run_id"], id);
-    let error = f
-        .runtime
-        .submit_resume_run(id, Some("operator"), None)
+    let error = orbit_core::app::run::submit_resume_run(&f.runtime, id, Some("operator"), None)
         .unwrap_err();
     assert!(error.to_string().contains("one attempt"), "{error}");
     let next_head = generations::publish_and_cancel(&f, next_id, 2);

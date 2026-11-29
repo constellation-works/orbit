@@ -2249,9 +2249,8 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         source.created_at,
     );
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-    let submitted = runtime
-        .submit_resume_run(RUN_ID, Some("fixture"), None)
-        .unwrap();
+    let submitted =
+        orbit_core::app::run::submit_resume_run(&runtime, RUN_ID, Some("fixture"), None).unwrap();
     let resumed_ids = std::slice::from_ref(&submitted.run_id);
     orbit_core::app::run::wait_pipeline_runs(&runtime, resumed_ids, 10, 1, Some("fixture"))
         .unwrap();

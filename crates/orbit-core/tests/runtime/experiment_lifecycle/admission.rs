@@ -180,10 +180,13 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
                     .put(&f.runtime.workspace_id().unwrap(), &failed, None)
             })
             .unwrap();
-        let resumed = f
-            .runtime
-            .submit_resume_run(&first.run_id, Some("fixture"), None)
-            .unwrap();
+        let resumed = orbit_core::app::run::submit_resume_run(
+            &f.runtime,
+            &first.run_id,
+            Some("fixture"),
+            None,
+        )
+        .unwrap();
         orbit_core::app::run::wait_pipeline_runs(
             &f.runtime,
             std::slice::from_ref(&resumed.run_id),

@@ -150,10 +150,13 @@ use unresumable_requeue::{
 
 fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
     let f = Fixture::new();
-    let error = f
-        .runtime
-        .submit_resume_run(&f.source.run_id, Some("operator"), None)
-        .unwrap_err();
+    let error = orbit_core::app::run::submit_resume_run(
+        &f.runtime,
+        &f.source.run_id,
+        Some("operator"),
+        None,
+    )
+    .unwrap_err();
     assert!(
         error.to_string().contains("cancelled"),
         "generic resume retains its terminal-state boundary: {error}"
@@ -210,8 +213,7 @@ fn cancelled_candidate_requires_explicit_intent_and_continues_same_branch() {
             .contains("different input")
     );
     assert!(
-        f.runtime
-            .submit_resume_run(id, Some("operator"), None)
+        orbit_core::app::run::submit_resume_run(&f.runtime, id, Some("operator"), None)
             .unwrap_err()
             .to_string()
             .contains("one attempt")

@@ -157,10 +157,13 @@ impl Fixture {
 
     fn resume(&self, source: &JobRun) -> JobRun {
         orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-        let result = self
-            .runtime
-            .submit_resume_run(&source.run_id, Some("test"), None)
-            .unwrap();
+        let result = orbit_core::app::run::submit_resume_run(
+            &self.runtime,
+            &source.run_id,
+            Some("test"),
+            None,
+        )
+        .unwrap();
         orbit_core::app::run::wait_pipeline_runs(
             &self.runtime,
             std::slice::from_ref(&result.run_id),

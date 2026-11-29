@@ -1,8 +1,8 @@
 use super::entry::V2JobRunResult;
 use crate::OrbitRuntime;
 use crate::app::gc;
+use crate::app::run::ResumePlan;
 use crate::application::job::log_best_effort;
-use crate::application::job::resume::ResumePlan;
 use crate::runtime::audit::run::AuditStepOutcome;
 use orbit_common::OrbitError;
 use orbit_engine::JobOutcome;
@@ -90,7 +90,7 @@ impl OrbitRuntime {
                 .get(orbit_types::workflow::SOURCE_REPAIR_KEY)
                 .is_none()
         {
-            self.reconcile_resume_task_ownership(plan, &run.run_id)?;
+            crate::app::run::reconcile_resume_task_ownership(self, plan, &run.run_id)?;
         }
         Ok(())
     }

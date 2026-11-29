@@ -1,13 +1,13 @@
 use super::V2RunFinalizationOptions;
 use crate::OrbitRuntime;
+use crate::app::run::ResumePlan;
 use crate::app::run::{PipelineInvokeResult, PipelineSubmission};
 use crate::application::SYSTEM_AUDIT_IDENTITY;
 use crate::application::contracts::EngineHostPort;
-use crate::application::job::resume::ResumePlan;
 use crate::application::job::{
     JobAutoConcurrencyPort, JobAutomationPort, JobDrainPort, ReviewAdmissionHook,
 };
-use crate::application::job::{delivery, log_best_effort, resume};
+use crate::application::job::{delivery, log_best_effort};
 use crate::unit::crew_pool;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_engine::activity_job::load_job_asset;
@@ -130,7 +130,7 @@ impl OrbitRuntime {
         self.require_workspace_claim("orbit.job.replay", claim_token)?;
         let source = self.show_job_run(source_run_id)?;
         let mut input = source.input.clone().unwrap_or_else(|| json!({}));
-        let task_ids: Vec<String> = resume::task_ids_from_input(&input)
+        let task_ids: Vec<String> = crate::app::run::task_ids_from_input(&input)
             .unwrap_or_default()
             .into_iter()
             .collect();

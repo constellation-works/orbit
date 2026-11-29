@@ -766,9 +766,13 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
                 .contains("job step admission")
         );
         assert!(pull("before-resume").receipt.claim.is_none());
-        let resumed = runtime
-            .submit_resume_run(&source.run_id, Some("fixture"), None)
-            .unwrap();
+        let resumed = orbit_core::app::run::submit_resume_run(
+            &runtime,
+            &source.run_id,
+            Some("fixture"),
+            None,
+        )
+        .unwrap();
         let (socket, pid) = worker_socket(&listener, &resumed.run_id);
         jobs.mark_job_run_running(&resumed.run_id, Utc::now(), pid)
             .unwrap();

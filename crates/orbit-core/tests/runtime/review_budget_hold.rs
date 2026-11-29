@@ -193,9 +193,9 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
                 &fixture.repo.join("resume-worker-release"),
                 fixture.repo.clone(),
             );
-            let resumed = runtime
-                .submit_resume_run(run_id, Some("operator"), None)
-                .expect("review-reset then resume remains usable for a held local run");
+            let resumed =
+                orbit_core::app::run::submit_resume_run(runtime, run_id, Some("operator"), None)
+                    .expect("review-reset then resume remains usable for a held local run");
             orbit_core::app::run::execute_pipeline_run_worker(runtime, &resumed.run_id).unwrap();
             let next = runtime.show_job_run(&resumed.run_id).unwrap();
             assert_eq!(next.state, JobRunState::Success, "{:?}", next.steps);

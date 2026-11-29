@@ -230,7 +230,7 @@ fn a_run_option_adds_review_that_children_and_resumes_keep() {
     assert_ne!(plain["source"], "run-option", "{plain}");
 
     // A resume carries its persisted admission forward unchanged.
-    let _ = runtime.submit_resume_run(&resumed_from, Some("test"), None);
+    let _ = orbit_core::app::run::submit_resume_run(&runtime, &resumed_from, Some("test"), None);
     let resumed = submitted(&runtime, "task_auto_pipeline");
     assert_ne!(resumed, resumed_from, "the resume persisted a new run");
     assert_eq!(

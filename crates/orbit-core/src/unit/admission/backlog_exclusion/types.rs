@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::unknown_footprint::FootprintWait;
 use super::shared_base_repair::SharedBaseRepairWait;
-use crate::application::job::PublishedResume;
+use crate::app::run::PublishedResume;
 use crate::runtime::stored::locks::TaskLockOverlap;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -236,7 +236,7 @@ pub(crate) struct BacklogSnapshot {
     /// run's slots, so the wave applies them, not this filter.
     pub(crate) footprint_waits: BTreeMap<String, FootprintWait>,
     /// The admissible leaves whose next run resumes a publication a
-    /// final-recovery requeue preserved (`OrbitRuntime::published_resume`).
+    /// final-recovery requeue preserved (`crate::app::run::published_resume`).
     /// They adopt their existing branch and pull request without editing the
     /// working tree, so no context lock holds them back and none of their
     /// own selectors are reserved at admission; an agent edit they make

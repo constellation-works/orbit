@@ -43,7 +43,7 @@
 //! note shape plus the resume command). Leaving them `in-progress` hid work
 //! stranded by a host reboot behind a status identical to healthy in-flight
 //! work. The distinct event tells an operator to resume rather than diagnose,
-//! and resume re-admits the task (`application::job::resume`), so the block
+//! and resume re-admits the task (`app::run::submit_resume_run`), so the block
 //! costs the recovery path nothing. A host-manager stop is `held` with
 //! `operator_stopped` and uses that same interruption block: the worker was
 //! stopped, and `orbit job resume` recovers it.

@@ -2,7 +2,7 @@
 //!
 //! A final-recovery `requeue` that preserved its run's publication sends the
 //! task back to `backlog` with a branch and pull request the next run only
-//! has to adopt and complete (`OrbitRuntime::published_resume`). That run
+//! has to adopt and complete (`crate::app::run::published_resume`). That run
 //! does not edit the working tree before it adopts, so admission does not
 //! hold it behind other tasks' context locks on files its own published diff
 //! already changed:
@@ -97,7 +97,7 @@ pub(crate) fn deferred_footprint_reservation(
     let [task_id] = task_ids.as_slice() else {
         return Ok(None);
     };
-    let Some(resume) = rt.published_resume(&rt.get_task(task_id)?)? else {
+    let Some(resume) = crate::app::run::published_resume(rt, &rt.get_task(task_id)?)? else {
         return Ok(None);
     };
     let output = reserve_deferred_footprint(rt, input, agent, model, owner, conflicts.clone())?;

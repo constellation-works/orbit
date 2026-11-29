@@ -13,8 +13,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
+use crate::app::run::PublishedResume;
 use crate::application::host_labels;
-use crate::application::job::PublishedResume;
 use crate::application::task::{PilotAdmissionHold, standing_baseline_hold_from_history};
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
@@ -145,7 +145,8 @@ pub(crate) fn admit_pull_request(
         // run adopts and completes. A claim carries only candidates claims
         // kept, so a claimed leaf would implement it again and open a second
         // pull request beside the published one.
-        if let Some(hold) = published_resume_pull_hold(rt.published_resume(task)) {
+        if let Some(hold) = published_resume_pull_hold(crate::app::run::published_resume(rt, task))
+        {
             admission_holds.insert(task.id.clone(), hold);
             if let Some(cached) = history_cache.borrow().as_ref() {
                 history_by_task.insert(task.id.clone(), cached.clone());
@@ -413,7 +414,7 @@ fn live_local_delivery_runs(rt: &OrbitRuntime) -> Result<BTreeMap<String, String
 
 /// The pull hold for a task whose next run resumes the owner-local
 /// publication a requeue preserved (`resume`, read by
-/// `OrbitRuntime::published_resume`): only
+/// `crate::app::run::published_resume`): only
 /// the owner's own run adopts that branch and pull request. A record that
 /// cannot be read holds the task too, since claiming it could duplicate the
 /// published pull request; the owner's run refuses what it cannot
