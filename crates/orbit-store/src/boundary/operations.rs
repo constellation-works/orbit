@@ -106,6 +106,18 @@ impl TaskV2Store {
             .mutate_execution_claim_outcome(context, mutation_id, mutation)
     }
 
+    /// Apply a claim mutation with a guard inside its admission section.
+    pub fn mutate_execution_claim_guarded(
+        &self,
+        context: Option<&crate::contract::ClaimInvocation>,
+        mutation_id: &str,
+        mutation: &crate::contract::ClaimMutation,
+        guard: impl Fn() -> Result<(), OrbitError>,
+    ) -> Result<crate::contract::ClaimMutationOutcome, OrbitError> {
+        self.claim_boundary()?
+            .mutate_execution_claim_guarded(context, mutation_id, mutation, guard)
+    }
+
     /// Mid-run steering records for a claimed leaf.
     pub fn worker_claim_steering(
         &self,

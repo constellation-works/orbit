@@ -195,6 +195,31 @@ impl OrbitRuntime {
         )
     }
 
+    /// Refuse approval while a decision bound to the current task revision is open.
+    pub(crate) fn guard_open_approval_decision(&self, task: &Task) -> Result<(), OrbitError> {
+        use orbit_types::task::{DecisionBinding, DecisionRequestState};
+        if matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)
+            && let Some(request) = self
+                .task_decision_requests_in(
+                    task,
+                    &self.get_task_history(&task.id)?,
+                    &self.get_task_comments(&task.id)?,
+                    chrono::Utc::now(),
+                )?
+                .into_iter()
+                .find(|request| {
+                    request.state == DecisionRequestState::Open
+                        && matches!(request.binding, DecisionBinding::TaskRevision { .. })
+                })
+        {
+            return Err(OrbitError::InvalidInput(format!(
+                "Answer decision request `{}` before approving this task",
+                request.id
+            )));
+        }
+        Ok(())
+    }
+
     fn approve_task_locked(&self, id: &str, request: ApprovalRequest) -> Result<Task, OrbitError> {
         let (result, effects) = self.approve_task_deferring_effects(id, request)?;
         self.run_deferred_approval_effects(effects);
@@ -288,28 +313,8 @@ impl OrbitRuntime {
             let task = self.get_task(id)?;
             #[cfg(test)]
             self.apply_transition_read_hook(id)?;
-            if guard_open_decision
-                && matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)
-            {
-                use orbit_types::task::{DecisionBinding, DecisionRequestState};
-                if let Some(request) = self
-                    .task_decision_requests_in(
-                        &task,
-                        &self.get_task_history(id)?,
-                        &self.get_task_comments(id)?,
-                        chrono::Utc::now(),
-                    )?
-                    .into_iter()
-                    .find(|request| {
-                        request.state == DecisionRequestState::Open
-                            && matches!(request.binding, DecisionBinding::TaskRevision { .. })
-                    })
-                {
-                    return Err(OrbitError::InvalidInput(format!(
-                        "Answer decision request `{}` before approving this task",
-                        request.id
-                    )));
-                }
+            if guard_open_decision {
+                self.guard_open_approval_decision(&task)?;
             }
             if guard_run_ownership
                 && matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)

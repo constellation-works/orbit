@@ -156,6 +156,27 @@ impl TaskCommitBoundary {
         mutation_id: &str,
         mutation: &ClaimMutation,
     ) -> Result<ClaimMutationOutcome, OrbitError> {
+        self.mutate_execution_claim_inner(invocation, mutation_id, mutation, None)
+    }
+
+    /// Apply a claim mutation after checking a guard within the admission section.
+    pub fn mutate_execution_claim_guarded(
+        &self,
+        invocation: Option<&ClaimInvocation>,
+        mutation_id: &str,
+        mutation: &ClaimMutation,
+        guard: impl Fn() -> Result<(), OrbitError>,
+    ) -> Result<ClaimMutationOutcome, OrbitError> {
+        self.mutate_execution_claim_inner(invocation, mutation_id, mutation, Some(&guard))
+    }
+
+    fn mutate_execution_claim_inner(
+        &self,
+        invocation: Option<&ClaimInvocation>,
+        mutation_id: &str,
+        mutation: &ClaimMutation,
+        guard: Option<&dyn Fn() -> Result<(), OrbitError>>,
+    ) -> Result<ClaimMutationOutcome, OrbitError> {
         let auth = invocation.ok_or_else(|| invalid("claim invocation context required"))?;
         if [mutation_id, &auth.task_id, &auth.claim_id, &auth.machine_id]
             .iter()
@@ -186,7 +207,7 @@ impl TaskCommitBoundary {
             .store
             .task_coordination_row(&self.workspace_id, RECEIPT, &receipt_id)?
             .is_some();
-        let replayed = if recorded {
+        let replayed = if recorded && guard.is_none() {
             self.enter_ordinary(|| self.replay_claim_receipt(auth, mutation, &receipt_id, &input))?
         } else {
             None
@@ -196,8 +217,12 @@ impl TaskCommitBoundary {
                 result,
                 committed: false,
             },
-            None => self
-                .with_admission(|| self.mutate_claim_locked(auth, mutation, &receipt_id, input))?,
+            None => self.with_admission(|| {
+                if let Some(guard) = guard {
+                    guard()?;
+                }
+                self.mutate_claim_locked(auth, mutation, &receipt_id, input)
+            })?,
         };
         // Each settlement sweeps receipts past retention, outside the section.
         if !outcome.result.phase.is_unsettled() {
