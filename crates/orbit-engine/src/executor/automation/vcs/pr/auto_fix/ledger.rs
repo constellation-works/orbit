@@ -139,8 +139,10 @@ pub(in crate::executor::automation::vcs::pr) fn record_base_path<H: RunLifecycle
 
 /// Persist the inherited-failure hold: a one-line note and the full record as
 /// the decision. A hold already recorded for the same failed head, landed
-/// base and failing checks, in any storage shape, is not recorded again. A
-/// minimal hold never stands in for the proven failure on the same base: the
+/// base and failing checks, in any storage shape, is not recorded again, nor
+/// is a re-read whose proven failures an earlier hold on that head and base
+/// already retains. A minimal hold never stands in for the proven failure on
+/// the same base, and a hold never stands in for a check it did not prove: the
 /// evidence-bearing record is written after it.
 pub(in crate::executor::automation::vcs::pr) fn record_base_red<H: RunLifecycle + ?Sized>(
     host: &H,
@@ -159,7 +161,8 @@ pub(in crate::executor::automation::vcs::pr) fn record_base_red<H: RunLifecycle 
                     || (held.failed_head == record.failed_head
                         && held.landed_base.is_some()
                         && held.landed_base == record.landed_base
-                        && (held.retains_failure_evidence() || !record.retains_failure_evidence()))
+                        && (!record.retains_failure_evidence()
+                            || (held.retains_failure_evidence() && held.covers_failures(record))))
             })
         },
     )

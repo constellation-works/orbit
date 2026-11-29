@@ -4583,7 +4583,7 @@ fn open_moved_base_ci(row: &std::path::Path) {
 fn auto_fix_holds_an_inherited_failure_until_the_base_proves_it() {
     auto_fix_table(
         "auto_fix::auto_fix_holds_an_inherited_failure_until_the_base_proves_it",
-        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_stays_red pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
+        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_stays_red pending_tip_new_red pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
         |case, row| {
             let _timer = RowTimer::start(case);
             inherited_failure_case(row, case);
@@ -4597,6 +4597,10 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
     let host = std::rc::Rc::new(host);
     let shared = "error[E0433]: cannot find module `broken_base`\n";
     let pair = case.starts_with("pending_tip");
+    // The tip stays red on both checks; `pending_tip_new_red` first reads only
+    // `test` failing on the pull request, then `lint` as well, all on the
+    // same head and base commits.
+    let stays_red = matches!(case, "pending_tip_stays_red" | "pending_tip_new_red");
     let failing: &[(&str, &str)] = if pair {
         &[("test", "failure"), ("lint", "failure")]
     } else {
@@ -4631,7 +4635,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
                 stage_commit_jobs(&fx, &fork_point, 2, None);
                 stage_commit_jobs(&fx, &fork_point, 3, Some(failing));
             }
-            if case != "pending_tip_stays_red" {
+            if !stays_red {
                 stage_commit_jobs(
                     &fx,
                     &tip,
@@ -4652,6 +4656,9 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
     match (&green, pair) {
         (Some(_), true) => fx.script_checks(&[rollup, rollup, rollup, "success"]),
         (Some(_), false) => fx.script_checks(&[rollup, "success"]),
+        (None, _) if case == "pending_tip_new_red" => {
+            fx.script_checks(&["failure", "failure", "failure", rollup]);
+        }
         (None, _) => fx.script_checks(&[rollup]),
     }
     if case == "skipped_tip_green_parent" {
@@ -4819,7 +4826,36 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         );
         assert!(!is_check_repair(&error), "{case}: {error}");
         assert!(refresh.is_none(), "{case}: no green base, no refresh");
-        if case == "pending_tip_stays_red" {
+        if case == "pending_tip_new_red" {
+            // A later poll proves `lint` red on the same head and base commits:
+            // its proof is retained beside the earlier `test` proof, once.
+            let proven = base_red
+                .iter()
+                .filter(|record| record.retains_failure_evidence())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                proven
+                    .iter()
+                    .map(|record| record.failing_check_names())
+                    .collect::<Vec<_>>(),
+                [vec!["test"], vec!["lint", "test"]],
+                "{case}: the new red check is retained once: {base_red:?}"
+            );
+            assert!(polls >= 5, "{case}: the new proof was repeated ({polls})");
+            for record in proven {
+                assert_eq!(record.failed_head, fx.candidate, "{case}");
+                assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
+                for check in record.checks.as_ref().unwrap() {
+                    assert_eq!(check["base_commit"], tip.as_str(), "{case}: {check}");
+                    assert!(
+                        check["signature"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("broken_base")),
+                        "{case}: {check}"
+                    );
+                }
+            }
+        } else if case == "pending_tip_stays_red" {
             // The pending observation may write one minimal hold; the proven
             // matching failure on the same base must still write its evidence,
             // once, however many polls repeat it.
