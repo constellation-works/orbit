@@ -111,9 +111,5 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 ## Task References
 
 - [ORB-30319] — Designed host onboarding from the dashboard.
-- [ORB-30349] — Builds step 1, the membership view.
-- [ORB-30350] — Builds step 2, the replica readiness report.
-- [ORB-30351] — Builds step 3, the register action.
-- [ORB-30352] — Builds step 4, the control that starts pulling.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

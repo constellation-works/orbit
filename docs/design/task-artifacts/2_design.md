@@ -4,7 +4,7 @@ type: design
 title: "Task Artifacts — Design"
 owner: codex
 created_date: 2026-05-10
-updated_date: 2026-11-08
+updated_date: 2026-11-29
 last_validated: 2026-11-08
 status: Draft
 feature: task-artifacts
@@ -140,6 +140,8 @@ files:
 ```
 
 Manifest paths are stored in canonical relative form: slash-separated, no absolute paths, no `..`, no `.`, and no leading `./`. Writers that ingest hand-authored manifests should normalize a leading `./` before validation. SHA-256 values are lowercase hex; writer code should format digest bytes with lowercase hex (`{:x}`).
+
+Manifest-based reads verify blob size and digest under the shared bundle lock and refuse an interrupted commit; [ORB-24604] unified this path.
 
 Task artifact discovery surfaces (`orbit.task.show` with `field: "artifacts"`, `orbit task show <ID> --fields artifacts`) emit bounded metadata only (path, media type, size, attribution); storage and API DTOs must not require UTF-8, and artifact payload bytes are retrieved on demand through `orbit.task.artifact` action `get` or the dashboard download route.
 
@@ -453,5 +455,6 @@ Binary artifacts increase storage flexibility and require stronger validation. C
 - [ORB-11365] — Added the bounded artifact read surface, image presentation classification, and the dashboard image preview.
 - [ORB-14345] — Persist artifacts before task documents and history so an artifact refusal leaves metadata unchanged.
 - [ORB-22425] — Bound tracked landing action lock wait tails by waiting on an in-flight bundle writer before index repair.
+- [ORB-24604] — Unified verified manifest blob reads and their locking and corruption handling.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

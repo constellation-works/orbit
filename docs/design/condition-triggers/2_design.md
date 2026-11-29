@@ -2,7 +2,7 @@
 title: Condition Triggers — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 last_validated: 2026-11-03
 status: Draft
 feature: condition-triggers
@@ -321,8 +321,9 @@ for a correct result.
   proposed in automation-triggers §2). A lap that can't finish says so in explain.
   Aggregates, host samples and cross-reads are computed once per pass per workspace.
 - **Expression limits.** Each expression is capped at 4 KiB of source and 200 AST
-  nodes, with no more than 2 nested comprehensions. Each evaluation gets a
-  per-evaluation cost limit. Comprehensions (`all`, `exists`, `map`, `filter`) can
+  nodes, with no more than 2 nested comprehensions. The design requires each
+  evaluation to have a cost limit; [ORB-30462] tracks the missing runtime backstop.
+  Comprehensions (`all`, `exists`, `map`, `filter`) can
   only range over bounded lists (`task.tags`, `task.dependencies`).
 - **File roots.** Each root has `max_depth` (default 2, max 8) and `max_files`
   (default 10,000). Symlinks are not followed. Hidden files and partial-download
@@ -651,8 +652,9 @@ honest; a static proof would not be.
     current.
   - `orbit routine list` and `orbit auto-task list` show the last fire and the last
     skip with its reason.
-  - The dashboard Automation view lists condition definitions with matches, arm
-    states, grants and recent fires.
+  - The dashboard Automation view shows armed, holding, waiting and fired counts,
+    the last fire and last skip. Match detail is available through `orbit automation
+    explain`; grant visibility is proposed with phase 5.
 - **Where skips are recorded.** Skips keep stable reason codes, as the existing
   diagnostics do: `unknown`, `holding`, `cooldown`, `fire_cap`, `grant_missing`,
   `grant_stale`, `loop_suspected`, `oscillating`, `match_storm`, `root_too_large`
@@ -982,7 +984,7 @@ What is missing:
   The selected route is described in
   [Human-decision-channel §13](../human-decision-channel/2_design.md#137-condition-triggers-notify)
   and recorded in [The channel's notice is the fleet notice](../human-decision-channel/4_decisions.md#the-channels-notice-is-the-fleet-notice):
-  `notify` posts a `warn` fleet notice for the channel to deliver. This reuses the
+  `notify` posts a `warn` fleet notice for the channel to deliver, as designed by [ORB-29992]. This reuses the
   fleet-notice record, with no separate decision-store record or transport. The existing
   `orbit-decision-mail` transport delivers decision requests and digests, not these notices.
   The route is still proposed work. This phase must settle a system author for a notice no
@@ -1150,9 +1152,9 @@ target: job:media_ingest_pipeline    # workspace-defined
 - **Latency is one cadence.** It is 60 seconds by default, plus the hold, plus about
   2 settle windows for files. Phase 6 hints shorten it but don't guarantee it.
 - **The Rust CEL checker.** Load-time checking depends on a checker the Rust crates
-  may not fully ship. Phase 1 may have to write one for the admitted subset, and
-  that checker is Orbit-owned code with its own bugs. Either way, the evaluator's
-  per-evaluation cost limit is the backstop.
+  lacks a type checker. Phase 1 shipped an Orbit-owned checker for the admitted
+  subset, which can have its own bugs. The designed per-evaluation cost limit is
+  not yet enforced; [ORB-30462] tracks that missing backstop.
 - **The task prefilter rules out some conditions.** A condition with no status or tag
   constraint is refused. That is deliberate (cost), but "any task whose crew is X"
   must name the statuses it cares about.
@@ -1274,6 +1276,7 @@ Daniel's answers, folded into the sections named:
 
 ## Task References
 
+- [ORB-30462] — Tracks the missing per-evaluation cost limit.
 - [ORB-29992] — proposes delivering `notify` as a fleet notice through the decision channel.
 - [ORB-19990] — shipped phase 1: CEL schema, load-time checking and `orbit automation explain`.
 - [ORB-20156] — shipped phase 2: firing for task and workspace scopes, `when:` guards, chains and `clear-stall`.

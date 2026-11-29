@@ -4,7 +4,7 @@ type: design
 title: "Task Artifacts — Decisions"
 owner: codex
 created_date: 2026-05-10
-updated_date: 2026-11-02
+updated_date: 2026-11-29
 last_validated: 2026-10-11
 status: Draft
 feature: task-artifacts
@@ -396,7 +396,7 @@ boundary.
 ## Task References
 
 - [ORB-00273] — Bind the retired review-thread hook to the active task.
-- [ORB-10332] — Retire review-thread task surfaces and leave their legacy sidecars inert.
+- [ORB-10332] — Provided the oversized history note used as the compaction example.
 - [ORB-10343] — Bound failure-history notes while retaining a command to retrieve the full durable error.
 - [ORB-10458] — Backfill design decision narratives into the former ADR store; preserve their provenance.
 - [ORB-10579] — Correct GPT pricing and cached-input accounting, cited as orchestration-cost context.

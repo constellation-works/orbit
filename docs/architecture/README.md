@@ -114,7 +114,7 @@ flowchart BT
   runtime[orbit-runtime] --> common & config & engine & exec & policy & search & store & tools & types
   mcp[orbit-mcp] --> common & registry & tools & types
   core[orbit-core] --> automation & clock & common & config & engine & exec & registry & runtime & search & store & tools & types
-  cmd[orbit-cmd] --> common & config & core & mcp & registry & store & tools & types
+  cmd[orbit-cmd] --> common & config & core & mcp & registry & runtime & store & tools & types
   web[orbit-web] --> auth & cmd & common & config & core & registry & types
   cli[orbit-cli] --> cmd & common & config & core & mcp & registry & types & web
 ```
