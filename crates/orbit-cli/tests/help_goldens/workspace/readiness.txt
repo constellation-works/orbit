@@ -1,0 +1,36 @@
+Report whether this replica checkout can pull work from its owner
+
+Usage: orbit workspace readiness [OPTIONS]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Global options (see 'orbit --help' for descriptions):
+  --root <ROOT>
+  --workspace <SELECTOR>
+  --format <MODE>
+  --json
+  --header
+
+Run in a replica checkout. Each row reads a check Orbit already has and reports its state
+(pass, warn, fail or skipped), the check's message and, when there is one, the command that
+fixes it:
+
+  registered   the registry names this checkout a replica and its owner
+  owner-host   `orbit doctor`'s hosts row: an entry for the owner, reachable, same protocol
+  owner-probe  the owner preflight `orbit run auto --pull` runs: the owner admits this replica
+  forge        `orbit doctor`'s forge-remote row
+  providers    `orbit doctor`'s provider-auth rows: no account excluded after a login failure
+  clock        `orbit doctor`'s clock-unit row: the scheduler unit is installed and armed
+  pull         `orbit doctor`'s pull-gates, pull-protocol and pull-settlements rows
+  drain        whether a pull window is live (informational)
+
+Exits 1 when a row fails. An owner checkout is refused with its role
+(`not_replica_checkout`). A checkout that is not registered is refused before the report
+runs and told to run `orbit workspace init`; register a replica with
+`orbit workspace init --role replica --owner <owner-machine-id>`.
+
+Examples:
+  orbit workspace readiness
+  orbit workspace readiness --json

@@ -56,8 +56,14 @@ the two can disagree. `forge`, `providers`, `clock` and `pull` read the matching
 `orbit doctor` rows (`forge-remote`, `provider-auth`, `clock-unit` and
 `pull-*`); `owner-probe` is the owner preflight `orbit run auto --pull` runs. It
 exits 1 when a row fails; `--json` prints the same report as the
-dashboard's `GET /api/workspaces/<id>/replica-readiness`. An owner or
-unregistered checkout is refused with its role (`not_replica_checkout`).
+dashboard's `GET /api/workspaces/<id>/replica-readiness`, which takes a
+registered workspace ID (an unknown ID is a 404).
+
+An owner checkout is refused with `not_replica_checkout` and its role
+(`owner`). A checkout that is not registered fails the write-free open before
+the report with a `workspace_error` that tells you to run `orbit workspace
+init`. Register a replica with
+`orbit workspace init --role replica --owner <owner-machine-id>`.
 
 `workspace role` validates or reasserts an existing role; it is not a takeover
 or role-conversion command. A replica must not originate owner-only task
