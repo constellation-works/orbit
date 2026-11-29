@@ -152,9 +152,12 @@ pub(in crate::executor::automation::vcs) fn recover<
         || status.merge_state_status.as_deref() != Some("BLOCKED")
         || !matches!(classify_pr_state(status), PrMergeState::Blocked(_))
         || !status.status_checks.as_ref().is_some_and(|checks| {
-            checks
-                .iter()
-                .all(|check| check.state == Some(CheckState::Passed))
+            // [ORB-30362] An empty or null rollup has no passed check, so
+            // "every check passed" must not hold vacuously for it.
+            !checks.is_empty()
+                && checks
+                    .iter()
+                    .all(|check| check.state == Some(CheckState::Passed))
         })
     {
         return Ok(RefreshStep::None);

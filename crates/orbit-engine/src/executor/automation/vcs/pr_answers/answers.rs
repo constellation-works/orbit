@@ -61,7 +61,8 @@ pub struct PullRequestStatus {
     /// is not a draft, so an older answer that omits the field stays ready.
     pub(crate) is_draft: bool,
     pub(crate) review_decision: ReviewDecision,
-    /// `None` when the provider reported no readable rollup.
+    /// `None` when the rollup is absent or malformed. An empty or `null`
+    /// rollup is `Some` with no checks: no check has been reported yet.
     pub(crate) status_checks: Option<Vec<StatusCheck>>,
     /// The provider's answer as received, for allowlisted diagnostic projection.
     /// No decision may read it, and it must not be persisted wholesale.
@@ -127,10 +128,7 @@ impl PullRequestStatus {
             merge_state_status: exact("mergeStateStatus"),
             is_draft: pull_request.get("isDraft") == Some(&Value::Bool(true)),
             review_decision: ReviewDecision::parse(pull_request.get("reviewDecision")),
-            status_checks: pull_request
-                .get("statusCheckRollup")
-                .and_then(Value::as_array)
-                .map(|checks| checks.iter().map(StatusCheck::parse).collect()),
+            status_checks: status_check_rollup(pull_request.get("statusCheckRollup")),
             raw: pull_request,
         }
     }
@@ -693,6 +691,18 @@ fn failed_check_history(commit: &Value) -> Option<BTreeSet<String>> {
         }
     }
     Some(failed)
+}
+
+/// The rollup's checks. GitHub reports `null` for a head with no check run or
+/// status yet, a new pull request's normal state, so `null` reads as no
+/// reported checks, the same as an empty list [ORB-30362]. An absent or
+/// non-list value is unreadable.
+fn status_check_rollup(rollup: Option<&Value>) -> Option<Vec<StatusCheck>> {
+    match rollup? {
+        Value::Null => Some(Vec::new()),
+        Value::Array(checks) => Some(checks.iter().map(StatusCheck::parse).collect()),
+        _ => None,
+    }
 }
 
 fn reported(value: Option<&Value>) -> Option<String> {

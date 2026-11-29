@@ -1749,7 +1749,7 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
     const CASES: &str = "optional empty_contexts null_contexts missing_contexts bounded_redacted \
         bounded_reason optional_failed_required_pending administrative review review_failed \
         draft_failed contradiction_failed missing_state changes_requested unknown_review \
-        unreadable_rollup auth foreign_policy foreign_commit missing_policy missing_policy_head \
+        null_rollup unreadable_rollup auth foreign_policy foreign_commit missing_policy missing_policy_head \
         truncated unknown_check contradiction head_changed base_changed policy_changed timeout \
         changing_checks_timeout cancelled owed neutral skipped owed_absent owed_foreign \
         required_neutral required_skipped";
@@ -1813,7 +1813,17 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
             }
             "changes_requested" => patch["reviewDecision"] = json!("CHANGES_REQUESTED"),
             "unknown_review" => patch["reviewDecision"] = json!(42),
-            "unreadable_rollup" => patch["statusCheckRollup"] = Value::Null,
+            // [ORB-30362] A null rollup is a head with no check reported yet:
+            // the pending required check keeps the wait within its budget.
+            "null_rollup" => {
+                (patch["statusCheckRollup"], exp_waits, reason) = (Value::Null, 2, "within 10s")
+            }
+            "unreadable_rollup" => {
+                (patch["statusCheckRollup"], reason) = (
+                    json!({"unexpected": true}),
+                    "status check rollup is unreadable",
+                )
+            }
             "auth" => (policy, reason) = (json!("auth"), "HTTP 401"),
             "foreign_policy" => {
                 (policy, reason) = (pending_policy("foreign", "QUEUED", true), "current head")
@@ -1941,8 +1951,14 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
                     "{case}"
                 );
             }
-            "unreadable_rollup" => {
+            "null_rollup" => {
                 assert_eq!(obs["pr"]["rollup"]["state"], "null");
+                assert_eq!(req["outcome"], "parsed");
+                assert_eq!(req["contexts"]["items"][0]["state"], "Pending");
+                assert_eq!(obs["classification"]["value"], "pending");
+            }
+            "unreadable_rollup" => {
+                assert_eq!(obs["pr"]["rollup"]["state"], "unreadable");
                 assert_eq!(req["state"], "not_collected");
             }
             "bounded_reason" => {
@@ -1978,7 +1994,9 @@ fn owner_landing_pending_evidence_never_extends_refusal_or_merge_authority() {
         }
         let reads = match case {
             c if ZERO_READS.split_whitespace().any(|z| z == c) => 0,
-            "timeout" | "changing_checks_timeout" | "optional" | "owed_foreign" => exp_waits,
+            "timeout" | "changing_checks_timeout" | "null_rollup" | "optional" | "owed_foreign" => {
+                exp_waits
+            }
             "head_changed" | "base_changed" => 1,
             _ => exp_waits + 1,
         };

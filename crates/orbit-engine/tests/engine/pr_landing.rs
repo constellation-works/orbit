@@ -341,7 +341,10 @@ status() {
             fi ;;
         review_required) merge_state=BLOCKED; review=REVIEW_REQUIRED; rollup=$(check success) ;;
         # A freshly pushed head before the provider has queued any check.
-        unreported) merge_state=BLOCKED; rollup='' ;;
+        # `unreported_null` is the same head with a null rollup [ORB-30362].
+        unreported|unreported_null) merge_state=BLOCKED; rollup='' ;;
+        # A rollup that is neither a list nor null (see `rollup_json` below).
+        malformed_rollup) merge_state=BLOCKED; rollup='' ;;
         dirty) merge_state=DIRTY; rollup=$(check success) ;;
         dirty_failure) merge_state=DIRTY; rollup=$(check failure) ;;
         closed) state=CLOSED; merge_state=CLEAN; rollup=$(check success) ;;
@@ -365,8 +368,15 @@ status() {
             *) echo "fake gh: unknown draft merge state '$merge_state'" >&2; exit 2 ;;
         esac
     fi
-    printf '{"number":42,"state":"%s","isDraft":%s,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":"%s","statusCheckRollup":[%s],"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":null,"url":"%s"}\n' \
-        "$state" "$is_draft" "$merged_at" "$merge_state" "$review" "$rollup" "$pr_head" "$reported_head" "$pr_base" "$url"
+    # The rollup as GitHub serializes it: a list, `null` for a new head with no
+    # check yet [ORB-30362], or an object that is neither a list nor null.
+    rollup_json="[$rollup]"
+    case "$observed" in
+        unreported_null) rollup_json=null ;;
+        malformed_rollup) rollup_json='{"unexpected":true}' ;;
+    esac
+    printf '{"number":42,"state":"%s","isDraft":%s,"mergedAt":%s,"mergeable":"MERGEABLE","mergeStateStatus":"%s","reviewDecision":"%s","statusCheckRollup":%s,"headRefName":"%s","headRefOid":"%s","baseRefName":"%s","mergeCommit":null,"url":"%s"}\n' \
+        "$state" "$is_draft" "$merged_at" "$merge_state" "$review" "$rollup_json" "$pr_head" "$reported_head" "$pr_base" "$url"
 }
 create() {
     attempt=$(awk '$0 == "pr create" { n++ } END { print n }' "$forge/calls")
@@ -842,7 +852,7 @@ if [ -f "$forge/gates" ]; then
             case "$2" in
                 *'/rules/branches/'*) echo '[]'; exit ;;
                 *'/check-runs?'*)
-                    if [ "$observed" = unreported ]; then echo '{"total_count":0,"check_runs":[]}'; exit; fi
+                    if [ "$observed" = unreported ] || [ "$observed" = unreported_null ]; then echo '{"total_count":0,"check_runs":[]}'; exit; fi
                     printf '{"total_count":1,"check_runs":[{"id":1,"name":"test","head_sha":"%s","app":{"id":900},"status":"completed","conclusion":"success"}]}\n' "$head"
                     exit ;;
                 *'/status?'*) printf '{"sha":"%s","repository":%s,"total_count":0,"statuses":[]}\n' "$head" "$repo"; exit ;;
@@ -3581,7 +3591,20 @@ fn required_checks_the_head_has_not_reported_are_awaited_before_completion(sandb
     for (case, checks, policy, max_wait, reads, refusal) in rows_by_name! {
         "appears" => (&["unreported", "unreported", "success"][..], true, 30, 4, None);
         "never" => (&["unreported"][..], true, 10, 2, Some("timed out after 10s"));
-        "unreadable" => (&["unreported"][..], false, 60, 5, Some("required reviews or checks are not satisfied"))
+        "unreadable" => (
+            &["unreported"][..], false, 60, 5,
+            Some("required reviews or checks are not satisfied")
+        );
+        // [ORB-30362] A null rollup is a new head with no check yet: it waits like an empty one.
+        "null appears" => (
+            &["unreported_null", "unreported_null", "success"][..], true, 30, 4, None
+        );
+        "null never" => (&["unreported_null"][..], true, 10, 2, Some("timed out after 10s"));
+        // A rollup that is neither a list nor null still refuses as unreadable.
+        "malformed rollup" => (
+            &["malformed_rollup"][..], true, 30, 1,
+            Some("status check rollup is unreadable")
+        )
     } {
         let (fx, host) = fx_host(sandbox);
         open_for_completion(&fx, &host);
