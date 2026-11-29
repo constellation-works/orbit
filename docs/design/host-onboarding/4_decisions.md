@@ -16,11 +16,11 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Decisions
 
-Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". None is built.
+Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". The membership view is built; later steps remain.
 
 ## The full flow, view first
 
-**Recorded:** 2026-11 · approved by Daniel on 2026-11-29 ("Approve both"), not built
+**Recorded:** 2026-11 · approved by Daniel on 2026-11-29 ("Approve both"); membership view built
 
 **Context.** The request offered three scopes: a dashboard flow that registers a replica and checks it, a view of every host and workspace pair with the command to run, or the command line only. On 2026-11-29 a macOS host was missing from a workspace with two macOS-only tasks waiting, and joining it took four commands and three values copied by hand.
 
@@ -32,6 +32,12 @@ The view alone would show the gap and leave every fix in a terminal on another m
 
 - The gap is visible after step 1, with nothing new that writes.
 - Cost: four steps of work, and one more write path through the forward to keep correct.
+
+## Offline host membership clarification
+
+**Recorded:** 2026-11-29 · chief clarification
+
+The probe still runs (`crates/orbit-cmd/src/hosts/remote.rs:32-36`), but drops an operator-marked offline host's `UnreachableDestination` detail at lines 53–55. The view therefore shows `marked offline` in its header and the membership its existing data holds, or `unknown`, without a connection error. Hosts not marked offline retain their connection error. Existing fields and the probe remain unchanged; no storage is added.
 
 ## The target host registers itself, through the host forward
 

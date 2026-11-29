@@ -226,6 +226,10 @@ fn project_local_workspaces(
                     workspace.owner_machine_id.clone()
                 },
                 status: workspace.status.to_string(),
+                base_branch: workspace.base_branch.clone(),
+                ship_mode: orbit_types::workflow::resolved_ship_mode(workspace)
+                    .as_input_value()
+                    .to_string(),
             })
         })
         .collect()

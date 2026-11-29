@@ -127,5 +127,9 @@ pub(super) fn remote_workspace(workspace: &Workspace, host_machine_id: &str) -> 
         role: if replica { "replica" } else { "owner" },
         owner_machine_id: workspace.owner_machine_id.clone(),
         status: workspace.status.to_string(),
+        base_branch: workspace.base_branch.clone(),
+        ship_mode: orbit_types::workflow::resolved_ship_mode(workspace)
+            .as_input_value()
+            .to_string(),
     }
 }
