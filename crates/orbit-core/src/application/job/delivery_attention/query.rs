@@ -81,15 +81,21 @@ impl OrbitRuntime {
             let newest = runs
                 .iter()
                 .find(|run| history::single_task(run, &row.task.id));
+            // A healthy open head retires an old delivery warning only when
+            // it moved after the newest run ended. An unchanged head (for
+            // example after a rejected before-landing review) or one whose
+            // movement is unknown keeps the failed run and its step visible.
+            if let Some(activity_at) = review.healthy.get(&row.task.id)
+                && !newest.is_some_and(|run| {
+                    history::run_failed(run) && !activity_at.is_some_and(|at| at > run.recency_at())
+                })
+            {
+                continue;
+            }
             // Detail has always treated any carried live run, including a
             // multi-task repair, as repairing within this task's window.
             let repairing = runs.iter().any(is_live);
-            let failed = newest.filter(|run| {
-                matches!(
-                    run.state,
-                    JobRunState::Failed | JobRunState::Timeout | JobRunState::Interrupted
-                )
-            });
+            let failed = newest.filter(|run| history::run_failed(run));
             let step = failed.and_then(|run| failed_step_id(self, run));
             if let Some(value) = value::delivery_attention_value(
                 &row.task,
@@ -172,12 +178,13 @@ impl OrbitRuntime {
                     read.cleared.insert(row.task.id.clone());
                 }
                 Ok(Some(ReviewDelivery::Open(head))) => {
+                    let head_activity = head.activity_at;
                     match stalled_review(row, number, head, now) {
                         Ok(Some(stalled)) => {
                             read.stalled.insert(row.task.id.clone(), stalled);
                         }
                         Ok(None) => {
-                            read.cleared.insert(row.task.id.clone());
+                            read.healthy.insert(row.task.id.clone(), head_activity);
                         }
                         Err(error) => read.errors.push((row.task.id.clone(), error)),
                     }

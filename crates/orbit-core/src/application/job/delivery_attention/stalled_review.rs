@@ -29,6 +29,10 @@ struct Stop {
 pub(crate) struct ReviewDeliveryRead {
     pub(crate) stalled: BTreeMap<String, StalledReviewDelivery>,
     pub(super) cleared: BTreeSet<String>,
+    /// Open heads with no current stop, conflict or failed required check,
+    /// mapped to when the head last moved. A failed delivery run is only
+    /// superseded when the head moved after it.
+    pub(super) healthy: BTreeMap<String, Option<DateTime<Utc>>>,
     pub(crate) errors: Vec<(String, OrbitError)>,
 }
 
