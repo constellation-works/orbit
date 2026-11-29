@@ -3687,6 +3687,10 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
     // sibling must not become candidate-owned because of it.
     let fork_jobs: &[(&str, &str)] = if case.starts_with("candidate_owned_pair") {
         &[("test", "success"), ("lint", "success")]
+    } else if case == "known_red_beside_green_base" {
+        // `test` failed at the fork point and passes on the tip: its entry
+        // stays in the evidence as a passing job, not as an inherited failure.
+        &[("test", "failure")]
     } else {
         &[("test", "success")]
     };
@@ -3733,6 +3737,40 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
         );
         assert_eq!(base_red, 1, "{case}: one pr_auto_fix_base_red record");
         assert!(!refreshed, "{case}: known-red base records no refresh");
+        if case == "known_red_beside_green_base" {
+            let entry = history
+                .iter()
+                .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
+                .unwrap();
+            let record = PrAutoFixBaseRed::from_entry(entry).unwrap();
+            assert_eq!(record.path.as_deref(), Some("known_red_base"), "{case}");
+            assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
+            let checks = record.checks.as_ref().unwrap();
+            assert_eq!(checks.len(), 2, "{case}: both entries retained: {checks:?}");
+            let named = |name: &str| {
+                checks
+                    .iter()
+                    .find(|check| check["failed_job"]["name"] == name)
+                    .unwrap_or_else(|| panic!("{case}: no {name} entry"))
+            };
+            assert!(named("test").get("passing_job").is_some(), "{case}");
+            assert!(named("test").get("signature").is_none(), "{case}");
+            let lint = named("lint");
+            assert!(lint.get("passing_job").is_none(), "{case}");
+            assert_eq!(lint["base_commit"], tip.as_str(), "{case}");
+            assert!(
+                lint["signature"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("broken_base")),
+                "{case}: the matching signature stays for shared-base admission: {lint}"
+            );
+            assert_eq!(record.failing_check_names(), ["lint"], "{case}");
+            let note = entry.note.as_deref().unwrap();
+            assert!(
+                note.contains("'lint' also red on base") && !note.contains("'test'"),
+                "{case}: only the red check is named: {note}"
+            );
+        }
         assert_eq!(fx.remote_tip(BRANCH), fx.candidate);
     } else {
         let error = result
@@ -3768,7 +3806,7 @@ fn paired_required_base_case(row: &std::path::Path, case: &str) {
 fn auto_fix_checks_current_base_before_spending_a_repair() {
     auto_fix_table(
         "auto_fix::auto_fix_checks_current_base_before_spending_a_repair",
-        "fixed_base red_tip candidate already_current red_tip_older_green red_tip_foreign_green non_push_green incomplete_green fixed_base_older_red fixed_base_exhausted_repairs fixed_base_reserved candidate_green_tip candidate_green_tip_reserved known_red_beside_candidate known_red_before_candidate candidate_owned_pair candidate_owned_pair_reserved candidate_beside_green_tip auto_fix_does_not_repair_while_the_moved_base_ci_is_open",
+        "fixed_base red_tip candidate already_current red_tip_older_green red_tip_foreign_green non_push_green incomplete_green fixed_base_older_red fixed_base_exhausted_repairs fixed_base_reserved candidate_green_tip candidate_green_tip_reserved known_red_beside_candidate known_red_before_candidate known_red_beside_green_base candidate_owned_pair candidate_owned_pair_reserved candidate_beside_green_tip auto_fix_does_not_repair_while_the_moved_base_ci_is_open",
         |case, row| {
             let _timer = RowTimer::start(case);
             if case == "auto_fix_does_not_repair_while_the_moved_base_ci_is_open" {
@@ -3779,6 +3817,7 @@ fn auto_fix_checks_current_base_before_spending_a_repair() {
                 case,
                 "known_red_beside_candidate"
                     | "known_red_before_candidate"
+                    | "known_red_beside_green_base"
                     | "candidate_owned_pair"
                     | "candidate_owned_pair_reserved"
                     | "candidate_beside_green_tip"
