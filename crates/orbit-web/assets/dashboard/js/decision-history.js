@@ -7,7 +7,8 @@
 
 import {
   el, enableRovingRows, fetchJson, formatAge, formatDateTime, getWorkspaceRevision, isAggregateView,
-  makeCopyButton, makeRowDisclosure, renderPanelPlaceholder, requestPanel, syncNodes, truncate,
+  makeCopyButton, makeRowDisclosure, onWorkspaceChange,
+  renderPanelPlaceholder, requestPanel, syncNodes, truncate,
 } from './common.js';
 
 // A render bound for the rows already fetched, as the Frictions list has.
@@ -619,7 +620,7 @@ export async function fetchAndRenderDecisions() {
     if (view.pendingId !== linked) return;
     if (linkedDetail && linkedDetail.status === "ready") widenFiltersTo(linkedDetail.request);
   }
-  const scope = `${view.state}:${view.kind}:${view.q}`;
+  const scope = `${getWorkspaceRevision()}:${view.state}:${view.kind}:${view.q}`;
   const wanted = view.activeId;
   await requestPanel("decisions-body", scope, () => fetchJson(listPath()), (payload) => {
     if (scope !== view.scope) {
@@ -647,6 +648,23 @@ export async function fetchAndRenderDecisions() {
 function refreshIfActive() {
   if (ctx.isActive?.()) fetchAndRenderDecisions().catch(console.error);
 }
+
+// A shared request id can exist in more than one workspace or host. Retire
+// every value read during the previous visit before the next list can paint.
+onWorkspaceChange(() => {
+  const selected = view.pendingId || view.activeId;
+  view.scope = null;
+  view.items = [];
+  view.total = 0;
+  view.warnings = 0;
+  view.page = 0;
+  view.activeId = null;
+  view.pendingId = selected;
+  view.noDefault = Boolean(selected);
+  view.detail = null;
+  view.detailSeq += 1;
+  renderList();
+});
 
 function resetSelection() {
   view.activeId = null;
