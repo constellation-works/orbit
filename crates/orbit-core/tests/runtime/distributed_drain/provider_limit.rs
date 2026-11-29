@@ -77,6 +77,30 @@ provider = \"muse\"
 model = \"muse-spark-1.3\"
 ";
 
+/// A low pool of cross-platform Codex and Claude crews under a sweep purpose
+/// pool holding only a macOS-only muse crew: a Linux owner draws the low pool,
+/// and a macOS executor's redraw finds the purpose pool first.
+const SHADOWED_POOL_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"sol:1000000\", \"opus:1\"]
+
+[workflow.purpose_crews]
+sweep_tasks = [\"muse-wonder\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.opus]
+provider = \"claude\"
+model = \"claude-opus\"
+
+[crews.muse-wonder]
+provider = \"muse\"
+model = \"muse-spark-1.3\"
+";
+
 /// A Codex usage-window reading of `used_percent` resetting at `resets_at`,
 /// as the Codex telemetry records one after a run.
 fn codex_reading(used_percent: f64, resets_at: chrono::DateTime<Utc>) -> ProviderLimitObservation {
@@ -431,6 +455,50 @@ fn a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower() {
     );
 }
 
+/// A purpose pool that resolves first on the macOS follower must not hide the
+/// runnable members of the complexity pool the task was drawn from: the
+/// limited task is offered on the pool's other member, never on the purpose
+/// pool's.
+fn a_shadowed_pool_offers_its_own_runnable_member_to_a_limited_follower() {
+    let mut pair = Pair::with_owner_host(SHADOWED_POOL_CREWS, SHADOWED_POOL_CREWS, &[], |owner| {
+        crate::host_os_executor::declare_muse_macos(&owner);
+        owner.with_host_os(Some(HostOs::Linux))
+    });
+    crate::host_os_executor::declare_muse_macos(&pair.follower);
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    let task = backlog_task_with_input(
+        &pair.wire.owner,
+        &pair.owner_repo,
+        "src/f0.rs",
+        None,
+        json!({"tags": ["crew-purpose:sweep_tasks"]}),
+    );
+    pair.tasks.push(task.clone());
+    let (drawn, source) = recorded_crew(&pair, &task);
+    assert_eq!(drawn, "sol", "the Linux owner fell through to the low pool");
+    assert_eq!(source.as_deref(), Some("pool:low"));
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    assert_eq!(pair.claimed_task(&leaf), task);
+    let receipt = pair.admission(&leaf).receipt.expect("receipt");
+    assert!(receipt.crew_unavailable.is_empty(), "{receipt:#?}");
+    let offered = receipt.task.expect("the offered task");
+    assert_eq!(offered.crew.as_deref(), Some("opus"), "{offered:#?}");
+    assert_eq!(
+        offered.crew_source.as_ref().map(ToString::to_string),
+        Some("pool:low".to_string()),
+        "{offered:#?}"
+    );
+}
+
 /// A pool excluded by the follower's OS cannot escape to the default crew.
 fn a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default() {
     let config = MUSE_POOL_CREWS.replace(
@@ -474,6 +542,7 @@ crate::scenario_table!(
     a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default,
     a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member,
     a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower,
+    a_shadowed_pool_offers_its_own_runnable_member_to_a_limited_follower,
     an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull,
     an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting,
     an_explicit_crew_failing_preflight_waits_under_the_pool_setting,

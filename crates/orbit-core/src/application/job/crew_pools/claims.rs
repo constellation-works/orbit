@@ -129,37 +129,56 @@ impl OrbitRuntime {
         let host = PoolHost::Executor(request.os);
         let (candidates, draw_source) = match &automatic {
             Some(source) => {
-                // The view names no member, so the draw covers the source's
-                // whole pool.
-                let mut view = task.clone();
-                view.crew = None;
-                view.crew_source = Some(source.clone());
-                let (candidates, draw_source) =
-                    self.unheld_task_crew_candidates(&view, &pools, host)?;
-                // Resolution normally falls through to another pool or the default
-                // when this host excludes every member. A claim redraw must stay
-                // within the recorded pool instead of offering that fallback.
-                let expected = match source {
+                // A recorded complexity, purpose or type pool is read on its
+                // own: route resolution would answer with a higher-precedence
+                // pool or a fallback, which a claim redraw must not offer.
+                // A recorded pool with no member the executor can run is
+                // left unchanged, never replaced by another pool.
+                let recorded = match source {
                     CrewSource::Pool(tier) => {
-                        pools.get(tier.as_str()).map(|pool| pool.source.clone())
+                        self.complexity_pool_candidates(Some(*tier), &pools, host)?
                     }
                     CrewSource::Purpose(purpose) => {
-                        orbit_types::workflow::CrewPurpose::parse(purpose)
-                            .map(|purpose| purpose.config_key().to_string())
+                        match orbit_types::workflow::CrewPurpose::parse(purpose) {
+                            Some(purpose) => {
+                                self.purpose_pool_candidates_on(purpose, false, host)?
+                            }
+                            None => None,
+                        }
                     }
-                    CrewSource::Type { task_type, tier } => {
-                        Some(orbit_config::type_complexity_crews_key(task_type, *tier))
-                    }
+                    CrewSource::Type { task_type, tier } => self.type_pool_candidates(
+                        &super::task_type::TypePoolRoute {
+                            task_type: task_type.clone(),
+                            tier: *tier,
+                        },
+                        host,
+                    )?,
                     _ => None,
                 };
-                if matches!(
-                    source,
-                    CrewSource::Pool(_) | CrewSource::Purpose(_) | CrewSource::Type { .. }
-                ) && expected.as_deref() != Some(draw_source.as_str())
-                {
-                    return Ok(None);
+                match recorded {
+                    Some((candidates, draw_source)) => (
+                        self.reresolve_auto_candidates(
+                            candidates,
+                            &super::auto_effort::task_auto_effort_subject(task),
+                        )?,
+                        draw_source,
+                    ),
+                    None if matches!(
+                        source,
+                        CrewSource::Pool(_) | CrewSource::Purpose(_) | CrewSource::Type { .. }
+                    ) =>
+                    {
+                        return Ok(None);
+                    }
+                    None => {
+                        // The view names no member, so the draw covers the
+                        // source's whole pool.
+                        let mut view = task.clone();
+                        view.crew = None;
+                        view.crew_source = Some(source.clone());
+                        self.unheld_task_crew_candidates(&view, &pools, host)?
+                    }
                 }
-                (candidates, draw_source)
             }
             None if self.provider_limit_policy().explicit_crews
                 == ProviderLimitExplicitCrews::Pool
