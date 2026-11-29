@@ -6,11 +6,14 @@
 #
 # Throughput model
 # - Admission uses the store's shared leaf occupancy against
-#   `max_active_leaf_runs`; it does not count live `task_auto_pipeline`
-#   wrappers. A live delivery leaf and its wrapper occupy one slot together.
-#   A capacity-holding pull admission holds a slot through settlement when no
-#   live leaf represents it; a legacy wrapper is a fallback only when its work
-#   has no separately counted leaf or admission.
+#   `max_active_leaf_runs`, not a raw count of live `task_auto_pipeline`
+#   wrappers. Each live delivery leaf takes one slot. A capacity-holding pull
+#   admission takes one while no live leaf represents it, and holds it until
+#   it settles. A live legacy wrapper takes one slot while its dispatch lineage
+#   reaches neither a counted delivery leaf nor a capacity-holding pull
+#   admission's bound leaf. Once either represents the work, the wrapper is not
+#   charged again, so a live delivery leaf and its wrapper occupy one slot
+#   together.
 # - Leaves are dispatched *detached*. `classify_workspace_auto_tasks` offers
 #   only as many as there are free slots and excludes tasks that a live child
 #   is already carrying — a detached leaf stays `backlog` until its child moves
