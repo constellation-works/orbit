@@ -89,8 +89,8 @@ export function fleetHostCards(hosts, health, openHost) {
 // Quote each value as a shell argument, including names supplied by a remote host.
 const shellArg = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 
-// Replica readiness per opened cell, keyed by host and workspace, so a Fleet
-// re-render keeps an open report instead of collapsing and reading it again.
+// Replica readiness per opened cell, keyed by machine identity and workspace,
+// so an alias reassignment cannot carry one host's state to another.
 const readiness = new Map();
 const READINESS_TONES = { pass: 'success', warn: 'warning', fail: 'danger', skipped: 'muted' };
 
@@ -106,7 +106,7 @@ function readinessReport(payload) {
 // A replica cell opens that host's own report, read through the forward. Each
 // opening reads it again; a re-render restores the open cell and its result.
 function replicaCell(host, workspaceId) {
-  const key = `${host.name}\u0000${workspaceId}`;
+  const key = `${host.machine_id}\u0000${workspaceId}`;
   const state = readiness.get(key) || { open: false };
   readiness.set(key, state);
   const body = el('div', { 'aria-live': 'polite' });
