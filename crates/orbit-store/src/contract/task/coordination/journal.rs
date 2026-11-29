@@ -41,6 +41,9 @@ pub struct TaskCoordinationCommitParams {
     /// Typed decision recorded on the status event beside its note, such as
     /// the hold a red-base claim release records.
     pub status_decision: Option<TaskDecision>,
+    /// Replacement tags. `None` keeps the task's tags; a different list
+    /// records a `tags_changed` event before the status event.
+    pub tags: Option<Vec<String>>,
     pub append_history: Vec<TaskHistoryEntry>,
     pub reservation: Option<TaskReservationReserveParams>,
     pub rows: Vec<TaskCoordinationRow>,

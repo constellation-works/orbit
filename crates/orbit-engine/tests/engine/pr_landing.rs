@@ -5758,6 +5758,7 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
     let message = task_blocked_by_agent_message(&AgentBlocker {
         kind: "environment".to_string(),
         evidence: "the toolchain the task needs is not installed".to_string(),
+        requires_os: None,
     });
     let handoff = failure_handoff_ok(
         &fx,
@@ -5788,6 +5789,7 @@ fn an_implementer_blocker_keeps_the_dirty_candidate_without_a_pr(sandbox: &Path)
             blocker: AgentBlocker {
                 kind: "environment".to_string(),
                 evidence: "the toolchain the task needs is not installed".to_string(),
+                requires_os: None,
             }
         }),
         "the blocker is recorded typed on the blocking entry"
@@ -5831,6 +5833,7 @@ fn implementation_handoff_contracts(sandbox: &Path) {
                     let blocker = AgentBlocker {
                         kind: "orbit.generation_switch_pending".into(),
                         evidence: "upgrade admission refused: cannot record the pending generation switch: Operation not permitted (os error 1)".into(),
+                        requires_os: None,
                     };
                     format!("{}\noriginal error before recovery: the review report was never recorded", blocker.step_failure_message())
                 }

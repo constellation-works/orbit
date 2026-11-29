@@ -47,6 +47,11 @@ pub struct ClaimReleaseRecord {
     /// inspection and blames neither the drain's host nor its crew.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delivery_hold: bool,
+    /// The release limited the task to this OS
+    /// (`ClaimFailure::os_requirement`): the drain's host could not run a
+    /// required check, which suppresses that task, not the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_os: Option<orbit_types::task::HostOs>,
 }
 
 impl ClaimReleaseRecord {

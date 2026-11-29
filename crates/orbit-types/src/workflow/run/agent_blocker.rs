@@ -25,9 +25,19 @@
 //! [`UPGRADE_PENDING_ERROR_CODE`] instead, which settles as transient, keeps
 //! the candidate and returns the task to the backlog, like a run interrupted
 //! at a step boundary by the same upgrade.
+//!
+//! A blocker may also name, typed, the host OS a required check needs
+//! (`blocker.requires_os`, one of the `os:` tag values). The step failure
+//! carries it as `requires_os=<os>` after the kind. A claimed leaf on a host
+//! of another OS releases its claim with that requirement
+//! ([`AgentBlocker::foreign_os_requirement`]), and the owner keeps the
+//! candidate, limits the task to that OS with its `os:` tag and returns it to
+//! the backlog under [`OS_REQUIREMENT_REQUEUED_EVENT`]. A host whose OS
+//! already matches, an unknown OS name and an owner's own run keep the
+//! ordinary blocker.
 
 use super::failure_classification_text;
-use crate::task::{TaskDecision, TaskHistoryEntry};
+use crate::task::{HostOs, TaskDecision, TaskHistoryEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -56,6 +66,14 @@ pub const UPGRADE_PENDING_MARKER: &str = "[upgrade_pending]";
 /// Task history event that returns an owner's task to the backlog after its
 /// run's agent was refused by an Orbit upgrade.
 pub const UPGRADE_PENDING_REQUEUED_EVENT: &str = "upgrade_pending_requeued";
+
+/// Task history event that returns a claimed task to the backlog, limited to
+/// the OS its leaf's blocker named, after a follower of another OS could not
+/// run a required check.
+pub const OS_REQUIREMENT_REQUEUED_EVENT: &str = "os_requirement_requeued";
+
+/// The step-failure token that carries [`AgentBlocker::requires_os`].
+const REQUIRES_OS_TOKEN: &str = "requires_os=";
 
 /// Largest `evidence` string kept on the step failure. A longer value is
 /// cut on a char boundary so a real blocker is not dropped for size.
@@ -125,6 +143,11 @@ pub struct AgentBlocker {
     pub kind: String,
     /// Why the implementer stopped, bounded to `MAX_EVIDENCE_BYTES`.
     pub evidence: String,
+    /// The host OS a required check needs, when the implementer named one
+    /// the `os:` tag namespace knows. An unknown name leaves it unset, so the
+    /// blocker blocks as one without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_os: Option<HostOs>,
 }
 
 /// What a blocker's kind says stopped the agent.
@@ -179,11 +202,22 @@ impl AgentBlocker {
     pub fn from_step_failure_message(message: &str) -> Option<Self> {
         let (kind, evidence) = kind_and_rest_after(message, TASK_BLOCKED_BY_AGENT_MARKER)
             .or_else(|| kind_and_rest_after(message, UPGRADE_PENDING_MARKER))?;
+        let (requires_os, evidence) = requires_os_and_rest(evidence);
         let evidence = evidence.trim();
         (!evidence.is_empty()).then(|| Self {
             kind: kind.to_string(),
             evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
+            requires_os,
         })
+    }
+
+    /// The OS this blocker requires when `host` is not it: the claimed-leaf
+    /// requeue applies. `None` for a blocker that names no OS, or names the
+    /// OS `host` already runs. A host outside the namespace (`None`) runs
+    /// no OS-tagged task, so any named OS is foreign to it.
+    #[must_use]
+    pub fn foreign_os_requirement(&self, host: Option<HostOs>) -> Option<HostOs> {
+        self.requires_os.filter(|os| host != Some(*os))
     }
 
     /// The step-failure text for this blocker: [`task_blocked_by_agent_message`]
@@ -194,8 +228,10 @@ impl AgentBlocker {
         match self.class() {
             AgentBlockerClass::Task => task_blocked_by_agent_message(self),
             AgentBlockerClass::UpgradePending => format!(
-                "{UPGRADE_PENDING_MARKER} kind={}\n{}",
-                self.kind, self.evidence
+                "{UPGRADE_PENDING_MARKER} kind={}{}\n{}",
+                self.kind,
+                requires_os_suffix(self.requires_os),
+                self.evidence
             ),
         }
     }
@@ -260,6 +296,10 @@ pub fn agent_blocker_from_output(output: &Value) -> Option<AgentBlocker> {
     Some(AgentBlocker {
         kind: kind.to_string(),
         evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
+        requires_os: blocker
+            .get("requires_os")
+            .and_then(Value::as_str)
+            .and_then(HostOs::parse),
     })
 }
 
@@ -303,6 +343,7 @@ pub fn agent_blocker_from_declared_failure(code: &str, evidence: &str) -> Option
     Some(AgentBlocker {
         kind: kind.to_string(),
         evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
+        requires_os: None,
     })
 }
 
@@ -311,9 +352,27 @@ pub fn agent_blocker_from_declared_failure(code: &str, evidence: &str) -> Option
 #[must_use]
 pub fn task_blocked_by_agent_message(blocker: &AgentBlocker) -> String {
     format!(
-        "{TASK_BLOCKED_BY_AGENT_MARKER} kind={}\n{}",
-        blocker.kind, blocker.evidence
+        "{TASK_BLOCKED_BY_AGENT_MARKER} kind={}{}\n{}",
+        blocker.kind,
+        requires_os_suffix(blocker.requires_os),
+        blocker.evidence
     )
+}
+
+/// ` requires_os=<os>` for a blocker that names an OS, else nothing.
+fn requires_os_suffix(os: Option<HostOs>) -> String {
+    os.map_or_else(String::new, |os| format!(" {REQUIRES_OS_TOKEN}{os}"))
+}
+
+/// The `requires_os=` token that may lead the text after a blocker's kind,
+/// on the kind's own line, and the text after it.
+fn requires_os_and_rest(rest: &str) -> (Option<HostOs>, &str) {
+    let line = rest.trim_start_matches([' ', '\t']);
+    let Some(value) = line.strip_prefix(REQUIRES_OS_TOKEN) else {
+        return (None, rest);
+    };
+    let token = value.split_whitespace().next().unwrap_or_default();
+    (HostOs::parse(token), &value[token.len()..])
 }
 
 /// The kind token a failure message or history note carries, if any.

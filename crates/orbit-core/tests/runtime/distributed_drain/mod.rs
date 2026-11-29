@@ -61,6 +61,8 @@ mod no_diff;
 mod ordering;
 #[cfg(unix)]
 mod orphaned_supervisor;
+
+mod os_requirement;
 mod owner_busy;
 mod owner_gates;
 mod partial_candidate;

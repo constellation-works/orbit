@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use orbit_types::task::{
-    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, TaskDecision,
+    CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, HostOs, TaskDecision,
     TaskHistoryEntry,
 };
 use orbit_types::workflow::{
@@ -195,6 +195,7 @@ fn an_agent_blocker_kind_is_read_from_its_decision_or_a_legacy_note() {
     let blocker = AgentBlocker {
         kind: "missing_acceptance_criteria".into(),
         evidence: "criterion 2 names no command".into(),
+        requires_os: None,
     };
     let note = format!(
         "{TASK_BLOCKED_BY_AGENT_MARKER} kind={} an agent declared a blocker: run=jrun-a, \
@@ -259,6 +260,56 @@ fn an_agent_blocker_kind_is_read_from_its_decision_or_a_legacy_note() {
         AgentBlocker::from_step_failure_message(&blocker.step_failure_message()),
         Some(blocker),
         "the step failure text carries the blocker whole"
+    );
+}
+
+/// A blocker names the OS a required check needs as a typed field; it
+/// survives the step failure text, persists under its own key, and an OS
+/// outside the `os:` namespace leaves it unset.
+#[test]
+fn an_agent_blocker_carries_a_required_os_typed() {
+    let declared = |requires_os: &str| {
+        orbit_types::workflow::agent_blocker_from_output(&json!({"blocker": {
+            "kind": "validation_unavailable",
+            "evidence": "the regression is Linux-gated",
+            "requires_os": requires_os,
+        }}))
+        .expect("a well-formed blocker")
+    };
+    let blocker = declared(" Linux ");
+    assert_eq!(blocker.requires_os, Some(HostOs::Linux));
+    let message = blocker.step_failure_message();
+    assert!(
+        message
+            .starts_with("[task_blocked_by_agent] kind=validation_unavailable requires_os=linux\n"),
+        "{message}"
+    );
+    assert_eq!(
+        AgentBlocker::from_step_failure_message(&message),
+        Some(blocker.clone())
+    );
+    assert_eq!(
+        serde_json::to_value(&blocker).unwrap()["requires_os"],
+        "linux"
+    );
+    assert_eq!(
+        blocker.foreign_os_requirement(Some(HostOs::Macos)),
+        Some(HostOs::Linux)
+    );
+    assert_eq!(blocker.foreign_os_requirement(None), Some(HostOs::Linux));
+    assert_eq!(blocker.foreign_os_requirement(Some(HostOs::Linux)), None);
+
+    let unknown = declared("solaris");
+    assert_eq!(
+        unknown.requires_os, None,
+        "an unknown OS is not a requirement"
+    );
+    assert_eq!(unknown.foreign_os_requirement(Some(HostOs::Macos)), None);
+    assert!(
+        serde_json::to_value(&unknown)
+            .unwrap()
+            .get("requires_os")
+            .is_none()
     );
 }
 
