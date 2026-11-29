@@ -85,9 +85,9 @@ impl OrbitRuntime {
             // it moved after the newest run ended. An unchanged head (for
             // example after a rejected before-landing review) or one whose
             // movement is unknown keeps the failed run and its step visible.
-            if let Some(activity_at) = review.healthy.get(&row.task.id)
+            if let Some(pushed_at) = review.unstalled.get(&row.task.id)
                 && !newest.is_some_and(|run| {
-                    history::run_failed(run) && !activity_at.is_some_and(|at| at > run.recency_at())
+                    history::run_failed(run) && !pushed_at.is_some_and(|at| at > run.recency_at())
                 })
             {
                 continue;
@@ -178,13 +178,13 @@ impl OrbitRuntime {
                     read.cleared.insert(row.task.id.clone());
                 }
                 Ok(Some(ReviewDelivery::Open(head))) => {
-                    let head_activity = head.activity_at;
+                    let pushed_at = head.pushed_at;
                     match stalled_review(row, number, head, now) {
                         Ok(Some(stalled)) => {
                             read.stalled.insert(row.task.id.clone(), stalled);
                         }
                         Ok(None) => {
-                            read.healthy.insert(row.task.id.clone(), head_activity);
+                            read.unstalled.insert(row.task.id.clone(), pushed_at);
                         }
                         Err(error) => read.errors.push((row.task.id.clone(), error)),
                     }

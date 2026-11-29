@@ -30,6 +30,8 @@ pub struct ReviewDeliveryHead {
     pub pending_required_checks: bool,
     pub base_green: bool,
     pub observed_at: DateTime<Utc>,
+    /// The latest ref update that published the observed head SHA.
+    pub pushed_at: Option<DateTime<Utc>>,
     /// The later of the head ref's update and its last completed check.
     pub activity_at: Option<DateTime<Utc>>,
 }
@@ -116,6 +118,14 @@ fn read_delivery(
     failed_required_checks.sort_unstable();
     failed_required_checks.dedup();
     let conflicting = pull["mergeable"] == "CONFLICTING";
+    let pushed_at = pull["headRepository"]["nameWithOwner"]
+        .as_str()
+        .zip(pull["headRefName"].as_str())
+        .and_then(|(repository, branch)| {
+            let request =
+                github_cli::review_delivery_head_activity_request(repository, branch).ok()?;
+            head_push_time(env, repo, request, branch, head, deadline)
+        });
     let activity_at = if conflicting || !failed_required_checks.is_empty() {
         let settled = checks
             .iter()
@@ -137,15 +147,7 @@ fn read_delivery(
                 };
                 Some(latest.max(timestamp))
             });
-        let pushed = pull["headRepository"]["nameWithOwner"]
-            .as_str()
-            .zip(pull["headRefName"].as_str())
-            .and_then(|(repository, branch)| {
-                let request =
-                    github_cli::review_delivery_head_activity_request(repository, branch).ok()?;
-                head_push_time(env, repo, request, branch, head, deadline)
-            });
-        pushed
+        pushed_at
             .zip(settled)
             .map(|(push, check)| check.map_or(push, |at| at.max(push)))
     } else {
@@ -159,6 +161,7 @@ fn read_delivery(
         pending_required_checks,
         base_green,
         observed_at: Utc::now(),
+        pushed_at,
         activity_at,
     }))
 }

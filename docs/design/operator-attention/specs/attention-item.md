@@ -132,7 +132,10 @@ the PR head, the check rollup and the latest update of the head ref. If that
 clock is unavailable the timed source reports `source_unavailable`. The
 stored stop reason remains available when timing evidence alone is missing.
 PR observations can be cached for 20 seconds. The dashboard projection
-carries the blocker, head and time of the provider observation.
+carries the blocker, head and time of the provider observation. For an open
+PR without a projected stall, the dashboard preserves the delivery run's
+warning until a push of the current head after that run supersedes it. A
+later check on the existing head leaves the warning visible.
 [GitHub check runs](https://docs.github.com/en/graphql/reference/checks#checkrun)
 and [repository activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities)
 provide the timestamps.
