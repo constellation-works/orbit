@@ -812,3 +812,25 @@ fn the_cost_limit_prices_a_comprehension_by_the_list_it_ranges_over() {
         );
     }
 }
+
+#[test]
+fn list_valued_comprehension_locals_are_priced() {
+    let facts = condition_facts(present_board(0), SelfFacts::default());
+    let evaluator = ConditionEvaluator::new(&facts);
+    for when in [
+        "task.status == 'done' && [task.tags].all(xs, xs.all(x, x != 'absent'))",
+        "task.status == 'done' && [[], task.tags].all(xs, xs.all(x, x != 'absent'))",
+    ] {
+        let checked = checked_task_when(when);
+        assert_truth(
+            when,
+            &evaluator.truth(&checked, Some(&task_facts(3))),
+            "true",
+        );
+        assert_truth(
+            when,
+            &evaluator.truth(&checked, Some(&task_facts(5_000))),
+            "unknown",
+        );
+    }
+}
