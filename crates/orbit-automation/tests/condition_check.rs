@@ -834,3 +834,48 @@ fn list_valued_comprehension_locals_are_priced() {
         );
     }
 }
+
+/// A range that is a list-valued conditional or a literal index into a list
+/// literal is priced by the lists it can select, not treated as unbounded.
+#[test]
+fn computed_list_ranges_with_known_bounds_stay_evaluable() {
+    let facts = condition_facts(present_board(0), SelfFacts::default());
+    let evaluator = ConditionEvaluator::new(&facts);
+    for (when, label) in [
+        (
+            "task.status == 'done' && (true ? ['ready'] : ['later']).exists(x, x == 'ready')",
+            "true",
+        ),
+        (
+            "task.status == 'done' && [['ready']][0].exists(x, x == 'ready')",
+            "true",
+        ),
+        (
+            "task.status == 'done' && (true ? [['ready']] : [['later']]).all(xs, \
+             xs.exists(x, x == 'ready'))",
+            "true",
+        ),
+        // A branch or element that holds a long fact list is over budget.
+        (
+            "task.status == 'done' && (true ? ['ready'] : task.tags).all(a, \
+             task.tags.exists(b, a == b || b == 'ready'))",
+            "unknown",
+        ),
+        (
+            "task.status == 'done' && [['ready'], task.tags][0].all(a, \
+             task.tags.exists(b, a == b || b == 'ready'))",
+            "unknown",
+        ),
+        // Nested list-valued locals have no recoverable size.
+        (
+            "task.status == 'done' && [task.tags].all(xs, [xs][0].all(x, x == 'ready'))",
+            "unknown",
+        ),
+    ] {
+        assert_truth(
+            when,
+            &evaluator.truth(&checked_task_when(when), Some(&task_facts(5_000))),
+            label,
+        );
+    }
+}
