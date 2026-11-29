@@ -101,6 +101,27 @@ provider = \"muse\"
 model = \"muse-spark-1.3\"
 ";
 
+/// The macOS-only muse pool alone, beside an enabled `luna` and a disabled
+/// default `sol`; the follower's copy enables `sol`.
+const MUSE_ONLY_DISABLED_DEFAULT_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"muse-wonder:1\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+enabled = false
+
+[crews.luna]
+provider = \"codex\"
+model = \"gpt-luna\"
+
+[crews.muse-wonder]
+provider = \"muse\"
+model = \"muse-spark-1.3\"
+";
+
 /// A Codex usage-window reading of `used_percent` resetting at `resets_at`,
 /// as the Codex telemetry records one after a run.
 fn codex_reading(used_percent: f64, resets_at: chrono::DateTime<Utc>) -> ProviderLimitObservation {
@@ -536,10 +557,82 @@ fn a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default() {
     );
 }
 
+/// An OS-ineligible pool is skipped as unavailable, not failed, when the
+/// owner's default crew is disabled: the owner never resolves that default,
+/// and the pull still offers an eligible task that arrives beside it.
+fn an_os_ineligible_pool_is_skipped_when_the_owners_default_is_disabled() {
+    let mut pair = Pair::with_owner_host(
+        MUSE_ONLY_DISABLED_DEFAULT_CREWS,
+        &MUSE_ONLY_DISABLED_DEFAULT_CREWS.replace("enabled = false\n", ""),
+        &[None],
+        |owner| {
+            crate::host_os_executor::declare_muse_macos(&owner);
+            owner.with_host_os(Some(HostOs::Macos))
+        },
+    );
+    crate::host_os_executor::declare_muse_macos(&pair.follower);
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    let pooled = pair.tasks[0].clone();
+    assert_eq!(
+        recorded_crew(&pair, &pooled),
+        ("muse-wonder".into(), Some("pool:low".into()))
+    );
+    let drain = pair.run_drain_with_input(json!({
+        "destination": pair.destination,
+        "allowed_crews": ["luna"],
+    }));
+
+    let pass = pair.pass(&drain);
+
+    assert_eq!(
+        error_of(&pass),
+        "",
+        "the skip is not a failed pull: {pass:#}"
+    );
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    let receipt = pair
+        .follower_jobs
+        .local_pull_admissions()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find_map(|record| record.receipt)
+        .expect("the owner answered with a receipt");
+    assert!(
+        receipt.task.is_none() && receipt.claim.is_none(),
+        "{receipt:#?}"
+    );
+    let skipped = receipt
+        .os_unavailable
+        .iter()
+        .find(|entry| entry.task_id == pooled)
+        .unwrap_or_else(|| panic!("the pool task is skipped with a diagnostic: {receipt:#?}"));
+    assert!(
+        skipped.reason.contains("muse-wonder") && !skipped.reason.contains("sol"),
+        "the skip names the pool's crew, not the owner default: {skipped:#?}"
+    );
+
+    let other = backlog_task(
+        &pair.wire.owner,
+        &pair.owner_repo,
+        "src/other.rs",
+        Some("luna"),
+    );
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    assert_eq!(pair.claimed_task(&leaf), other);
+    assert_eq!(
+        recorded_crew(&pair, &pooled),
+        ("muse-wonder".into(), Some("pool:low".into())),
+        "the pool task keeps its recorded pool"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses_scenarios,
     a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default,
+    an_os_ineligible_pool_is_skipped_when_the_owners_default_is_disabled,
     a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member,
     a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower,
     a_shadowed_pool_offers_its_own_runnable_member_to_a_limited_follower,
