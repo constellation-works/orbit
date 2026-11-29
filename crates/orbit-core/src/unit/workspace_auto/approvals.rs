@@ -379,9 +379,12 @@ pub(super) fn approval_snapshot(
     }
     if !snapshot.candidates.is_empty()
         && pilots.iter().any(|pilot| pilot.git_object_link_escape)
-        && let Err(error @ OrbitError::GitObjectLinkEscape(_)) = runtime.check_git_protection()
+        && let Some(error) = runtime.git_protection_unresolved()
     {
-        let detail = error.to_string();
+        let detail = match error {
+            OrbitError::GitObjectLinkEscape(_) => error.to_string(),
+            other => format!("Git protection could not be verified: {other}"),
+        };
         snapshot.held.extend(
             snapshot
                 .candidates

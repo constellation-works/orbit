@@ -103,7 +103,7 @@ protected object store. Look at the run diagnostic for the affected object and
 the repair to make on that host. For objects shared with a local clone,
 remove the clone or recreate it with `--no-hardlinks`. Run `orbit doctor` to
 confirm the repair. Scheduled pilots and drains that encountered the hold
-wait for the link escape to clear before trying to pilot again. For an
+wait for a clean Git protection scan before trying to pilot again. For an
 explicit pilot, rerun it after repairing the checkout. Orbit leaves the
 Git objects and their links in place.
 

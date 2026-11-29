@@ -76,6 +76,28 @@ impl OrbitRuntime {
         }
     }
 
+    /// The reason a Git protection hold cannot be released yet, or `None`
+    /// once a read-only rescan of the registered checkout succeeds.
+    ///
+    /// Only a clean scan is clearance. A scan that stops on another refusal or
+    /// an I/O error may stop before it reaches the escape that caused the
+    /// hold, so it keeps the hold and is logged for the operator.
+    pub(crate) fn git_protection_unresolved(&self) -> Option<orbit_common::OrbitError> {
+        match self.check_git_protection() {
+            Ok(()) => None,
+            Err(error) => {
+                if !matches!(error, orbit_common::OrbitError::GitObjectLinkEscape(_)) {
+                    tracing::warn!(
+                        error = %error,
+                        "Git protection rescan was inconclusive; a held pilot stays held \
+                         until a scan of the registered checkout succeeds"
+                    );
+                }
+                Some(error)
+            }
+        }
+    }
+
     /// Build the exact task permalink `<origin>/t/<id>` when
     /// `machine.web.public_url` is configured on this runtime's machine.
     pub(crate) fn task_permalink_url(&self, task_id: &str) -> Option<String> {

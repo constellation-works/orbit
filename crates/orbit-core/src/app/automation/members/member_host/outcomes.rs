@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use orbit_automation::AutomationError;
 use orbit_automation::members::MemberOutcome;
-use orbit_common::OrbitError;
 use orbit_types::workflow::automation::members::{MemberAttempt, MemberBatchEvidence};
 use orbit_types::workflow::{GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, is_git_object_link_escape_held};
 use serde_json::Value;
@@ -63,15 +62,10 @@ impl Host<'_> {
         }
 
         let git_hold = is_git_object_link_escape_held(&run);
-        if git_hold
-            && (!stopped
-                || matches!(
-                    self.runtime.check_git_protection(),
-                    Err(OrbitError::GitObjectLinkEscape(_))
-                ))
-        {
-            // Keep the batch pending while the registered checkout still
-            // refuses preparation. A later sweep releases it for fresh
+        if git_hold && (!stopped || self.runtime.git_protection_unresolved().is_some()) {
+            // Keep the batch pending until a rescan of the registered
+            // checkout succeeds; a scan that fails for another reason proves
+            // nothing about the escape. A later sweep releases it for fresh
             // observation without spending a retry or failing its members.
             return Ok(MemberOutcome::Pending);
         }

@@ -232,6 +232,30 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
             .all(|entry| { entry.event != "task_pilot_unresolved" })
     );
 
+    // A scan that stops on another refusal never reaches the escape, so it is
+    // no clearance: the hold stays and the drain keeps its candidates held.
+    let masking = git_dir.join("fixture-masking-symlink");
+    symlink(&object, &masking).unwrap();
+    evaluate_routine(
+        &workspace.runtime,
+        &routine,
+        false,
+        later + Duration::seconds(30),
+    )
+    .unwrap();
+    let members = workspace.routine_state().members.unwrap();
+    assert!(members.failed.is_empty());
+    assert_eq!(
+        members.active.unwrap().action_id.as_deref(),
+        Some(run_id.as_str())
+    );
+    let masked = workspace.action(
+        "select_proposed_approvals",
+        json!({"run_id": drain.run_id, "approve_proposed": true}),
+    );
+    assert_eq!(masked["task_ids"], json!([]));
+    fs::remove_file(&masking).unwrap();
+
     fs::remove_file(&outside).unwrap();
     evaluate_routine(
         &workspace.runtime,
