@@ -54,9 +54,11 @@ or revoked channel is refused with `channel_not_registered` or `channel_revoked`
 - Either request reads `superseded` once its binding stops matching.
 
 The result carries `requests` (the digest), `raised` (what this call raised)
-and `expiring` (every still-open request expiring within 24 hours). Repeated calls
-reuse requests for unchanged task bindings, while newly eligible tasks can add
-requests. A task with an open plugin request is skipped for approval requests.
+and `expiring` (every still-open request expiring within 24 hours, except legacy
+`model_answer_review` requests and approval requests on a task with an open
+plugin request). Repeated calls reuse requests for unchanged task bindings,
+while newly eligible tasks can add requests. A task with an open plugin request
+is skipped for approval requests.
 With the decision channel disabled in this workspace, the call raises
 nothing, writes nothing and returns no requests or notice list.
 

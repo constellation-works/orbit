@@ -64,7 +64,9 @@ pub struct DecisionSubmitParams {
 /// What one decision digest returns: the approval requests a transport
 /// presents for every proposed and review task, which of them this call
 /// raised, and every still-open request expiring within the digest
-/// window ([`orbit_types::task::DECISION_DIGEST_EXPIRY_WINDOW_HOURS`]).
+/// window ([`orbit_types::task::DECISION_DIGEST_EXPIRY_WINDOW_HOURS`]),
+/// except legacy `model_answer_review` requests and approval requests on a
+/// task with an open plugin request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionDigest {
     /// Every request the digest carries, oldest first: `raised`, the

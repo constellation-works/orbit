@@ -197,7 +197,7 @@ The JSON includes these lists:
 |---|---|
 | `requests` | The digest: approval requests, plus requests nearing expiry. |
 | `raised` | Requests this call created. |
-| `expiring` | Open requests that expire within 24 hours. |
+| `expiring` | Open requests that expire within 24 hours. Legacy `model_answer_review` requests (nothing raises that gate now) and approval requests on a task with an open plugin request are left out. |
 | `notices` | Optional standing notices; omitted when none qualify or notices are disabled. |
 
 Each `notices` entry has five fields: `id`, `title`, `workspace` (the notice's

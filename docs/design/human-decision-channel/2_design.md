@@ -828,7 +828,10 @@ without an open `review_approval` request — it raises one open request,
 idempotently per (task, gate, binding), with answers `approve`/`reject` and
 `raised_by: digest`; then it returns those requests beside every still-open
 request expiring within **24 hours** (the digest window), split into
-`requests` (the digest), `raised` (what this call raised) and `expiring`. A
+`requests` (the digest), `raised` (what this call raised) and `expiring`.
+`expiring` leaves out a legacy `model_answer_review` request and any
+`proposed_approval` or `review_approval` request on a task with an open
+`plugin_request`; the digest skips such a task for approval requests too. A
 second call raises nothing new and returns the same request ids. The approval
 binding's revision is the task's spec digest — its description and acceptance
 criteria hashed — not `updated_at`: appending the raise itself moves

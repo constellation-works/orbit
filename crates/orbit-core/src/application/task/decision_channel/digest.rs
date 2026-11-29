@@ -20,7 +20,9 @@ impl OrbitRuntime {
     /// raise the approval request every `proposed` task is missing (and
     /// every `review` task's, bound to its candidate), then return those
     /// requests beside every still-open request expiring within
-    /// [`DECISION_DIGEST_EXPIRY_WINDOW_HOURS`].
+    /// [`DECISION_DIGEST_EXPIRY_WINDOW_HOURS`], except legacy
+    /// `model_answer_review` requests and approval requests on a task with an
+    /// open plugin request.
     ///
     /// Raising is idempotent per (task, gate, binding): a task whose
     /// current binding already has an open request raises nothing and
