@@ -10,7 +10,10 @@ use crate::OrbitRuntime;
 use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
 
-use super::model::{DecisionDigest, DecisionSubmitCaller};
+use super::model::{DecisionDigest, DecisionDigestNotice, DecisionSubmitCaller};
+use crate::app::port::{
+    NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
+};
 
 impl OrbitRuntime {
     /// The decision digest one transport call renders (design §7):
@@ -47,6 +50,7 @@ impl OrbitRuntime {
                 requests: Vec::new(),
                 raised: Vec::new(),
                 expiring: Vec::new(),
+                notices: Vec::new(),
                 warnings: Vec::new(),
             });
         }
@@ -118,10 +122,40 @@ impl OrbitRuntime {
             }
         }
         requests.sort_by(|a, b| (a.raised_at, &a.id).cmp(&(b.raised_at, &b.id)));
+        let now = chrono::Utc::now();
+        let notices = if self.decision_channel_notice_after().is_some() {
+            let filter = NoticeListFilter {
+                status: NoticeStatusFilter::All,
+                include_global: true,
+                all_workspaces: false,
+                limit: None,
+                ..Default::default()
+            };
+            select_standing_notices(
+                list_notices(self, &filter)?.notices,
+                now,
+                self.decision_channel_notice_after(),
+            )
+            .into_iter()
+            .map(|notice| DecisionDigestNotice {
+                id: notice.id,
+                title: notice.title,
+                workspace: notice.workspace,
+                linked_task: notice.linked_task,
+                age_seconds: now
+                    .signed_duration_since(notice.opened_at)
+                    .num_seconds()
+                    .max(0) as u64,
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
         Ok(DecisionDigest {
             requests,
             raised,
             expiring,
+            notices,
             warnings,
         })
     }

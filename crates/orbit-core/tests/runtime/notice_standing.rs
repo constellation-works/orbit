@@ -15,6 +15,7 @@ use orbit_core::application::automation::{consumer_key, evaluate_routine};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::with_notice_post_time;
+use orbit_engine::HostEnvironment;
 use orbit_types::record::{
     AuthorClass, EffectiveStatus, Notice, NoticeAuthor, NoticeKind, NoticeReports, NoticeScope,
     NoticeWorkspace, resident_status_notice_key,
@@ -43,6 +44,28 @@ struct Fixture {
 }
 
 impl Fixture {
+    fn register_channel(&self) {
+        self.runtime
+            .register_decision_channel("email", "human:operator", "mail", vec![])
+            .unwrap();
+    }
+
+    fn digest(&self, runtime: &OrbitRuntime) -> serde_json::Value {
+        orbit_core::test_support::EngineHost::new(runtime)
+            .run_tool_with_context(
+                "orbit.decision.digest",
+                json!({"channel": "email"}),
+                orbit_tools::ToolContext {
+                    session_context: ToolSessionContext {
+                        effective_capabilities: [McpCapability::Operator].into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    }
+
     fn automation_runtime(&self) -> OrbitRuntime {
         OrbitRuntime::from_roots(&self.global, &self.repo.join(".orbit"))
             .unwrap()
@@ -402,7 +425,9 @@ fn stop_run(fx: &Fixture, run_id: &str, state: JobRunState) {
 }
 
 fn a_standing_warn_is_one_member_and_other_notices_are_not() {
-    let fx = fixture();
+    let fx = fixture_with("[decision_channel]\nenabled = true\n");
+    fx.register_channel();
+    assert!(fx.digest(&fx.runtime).get("notices").is_none());
     assert_eq!(
         fx.runtime.decision_channel_notice_after(),
         Some(3600),
@@ -504,6 +529,19 @@ fn a_standing_warn_is_one_member_and_other_notices_are_not() {
         BTreeSet::from([global.id.clone(), linked.id.clone(), standing.id.clone()]),
         "only standing warns: {members:?}"
     );
+    let digest = fx.digest(&fx.runtime);
+    let notices = digest["notices"].as_array().unwrap();
+    let digest_ids = notices
+        .iter()
+        .map(|n| n["id"].as_str().unwrap().to_string())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(digest_ids, keys);
+    let item = notices.iter().find(|n| n["id"] == linked.id).unwrap();
+    assert_eq!(item["title"], linked.title);
+    assert_eq!(item["workspace"]["id"], linked.workspace.id);
+    assert_eq!(item["workspace"]["name"], linked.workspace.name);
+    assert_eq!(item["linked_task"]["id"], task);
+    assert!(item["age_seconds"].as_u64().unwrap() >= 90 * 60);
     for notice in [&standing, &linked, &global] {
         let member = &members.pending[&notice.id];
         assert_eq!(member.key, notice.id);
@@ -547,7 +585,8 @@ fn a_standing_warn_is_one_member_and_other_notices_are_not() {
 }
 
 fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
-    let fx = fixture();
+    let fx = fixture_with("[decision_channel]\nenabled = true\n");
+    fx.register_channel();
     fx.install_job();
     let standing = post_at(
         &fx,
@@ -579,6 +618,9 @@ fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
         members.assessed[&standing.id].resulting_fingerprint,
         standing.id
     );
+
+    let digest = fx.digest(&fx.runtime);
+    assert_eq!(digest["notices"][0]["id"], standing.id);
 
     let reposted = with_notice_post_time(Utc::now(), || {
         post_notice(
@@ -725,7 +767,8 @@ fn a_member_settles_when_the_notice_expires() {
 }
 
 fn notice_after_off_observes_nothing_and_retires_a_pending_member() {
-    let fx = fixture();
+    let fx = fixture_with("[decision_channel]\nenabled = true\n");
+    fx.register_channel();
     let standing = post_at(
         &fx,
         &orchestrator(),
@@ -743,11 +786,12 @@ fn notice_after_off_observes_nothing_and_retires_a_pending_member() {
     assert!(fx.members().pending.contains_key(&standing.id));
     std::fs::write(
         fx.repo.join(".orbit/config.toml"),
-        format!("{CONFIG}[decision_channel]\nnotice_after = \"off\"\n"),
+        format!("{CONFIG}[decision_channel]\nenabled = true\nnotice_after = \"off\"\n"),
     )
     .unwrap();
     let runtime = fx.automation_runtime();
     assert_eq!(runtime.decision_channel_notice_after(), None);
+    assert!(fx.digest(&runtime).get("notices").is_none());
     // A real pass retires the pending member. A dry run would report the
     // same refusal and leave the store unchanged.
     let due = evaluate_routine(

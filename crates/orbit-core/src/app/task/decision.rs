@@ -77,6 +77,9 @@ pub(super) fn dispatch(
                 "expiring": digest.expiring.iter().map(decision_request_json).collect::<Vec<_>>(),
                 "count": digest.requests.len(),
             });
+            if !digest.notices.is_empty() {
+                value["notices"] = json!(digest.notices);
+            }
             if !digest.warnings.is_empty() {
                 value["warnings"] = json!(digest.warnings);
             }

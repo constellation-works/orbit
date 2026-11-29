@@ -304,3 +304,25 @@ pub fn exec(core: &Core, command: Command) -> Result<Outcome, crate::Error> {
 fn refuse(code: NoticeRefusalCode, message: impl Into<String>) -> OrbitError {
     OrbitError::notice_refused(code, message)
 }
+
+/// Select the standing notices from an effective-state listing, oldest first.
+pub(crate) fn select_standing_notices(
+    notices: Vec<Notice>,
+    now: DateTime<Utc>,
+    wait: Option<u64>,
+) -> Vec<Notice> {
+    let Some(wait) = wait else { return Vec::new() };
+    let mut notices: Vec<_> = notices
+        .into_iter()
+        .filter(|notice| {
+            notice.status == EffectiveStatus::Open
+                && notice.kind == NoticeKind::Warn
+                && notice.author.class != AuthorClass::Operator
+                && !notice.is_resident_status_line()
+                && now.signed_duration_since(notice.opened_at).num_seconds()
+                    >= i64::try_from(wait).unwrap_or(i64::MAX)
+        })
+        .collect();
+    notices.sort_by(|a, b| (a.opened_at, &a.id).cmp(&(b.opened_at, &b.id)));
+    notices
+}

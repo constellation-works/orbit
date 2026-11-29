@@ -14,6 +14,9 @@ pub(crate) use super::experiment::{
     TagInstructionPort as TagInstructionExperiment, TaskPort as TaskExperiment,
 };
 pub(crate) use super::notice::TaskPort as TaskNotice;
+pub(crate) use super::notice::{
+    NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
+};
 pub(crate) use super::plugin::TaskPort as TaskPluginApply;
 pub(crate) use super::resident::TaskPort as TaskResident;
 pub(crate) use super::routine::ResidentRoutineStatus;

@@ -30,8 +30,8 @@ operator allowlisting and two-phase apply are implemented; request notifications
 anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
 numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) sends
 standing `warn` notices through the channel: the `NoticeStanding` trigger and
-`notice_after` are built ([ORB-29998]); the digest, the transport and the resident
-wording are not. §9 (Concerns &
+`notice_after` are built ([ORB-29998]), as is the digest listing ([ORB-29999]); the transport
+and the resident wording are not. §9 (Concerns &
 Honest Limitations) precedes §10 only because the slice list must close the doc;
 CONVENTIONS.md §3 otherwise puts Concerns last.
 
@@ -1715,8 +1715,8 @@ request-identity notification, `decision-mail` support and first downstream adop
 
 ## 13. Standing notices: a message that owes no answer
 
-Status: slice 1 built ([ORB-29998]): the trigger and `notice_after`. The digest, transport,
-and resident wording are not built. The selection rule was approved with [ORB-29992].
+Status: slices 1 and 2 built ([ORB-29998], [ORB-29999]): the trigger, `notice_after`,
+and digest listing. Transport and resident wording are not built. The selection rule was approved with [ORB-29992].
 
 ### 13.1 What is missing today
 
@@ -1835,7 +1835,7 @@ and whether such a notice waits `notice_after` or is sent at once.
 1. **Core trigger — done** ([ORB-29998]). `NoticeStanding`, its observation over the
    effective-open notice read, its settlement rule, and `[decision_channel] notice_after`.
    A routine targets `job:notice_standing_pipeline`; that job is not shipped in this slice.
-2. **Digest — not built.** The digest query lists standing notices (`orbit.decision.digest`).
+2. **Digest — done** ([ORB-29999]). The digest query lists standing notices (`orbit.decision.digest`).
 3. **Transport — not built.** In `orbit-decision-mail`: the seeded routine, the notice message,
    reply filing and the `orbit.notice.show` grant.
 4. **Resident wording — not built.** The resident cycle's prompt says a `warn` is sent to the
