@@ -49,11 +49,11 @@ Durable source evidence: task histories/comments retrieved with `orbit.task.show
 
 | Date (UTC) | Task | Run | Matched signature and source | Outcome |
 | --- | --- | --- | --- | --- |
-| 2026-10-29T22:51:55.932753681Z | ORB-19960 | jrun-20261029-2251-t1 | executor returns incomplete examination/scan/audit early with no timeout; source ORB-19960 history:final_recovery@2026-10-29T22:51:55.932753681Z | final_recovery disposition=escalated recorded in ORB-22246 resume pass |
-| 2026-10-29T23:15:27.163699320Z | ORB-19962 | jrun-20261029-2309-c3 | executor returns incomplete examination/scan/audit early with no timeout; source ORB-19962 history:blocked_triage@2026-10-29T23:15:27.163699320Z | blocked_triage disposition=human_only recorded in ORB-22246 resume pass |
-| 2026-10-30T08:45:08.414981133Z | ORB-20129 | not recorded in triage comment | executor returns incomplete examination/scan/audit early with no timeout; source ORB-20129 history:blocked_triage@2026-10-30T08:45:08.414981133Z | blocked_triage disposition=human_only recorded in ORB-22246 resume pass |
-| 2026-10-30T08:50:21.017930639Z | ORB-20137 | not recorded in triage comment | executor returns incomplete examination/scan/audit early with no timeout; source ORB-20137 history:blocked_triage@2026-10-30T08:50:21.017930639Z | blocked_triage disposition=human_only recorded in ORB-22246 resume pass |
-| 2026-10-31T08:42:56.814446639Z | ORB-20455 | jrun-20261031-0836-c16 | executor returns incomplete examination/scan/audit early with no timeout; source ORB-20455 history:blocked_triage@2026-10-31T08:42:56.814446639Z | blocked_triage disposition=human_only recorded in ORB-22246 resume pass |
+| 2026-10-29T22:51:55.932753681Z | ORB-19960 | jrun-20261029-2251-t1 | executor returns incomplete examination/scan/audit early with no timeout; source ORB-19960 history:final_recovery_decided@2026-10-29T22:51:55.932753681Z | final_recovery disposition=escalated recorded in ORB-22246 resume pass |
+| 2026-10-29T23:15:27.163699320Z | ORB-19962 | jrun-20261029-2309-c3 | executor returns incomplete examination/scan/audit early with no timeout; source ORB-19962 history:blocked_task_triaged@2026-10-29T23:15:27.163699320Z | blocked_task_triaged disposition=human_only recorded in ORB-22246 resume pass |
+| 2026-10-30T08:45:08.414981133Z | ORB-20129 | not recorded in triage comment | executor returns incomplete examination/scan/audit early with no timeout; source ORB-20129 history:blocked_task_triaged@2026-10-30T08:45:08.414981133Z | blocked_task_triaged disposition=human_only recorded in ORB-22246 resume pass |
+| 2026-10-30T08:50:21.017930639Z | ORB-20137 | not recorded in triage comment | executor returns incomplete examination/scan/audit early with no timeout; source ORB-20137 history:blocked_task_triaged@2026-10-30T08:50:21.017930639Z | blocked_task_triaged disposition=human_only recorded in ORB-22246 resume pass |
+| 2026-10-31T08:42:56.814446639Z | ORB-20455 | jrun-20261031-0836-c16 | executor returns incomplete examination/scan/audit early with no timeout; source ORB-20455 history:blocked_task_triaged@2026-10-31T08:42:56.814446639Z | blocked_task_triaged disposition=human_only recorded in ORB-22246 resume pass |
 
 ### ORB-22592 owner scan, 2026-11-07
 
