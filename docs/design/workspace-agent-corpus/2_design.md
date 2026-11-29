@@ -30,7 +30,7 @@ append outbox.
 ### Names, numbers and ids
 
 Daniel approved numbered names on 2026-11-29. [ORB-30379] implemented
-support for them. [ORB-30380] will rename Orbit's own corpus files.
+support for them. [ORB-30380] numbered Orbit's own corpus files.
 
 - **A file is `NNNN-<slug>.md`**: a four-digit number, a hyphen, then the
   lowercase mechanism or topic slug. Each of the three directories counts from
@@ -317,7 +317,7 @@ text or select an arbitrary revision for injection.
 ## 7. Open questions
 
 Numbered names and newest-first issues are implemented in [ORB-30379].
-[ORB-30380] will number Orbit's own corpus. Additional structured append
+[ORB-30380] numbered Orbit's own corpus. Additional structured append
 producers require separately scoped work.
 
 ### Verification of numbered names

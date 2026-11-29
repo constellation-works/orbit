@@ -39,6 +39,6 @@ Two alternatives were offered. Making the number part of the id needs less looku
 ## Task References
 
 - [ORB-30379] — numbered names, generator checks, lookup by slug and newest-first issue injection.
-- [ORB-30380] — renames Orbit's own corpus with `first_seen`. Not built.
+- [ORB-30380] — numbered Orbit's own corpus with `first_seen`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

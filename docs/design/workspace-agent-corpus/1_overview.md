@@ -5,8 +5,8 @@ owner: Orbit
 created_date: 2026-10-31
 updated_date: 2026-11-29
 status: Draft
-stage: building
-next: "Rename Orbit's corpus files and add first_seen [ORB-30380]"
+stage: shipped
+next: "—"
 feature: workspace-agent-corpus
 doc_role: overview
 summary: "Pinned activity-scoped corpus guidance and deterministic append proposals"
@@ -19,7 +19,7 @@ Agent activities receive reviewed, activity-specific corpus guidance pinned to t
 revision, and their structured observations are kept for later reviewed publication. Corpus
 injection, append proposals and decision-rule consolidation are implemented.
 [ORB-30379] added numbered document names and newest-first issue injection.
-[ORB-30380] will number Orbit's own corpus. The precedent
+[ORB-30380] numbered Orbit's own corpus. The precedent
 auto-answer repairs [ORB-20822] and [ORB-20823] are done; the documents remain Draft pending
 recorded design approval. The mechanisms are in [2_design.md](./2_design.md); decisions that
 qualify are kept in [4_decisions.md](./4_decisions.md).
@@ -56,7 +56,7 @@ history supplies the durable append outbox. This feature joins those existing se
 4. **Portable corpus proposals:** done in [ORB-22229], retaining every-group proposals
    where the workspace supplies the mapped corpus and script.
 5. **Numbered names, newest issues first.** [ORB-30379] built the checks,
-   lookup by slug and injection order. [ORB-30380] will rename Orbit's own corpus.
+   lookup by slug and injection order. [ORB-30380] numbered Orbit's own corpus.
 
 ### Acceptance (feature level)
 
@@ -112,6 +112,6 @@ history supplies the durable append outbox. This feature joins those existing se
 - [ORB-25391] — moves new corpus issue documents to specifically scoped follow-up tasks.
 - [ORB-25426] — derives follow-up paths from the mapped corpus directory.
 - [ORB-30379] — numbered names, generator checks, lookup by slug and newest-first issue injection.
-- [ORB-30380] — renames Orbit's own corpus with `first_seen`. Not built.
+- [ORB-30380] — numbered Orbit's own corpus with `first_seen`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
