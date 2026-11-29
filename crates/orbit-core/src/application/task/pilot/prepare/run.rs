@@ -13,9 +13,10 @@ use super::super::persist::source_superseded;
 use super::super::source::{SourceSnapshot, resolve_source_snapshot};
 use super::super::validation_tools::ImplementationLane;
 use super::super::{
-    COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES, CONTEXT_CREATION_IDENTITY,
-    CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
-    VALIDATION_TOOL_WARNINGS, comment_hygiene, requested_base_branch,
+    AGENT_CORPUS_MAPPING, AGENT_CORPUS_MAPPINGS, COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES,
+    CONTEXT_CREATION_IDENTITY, CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES,
+    REQUIRED_EXISTING_SELECTORS, VALIDATION_TOOL_WARNINGS, comment_hygiene, corpus_mapping,
+    requested_base_branch,
 };
 use super::exclusion::ExcludedEvidence;
 use super::{exclusion, repilot};
@@ -425,6 +426,11 @@ pub(crate) fn prepare(
                 source.as_ref(),
             );
         }
+        if corpus_mapping::template_depends_on_corpus(&task.description, &task.tags) {
+            snapshot[AGENT_CORPUS_MAPPING] = corpus_mapping::effective_mapping(
+                runtime.tag_instruction_settings().agent_corpus(),
+            );
+        }
         let creation = runtime
             .context_creation_state(&task)
             .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
@@ -597,6 +603,11 @@ pub(crate) fn prepare(
                 partition_task_entries(ids, &task_snapshots, COMMENT_HYGIENE_BATCH, false)
             {
                 partition[COMMENT_HYGIENE_BATCHES] = Value::Object(comment_hygiene_batches);
+            }
+            if let Some(agent_corpus_mappings) =
+                partition_task_entries(ids, &task_snapshots, AGENT_CORPUS_MAPPING, false)
+            {
+                partition[AGENT_CORPUS_MAPPINGS] = Value::Object(agent_corpus_mappings);
             }
             if let Some(creation_selectors) =
                 partition_task_entries(ids, &task_snapshots, CONTEXT_CREATION_SELECTORS, true)

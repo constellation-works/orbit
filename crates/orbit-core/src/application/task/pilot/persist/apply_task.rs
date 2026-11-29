@@ -294,9 +294,19 @@ pub(in super::super) fn apply_task(
             if task.user_facing_ui && !current.tags.iter().any(|tag| tag == super::super::UI_TAG) {
                 add_tags.push(super::super::UI_TAG.to_string());
             }
+            // A mapped pilot-block-patterns pass may edit the corpus, so the
+            // verdict does not add `no-diff-expected`. The atomic write only
+            // appends tags, so one already stored stays until an operator
+            // removes it.
+            let blocks_no_diff = crate::application::task::pilot::corpus_mapping::blocks_no_diff(
+                &current.tags,
+                snapshot.agent_corpus_mapping.as_ref(),
+            );
             // A verdict that the task expects no repository diff tags it so,
             // once; a task already tagged keeps its tags as they are.
-            if task.no_diff_expected && !current.tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG)
+            if task.no_diff_expected
+                && !blocks_no_diff
+                && !current.tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG)
             {
                 add_tags.push(NO_DIFF_EXPECTED_TAG.to_string());
             }

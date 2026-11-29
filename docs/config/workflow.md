@@ -418,6 +418,11 @@ The host reads generated rows at the run's base revision, selects only matching
 note when rows are omitted, and records `activity.agent_corpus_applied` with
 paths, revision, digest and truncation in the run audit trail. A claimed run
 uses the owner's captured rows. Unmapped activities receive nothing.
+The task pilot receives this effective mapping, or an explicit statement that
+none is set, for a task whose description depends on the corpus and for a
+pilot-block-patterns pass. It does not read this file itself. A
+pilot-block-patterns pass is tagged `no-diff-expected` only when no corpus
+is mapped.
 
 Human decision answers and typed engine recovery matches create deterministic
 append proposals in task history. Batch materialization creates ordinary

@@ -138,6 +138,17 @@ step conditional on those prerequisites: when either is missing, the pass record
 which prerequisite is absent, still attaches its report and cursor, completes its
 other rules and leaves the worktree clean; it does not create a corpus.
 
+The task pilot's input states that same effective mapping for a task whose
+description depends on the corpus, or that none is set. It also states it for
+a pilot-block-patterns task. The pilot does not read untracked workspace
+configuration to rediscover the mapping, and it does not warn that the
+mapping is unestablished. With a mapping, a pilot-block-patterns pass is not
+a no-diff deliverable and the pilot does not add `no-diff-expected`. Without
+a mapping, a clean pass may still be tagged `no-diff-expected`. The pilot
+write only appends tags, and a task that already carries `no-diff-expected`
+stays out of later automatic pilots, so a tag written before the mapping
+was set remains until an operator removes it.
+
 ## 5. Curated decision rules
 
 Raw decision history, including Entries, is not a rule and is not authority.

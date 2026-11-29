@@ -48,6 +48,10 @@ pub(in super::super) struct PreparedTaskSnapshot {
     /// Host-verified deterministic `comment-hygiene` batch preparation, when
     /// this task is a selector-free `comment-hygiene` chore [ORB-26787].
     pub(in super::super) comment_hygiene_batch: Option<Value>,
+    /// Effective `[workflow.agent_corpus]` mapping for a corpus-dependent
+    /// task. Absent when the template does not depend on the corpus,
+    /// including a payload prepared before the field existed.
+    pub(in crate::application::task::pilot) agent_corpus_mapping: Option<Value>,
 }
 
 /// How preparation asked the pilot to assess a task. The default, also read
