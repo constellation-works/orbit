@@ -10,7 +10,7 @@ links: [ORB-20650, ORB-20629, ORB-20637]
 
 ## Scope
 
-Human answers and actions that cleared a blocked or pilot-held task in ws_orbit between 2026-10-02 and 2026-11-01, reconstructed from task history by the ORB-20650 backfill. These are not formal decision requests: none existed yet (`orbit.decision.list` was empty at the pass), so the question and options come from triage markers, final-recovery diagnoses and operator comments, and the note is the human's own words where the history holds them. Where no reason is recorded the entry says so; nothing is inferred. Entries are precedent for a recommendation, never a human answer to a new request, and grant no lifecycle, merge or bypass authority. Formal answers to decision requests append to `decisions/orbit-requests.md`.
+Human answers and actions that cleared a blocked or pilot-held task in ws_orbit between 2026-10-02 and 2026-11-01, reconstructed from task history by the ORB-20650 backfill. These are not formal decision requests: none existed yet (`orbit.decision.list` was empty at the pass), so the question and options come from triage markers, final-recovery diagnoses and operator comments, and the note is the human's own words where the history holds them. Where no reason is recorded the entry says so; nothing is inferred. Entries are precedent for a recommendation, never a human answer to a new request, and grant no lifecycle, merge or bypass authority. The entries are historical, and no current process adds to them. Current human answers to decision requests are recorded in the task history of the task each request belongs to, as `decision_answered` entries, and are read with `orbit decision show <id>`.
 
 ## Entries
 
