@@ -212,11 +212,28 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         .expect("record a UTC fire");
     drop(database);
 
+    // The cron projects in the host zone, so the structured samples take the
+    // text run's zone and compare the same occurrence.
+    let list_before = run_json_with_env(
+        &fixture.repo,
+        &fixture.home,
+        &[args.as_slice(), &["--format", "json"]].concat(),
+        None,
+        &[("TZ", "Asia/Kolkata")],
+    );
     // A zone without daylight saving, so one offset names the whole row.
     let text = run_text_with_env(
         &fixture.repo,
         &fixture.home,
         &args,
+        None,
+        &[("TZ", "Asia/Kolkata")],
+    );
+    // The same list command after the human run brackets its due value.
+    let list_after = run_json_with_env(
+        &fixture.repo,
+        &fixture.home,
+        &[args.as_slice(), &["--format", "json"]].concat(),
         None,
         &[("TZ", "Asia/Kolkata")],
     );
@@ -238,15 +255,22 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
             .is_match(next_due),
         "NEXT DUE reads in short UTC:\n{row}"
     );
+    assert_short_utc_due(
+        next_due,
+        &listed_next_due(&list_before, &scheduled),
+        &listed_next_due(&list_after, &scheduled),
+        "NEXT DUE",
+    );
     assert!(
         row.contains(&format!("succeeded @ {last_fire}")),
         "the UTC fire reads in short UTC whatever the host zone ({last_fire}):\n{row}"
     );
 
-    // Detail reads its own clock. Separate list, text and JSON subprocesses
-    // can straddle a cron cutover, so validate each due value's format without
-    // comparing values sampled by different commands. The fire, pause and
-    // breaker event are fixed fixture instants; the token slot is not a time.
+    // Each human due value must match a structured sample from the same
+    // command, taken just before or after the human run. Separate subprocesses
+    // can straddle a cron cutover, so either side passes, while a wall-clock
+    // render in another zone matches neither. The fire, pause and breaker event
+    // are fixed fixture instants; the token slot is not a time.
     let database =
         rusqlite::Connection::open(fixture.root.join("orbit.db")).expect("host database");
     database
@@ -279,6 +303,13 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         "show",
         scheduled.as_str(),
     ];
+    let detail_json_before = run_json_with_env(
+        &fixture.repo,
+        &fixture.home,
+        &[show_args.as_slice(), &["--format", "json"]].concat(),
+        None,
+        &[("TZ", "Asia/Kolkata")],
+    );
     let detail = run_text_with_env(
         &fixture.repo,
         &fixture.home,
@@ -310,6 +341,14 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
             .expect("short time pattern")
             .is_match(detail_next_due),
         "detail's Next due reads in short UTC:\n{detail}"
+    );
+    assert_short_utc_due(
+        detail_next_due,
+        detail_json_before["next_due"].as_str().unwrap_or_else(|| {
+            panic!("a full next_due instant in the earlier detail JSON: {detail_json_before}")
+        }),
+        detail_next_due_json,
+        "detail's Next due",
     );
     assert!(
         detail.contains(&format!(
@@ -911,6 +950,28 @@ fn run_text_with_env(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     )
+}
+
+/// The structured `next_due` of the named routine in a `routine list` document.
+fn listed_next_due(list: &Value, name: &str) -> String {
+    list["routines"]
+        .as_array()
+        .and_then(|routines| routines.iter().find(|routine| routine["name"] == name))
+        .and_then(|routine| routine["next_due"].as_str())
+        .unwrap_or_else(|| panic!("a next_due for {name} in the list JSON: {list}"))
+        .to_string()
+}
+
+/// `human` must be the short UTC form of one of the two structured due values
+/// (`before`, `after`) that its own command reported around the human run.
+/// A wall-clock render in another zone has the same shape but matches neither.
+fn assert_short_utc_due(human: &str, before: &str, after: &str, surface: &str) {
+    let expected = [before, after].map(crate::short_time::short_utc_str);
+    assert!(
+        expected.iter().any(|short| short == human),
+        "{surface} must be the short UTC of the due instant its command reported just before \
+         or just after the human run ({expected:?}), not {human:?}"
+    );
 }
 
 fn managed_registry_root(args: &[&str], orbit_root: Option<&Path>) -> Option<PathBuf> {
