@@ -54,10 +54,10 @@ impl ActiveDrain {
 
 /// The live pull-drain run on a replica checkout, with its admissions stop
 /// and the ceiling it is admitting under [ORB-16337].
-pub(super) struct LivePullDrain {
-    pub(super) run_id: String,
+pub(crate) struct LivePullDrain {
+    pub(crate) run_id: String,
     pub(super) input: Value,
-    pub(super) stop: Option<DrainAdmissionsStop>,
+    pub(crate) stop: Option<DrainAdmissionsStop>,
     /// Why its last pass requested no claim although its window was open
     /// [ORB-15637].
     pub(super) refusal: Option<String>,
@@ -284,7 +284,7 @@ fn queued_drain(runtime: &OrbitRuntime, run: &JobRun) -> Value {
 /// The running `workspace_pull_pipeline` run, if any. `orbit run auto --stop`
 /// stops its admissions along with the auto coordinator's, so readiness must
 /// show it or a replica's operator cannot tell a live drain from an idle one.
-pub(super) fn live_pull_drain(runtime: &OrbitRuntime) -> Result<Option<LivePullDrain>, OrbitError> {
+pub(crate) fn live_pull_drain(runtime: &OrbitRuntime) -> Result<Option<LivePullDrain>, OrbitError> {
     let runs = runtime
         .stores()
         .jobs()

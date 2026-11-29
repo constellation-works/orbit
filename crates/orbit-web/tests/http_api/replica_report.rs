@@ -276,6 +276,15 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 ],
                 "{report:#}"
             );
+            let cache = global.join("cache");
+            let history = cache.join("host-resource-pressure.json");
+            let lock = cache.join(".host-resource-pressure.json.lock");
+            assert_eq!(report["rows"][7]["message"], "no pull window is live");
+            assert!(
+                !history.exists(),
+                "cold GET must not create pressure history"
+            );
+            assert!(!lock.exists(), "cold GET must not acquire the history lock");
             assert_eq!(report["owner_machine_id"], OWNER_MACHINE);
             assert_eq!(report["rows"][0]["state"], "pass", "{report:#}");
             #[cfg(unix)]
@@ -308,6 +317,15 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 Vec::<PathBuf>::new(),
                 "a cold-cache refusal and report leave durable state as found"
             );
+            std::fs::create_dir_all(&cache).unwrap();
+            std::fs::write(&history, b"existing pressure history").unwrap();
+            let warm = json_ok(server.get("/api/workspaces/ws_replica/replica-readiness"));
+            assert_eq!(warm["rows"][7]["message"], "no pull window is live");
+            assert_eq!(
+                std::fs::read(&history).unwrap(),
+                b"existing pressure history"
+            );
+            assert!(!lock.exists(), "warm GET must not acquire the history lock");
         },
     );
 }

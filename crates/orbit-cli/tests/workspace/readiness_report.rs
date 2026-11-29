@@ -498,9 +498,36 @@ fn replica_readiness_creates_migrates_reconciles_and_audits_nothing() {
     let report = replica.json(&["workspace", "readiness", "--json"]);
     assert_eq!(report["rows"].as_array().map(Vec::len), Some(ROWS.len()));
     assert_eq!(
+        row(report["rows"].as_array().unwrap(), "drain")["message"],
+        "no pull window is live"
+    );
+    let cache = replica.home.join(".orbit/cache");
+    let history = cache.join("host-resource-pressure.json");
+    let lock = cache.join(".host-resource-pressure.json.lock");
+    assert!(
+        !history.exists(),
+        "readiness must not create pressure history"
+    );
+    assert!(
+        !lock.exists(),
+        "readiness must not acquire the history lock"
+    );
+    assert_eq!(
         changed(&before, &replica.state()),
         Vec::<PathBuf>::new(),
         "a writable run leaves durable state as found"
+    );
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(&history, b"existing pressure history").unwrap();
+    let warm = replica.json(&["workspace", "readiness", "--json"]);
+    assert_eq!(
+        row(warm["rows"].as_array().unwrap(), "drain")["message"],
+        "no pull window is live"
+    );
+    assert_eq!(fs::read(&history).unwrap(), b"existing pressure history");
+    assert!(
+        !lock.exists(),
+        "readiness must not acquire the history lock"
     );
 }
 
