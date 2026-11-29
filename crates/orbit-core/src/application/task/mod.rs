@@ -16,6 +16,7 @@ mod ci_sweep_filing;
 pub(crate) mod contention;
 mod context_repair;
 mod context_widening;
+pub(crate) mod corpus_path;
 mod corpus_port;
 mod decision;
 mod decision_channel;

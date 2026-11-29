@@ -26,7 +26,8 @@ use super::super::params::TaskUpdateParams;
 use super::rules::{
     ConsolidationAnswer, CorpusDecisionDocument, CorpusDigest, CorpusRuleDependency,
     consolidate_decision_corpus, corpus_config_digest, corpus_content_digest,
-    match_auto_decision_rule, parse_decision_rules, set_rule_auto_in_markdown,
+    decision_document_slug, match_auto_decision_rule, parse_decision_rules,
+    set_rule_auto_in_markdown,
 };
 use crate::OrbitRuntime;
 use crate::application::task::base_revision::{list_blob_paths_at, read_blob_at};
@@ -525,50 +526,32 @@ impl OrbitRuntime {
 
     fn locate_rule_file(&self, rule_ref: &str) -> Result<PathBuf, OrbitError> {
         let documents = self.read_corpus_decision_documents();
-        let relative = if let Some((stem, rule_id)) = rule_ref.split_once('/') {
-            if rule_ref.matches('/').count() != 1 {
-                return Err(OrbitError::InvalidInput(
-                    "a rule reference is `topic/rule` or a single rule id".into(),
-                ));
-            }
-            let path = format!("decisions/{stem}.md");
-            let holds = documents.iter().any(|document| {
-                document.path == path
-                    && parse_decision_rules(&document.markdown)
-                        .iter()
-                        .any(|rule| rule.id == rule_id)
-            });
-            if !holds {
-                return Err(OrbitError::InvalidInput(format!(
-                    "no rule `{rule_ref}` in the decision corpus"
-                )));
-            }
-            path
-        } else {
-            let mut holders = Vec::new();
-            for document in &documents {
-                if parse_decision_rules(&document.markdown)
+        let (topic, rule_id) = rule_ref
+            .split_once('/')
+            .map_or((None, rule_ref), |(topic, rule)| (Some(topic), rule));
+        if rule_id.contains('/') {
+            return Err(OrbitError::InvalidInput(
+                "a rule reference is `topic/rule` or a single rule id".into(),
+            ));
+        }
+        let mut holders = documents.iter().filter(|document| {
+            topic.is_none_or(|slug| decision_document_slug(&document.path) == Some(slug))
+                && parse_decision_rules(&document.markdown)
                     .iter()
-                    .any(|rule| rule.id == rule_ref)
-                {
-                    holders.push(document.path.clone());
-                }
-            }
-            match holders.as_slice() {
-                [one] => one.clone(),
-                [] => {
-                    return Err(OrbitError::InvalidInput(format!(
-                        "no rule `{rule_ref}` in the decision corpus"
-                    )));
-                }
-                _ => {
-                    return Err(OrbitError::InvalidInput(format!(
-                        "rule id `{rule_ref}` is in more than one topic file; pass `topic/{rule_ref}`"
-                    )));
-                }
-            }
-        };
-        Ok(self.corpus_root().join(relative))
+                    .any(|rule| rule.id == rule_id)
+        });
+        match (holders.next(), holders.next()) {
+            (Some(document), None) => Ok(self.corpus_root().join(&document.path)),
+            (None, _) => Err(OrbitError::InvalidInput(format!(
+                "no rule `{rule_ref}` in the decision corpus"
+            ))),
+            _ if topic.is_none() => Err(OrbitError::InvalidInput(format!(
+                "rule id `{rule_ref}` is in more than one topic file; pass `topic/{rule_ref}`"
+            ))),
+            _ => Err(OrbitError::InvalidInput(format!(
+                "rule `{rule_ref}` is in more than one decision document"
+            ))),
+        }
     }
 }
 

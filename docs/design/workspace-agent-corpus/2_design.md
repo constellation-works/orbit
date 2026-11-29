@@ -29,8 +29,8 @@ append outbox.
 
 ### Names, numbers and ids
 
-Approved by Daniel on 2026-11-29 and not built: [ORB-30379] builds it and
-[ORB-30380] renames Orbit's own corpus. Until then every file is `<slug>.md`.
+Daniel approved numbered names on 2026-11-29. [ORB-30379] implemented
+support for them. [ORB-30380] will rename Orbit's own corpus files.
 
 - **A file is `NNNN-<slug>.md`**: a four-digit number, a hyphen, then the
   lowercase mechanism or topic slug. Each of the three directories counts from
@@ -116,8 +116,8 @@ An unmapped activity, an unset key, or no matching rows adds no section or audit
 event. Missing, malformed or oversized configured indexes refuse dispatch.
 
 The configured path is at most 512 bytes; the index read limit is 1 MiB. Injected text is capped at 8 KiB, independently
-of tag instructions. Whole rows are admitted in deterministic path order; a
-truncation note replaces omitted rows. No UTF-8 character is cut.
+of tag instructions. The reader appends whole rows and adds a truncation note
+when it omits rows.
 
 With numbered issues the order changes ([ORB-30379]): decision rule lines and
 guidelines come first in index order, then issues newest first, highest number
@@ -185,11 +185,14 @@ The materializer finds a record's destination by directory and slug
 ([ORB-30379]). A record written for `decisions/orbit-requests.md` lands in
 `decisions/0001-orbit-requests.md` when that file has the slug. Records written
 before a rename therefore still land, and their identity markers do not change,
-so a replay still writes nothing twice. A follow-up task for a new mechanism
-names the path with the next free number in `issues/`.
+so replaying an append leaves the file unchanged. The workspace-local
+pilot-block-patterns pass names the next free `NNNN-` number for a new mechanism
+in a numbered `issues/` directory and uses the plain slug in an unnumbered one.
+The generator refusals in §2 guard the directory regardless of which writer
+creates a document.
 
 When the effective `workflow.agent_corpus` mapping names a tracked corpus index and
-the workspace provides `scripts/agent-corpus.py`, the pilot-block-patterns pass proposes
+the workspace provides `scripts/agent-corpus.py`, the workspace-local pass proposes
 **every observed group** for that mapped corpus, independently
 of the five-fix-task cap or recurrence threshold. New
 mechanisms receive a follow-up task naming the exact issue-document path; known
@@ -243,7 +246,9 @@ default. The template is
 [`references/decision-precedent.auto-task.yaml`](references/decision-precedent.auto-task.yaml).
 An operator copies it into `.orbit/auto_tasks/` and enables it
 there. The run calls `orbit decision consolidate`, which prints proposed file
-text and writes nothing. A pull request is where a rule change is reviewed and
+text and writes nothing. In a numbered decision directory, consolidation
+keeps existing paths and gives new topics the next number and the human
+answer date as `first_seen`. A pull request is where a rule change is reviewed and
 lands as corpus guidance; an operator may stage a local curation edit with
 `orbit decision rule-auto`, but auto-answer reads only the version at its pinned
 integration revision. A human merge is the curation step. [ORB-20822] repaired
@@ -278,14 +283,14 @@ curation step.
 `auto: true` is operator-only (`orbit decision rule-auto`). An agent cannot
 set it, and neither can the precedent actor. For a newly raised agent request,
 `orbit.decision` action `raise` tries precedent when the request has a topic.
-If it names a `file/rule` topic, or a rule id that appears in exactly one decision
+If it names a `topic/rule` reference, or a rule id that appears in exactly one decision
 file, and that rule is one such current rule whose answer is one of the
 request's options, Orbit can answer immediately with that option. A deduplicated
 open request is returned unchanged, without another precedent attempt. Requests
 outside the agent-request gate, or offering the reserved `accept-findings`
 answer or an option with a land action, remain open even if a rule matches;
 these eligibility checks happen before rule matching. Matching a topic
-equal to a topic file's stem is not this contract [ORB-20823]. The history
+equal to a topic file's slug does not suffice [ORB-20823]. The history
 actor is `precedent`, not a human. The record carries
 the rule id, the rule's citations, and that the operator approved the rule. A
 comment tells the operator how to reverse it. A non-auto, stale, superseded,
@@ -311,9 +316,9 @@ text or select an arbitrary revision for injection.
 
 ## 7. Open questions
 
-Numbered names and newest-first issues (§1 to §5) are approved and not built:
-[ORB-30379], then [ORB-30380]. Additional structured append producers require
-separately scoped work.
+Numbered names and newest-first issues are implemented in [ORB-30379].
+[ORB-30380] will number Orbit's own corpus. Additional structured append
+producers require separately scoped work.
 
 ### Verification of numbered names
 
@@ -360,7 +365,7 @@ and the link check.
 - [ORB-22808] — removes decision assistance and its category-assistance route.
 - [ORB-25391] — moves new corpus issue documents to specifically scoped follow-up tasks.
 - [ORB-25426] — derives follow-up paths from the mapped corpus directory.
-- [ORB-30379] — numbered names: generator checks, lookup by slug, issues injected newest first. Not built.
+- [ORB-30379] — numbered names, generator checks, lookup by slug and newest-first issue injection.
 - [ORB-30380] — renames Orbit's own corpus with `first_seen`. Not built.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
