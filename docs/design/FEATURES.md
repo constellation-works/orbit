@@ -6,7 +6,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (13)
+### Building (12)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -16,7 +16,6 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
 | [Experiments](./experiments/1_overview.md) | The horizon decision-channel step remains unfiled | claude |
-| [Host onboarding](./host-onboarding/1_overview.md) | Build step 4, the control that starts pulling [ORB-30352] | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Restore ORB-15934 after 2026-11-12 to refuse unknown fields | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
@@ -36,7 +35,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 
-### Shipped (39)
+### Shipped (40)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -55,6 +54,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Federated MCP](./federated-mcp/1_overview.md) | — | grok |
 | [Fleet Notices](./fleet-notices/1_overview.md) | — | claude |
 | [Granted Tools](./granted-tools/1_overview.md) | — | claude |
+| [Host onboarding](./host-onboarding/1_overview.md) | — | claude |
 | [Host Registry](./host-registry/1_overview.md) | — | codex |
 | [Human Decision Channel](./human-decision-channel/1_overview.md) | Complete plugin-request notifications, mail rendering and first downstream adoption | claude |
 | [Orbit MCP](./mcp-bridge/1_overview.md) | — | codex |
