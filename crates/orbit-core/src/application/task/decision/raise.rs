@@ -402,6 +402,13 @@ impl OrbitRuntime {
         }
         // A pending apply whose process is gone never recorded an outcome
         // and never will; it cannot say whether its effect happened (§12.4).
+        // Only a process holding the task store locally can have written the
+        // apply, so only such a reader can probe the recorded PID. A claimed
+        // worker or a replica reads another host's history, where the PID
+        // means nothing; the recorded deadline still ends the apply there.
+        if self.stored().task().held_by_owner() || self.role().is_replica() {
+            return Ok(());
+        }
         let current = std::process::id();
         for apply in requests
             .iter_mut()
