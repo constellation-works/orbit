@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use super::draw::weighted_draw;
+use super::types::PoolHost;
 use crate::OrbitRuntime;
 use crate::application::job::JobExperimentPort;
 use crate::runtime::engine::crew::{
@@ -91,11 +92,13 @@ impl OrbitRuntime {
     /// pin is drawn again, from its complexity pool, only under
     /// `workflow.provider_limit_explicit_crews = "pool"`; under `wait` it
     /// keeps waiting. The pool is the configured one, narrowed by the
-    /// executor's own window alone: this host's readings and holds belong to
-    /// its own work, and the executor has already folded its provider limits
-    /// into `request.crews`. A pool with no member the executor can run
-    /// leaves the task unchanged, so the owner reports the skip as
-    /// `crew_unavailable`. The task record is not written: the leaf reports
+    /// executor's own window and host OS alone: this host's readings, holds
+    /// and OS belong to its own work, and the executor has already folded its
+    /// provider limits into `request.crews`. A member whose executor
+    /// `host_os` excludes the requesting executor is not offered; the store
+    /// still screens the task's `os:` tags against that executor. A pool with
+    /// no member the executor can run leaves the task unchanged, so the owner
+    /// reports the skip as `crew_unavailable`. The task record is not written: the leaf reports
     /// the crew it ran and settlement records it.
     fn redraw_unrunnable_pool_crew(
         &self,
@@ -120,6 +123,9 @@ impl OrbitRuntime {
         let automatic = self
             .task_crew_source(task)?
             .filter(CrewSource::is_automatic);
+        // Members are filtered by the executor's OS, not this host's: an
+        // owner on another OS still offers a member only the executor runs.
+        let host = PoolHost::Executor(request.os);
         let (candidates, draw_source) = match &automatic {
             Some(source) => {
                 // The view names no member, so the draw covers the source's
@@ -127,12 +133,12 @@ impl OrbitRuntime {
                 let mut view = task.clone();
                 view.crew = None;
                 view.crew_source = Some(source.clone());
-                self.unheld_task_crew_candidates(&view, &pools)?
+                self.unheld_task_crew_candidates(&view, &pools, host)?
             }
             None if self.provider_limit_policy().explicit_crews
                 == ProviderLimitExplicitCrews::Pool =>
             {
-                match self.complexity_pool_candidates(task.complexity, &pools)? {
+                match self.complexity_pool_candidates(task.complexity, &pools, host)? {
                     Some(pool) => pool,
                     None => return Ok(None),
                 }

@@ -55,7 +55,7 @@ pub(crate) use model_access::{
 };
 #[cfg(feature = "test-support")]
 pub use selection_checkpoint::with_crew_selection_checkpoint;
-pub(crate) use types::CapturedCrewPools;
+pub(crate) use types::{CapturedCrewPools, PoolHost};
 #[cfg(feature = "test-support")]
 pub use write_back::with_crew_backfill_checkpoint;
 pub use write_back::{TaskCrewBackfill, TaskCrewChange};

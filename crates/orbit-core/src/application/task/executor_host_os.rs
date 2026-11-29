@@ -15,6 +15,21 @@ use orbit_types::task::{HostOs, Task, TaskOsRequirement};
 use crate::OrbitRuntime;
 
 impl OrbitRuntime {
+    /// Whether `crew`'s executor can run on a host whose OS is `os`.
+    ///
+    /// An omitted `host_os` can. A declared set cannot when `os` is unknown
+    /// or outside the set.
+    pub(crate) fn crew_runs_on_os(
+        crew: &Crew,
+        declared: &BTreeMap<String, BTreeSet<HostOs>>,
+        os: Option<HostOs>,
+    ) -> bool {
+        match executor_host_os(&crew.assignment.provider, declared) {
+            None => true,
+            Some(hosts) => os.is_some_and(|host| hosts.contains(&host)),
+        }
+    }
+
     /// Whether `crew`'s executor can run on this host.
     ///
     /// An omitted `host_os` can. A declared set cannot when this host's OS is

@@ -14,7 +14,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::crew_pools::{CapturedCrewPools, random_crew_ticket, seeded_crew_ticket};
+use super::crew_pools::{CapturedCrewPools, PoolHost, random_crew_ticket, seeded_crew_ticket};
 use super::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
 use super::pipeline::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use super::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
@@ -172,7 +172,7 @@ impl TaskJobPort for OrbitRuntime {
         complexity: Option<TaskComplexity>,
         pools: &CapturedCrewPools,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        self.complexity_pool_candidates(complexity, pools)
+        self.complexity_pool_candidates(complexity, pools, PoolHost::Executing)
     }
 
     fn crew_candidates_before_holds(
@@ -180,7 +180,7 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         pools: &CapturedCrewPools,
     ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
-        self.unheld_task_crew_candidates(task, pools)
+        self.unheld_task_crew_candidates(task, pools, PoolHost::Executing)
     }
 
     fn recorded_crew_source(&self, task: &Task) -> Result<Option<CrewSource>, OrbitError> {
