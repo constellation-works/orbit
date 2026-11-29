@@ -459,20 +459,33 @@ function holdRecordBody(task, hold) {
   return body;
 }
 
-// Repaint only the hold readout so open field editors retain their drafts.
+// What the readout renders: the hold record and the task whose toggle state it
+// keys. A refresh with the same signature keeps the rendered nodes as they are.
+function holdReadoutSignature(task) {
+  const hold = task.hold && typeof task.hold === "object" ? task.hold : null;
+  return JSON.stringify([taskDispatchIdentity(task), hold]);
+}
+
+// Repaint only the hold readout so open field editors retain their drafts. An
+// unchanged readout is left alone, because rebuilding it drops a text selection.
 export function refreshTaskHold(wrap, task) {
   const slot = wrap.querySelector(".task-hold");
   if (!slot || !Array.isArray(task.tags)) return;
-  slot.hidden = !task.tags.includes("no-drain");
-  if (slot.hidden) {
+  const tagged = task.tags.includes("no-drain");
+  slot.hidden = !tagged;
+  if (!tagged) {
     slot.replaceChildren();
+    delete slot.dataset.holdSignature;
     return;
   }
+  const signature = holdReadoutSignature(task);
+  if (slot.dataset.holdSignature === signature) return;
   const hold = task.hold;
   const content = hold && typeof hold === "object"
     ? holdRecordBody(task, hold)
     : el("p", { class: "task-hold-missing", text: "No reason recorded." });
   slot.replaceChildren(holdHeading(), content);
+  slot.dataset.holdSignature = signature;
 }
 
 export function buildTaskDetail(task, context, drain = null) {
