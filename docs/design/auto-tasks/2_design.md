@@ -644,11 +644,14 @@ After landing changes to bundled defaults, run
 the resulting history with the next asset change or release preparation.
 The script scans first-parent history, including each parent's first-parent
 history at a merge head, recomputes existing records from their source revisions
-(or saved source fixtures in shallow clones), and never records uncommitted
+(or intact saved source fixtures in shallow clones), and never records uncommitted
 asset edits. An existing pre-squash revision stays recorded when its body also
 appears in that history; an available draft with an unlanded body is removed.
-It also regenerates the CLI history
-source fixtures; commit both generated files together. Run
+When a fixture substitutes a removed corpus path, a shallow checkout retains the
+original recorded metadata instead; `substituted.json` identifies those fixtures,
+since a literal placeholder can also be part of an intact source. It also
+regenerates the CLI history source fixtures and substitution metadata; commit
+all generated files together. Run
 `python3 scripts/update-auto-task-body-history.py --check` to verify the history
 and fixtures without changing them. This check requires full Git history and
 rejects shallow checkouts. The separate CI guardrails job checks out full

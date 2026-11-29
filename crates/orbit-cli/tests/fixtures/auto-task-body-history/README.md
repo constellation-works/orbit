@@ -17,5 +17,8 @@ a corpus directory that no longer exists, the generator writes a generic
 corpus path in this fixture. It computes the compiled body digest from the
 original source, so the fixture stays free of stale paths without changing
 the recorded historical fingerprint. The script uses the fixture as a
-fallback when a shallow checkout lacks older revisions, and CLI tests load
+fallback when a shallow checkout lacks older revisions. `substituted.json` lists
+the revisions whose fixtures differ from their original source, so the generator
+retains their recorded metadata rather than fingerprinting substituted bytes.
+Intact fixtures, including literal placeholders, are recomputed. CLI tests load
 representative historical bodies from it.
