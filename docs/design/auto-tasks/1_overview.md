@@ -250,7 +250,8 @@ re-init does not overwrite a workspace-authored definition of the same name.
   those attempts leave the window, and reported as needing its own task.
   `last_validated` advances only on `clean`/`fixed`, and no frontmatter is added
   solely for this task. Its template locks `dir:docs` plus the tracked
-  top-level `README.md` and `CONTRIBUTING.md` documents its brief validates
+  top-level `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`,
+  `ARCHITECTURE.md` and `RELEASING.md` documents its brief validates
   (never the whole tree, which starves on a busy drain) and does not carry
   `no-diff-expected`, since verified drift corrections produce diffs. The
   executing worker selects the batch at run time. The task pilot keeps that
