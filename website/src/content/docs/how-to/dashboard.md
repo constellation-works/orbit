@@ -1010,6 +1010,14 @@ state and prints the error on the card:
 drains. Through `orbit web connect`, that is the remote machine's registry.
 The workspace selection does not filter Fleet.
 
+**Workspace membership** compares each workspace's owner and replica
+checkouts. After registering a replica from its **not registered** cell, the
+readiness report shows **Start pulling (1h)**. Registration does not start a
+drain. To start one on an existing replica, expand its **replica** cell and use
+the same button below its readiness report. Starting a pull requires an
+[operator session](#authorization). On success, the report shows the run state
+and selector, with the run ID linked to that run as the receipt.
+
 ![Fleet: a local demo host and an unreachable remote shown as cards with health readings.](../../../assets/dashboard/dashboard-hosts.png)
 
 The screenshot shows a demo registry. `build-box.invalid` is an intentionally

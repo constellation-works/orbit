@@ -76,6 +76,14 @@ session (`orbit web serve --operator`), an existing checkout whose `origin`
 matches the owner's remote, and, to add the host entry for the owner, that
 host's SSH target for it.
 
+Registration does not start work. After it completes, use **Start pulling
+(1h)** below the readiness report to explicitly start a one-hour pull on the
+replica. For an existing replica, expand its **replica** cell in the same
+table; its readiness report has the same button. Starting the pull requires
+the operator session. On success, the report shows the run state and selector,
+with the run ID linked to the run as the receipt. The terminal equivalent is
+`orbit run auto --pull '<selector>' --for 1h` on the replica.
+
 `workspace role` validates or reasserts an existing role; it is not a takeover
 or role-conversion command. A replica must not originate owner-only task
 mutations or publish/restore the owner's live task set; route those to the
