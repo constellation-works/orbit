@@ -2,10 +2,29 @@
 //! `retryable_errors[]`, or a `reasons[]` entry of a deferred failure.
 //!
 //! Collection (`collect_ci_evidence`) writes these entries and the CI-failure
-//! sweep's filing step reads them back. The JSON keeps the shape both sides
-//! have always used: `stage`, `operation`, `run_id`, `job_id`, `retryable`,
-//! `message`, in that order, with the enums serialized to their snake_case
-//! literals. `gap` is additive and omitted when absent.
+//! sweep's filing step reads them back. Enums serialize to their snake_case
+//! literals, and `gap` is additive and omitted when absent. Key order is part
+//! of the persisted bytes and differs by writer, so keep each form as listed:
+//!
+//! - Typed serializer ([`CiRetryableError::to_json`]): `stage`, `operation`,
+//!   `run_id`, `job_id`, `retryable`, `message`, `gap`. `run_id` and `job_id`
+//!   are written when `with_run_id` or `with_job_id` set them (`null` for a
+//!   `None`) and omitted otherwise, as a bare `new(..).to_json()` in
+//!   `escalation.rs` omits them.
+//! - Filed `reasons[]`: every reason goes through the typed serializer, so it
+//!   takes that order even when the collector wrote another. The filer's
+//!   `normalize_retryable_error` (`sweep_filing/ci_failure/evidence.rs`)
+//!   rebuilds each snapshot entry first, with `run_id` and `job_id` present
+//!   (`null` when the snapshot had none).
+//! - Collected run-level rows (`collect.rs`, `refs.rs`, and `investigate.rs`
+//!   outside its per-job loop): `stage`, `operation`, `run_id`, `retryable`,
+//!   `message`, then `gap` when set. `run_id` is always present, `null` when
+//!   the failure had none. There is no `job_id` key.
+//! - Collected job rows (the per-job loop in `investigate.rs`): `stage`,
+//!   `operation`, `run_id`, `retryable`, `message`, then `job_id` appended
+//!   last, after `message`. `job_id` is always present, copied from the failed
+//!   job (`null` when it has none). The append keeps insertion order because
+//!   the workspace enables `serde_json`'s `preserve_order` feature.
 
 use serde::de::Deserializer;
 use serde::ser::Serializer;
