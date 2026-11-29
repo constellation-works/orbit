@@ -320,11 +320,18 @@ existing recovery activities, final validation and push do the repair:
   or change-scoped commit) or lists no such job, it reads back along the base
   branch's first-parent history, up to eight commits including the tip, to the
   newest commit whose same job ran to success or failure, and judges the
-  failure there. If every failed required job succeeds on the base and the PR
-  is behind, it refreshes the branch onto the current tip, which contains
-  those green commits, by a clean merge of the diagnosed base commit. It spends
-  no agent repair attempt, and it stops before any checkout or forge write if
-  the base has moved since the diagnosis. The two heads take separate paths.
+  failure there. When every failed required job succeeds on the base and the PR
+  is behind, completion can refresh it with a clean merge of the diagnosed base
+  commit. A green base alone does not prove that the base fixed a failure: a
+  same-job pass at the head's fork point identifies that failure as
+  candidate-owned. After the normal hold check clears, completion skips refresh
+  and admits ordinary repair; a required check known red on the base holds
+  without spending a repair attempt. If preflight finds that the base moved,
+  completion stops before preparing the local merge and leaves the published
+  head unchanged. For an unreviewed head, if the base moves after preflight, a
+  validated merge may already exist in the candidate checkout when the final
+  publication check stops before the push; the published head remains
+  unchanged. The two heads take separate paths.
   A reviewed head (one a before-PR review certified) is merged locally in its
   candidate checkout, validated on the exact base, and returned for independent
   re-review before publication. An unreviewed head also gets the diagnosed base
