@@ -83,8 +83,7 @@ fn a_local_schedule_is_converted_echoed_cleared_and_overridden_by_ship() {
     assert!(added.status.success(), "{added:?}");
     let id = String::from_utf8_lossy(&added.stdout).trim().to_string();
     assert!(
-        String::from_utf8_lossy(&added.stderr)
-            .contains("Not before: 2099-01-01T09:00:00Z (local 2099-01-01 18:00:00 +09:00)"),
+        String::from_utf8_lossy(&added.stderr).contains("Not before: 2099-01-01 09:00"),
         "{added:?}"
     );
     let shown = json(&fixture, &["task", "show", &id, "--json"]);
@@ -123,8 +122,7 @@ fn a_local_schedule_is_converted_echoed_cleared_and_overridden_by_ship() {
         &["task", "update", &id, "--not-before", "2099-02-01T09:30"],
     );
     assert!(
-        String::from_utf8_lossy(&updated.stdout)
-            .contains("Not before: 2099-02-01T00:30:00Z (local 2099-02-01 09:30:00 +09:00)"),
+        String::from_utf8_lossy(&updated.stdout).contains("Not before: 2099-02-01 00:30"),
         "{updated:?}"
     );
     let cleared = json(

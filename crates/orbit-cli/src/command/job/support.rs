@@ -6,6 +6,8 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
+use crate::output::common::timestamp::short_utc;
+
 pub(super) fn format_last_run(last_run: Option<&JobRun>) -> String {
     match last_run {
         None => "never".to_string(),
@@ -14,7 +16,7 @@ pub(super) fn format_last_run(last_run: Option<&JobRun>) -> String {
                 .finished_at
                 .or(run.started_at)
                 .unwrap_or(run.scheduled_at);
-            format!("{} {}", run.state, ts.format("%Y-%m-%dT%H:%M:%SZ"))
+            format!("{} {}", run.state, short_utc(ts))
         }
     }
 }

@@ -1,10 +1,7 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::fs;
-use std::path::Path;
-
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
 };
@@ -19,6 +16,8 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
 
 use crate::isolated_cli_fixture;
 use isolated_cli_fixture::Fixture;
@@ -101,7 +100,7 @@ fn local_read_projections_return_registered_keys_task_flow_and_artifact_manifest
     assert_eq!(fixture.json(&["task", "show", id, "--json"]), before);
 }
 
-fn task_show_formats_status_history_and_whole_second_timestamps_without_changing_json() {
+fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_json() {
     let fixture = Fixture::new();
     let id = fixture.json(&["task", "list", "--json"])[0]["id"]
         .as_str()
@@ -212,56 +211,35 @@ fn task_show_formats_status_history_and_whole_second_timestamps_without_changing
     );
     assert!(human.contains("status proposed → backlog"), "{human}");
     assert!(human.contains("timestamp comment"), "{human}");
-    assert!(
-        human
+    for label in ["Created: ", "Updated: "] {
+        let stamp = human
             .lines()
-            .any(|line| line.starts_with("Created: ") && line.ends_with('Z'))
-    );
-    assert!(
-        human
-            .lines()
-            .any(|line| line.starts_with("Updated: ") && line.ends_with('Z'))
-    );
-    assert!(
-        human
-            .lines()
-            .any(|line| line.starts_with("  [") && line.contains("timestamp comment"))
-    );
+            .find_map(|line| line.strip_prefix(label))
+            .unwrap_or_else(|| panic!("no {label}line: {human}"));
+        assert!(is_short_utc(stamp), "{label}{stamp}");
+    }
+    let mut bracketed = 0;
     for line in human.lines() {
         if let Some(rest) = line.trim_start().strip_prefix('[')
             && let Some((stamp, _)) = rest.split_once(']')
         {
-            assert_eq!(
-                stamp.len(),
-                20,
-                "timestamp must have seconds and a zone: {line}"
-            );
-            assert!(
-                !stamp.contains('.'),
-                "timestamp must not have fractions: {line}"
-            );
-            assert!(
-                stamp.ends_with('Z'),
-                "timestamp must include a zone: {line}"
-            );
+            bracketed += 1;
+            assert!(is_short_utc(stamp), "history stamp: {line}");
         }
-        for label in ["Created: ", "Updated: "] {
-            if let Some(stamp) = line.strip_prefix(label) {
-                assert_eq!(
-                    stamp.len(),
-                    20,
-                    "timestamp must have seconds and a zone: {line}"
-                );
-                assert!(
-                    !stamp.contains('.'),
-                    "timestamp must not have fractions: {line}"
-                );
-                assert!(
-                    stamp.ends_with('Z'),
-                    "timestamp must include a zone: {line}"
-                );
-            }
-        }
+    }
+    assert!(bracketed > 0, "{human}");
+    // Machine output keeps the full RFC 3339 UTC value.
+    let json = serde_json::from_slice::<serde_json::Value>(&before).unwrap();
+    for field in ["created_at", "updated_at"] {
+        let stamp = json[field].as_str().unwrap();
+        assert!(
+            stamp.contains('T') && !stamp.contains(' '),
+            "{field}: {stamp}"
+        );
+        assert!(
+            chrono::DateTime::parse_from_rfc3339(stamp).is_ok(),
+            "{stamp}"
+        );
     }
 
     let after = fixture
@@ -589,10 +567,15 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
 }
 
 fn guidance_lines(id: &str, run_id: &str, at: &str) -> (String, String) {
-    let formatted = DateTime::parse_from_rfc3339(at)
+    let at = DateTime::parse_from_rfc3339(at)
         .unwrap()
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(SecondsFormat::Secs, true);
+        .with_timezone(&Utc);
+    // The fixture recorded the decision moments ago, so it is today (UTC).
+    let formatted = if at.date_naive() == Utc::now().date_naive() {
+        at.format("%H:%M").to_string()
+    } else {
+        at.format("%m-%d %H:%M").to_string()
+    };
     (
         format!(
             "Next: move the task back to backlog with `orbit task update {id} --status backlog` to run it again"
@@ -882,8 +865,8 @@ fn local_read_projection_contracts() {
             local_read_projections_return_registered_keys_task_flow_and_artifact_manifest as fn(),
         ),
         (
-            "task_show_formats_status_history_and_whole_second_timestamps_without_changing_json",
-            task_show_formats_status_history_and_whole_second_timestamps_without_changing_json
+            "task_show_formats_status_history_and_short_utc_timestamps_without_changing_json",
+            task_show_formats_status_history_and_short_utc_timestamps_without_changing_json
                 as fn(),
         ),
         (
@@ -1514,4 +1497,24 @@ fn task_list_and_compact_write_response_order_external_refs_like_show() {
         expected,
         "compact write response agrees with show: {written}"
     );
+}
+
+/// The CLI's short UTC time forms: `HH:MM`, `MM-DD HH:MM` or
+/// `YYYY-MM-DD HH:MM`, never a seconds or zone suffix.
+fn is_short_utc(stamp: &str) -> bool {
+    let digits =
+        |text: &str, count: usize| text.len() == count && text.bytes().all(|b| b.is_ascii_digit());
+    let (date, clock) = stamp
+        .rsplit_once(' ')
+        .map_or(("", stamp), |(date, clock)| (date, clock));
+    let clock_ok = clock
+        .split_once(':')
+        .is_some_and(|(hour, minute)| digits(hour, 2) && digits(minute, 2));
+    let date_ok = match date.split('-').collect::<Vec<_>>().as_slice() {
+        [""] => true,
+        [month, day] => digits(month, 2) && digits(day, 2),
+        [year, month, day] => digits(year, 4) && digits(month, 2) && digits(day, 2),
+        _ => false,
+    };
+    clock_ok && date_ok
 }

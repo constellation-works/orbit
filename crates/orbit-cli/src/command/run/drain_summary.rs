@@ -1,5 +1,6 @@
 //! Terminal rendering of drain leaves and admission passes.
 use super::format::{WaitingTaskFormatter, summarize_error_message, waiting_reason};
+use crate::output::common::timestamp::short_utc;
 use orbit_core::app::run::{DrainLeafSummary, WaitingBacklog, WaitingTask, waiting_backlog};
 use orbit_types::workflow::{
     DrainAdmissionPass, DrainApprovalReport, JobRunState, ResourceThrottle,
@@ -79,7 +80,7 @@ pub(super) fn leaf_lines(
             summary
                 .waiting
                 .recorded_at
-                .map(|at| at.to_rfc3339())
+                .map(short_utc)
                 .unwrap_or_default(),
         ));
     }
@@ -156,7 +157,7 @@ fn waiting_lines(waiting: &WaitingBacklog, formatter: &WaitingTaskFormatter) -> 
     let answered = waiting
         .waiting_recorded_at
         .map(|answered| {
-            let at = answered.format("%Y-%m-%d %H:%M:%SZ");
+            let at = short_utc(answered);
             if waiting.deferred_in_queued {
                 format!(" (as of the last completed pass at {at})")
             } else {
@@ -295,7 +296,7 @@ fn throttle_line(
     recorded_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> String {
     let at = recorded_at
-        .map(|at| format!(" (last pass {})", at.format("%Y-%m-%d %H:%M:%SZ")))
+        .map(|at| format!(" (last pass {})", short_utc(at)))
         .unwrap_or_default();
     format!(
         "{} {}{at}",
@@ -320,7 +321,7 @@ pub(super) fn pass_refusal_line(pass: &DrainAdmissionPass) -> Option<String> {
         format!(
             "{} {refusal} (last pass {})",
             crate::output::common::color::bold("Requests held:"),
-            pass.recorded_at.format("%Y-%m-%d %H:%M:%SZ")
+            short_utc(pass.recorded_at)
         )
     })
 }

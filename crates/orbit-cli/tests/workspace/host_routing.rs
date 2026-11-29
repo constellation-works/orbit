@@ -5,14 +5,6 @@
 //! (`BR`) reached through the fake `ssh` (see `host_fleet`). Everything B
 //! reports — its workspace, its refusals — is what B's own binary answered.
 
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
-use std::process::Stdio;
-use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
-
-use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
     TaskUpdateParams,
@@ -24,6 +16,12 @@ use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
 use orbit_types::task::TaskArtifact;
 use orbit_types::task::TaskComplexity;
 use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
 use crate::git_repo;
 use crate::host_fleet::{Fleet, Install};
@@ -440,10 +438,7 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
 }
 
 fn guidance_lines(id: &str, run_id: &str, at: &str) -> (String, String) {
-    let formatted = DateTime::parse_from_rfc3339(at)
-        .unwrap()
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(SecondsFormat::Secs, true);
+    let formatted = crate::short_time::short_utc_str(at);
     (
         format!(
             "Next: move the task back to backlog with `orbit task update {id} --status backlog` to run it again"

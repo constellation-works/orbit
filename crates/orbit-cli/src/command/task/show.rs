@@ -20,12 +20,12 @@ use orbit_types::workflow::JobRun;
 use serde_json::{Map, Value};
 
 use super::output::{
-    format_task_history_event, format_task_show_timestamp, is_human_visible_history_event,
-    parse_timestamp, warn_unresolved_crew,
+    format_task_history_event, is_human_visible_history_event, warn_unresolved_crew,
 };
 use super::support::attach_bound_workspace_identity;
 use crate::command::{Block, CommandOut, Payload};
 use crate::output::common::color::{Domain, bold, dimmed, text};
+use crate::output::common::timestamp::{short_utc, short_utc_str};
 
 pub(super) fn render(input: &Map<String, Value>, outcome: Outcome) -> CommandOut {
     match input.get("fields").map(strings) {
@@ -667,14 +667,14 @@ fn pilot_notes_block(notes: Option<&Value>) -> String {
 fn comment_line(comment: &TaskComment) -> String {
     format!(
         "{} {}: {}",
-        dimmed(&format!("[{}]", format_task_show_timestamp(comment.at))),
+        dimmed(&format!("[{}]", short_utc(comment.at))),
         comment.by,
         super::pilot_comment::comment_presentation(comment)
     )
 }
 
 fn history_line(entry: &TaskHistoryEntry) -> String {
-    let stamp = dimmed(&format!("[{}]", format_task_show_timestamp(entry.at)));
+    let stamp = dimmed(&format!("[{}]", short_utc(entry.at)));
     let provenance = match (entry.surface, entry.caller.as_deref()) {
         (Some(surface), Some(caller)) => format!(" [{surface} · {caller}]"),
         (Some(surface), None) => format!(" [{surface}]"),
@@ -790,7 +790,7 @@ fn sidecar<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Result<Vec<
 }
 
 fn timestamp(value: &str) -> String {
-    parse_timestamp(value).map_or_else(|| value.to_string(), format_task_show_timestamp)
+    short_utc_str(value)
 }
 
 fn strings(value: &Value) -> Vec<&str> {

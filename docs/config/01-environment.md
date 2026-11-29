@@ -161,7 +161,7 @@ whole.
 | `SUDO_UID` | Original user ID used by Linux host setup when running under sudo. | Unset. | — |
 | `TERM` | Terminal type. `dumb` disables terminal styling. | Unset if the OS or launcher does not supply it. | — |
 | `TMPDIR` | Temporary directory forwarded to host-side Git and GitHub CLI children. | Unset if the OS or launcher does not supply it. | — |
-| `TZ` | Timezone used for script events and routine schedule display. | UTC for job scripts. Routine display consults the host timezone files and always reports the local offset. | — |
+| `TZ` | Timezone used for script events and routine schedule evaluation. | UTC for job scripts. Routine schedules consult the host timezone files. Human CLI views always print times in UTC, so `routine list` does too. | — |
 | `USER` | Host login name used for attribution and forwarded to host-side VCS children. | Unset if the OS or launcher does not supply it. | — |
 | `USERNAME` | Host login name supplied by Windows or the launcher. | Unset if the OS or launcher does not supply it. | — |
 | `USERPROFILE` | Windows home directory used when supported home lookups cannot use `HOME`. | Unset if the OS or launcher does not supply it. | — |

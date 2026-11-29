@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::command::{CommandOut, Payload};
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc;
 
 #[derive(Args)]
 pub struct ScriptHistoryArgs {
@@ -33,8 +34,7 @@ impl ScriptHistoryArgs {
             table.add_row(vec![
                 execution
                     .timestamp
-                    .map(|at| at.to_rfc3339())
-                    .unwrap_or_else(|| "-".to_string()),
+                    .map_or_else(|| "-".to_string(), short_utc),
                 execution.run_id.clone(),
                 execution.describe(),
             ]);

@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::output::common::color::{Domain, cell};
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc;
 
 /// Which columns the caller filtered on, so a column the filter made
 /// informationally uniform still stays on screen.
@@ -59,7 +60,7 @@ pub(super) fn audit_event_table(events: &[AuditEvent], filters: AuditListFilters
     for event in events {
         let status = event.status.to_string();
         table.add_row(vec![
-            comfy_table::Cell::new(event.timestamp.format("%Y-%m-%dT%H:%M:%S").to_string()),
+            comfy_table::Cell::new(short_utc(event.timestamp)),
             cell(&status, Domain::AuditStatus),
             comfy_table::Cell::new(&event.role),
             comfy_table::Cell::new(&event.command),

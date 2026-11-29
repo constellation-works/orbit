@@ -7,6 +7,8 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
+use crate::output::common::timestamp::short_utc;
+
 /// `CatalogReferenceLayer::layer` for a definition this binary ships.
 const SHIPPED_CATALOG_LAYER: &str = "shipped";
 
@@ -204,9 +206,7 @@ pub(crate) fn summarize_error_message(raw: Option<&str>) -> String {
 }
 
 pub(crate) fn format_timestamp(value: Option<chrono::DateTime<chrono::Utc>>) -> String {
-    value
-        .map(|v| v.format("%Y-%m-%dT%H:%M:%SZ").to_string())
-        .unwrap_or_else(|| "-".to_string())
+    value.map(short_utc).unwrap_or_else(|| "-".to_string())
 }
 
 /// A duration for human output: `3h 39m 51s`, or `250ms` under a second.
@@ -319,8 +319,8 @@ pub(crate) fn format_window_extension_line(state: Option<&PipelineState>) -> Opt
     let extension = state?.pull_drain.drain_window_extension.as_ref()?;
     let mut line = format!(
         "Window: extended to {} (was {}, revision {}, by {})",
-        extension.deadline.format("%Y-%m-%dT%H:%M:%SZ"),
-        extension.previous_deadline.format("%Y-%m-%dT%H:%M:%SZ"),
+        short_utc(extension.deadline),
+        short_utc(extension.previous_deadline),
         extension.revision,
         extension.actor,
     );
@@ -340,7 +340,7 @@ pub(crate) fn format_admissions_stop_line(state: Option<&PipelineState>) -> Opti
     let mut line = format!(
         "Admissions: stopped by {} at {}",
         stop.actor,
-        stop.stopped_at.format("%Y-%m-%dT%H:%M:%SZ"),
+        short_utc(stop.stopped_at),
     );
     if let Some(reason) = &stop.reason {
         line.push_str(&format!(" reason={reason}"));
@@ -731,8 +731,7 @@ pub(super) fn live_provider_process_lines(processes: &[RunProviderProcess]) -> S
                 },
                 process
                     .ts
-                    .map(|ts| ts.to_rfc3339())
-                    .unwrap_or_else(|| "-".to_string()),
+                    .map_or_else(|| "-".to_string(), short_utc),
             );
             for descendant in &process.stopped_descendants {
                 let outcome = if descendant.ended {

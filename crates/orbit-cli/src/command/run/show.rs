@@ -15,6 +15,7 @@ use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc;
 
 use super::drain_summary::{leaf_lines, pass_refusal_line, pass_throttle_line, pass_waiting_lines};
 use super::format::{
@@ -348,7 +349,7 @@ pub(crate) fn run_show_payload(
             crate::output::common::color::bold("Pipeline:"),
             state.iteration,
             state.step_output_entries().count(),
-            state.updated_at.to_rfc3339(),
+            short_utc(state.updated_at),
         ));
     }
     if let Some(claim) = &pull.pull_claim {
@@ -562,7 +563,7 @@ fn claimed_leaf_lines(
             crate::output::common::color::bold("Cancelling:"),
             leaves.len(),
             cancel.actor,
-            cancel.requested_at.format("%Y-%m-%dT%H:%M:%SZ"),
+            short_utc(cancel.requested_at),
             cancel
                 .reason
                 .as_deref()

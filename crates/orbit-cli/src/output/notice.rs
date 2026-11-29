@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::output::common::payload::{Block, Payload};
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::{parse_rfc3339, short_utc_str};
 
 /// The text rendering of one notice tool answer, shared by the local
 /// command and a call host routing delivered to the workspace's owner.
@@ -122,7 +123,7 @@ fn show_text(value: &Value) -> String {
             let _ = write!(
                 out,
                 "\n  {} {} by {}",
-                text(&event["at"]),
+                short_text(&event["at"]),
                 text(&event["action"]),
                 text(&event["poster_class"])
             );
@@ -140,10 +141,15 @@ fn text(value: &Value) -> String {
 }
 
 fn timestamp(value: &Value) -> Option<DateTime<Utc>> {
-    value
-        .as_str()
-        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
-        .map(|at| at.with_timezone(&Utc))
+    value.as_str().and_then(parse_rfc3339)
+}
+
+/// A recorded instant in the CLI's short UTC form; anything else as recorded.
+fn short_text(value: &Value) -> String {
+    match value.as_str() {
+        Some(raw) => short_utc_str(raw),
+        None => text(value),
+    }
 }
 
 /// A coarse duration: `45m`, `3h`, `2d`.
@@ -171,7 +177,7 @@ fn notice_detail(notice: &Value) -> String {
         out,
         "status {}, expires {}, reports {}",
         text(&notice["status"]),
-        text(&notice["expires_at"]),
+        short_text(&notice["expires_at"]),
         text(&notice["reports"]["count"])
     );
     let author = &notice["author"];
@@ -198,7 +204,7 @@ fn notice_detail(notice: &Value) -> String {
         let _ = write!(
             out,
             "\nclosed {} by {}{}",
-            text(&closed["at"]),
+            short_text(&closed["at"]),
             text(&closed["by"]["class"]),
             closed
                 .get("reason")

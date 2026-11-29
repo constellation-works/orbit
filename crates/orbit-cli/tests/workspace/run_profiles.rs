@@ -298,6 +298,7 @@ fn accuracy_selects_a_cohort_and_rejects_invalid_selectors_without_mutation() {
     fixture.host_minute(since + chrono::Duration::minutes(5), 5.0, 6);
     let before = fixture.measurements();
     let stamp = since.to_rfc3339();
+    let short_stamp = crate::short_time::short_utc(since);
     let args = [
         "run",
         "profiles",
@@ -346,7 +347,7 @@ fn accuracy_selects_a_cohort_and_rejects_invalid_selectors_without_mutation() {
     plain_args.extend(["--format", "plain"]);
     let plain = fixture.stdout(&plain_args);
     assert!(
-        plain.contains("jrun-cohort") && plain.contains("shadow") && plain.contains(&stamp),
+        plain.contains("jrun-cohort") && plain.contains("shadow") && plain.contains(&short_stamp),
         "{plain}"
     );
     assert!(

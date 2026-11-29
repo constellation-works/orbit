@@ -675,8 +675,8 @@ env_vars! {
         "Unset if the OS or launcher does not supply it.",
     );
     const TZ: tz = (
-        "Timezone used for script events and routine schedule display.",
-        "UTC for job scripts. Routine display consults the host timezone files and always reports the local offset.",
+        "Timezone used for script events and routine schedule evaluation.",
+        "UTC for job scripts. Routine schedules consult the host timezone files. Human CLI views always print times in UTC, so `routine list` does too.",
     );
     const USER: user = (
         "Host login name used for attribution and forwarded to host-side VCS children.",

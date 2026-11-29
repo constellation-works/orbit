@@ -8,6 +8,7 @@ pub mod pipe;
 pub mod render;
 pub mod sink;
 pub mod table;
+pub mod timestamp;
 
 #[cfg(test)]
 mod tests;
