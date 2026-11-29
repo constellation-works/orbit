@@ -307,7 +307,7 @@ fn task_id_character(character: char) -> bool {
 }
 
 /// Whole task ids named in `text`, under any valid task-id prefix.
-fn named_task_ids(text: &str) -> Vec<String> {
+pub(super) fn named_task_ids(text: &str) -> Vec<String> {
     text.split(|character| !task_id_character(character))
         .filter(|token| is_valid_orb_task_id(token))
         .map(str::to_string)
