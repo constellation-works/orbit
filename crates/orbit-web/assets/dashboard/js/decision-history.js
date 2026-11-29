@@ -346,8 +346,16 @@ export function renderList() {
   if (visible.length === 0 && !keepsLinked) view.activeId = null;
   syncAddress();
 
+  const unlisted = accordion && keepsLinked && !visible.some((row) => row.id === view.activeId);
+  const linkedSection = unlisted ? el("section", {
+    id: `decision-accordion-${view.activeId}`,
+    class: "decision-accordion-detail",
+    "data-key": `decision-detail-${view.activeId}`,
+    "aria-label": `Details for ${view.activeId}`,
+  }) : null;
+
   if (visible.length === 0) {
-    syncNodes(body, [el("div", { class: "empty-state" }, [
+    syncNodes(body, [...(linkedSection ? [linkedSection] : []), el("div", { class: "empty-state" }, [
       el("div", { class: "icon", text: "✧" }),
       el("div", { class: "text", text: emptyText() }),
     ])]);
@@ -359,7 +367,7 @@ export function renderList() {
   for (const node of body.children) {
     if (node.dataset && node.dataset.key) existing.set(node.dataset.key, node);
   }
-  const nodes = [];
+  const nodes = linkedSection ? [linkedSection] : [];
   for (const row of visible) {
     const expanded = view.activeId === row.id;
     nodes.push(renderRow(row, expanded, accordion));
