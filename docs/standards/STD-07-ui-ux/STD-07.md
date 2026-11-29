@@ -8,6 +8,9 @@ created_date: 2026-11-09
 updated_date: 2026-11-25
 last_validated: 2026-11-15
 related: [STD-01-cli-surface, STD-04-testing-and-verification]
+binds:
+  tags: [ui]
+  globs: ["**/*.css", "**/*.html", "**/assets/dashboard/**", "**/assets/task-panel/**", "desktop/frontend/**", "apps/desktop/src/**", "app/packages/web/**", "website/src/**", "**/assets/site/**", "public/**", "**/*.tsx", "**/*.jsx"]
 ---
 
 # UI and UX

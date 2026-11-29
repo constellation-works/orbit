@@ -8,6 +8,8 @@ created_date: 2026-09-26
 updated_date: 2026-11-25
 last_validated: 2026-10-03
 related: [STD-01-cli-surface, STD-02-rust-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-05-security-boundaries, STD-06-design-docs-and-feature-tracking]
+binds:
+  globs: ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/*_test.rs", "**/*.test.ts", "**/*.test.tsx", "**/*.test.js", "**/conformance/**"]
 ---
 
 # Testing and verification
