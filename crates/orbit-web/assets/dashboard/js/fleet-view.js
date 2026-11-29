@@ -221,7 +221,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     const notices = () => submissionNoticeLines(state.result).map(line => el('p', { text: line }));
     const acknowledge = () => {
       const history = el('a', { text: `Run history on ${target.name}` });
-      history.href = runsHref({ host: hostScope(target), workspace: workspaceId, runState: 'all' });
+      history.href = runsHref({ host: hostScope(target), workspace: null, historyWorkspace: workspaceId, runState: 'all', windowOverride: 'all' });
       const button = fleetButton('I checked, start again', `Allow another pull start on ${target.name} after checking its run history`, () => {
         Object.assign(state, { phase: 'idle', error: null });
         state.show();

@@ -421,8 +421,20 @@ function loadMoreRuns() {
   return fetchAndRenderRuns();
 }
 
+function historyWorkspace() {
+  return new URLSearchParams(window.location.search).get("history_workspace") || "";
+}
+
+function clearHistoryWorkspace() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("history_workspace")) return;
+  url.searchParams.delete("history_workspace");
+  history.replaceState(history.state, "", url);
+}
+
 function runsContext() {
   return {
+    getHistoryWorkspace: historyWorkspace,
     navigateToRun: nTR,
     fetchAndRenderRuns,
     fetchAndRenderRunDetail,
@@ -1322,6 +1334,7 @@ function buildWorkspaceSelector() {
   select.title = select.selectedOptions[0]?.textContent || "Workspace";
 
   select.addEventListener("change", () => {
+    clearHistoryWorkspace();
     setWorkspace(select.value);
     rememberWorkspace();
     persistScopeToUrl();
@@ -1554,7 +1567,7 @@ function activeRefreshJobs({ poll = false } = {}) {
       renderRunDetailEmpty("No run selected.");
       return jobs;
     }
-    if (aggregate) {
+    if (aggregate && !historyWorkspace()) {
       renderRunDetailEmpty("Select a workspace to view this run.");
       return jobs;
     }
@@ -1605,7 +1618,8 @@ function activeRefreshJobs({ poll = false } = {}) {
 }
 
 function fetchAndRenderRuns() {
-  const requestedAggregate = isAggregateView();
+  const replica = historyWorkspace();
+  const requestedAggregate = !replica && isAggregateView();
   // Stable scope: a filter or window change must not wipe the panel, or the
   // segment the operator just clicked stays on the previous choice until the
   // response arrives. Stale responses are still dropped by request identity.
@@ -1617,12 +1631,12 @@ function fetchAndRenderRuns() {
         unavailable: Array.isArray(payload && payload.unavailable) ? payload.unavailable : [],
       }))
     : Promise.all([
-        fetchJson(`/api/job-runs?${query}`),
+        fetchJson(`/api/job-runs?${query}${replica ? `&workspace=${encodeURIComponent(replica)}` : ""}`),
         // Friction only annotates runs: a failed read leaves them listed with the
         // friction columns marked unavailable (null), never as zero.
-        fetchJson(`/api/diagnostics/friction?limit=${DIAG_LIMIT}`).catch(() => null),
+        fetchJson(`/api/diagnostics/friction?limit=${DIAG_LIMIT}${replica ? `&workspace=${encodeURIComponent(replica)}` : ""}`).catch(() => null),
       ]).then(([payload, frictionRows]) => ({
-        runs: listItems(payload), frictionRows, meta: payload, unavailable: [],
+        runs: replica ? listItems(payload).map(run => ({ ...run, workspace_id: replica })) : listItems(payload), frictionRows, meta: payload, unavailable: [],
       })), ({ runs, frictionRows, meta, unavailable }) => {
     lastRuns = mergeRunsWithFriction(runs, frictionRows);
     lastRunsMeta = meta && typeof meta === "object" ? { ...meta, runsQuery: signature } : meta;
@@ -1742,14 +1756,21 @@ function wireChangeStream() {
   });
 }
 
+function runDetailPath(path) {
+  const replica = historyWorkspace();
+  if (!replica) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}workspace=${encodeURIComponent(replica)}`;
+}
+
 function fetchAndRenderRunDetail() {
   const runId = getActiveRunId();
   if (!runId) return Promise.resolve();
   const token = beginRunDetailFetch("detail");
   setActiveRunDetailError(null);
   renderRunSteps();
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}`).then((data) => {
+  return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}`)).then((data) => {
     if (!runDetailFetchCurrent("detail", token)) return;
+    if (historyWorkspace() && data?.run) data.run.workspace_id = historyWorkspace();
     setActiveRunDetail(data);
     renderRunDetailMeta();
     renderRunKnowledge();
@@ -1778,7 +1799,7 @@ function fetchAndRenderRunEvents(offset = getActiveRunEventsOffset()) {
   const token = beginRunDetailFetch("events");
   setActiveRunEventsLoading(true);
   renderRunEvents();
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}/events?tail=true&offset=${offset}&limit=${RUN_EVENTS_LIMIT}`).then((events) => {
+  return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}/events?tail=true&offset=${offset}&limit=${RUN_EVENTS_LIMIT}`)).then((events) => {
     if (!runDetailFetchCurrent("events", token)) return;
     setActiveRunEvents(events);
     completeRunDetailFetch("events", token);
@@ -1797,7 +1818,7 @@ function fetchAndRenderRunRetries() {
   if (!runId) return Promise.resolve();
   const token = beginRunDetailFetch("retries");
   // One extra row detects truncation without scanning an unbounded history.
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}/events?kind=step_retry&offset=0&limit=${RUN_RETRIES_LIMIT + 1}`).then((events) => {
+  return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}/events?kind=step_retry&offset=0&limit=${RUN_RETRIES_LIMIT + 1}`)).then((events) => {
     if (!runDetailFetchCurrent("retries", token)) return;
     setActiveRunRetries(events);
     completeRunDetailFetch("retries", token);
@@ -1815,7 +1836,7 @@ function fetchAndRenderRunLogs() {
   const runId = getActiveRunId();
   if (!runId) return Promise.resolve();
   const token = beginRunDetailFetch("logs");
-  return fetchJson(`/api/runs/${encodeURIComponent(runId)}/logs?limit=${RUN_EVENTS_LIMIT}`).then((logs) => {
+  return fetchJson(runDetailPath(`/api/runs/${encodeURIComponent(runId)}/logs?limit=${RUN_EVENTS_LIMIT}`)).then((logs) => {
     if (!runDetailFetchCurrent("logs", token)) return;
     setActiveRunLogs(logs);
     completeRunDetailFetch("logs", token);
@@ -1999,6 +2020,7 @@ function selectHost(name, { fromHistory = false } = {}) {
   if (changed) workspacesWanted = true;
   if (fromHistory) return;
   if (changed) {
+    clearHistoryWorkspace();
     persistScopeToUrl();
     // Exiting a host invalidates any Events exact-ID hash bound to that host.
     // Rewrite the Events hash in place so the address matches the cleared state.
@@ -2176,6 +2198,7 @@ setScopeChangeListener(() => {
   refreshDashboard();
 });
 function selectFleetScope(host, workspace) {
+  clearHistoryWorkspace();
   const changed = chooseHost(host);
   if (changed) workspacesWanted = true;
   setWorkspace(workspace);
@@ -2207,6 +2230,9 @@ initRouter(rctx);
 await initHostSwitcher({ select: selectHost });
 workspacesWanted = true;
 await ensureHostScope();
+// Discovery may select an owned board; later scope changes leave the linked
+// replica history, while Back/Forward restores the address for that visit.
+onWorkspaceChange(() => { if (!workspaceRebuild) clearHistoryWorkspace(); });
 persistScopeToUrl();
 syncWindowSelectors();
 // Opened once the scope is resolved, so a workspace named in the URL does not
