@@ -192,10 +192,21 @@ pub(super) fn report(
             })
         });
         let drain = scope.spawn(|| {
-            drain_row(
-                live_pull_drain(runtime)
-                    .map(|window| window.map(|drain| (drain.run_id, drain.stop.is_some()))),
-            )
+            // The shared lookup tolerates unreadable state for other callers.
+            // Read it strictly here so an unknown stop state cannot look live.
+            drain_row(live_pull_drain(runtime).and_then(|window| {
+                window
+                    .map(|drain| {
+                        let state = runtime.stores().jobs().read_run_state(&drain.run_id)?;
+                        Ok((
+                            drain.run_id,
+                            state.is_some_and(|state| {
+                                state.pull_drain.drain_admissions_stop.is_some()
+                            }),
+                        ))
+                    })
+                    .transpose()
+            }))
         });
         [
             owner_host,
