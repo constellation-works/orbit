@@ -15,14 +15,20 @@ use orbit_registry::workspace_registry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::identity::validate_machine_id;
 use orbit_types::workflow::resolved_ship_mode;
-use orbit_types::workspace::{WorkspaceCheckoutRole, git_remotes_equivalent};
+use orbit_types::workspace::{
+    WorkspaceCheckoutRole, git_remotes_equivalent, validate_source_remote_credentials,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-use super::{CheckoutRegistration, canonical_workspace_id, detect_git_remote, register_checkout};
+use super::{
+    CheckoutRegistration, canonical_workspace_id, detect_git_remote, register_checkout,
+    reject_colliding_routine_names,
+};
 use crate::app::exec::{DashboardOrigin, DashboardRow, GlobalDashboardAudit, Session};
 use crate::app::host::{HostRow, Ports, Probe, ProbedHost, add_host};
+use crate::app::routine::RoutineSeedIdentity;
 use crate::app::run::ShipMode;
 use crate::app::workspace::orbit_gitignore_entry_needed;
 
@@ -293,16 +299,15 @@ pub fn register_replica(
         arguments.clone(),
         origin,
     );
-    let result = run(ports, global_root, env, &request);
-    if let Some(object) = arguments.as_object_mut()
-        && let Ok(registered) = &result
-    {
-        object.insert("root".into(), json!(registered.root));
-        object.insert("outcome".into(), json!(registered.outcome));
-        object.insert(
-            "host_entry_added".into(),
-            Value::Bool(registered.host_entry_added),
-        );
+    let mut host_entry_added = false;
+    let result = run(ports, global_root, env, &request, &mut host_entry_added);
+    if let Some(object) = arguments.as_object_mut() {
+        // A request that added the entry and then failed still wrote it.
+        object.insert("host_entry_added".into(), Value::Bool(host_entry_added));
+        if let Ok(registered) = &result {
+            object.insert("root".into(), json!(registered.root));
+            object.insert("outcome".into(), json!(registered.outcome));
+        }
     }
     row.finish_with(
         global_root,
@@ -321,6 +326,7 @@ fn run(
     global_root: &Path,
     env: &Env,
     request: &ReplicaRegistration,
+    host_entry_added: &mut bool,
 ) -> Result<RegisteredReplica, RegisterReplicaError> {
     let plan = plan(global_root, env, request)?;
     if plan.already_registered || request.dry_run {
@@ -343,6 +349,7 @@ fn run(
             ssh,
             None,
         )?;
+        *host_entry_added = true;
         plan.host_entry = "added";
         plan.host_entry_name = Some(change.entry.name);
     }
@@ -427,7 +434,7 @@ fn plan(
 
     let root = checkout_root(&request.root, env)?;
     let orbit_dir = root.join(".orbit");
-    match detect_git_remote(&root, env)? {
+    let origin = match detect_git_remote(&root, env)? {
         None => {
             return Err(RegisterReplicaError::refused(
                 R::OriginMissing,
@@ -449,8 +456,8 @@ fn plan(
                 ),
             ));
         }
-        Some(_) => {}
-    }
+        Some(origin) => origin,
+    };
 
     let registry = workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
         global_root,
@@ -496,6 +503,28 @@ fn plan(
                 checkout.repo_root.display()
             ),
         ));
+    }
+
+    if !already_registered {
+        // The checks `register_checkout` makes inside the registry lock for a
+        // new workspace, run here so a refusal precedes the host entry write.
+        validate_source_remote_credentials(&origin)
+            .map_err(|error| RegisterReplicaError::refused(R::InvalidInput, error.to_string()))?;
+        if let MachineIdentityState::Present(identity) = inspect_machine_identity(global_root)? {
+            let seed =
+                RoutineSeedIdentity::new(&workspace.name, &identity.id, &workspace.base_branch)
+                    .map_err(|error| {
+                        RegisterReplicaError::refused(R::InvalidInput, error.to_string())
+                    })?;
+            reject_colliding_routine_names(
+                &registry,
+                &workspace.id,
+                &orbit_dir,
+                &seed,
+                &workspace.name,
+            )
+            .map_err(|error| RegisterReplicaError::refused(R::InvalidInput, error.to_string()))?;
+        }
     }
 
     let hosts = load_host_registry(global_root)?;

@@ -292,3 +292,46 @@ fn a_replica_registered_without_owner_ssh_fails_its_owner_host_row() {
         "{row}"
     );
 }
+
+#[test]
+fn a_credentialed_origin_is_refused_before_the_owner_host_entry_is_written() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    fleet.route("alpha", &alpha, "plain");
+    let root = checkout(
+        &fleet,
+        "secret",
+        Some("https://user:hunter2@github.com/example/onboard.git"),
+    );
+    let dashboard = Dashboard::start(&fleet, true);
+    let body = with(
+        request(&root, &alpha.machine_id, "secret"),
+        "owner_ssh",
+        json!("alpha"),
+    );
+    let before = written(&fleet);
+    assert!(
+        fleet.hosts_bytes().is_none(),
+        "the fleet starts with no host file"
+    );
+
+    // The dry run refuses what the real request would, and neither writes.
+    for dry_run in [true, false] {
+        let (status, answer) = dashboard.send(
+            "POST",
+            "/api/workspaces",
+            Some(with(body.clone(), "dry_run", json!(dry_run))),
+        );
+        assert_eq!(status, 400, "dry_run {dry_run}: {answer}");
+        assert_eq!(answer["code"], "invalid_input", "{answer}");
+        assert!(!answer.to_string().contains("hunter2"), "{answer}");
+        assert_eq!(written(&fleet), before, "dry_run {dry_run} writes nothing");
+    }
+    assert!(fleet.hosts_bytes().is_none(), "no host entry is written");
+
+    let rows = register_rows(&fleet);
+    assert_eq!(rows.len(), 2, "one row per request: {rows:#?}");
+    for row in &rows {
+        assert_eq!(arguments(row)["host_entry_added"], false, "{row}");
+    }
+}
