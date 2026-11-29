@@ -5,13 +5,12 @@
 //! admits a crew. A batch an earlier mint failure left claimed with no action
 //! is minted by the next tick.
 
-use std::fs;
-use std::io::Write as _;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::BatchState;
 use serde_json::{Value, json};
+use std::fs;
+use std::io::Write as _;
 
 use crate::auto_task_lifecycle_cli::git;
 use crate::isolated_cli_fixture::Fixture;

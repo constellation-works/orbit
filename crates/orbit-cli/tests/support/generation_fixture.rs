@@ -1,11 +1,10 @@
 //! Observe the image a live Orbit participant registered, on Linux and macOS.
 
+use orbit_common::fs::generation::ParticipantRecord;
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::path::Path;
-
-use orbit_common::fs::generation::ParticipantRecord;
 
 pub(crate) fn running_digest(root: &Path, pid: u32) -> Option<String> {
     let entries = std::fs::read_dir(root.join(".generation-participants")).ok()?;

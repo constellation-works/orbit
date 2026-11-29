@@ -1,12 +1,12 @@
 //! Native audit persistence across writable and compatible foreign generations.
 
-use super::{Fixture, run_in_child};
-use std::fs;
-
 use orbit_common::fs::generation::{Access, GenerationGuard, Participant, ParticipantRole};
 use orbit_common::test_env;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::fs;
+
+use super::{Fixture, run_in_child};
 
 #[test]
 fn audit_cli_native_reads_persist_once_in_writable_and_foreign_generations() {

@@ -5,17 +5,15 @@
 //! `orbit-config` is plain data — the detected families plus, interactively,
 //! the names of the seeded crews the operator chose for the two workflow lanes.
 
-use std::io;
-use std::path::{Path, PathBuf};
-
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_config::ConfigSeed;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use super::agent_detect::{DetectedAgents, available_crew_families, detect};
-use crate::entry::resolved::Resolved;
-
 use super::agent_prompt::{Prompter, StdinPrompter, collect_default_crew};
+use crate::entry::resolved::Resolved;
 
 /// Probe the host and build the seed for `orbit init`.
 ///

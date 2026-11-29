@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::audit::{Command, Outcome, exec};
@@ -9,11 +7,11 @@ use orbit_types::tool::{
     ApplicationInvocation, ApplicationPredicateEvidence, ApplicationTextDigest,
 };
 use serde_json::Value;
-
-use crate::command::{CommandOut, ExecuteCore, Payload};
-use crate::output::common::timestamp::short_utc;
+use std::collections::BTreeMap;
 
 use super::support::audit_event_to_json;
+use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc;
 
 /// Most callback rows `audit show` lists for one entry.
 const CALLBACK_DISPLAY_LIMIT: usize = 100;

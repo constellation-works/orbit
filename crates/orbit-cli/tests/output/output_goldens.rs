@@ -23,10 +23,6 @@
 //! without an intentional rendering change is the regression this suite
 //! exists to catch.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, GOVERNED_OPERATIONS, OperationSurface,
@@ -38,6 +34,9 @@ use orbit_tools::ToolRegistry;
 use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use regex::Regex;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use tempfile::{TempDir, tempdir_in};
 
 const UPDATE_ENV: &str = "ORBIT_UPDATE_OUTPUT_GOLDENS";

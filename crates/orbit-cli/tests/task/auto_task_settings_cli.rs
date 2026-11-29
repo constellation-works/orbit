@@ -2,16 +2,15 @@
 //! the body keeps refreshing; settings-only forks migrate back under
 //! management, and body forks are preserved and reported [ORB-14909].
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
-
 use chrono::Utc;
 use orbit_common::security::release::sha256_hex;
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::{Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK};
 use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::isolated_cli_fixture::Fixture;
 

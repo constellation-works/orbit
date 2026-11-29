@@ -22,12 +22,10 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
-
 use orbit_common::process::ancestry::process_start_key;
 use orbit_common::test_env;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// The refusal the CLI surface guard emits. Matched on its stable clause

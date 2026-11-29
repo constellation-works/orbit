@@ -40,7 +40,6 @@ mod task_pilot_branch;
 mod wait;
 mod waiting_blockers;
 
-use crate::{fixture_crew, git_repo};
 use assert_cmd::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
@@ -51,6 +50,8 @@ use serde_json::Value;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+
+use crate::{fixture_crew, git_repo};
 
 macro_rules! contract {
     ($name:ident, $($f:ident),+ $(,)?) => {

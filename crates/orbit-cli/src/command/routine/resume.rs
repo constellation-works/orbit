@@ -1,9 +1,9 @@
-use std::path::Path;
-
-use crate::command::{CommandOut, Payload};
 use clap::Args;
 use orbit_core::app::routine::resume_routine;
 use serde_json::json;
+use std::path::Path;
+
+use crate::command::{CommandOut, Payload};
 
 #[derive(Args)]
 pub struct RoutineResumeArgs {

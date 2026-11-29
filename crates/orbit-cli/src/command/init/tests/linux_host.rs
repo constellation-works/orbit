@@ -1,9 +1,8 @@
-use std::collections::{HashMap, HashSet, VecDeque};
-
 use orbit_common::OrbitError;
 use orbit_core::bootstrap::linux_sandbox_host::{
     BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapProbeOutcome, BwrapSource,
 };
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::super::linux_host::{
     Host, probe_intended_probe_user as intended_probe_user, probe_prepare_with as prepare_with,

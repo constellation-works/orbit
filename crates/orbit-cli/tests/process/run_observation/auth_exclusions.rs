@@ -1,6 +1,7 @@
 //! Doctor and run show project a persisted auth incident without probing it.
-use super::*;
 use orbit_types::workflow::{PipelineState, PullCrewPreflight};
+
+use super::*;
 
 #[test]
 fn doctor_and_run_show_report_active_auth_exclusions_without_launching_a_probe() {

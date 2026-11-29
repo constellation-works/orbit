@@ -1,8 +1,5 @@
 //! MCP host trait dispatch and call-time workspace selectors.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
-
 use orbit_cmd::task_owner::WorkspaceIdentity;
 use orbit_common::OrbitError;
 use orbit_core::Core;
@@ -12,6 +9,8 @@ use orbit_core::app::tool::{self, ToolEntryPoint};
 use orbit_mcp::McpHost;
 use orbit_types::tool::{McpToolDefinition, McpToolScope, ToolSessionContext};
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use super::host::ServerMcpHost;
 

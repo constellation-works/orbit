@@ -1,7 +1,6 @@
-use std::fmt::Write as _;
-
 use orbit_core::app::task::Outcome;
 use serde_json::Value;
+use std::fmt::Write as _;
 
 use super::support::{apply_line, text};
 use crate::command::{CommandOut, Payload};

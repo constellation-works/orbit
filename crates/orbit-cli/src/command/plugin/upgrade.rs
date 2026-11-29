@@ -3,9 +3,8 @@ use orbit_core::Core;
 use orbit_core::app::plugin::{Command, Outcome, exec};
 use orbit_core::app::plugin::{PluginPermissionChange, PluginUpgradeOptions, PluginUpgradeResult};
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
-
 use super::support::{plugin_record, show_build_plan};
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct PluginUpgradeArgs {

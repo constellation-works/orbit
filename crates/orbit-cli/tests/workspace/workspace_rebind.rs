@@ -6,16 +6,15 @@
 //! the pending record stays in place. Removing the file and repeating the
 //! command is the documented recovery.
 
-use std::fs;
-use std::path::Path;
-use std::process::Output;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_common::OrbitError;
 use orbit_common::test_env;
 use orbit_core::runtime::OrbitRuntime;
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::process::Output;
 use tempfile::tempdir;
 
 const WORKSPACE: &str = "rebind-observe";

@@ -3,14 +3,13 @@
 //! task-store repair (`orbit_cmd::task_store`) deletes no populated partition
 //! it cannot prove dead.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_cmd::task_store::{inspect_task_store_partitions, remove_unclaimed_task_stores};
 use orbit_cmd::task_store_partition_path;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {

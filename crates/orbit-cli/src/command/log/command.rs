@@ -1,9 +1,8 @@
 use clap::{Args, Subcommand};
 use orbit_core::Core;
 
-use crate::command::{CommandOut, ExecuteCore};
-
 use super::tail;
+use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
 #[command(about = "Inspect the unified Orbit log feed")]

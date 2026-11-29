@@ -6,10 +6,9 @@
 //! instead, and the rest of the ladder (`ORBIT_FORMAT`, the sink) resolves
 //! exactly as it does after a successful parse.
 
-use std::ffi::OsString;
-
 use clap::ValueEnum;
 use clap::error::ErrorKind;
+use std::ffi::OsString;
 
 use crate::output::common::sink::{FormatArg, OutputMode, OutputSink};
 

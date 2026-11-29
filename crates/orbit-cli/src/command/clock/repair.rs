@@ -1,9 +1,8 @@
 //! `orbit clock repair` — point the installed clock unit at this binary.
 
-use std::path::Path;
-
 use orbit_core::app::routine::{ClockUnitConvergence, ClockUnitDrift, converge_clock_unit};
 use serde_json::json;
+use std::path::Path;
 
 use crate::command::{CommandOut, Payload};
 

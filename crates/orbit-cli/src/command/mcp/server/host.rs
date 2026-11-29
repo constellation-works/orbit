@@ -1,9 +1,5 @@
 //! Machine-bound MCP host state, definitions and workspace calls.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
-
 use orbit_cmd::registry_runtime::{RegisteredRuntimeFactory, ResolvedWorkspaceSelection};
 use orbit_cmd::task_owner::{TaskOwnerLookup, WorkspaceIdentity};
 use orbit_common::governance::operation::OperationVerb;
@@ -26,6 +22,9 @@ use orbit_types::tool::{
     McpToolDefinition, ToolSessionContext, tool_family, tool_family_call, tool_operation_name,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::dispatch::{call_workspace_selector, execute_core_tool};
 use super::runtime_cache::{

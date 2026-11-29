@@ -1,10 +1,11 @@
 //! Bound and read application callbacks: a plugin entry admitted under a
 //! constrained scope runs its Orbit callbacks under application authority,
 //! held to the entry's bound task and payload digest.
-use super::Fixture;
-use super::application_authority::{app_command, consent};
 use chrono::{Duration, SecondsFormat, Utc};
 use serde_json::{Value, json};
+
+use super::Fixture;
+use super::application_authority::{app_command, consent};
 
 const PAYLOAD: &str = "{\"kind\":\"knowledge\",\"marker\":\"bound-payload-5c1e\"}";
 

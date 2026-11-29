@@ -1,12 +1,11 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use isolated_cli_fixture::Fixture;
+use serde_json::json;
 use std::path::PathBuf;
 
-use serde_json::json;
-
 use crate::{git_repo, isolated_cli_fixture};
-use isolated_cli_fixture::Fixture;
 
 fn friction_update_empty_title_restores_derivation_like_the_tool() {
     let fixture = Fixture::new();

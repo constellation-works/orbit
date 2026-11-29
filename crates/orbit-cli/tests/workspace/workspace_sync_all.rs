@@ -2,13 +2,12 @@
 //! registered on the host converges, one workspace failing or being held does
 //! not stop the rest, and `--check` writes nothing.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use rusqlite::{Connection, params};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_repo;

@@ -8,13 +8,12 @@
 //! `orbit task list`. The warning goes to stderr through tracing so `--json`
 //! stdout stays a parseable payload.
 
-use std::fs;
-use std::path::Path;
-use std::process::Output;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
+use std::process::Output;
 use tempfile::tempdir;
 
 use crate::git_repo;

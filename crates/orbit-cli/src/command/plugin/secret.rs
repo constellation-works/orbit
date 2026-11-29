@@ -5,14 +5,13 @@
 //! never an argument: argv is visible to every process on the host and lands
 //! in shell history. Nothing this module prints contains a value.
 
-use std::io::Read;
-
 use clap::{Args, Subcommand};
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_core::app::plugin::{Command, Outcome, exec};
 use orbit_core::app::plugin::{MAX_PLUGIN_SECRET_BYTES, PluginSecretStatus, PluginSecretValue};
 use serde_json::json;
+use std::io::Read;
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
 

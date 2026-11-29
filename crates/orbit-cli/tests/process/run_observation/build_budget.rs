@@ -1,6 +1,7 @@
 //! Admission capacity and durable wait metrics through the built CLI.
-use super::*;
 use orbit_types::workflow::PipelineState;
+
+use super::*;
 
 /// Marks a checkout as one whose builds wait for host slots.
 fn ship_admission_wrapper(work: &Path) {

@@ -1,11 +1,10 @@
 #![allow(missing_docs, clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::Path;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::fs::generation::{Access, GenerationGuard, Participant, ParticipantRole};
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::git_repo;
 

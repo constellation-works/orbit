@@ -11,14 +11,13 @@
 //! workspace is directly observable — and, in the live case, so is the
 //! scheduler state and the worktrees its workers collect.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::{Duration as ChronoDuration, Utc};
 use orbit_common::test_env;
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 use crate::routine_runs::RoutineRuns;

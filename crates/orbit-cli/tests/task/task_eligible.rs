@@ -1,13 +1,12 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use isolated_cli_fixture::Fixture;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 
-use serde_json::{Value, json};
-
 use crate::isolated_cli_fixture;
-use isolated_cli_fixture::Fixture;
 
 fn add(fixture: &Fixture, title: &str, extra: &[&str]) -> String {
     let mut args = vec![

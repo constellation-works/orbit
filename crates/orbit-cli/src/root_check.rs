@@ -5,9 +5,8 @@
 //! root at a file, or somewhere that can never become a directory, that is the
 //! useful thing to say instead.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 /// Refuse a root that is not, and cannot become, a directory.
 ///

@@ -1,11 +1,11 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use isolated_cli_fixture::Fixture;
 use serde_json::{Value, json};
 use std::fs;
 
 use crate::isolated_cli_fixture;
-use isolated_cli_fixture::Fixture;
 
 #[test]
 fn task_update_with_resident_mandate_activates_and_warns() {

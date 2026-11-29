@@ -243,13 +243,13 @@ mod inherited_pipes {
     }
 }
 
+use orbit_common::test_env;
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use crate::bound_server::{Announcement, BoundServer};
-use orbit_common::test_env;
 
 fn orbit(work: &Path, home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_orbit"));

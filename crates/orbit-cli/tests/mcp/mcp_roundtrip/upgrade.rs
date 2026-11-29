@@ -1,10 +1,11 @@
 //! Real process coverage through installed binaries and persisted generation state.
-use super::*;
 use orbit_common::fs::generation::executable_generation;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use orbit_common::fs::generation::{
     Access, GenerationGuard, Participant, ParticipantRole, QUIESCE_TIMEOUT_ENV,
 };
+
+use super::*;
 
 /// The source commit every local candidate here is attested to.
 #[cfg(any(target_os = "linux", target_os = "macos"))]

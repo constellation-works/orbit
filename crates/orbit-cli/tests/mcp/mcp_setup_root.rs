@@ -13,17 +13,16 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_cmd::mcp_clients::{McpClient, McpClientScope, client_config_paths};
+use orbit_common::test_env;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_cmd::mcp_clients::{McpClient, McpClientScope, client_config_paths};
-use orbit_common::test_env;
-use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 use toml_edit::DocumentMut;
 

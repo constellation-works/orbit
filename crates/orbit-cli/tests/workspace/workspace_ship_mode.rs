@@ -3,14 +3,13 @@
 //! names the fix, and `workspace ship-mode` rebinds delivery in the registry
 //! alone.
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
 const LOCAL_TAG: &str = "delivery:task_local_pipeline";

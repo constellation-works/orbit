@@ -1,11 +1,10 @@
+use serde_json::json;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-
-use serde_json::json;
 use tempfile::tempdir;
 
 use crate::command::log::tail::{

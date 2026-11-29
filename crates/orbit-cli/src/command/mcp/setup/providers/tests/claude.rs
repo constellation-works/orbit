@@ -1,18 +1,15 @@
 //! ORB-12182: Claude home-scope registration must hold Claude Code's own
 //! state-file lock before reading, so a concurrent Claude update is not lost.
 
-use std::path::PathBuf;
-use std::time::Duration;
-
-use tempfile::tempdir;
-
 use orbit_common::fs::directory_lock::observe_directory_lock_waits;
 use orbit_common::fs::io::atomic_write_text;
-
-use crate::command::mcp::setup::dispatch::{McpActionContext, run_action};
+use std::path::PathBuf;
+use std::time::Duration;
+use tempfile::tempdir;
 
 use super::super::super::args::{McpAction, McpProvider, ProviderSelectionMode, ScopeArg};
 use super::super::common::ServerLaunch;
+use crate::command::mcp::setup::dispatch::{McpActionContext, run_action};
 
 #[test]
 fn claude_home_scope_waits_for_concurrent_state_update_before_reading() {

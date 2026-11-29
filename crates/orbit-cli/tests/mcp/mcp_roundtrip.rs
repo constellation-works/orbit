@@ -32,22 +32,21 @@ mod worker_routing;
 
 mod permalink_url;
 
+use orbit_common::test_env;
+use orbit_types::workflow::ResidentRight;
+use rusqlite::Connection;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+use tempfile::{TempDir, tempdir};
 
 use crate::bound_server::{Announcement, BoundServer};
 use crate::child_guard::ChildGuard;
-use std::sync::mpsc::{Receiver, channel};
-use std::time::{Duration, Instant};
-
-use orbit_common::test_env;
-use orbit_types::workflow::ResidentRight;
-use rusqlite::Connection;
-use serde_json::{Value, json};
-use tempfile::{TempDir, tempdir};
 
 /// Scenario-row table: each entry is a scenario function whose own name is
 /// its recorded row label.

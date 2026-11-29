@@ -14,11 +14,10 @@
 #[path = "../support/secret_sinks.rs"]
 mod secret_sinks;
 
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_repo;

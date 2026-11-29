@@ -525,16 +525,15 @@ echo 'libneeded.so => not found'"#,
     }
 }
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Output;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_core::bootstrap::browser_kit::{
     KitLayout, PIXEL_HELPER_VERSION, PLAYWRIGHT_VERSION, WORKER_ENV_NAMES,
 };
 use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 
 use crate::git_repo::WorkCheckout;
 

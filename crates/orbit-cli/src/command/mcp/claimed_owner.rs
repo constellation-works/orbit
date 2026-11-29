@@ -5,10 +5,6 @@
 //! handed to the run's broker, or refused, exactly as `orbit tool run` hands
 //! or refuses them; every other call reaches the wrapped host unchanged.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_core::app::task::{TaskListResultPolicy, TaskListResultProfile};
 use orbit_core::app::tool::{
@@ -18,6 +14,9 @@ use orbit_core::app::tool::{
 use orbit_mcp::McpHost;
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext, tool_family_operation_call};
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 /// Wraps a worker's MCP host with the claimed-owner route.
 pub(super) struct ClaimedOwnerBridge {

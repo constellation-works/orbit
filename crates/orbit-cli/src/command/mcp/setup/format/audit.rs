@@ -1,10 +1,9 @@
 //! Evidence emitted at the actual file mutation, including runtime-free init.
 
+use orbit_common::Env;
 use std::ffi::OsStr;
 use std::panic::Location;
 use std::path::Path;
-
-use orbit_common::Env;
 
 /// Record only Orbit launch arguments, never the client's other servers,
 /// settings, or environment. The tracing layer redacts invocation arguments.

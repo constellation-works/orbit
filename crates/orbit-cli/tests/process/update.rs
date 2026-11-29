@@ -24,12 +24,11 @@ mod local_candidate_inputs;
 #[cfg(unix)]
 mod release_fixture;
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 // Integration-test crate roots resolve modules beside `tests/`, not in a

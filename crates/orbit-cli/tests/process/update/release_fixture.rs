@@ -7,9 +7,6 @@
 //! testable at all — the flow runs the installed binary, so the installed
 //! binary has to be something a test can write and observe.
 
-use std::io::Write;
-use std::path::{Path, PathBuf};
-
 use chrono::NaiveDate;
 use orbit_cmd::update::channel::{InstallChannel, release_archive_name};
 use orbit_cmd::update::source::{DirectoryReleaseSource, MIRROR_LATEST_FILE};
@@ -22,6 +19,8 @@ use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::{SignatureEncoding, Signer};
 use sha2::Sha256;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 /// A throwaway keypair generated for these tests. It is not the release

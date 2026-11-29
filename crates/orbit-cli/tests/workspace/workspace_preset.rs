@@ -2,12 +2,11 @@
 //! whose file is missing or does not load before bootstrap, config, registration
 //! or provenance. A valid seeded preset still applies and records provenance.
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env::{self, FIXTURE_STEP_DEADLINE};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env::{self, FIXTURE_STEP_DEADLINE};
 use tempfile::TempDir;
 
 struct Machine {

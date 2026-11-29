@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::Path;
-
 use toml_edit::{Array, DocumentMut, value};
 
 /// Make the fixture's selected crew usable regardless of agent CLIs on PATH.

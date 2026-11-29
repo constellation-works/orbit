@@ -1,10 +1,10 @@
-use std::path::Path;
-
-use crate::command::{CommandOut, Payload};
 use clap::Args;
 use orbit_core::app::routine::install_clock;
 use orbit_registry::load_machine_identity;
 use serde_json::json;
+use std::path::Path;
+
+use crate::command::{CommandOut, Payload};
 
 #[derive(Args)]
 #[command(

@@ -1,6 +1,3 @@
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-
 use clap::Args;
 use orbit_common::Env;
 use orbit_common::OrbitError;
@@ -9,6 +6,8 @@ use orbit_core::app::update::{
     CandidateManifestRequest, LocalCandidateRequest, UpdateOutcome, UpdateReport, UpdateRequest,
     run_local_candidate_update, run_update, write_candidate_manifest,
 };
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 
 use crate::command::{CommandOut, Payload};
 

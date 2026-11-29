@@ -2,8 +2,6 @@
 //! MCP `orbit.auto_task` action `list` and its bounded view agree on whether a
 //! definition fires here and why not.
 
-use std::fs;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::AutoTaskAddParams;
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
@@ -11,6 +9,7 @@ use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::automation::{AcceptedCoverage, BatchState};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
 use serde_json::{Value, json};
+use std::fs;
 
 use crate::auto_task_lifecycle_cli::git;
 use crate::isolated_cli_fixture::Fixture;

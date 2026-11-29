@@ -8,9 +8,6 @@
 //! `orbit_cmd::hosts`; this module only maps commands to tool calls and
 //! renders the answer.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-
 use orbit_cmd::hosts::{self, HostWorkspaceRoute, TaskIdRoute};
 use orbit_common::Env;
 use orbit_common::OrbitError;
@@ -24,14 +21,15 @@ use orbit_registry::hosts::HostEntry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::tool::{McpCapability, ToolSessionContext, tool_family, tool_operation_name};
 use serde_json::{Map, Value, json};
-
-use crate::entry::resolved::Resolved;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use super::run::RunSubcommand;
 use super::task::TaskInvocation;
 use super::task::TaskSubcommand;
 use super::tool::{self, ToolSubcommand};
 use super::{Block, Cli, CommandOut, Commands, Payload};
+use crate::entry::resolved::Resolved;
 
 /// What the preflight decided.
 pub(crate) enum Preflight {

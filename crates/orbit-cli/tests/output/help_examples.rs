@@ -1,11 +1,11 @@
 //! Behavior checks for flags in CLI help examples.
 
-use crate::task_workspace::{TaskSeed, TestWorkspace};
-use std::fs;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use std::fs;
 use tempfile::tempdir;
+
+use crate::task_workspace::{TaskSeed, TestWorkspace};
 
 #[test]
 fn run_job_help_examples_are_accepted_by_the_documented_command() {

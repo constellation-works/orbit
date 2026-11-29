@@ -1,10 +1,6 @@
 //! Human and structured output for `orbit config` (`show`, `get`, `set`,
 //! `keys`, and `path`), including terminal-width fitting for `orbit config show`.
 
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
-use std::path::Path;
-
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_config::{
     CONFIG_KEY_REGISTRY, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, ConfigSnapshot,
@@ -13,6 +9,9 @@ use orbit_config::{
 };
 use orbit_core::app::config::{ConfigGetResult, ConfigShowData, ConfigShowRoots};
 use serde_json::{Map, Value as JsonValue, json};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
 
 use crate::output::common::payload::{Block, Payload};
 use crate::output::common::sink::OutputMode;

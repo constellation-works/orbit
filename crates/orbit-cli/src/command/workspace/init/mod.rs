@@ -3,9 +3,8 @@ mod browser_kit;
 mod execute;
 mod report;
 
-use std::path::PathBuf;
-
 use orbit_types::workspace::WorkspaceCheckoutRole;
+use std::path::PathBuf;
 
 pub use args::WorkspaceInitArgs;
 

@@ -1,11 +1,10 @@
 //! Global shorthand behavior at the built-binary boundary. State is created
 //! only by isolated CLI children, with inherited run authority removed.
 
-use std::process::Output;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::process::Output;
 
 fn run(checkout: &crate::git_repo::WorkCheckout, args: &[&str]) -> Output {
     let mut command = cargo_bin_cmd!("orbit");

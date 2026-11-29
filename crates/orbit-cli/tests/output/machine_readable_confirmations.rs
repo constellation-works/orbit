@@ -9,14 +9,13 @@
 //! Every command runs as a child process against a disposable `HOME` and
 //! checkout, per `docs/development/qa.md#safe-mutable-cli-fixtures`.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use assert_cmd::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use predicates::prelude::*;
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {

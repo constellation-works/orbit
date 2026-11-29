@@ -10,12 +10,11 @@
 
 mod env_reference;
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
 use tempfile::tempdir;
 
 const UPDATE_HELP_GOLDENS_ENV: &str = "ORBIT_UPDATE_HELP_GOLDENS";

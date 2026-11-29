@@ -4,10 +4,6 @@
 // Each integration binary uses a different subset of this fixture API.
 #![allow(dead_code)]
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Output;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_core::application::task::TaskAddParams;
@@ -16,6 +12,9 @@ use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::task::{TaskComplexity, TaskHistoryEntry, TaskStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
 const SEED_REQUEST: &str = "ORBIT_TEST_TASK_SEED_REQUEST";

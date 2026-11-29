@@ -1,8 +1,6 @@
 //! `orbit run profiles` — the host's delivery resource profiles, and with
 //! `--accuracy` how well admission forecasts matched the measured host.
 
-use std::fmt::Write as _;
-
 use chrono::{DateTime, Utc};
 use clap::Args;
 use orbit_common::OrbitError;
@@ -11,6 +9,7 @@ use orbit_core::app::run::{AccuracySelection, ErrorSummary, ForecastAccuracy};
 use orbit_core::app::run::{BUILD_LIKE_CORES, BUILD_LIKE_MINUTES, ResourceProfile};
 use orbit_core::app::run::{Command, exec};
 use serde_json::json;
+use std::fmt::Write as _;
 
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 use crate::output::common::timestamp::short_utc;

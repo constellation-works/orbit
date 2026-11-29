@@ -7,6 +7,7 @@ use orbit_registry::{
     inspect_machine_identity, os_hostname,
 };
 use orbit_types::identity::{validate_machine_name, validate_new_task_prefix};
+use serde_json::json;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -14,8 +15,6 @@ use super::collect_config_seed_for_init;
 use super::human_crew::{self, HumanCrewReport};
 use super::prompt_stdin;
 use super::registered_workspaces::{WorkspaceSeed, seed_registered_workspaces};
-use serde_json::json;
-
 use crate::command::{CommandOut, CommandOutput, Payload};
 use crate::entry::resolved::Resolved;
 

@@ -1,13 +1,12 @@
 //! Explicit rendezvous for CLI worker lifecycle tests. The existing
 //! `local_shell` action re-executes just the inert waiter below.
 
+use orbit_common::test_env::FIXTURE_STEP_DEADLINE;
+use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::sync::Mutex;
-
-use orbit_common::test_env::FIXTURE_STEP_DEADLINE;
-use serde_json::{Value, json};
 
 const ADDRESS: &str = "ORBIT_TEST_WORKFLOW_GATE_ADDR";
 

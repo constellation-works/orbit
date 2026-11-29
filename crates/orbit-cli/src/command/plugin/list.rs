@@ -2,12 +2,10 @@ use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::plugin::{Command, Outcome, exec};
 
+use super::support;
+use super::support::{host_state, plugin_record, state_reason};
 use crate::command::{CommandOut, ExecuteCore, Payload};
 use crate::output::common::color::Domain;
-
-use super::support;
-
-use super::support::{host_state, plugin_record, state_reason};
 
 #[derive(Args)]
 pub struct PluginListArgs {}

@@ -43,15 +43,13 @@ pub mod update;
 pub mod web;
 pub mod workspace;
 
-pub(crate) use confirmation::require_confirmation;
-pub use operation::args as operation_args;
-
-use std::path::PathBuf;
-
 use clap::{Parser, Subcommand};
 use orbit_common::OrbitError;
 use orbit_core::Core;
+use std::path::PathBuf;
 
+pub(crate) use confirmation::require_confirmation;
+pub use operation::args as operation_args;
 // Re-exported so a command file imports its return type from the module that
 // defines the trait, rather than reaching into `output` for half of it.
 pub use crate::output::common::payload::{Block, CommandOutput, Payload};

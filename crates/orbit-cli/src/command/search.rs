@@ -1,6 +1,4 @@
 //! Search query arguments derive from the operation spec; reindex remains local maintenance.
-use super::operation_args::{Invocation, augment_operation_args, input_from_matches};
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 use orbit_common::OrbitError;
 use orbit_common::governance::{operation::OperationVerb, search::SearchVerb};
@@ -8,6 +6,9 @@ use orbit_core::Core;
 use orbit_core::app::search::SearchRequestProfile;
 use orbit_core::app::search::{self, Command as SearchAppCommand, Input, Outcome};
 use serde_json::Value;
+
+use super::operation_args::{Invocation, augment_operation_args, input_from_matches};
+use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 
 pub struct SearchCommand {
     pub query: Invocation<SearchVerb>,

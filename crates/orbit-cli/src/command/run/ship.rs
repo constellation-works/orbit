@@ -6,9 +6,8 @@ use orbit_core::app::run::ShipSubmissionProfile;
 use orbit_core::app::run::{Command, exec};
 use orbit_core::app::run::{CompletionPolicy, ShipRunRequest};
 
-use crate::command::{CommandOut, ExecuteCore};
-
 use super::support;
+use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum ShipMode {

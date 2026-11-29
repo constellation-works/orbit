@@ -6,13 +6,12 @@
 //! `analytics`, one path's standings with the tasks behind every count for
 //! `show`, and co-change measures for `related`.
 
-use std::fmt::Write as _;
-
 use clap::Args;
 use orbit_common::governance::codebase::CodebaseVerb;
 use orbit_core::Core;
 use orbit_core::app::codebase::{self, Command, Input};
 use serde_json::Value;
+use std::fmt::Write as _;
 
 use super::operation_args::Invocation;
 use crate::command::{CommandOut, ExecuteCore, Payload};

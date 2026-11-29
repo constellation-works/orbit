@@ -9,9 +9,8 @@
 //! unresolvable host does; a routing mode can strip or alter the remote's
 //! discovery envelope to stand in for an older or skewed build.
 
-use std::fs;
-
 use serde_json::{Value, json};
+use std::fs;
 
 use crate::git_repo;
 use crate::host_fleet::{Fleet, host_row};

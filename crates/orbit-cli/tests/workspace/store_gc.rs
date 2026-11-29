@@ -2,15 +2,14 @@
 //! and `orbit gc journal` plan by default, delete only with `--apply`, and
 //! keep what a remaining row still needs.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_types::workflow::PipelineState;
 use rusqlite::{Connection, params};
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 const CHILD: &str = "ORBIT_STORE_GC_TEST_CHILD";
 const OLD: &str = "2020-01-01T00:00:00+00:00";

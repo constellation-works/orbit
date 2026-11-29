@@ -6,20 +6,18 @@
 //! signed into this Orbit release is installed root-owned at
 //! [`BUNDLED_BWRAP_PATH`]; executors trust exactly those two paths.
 
+use orbit_common::OrbitError;
+use orbit_common::{Env, env_vars};
+use orbit_core::app::host::{
+    BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapProbeOutcome, BwrapSource, probe_bwrap_fresh,
+    probe_bwrap_fresh_for_user,
+};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::{Command, Stdio};
 
-use orbit_common::{Env, env_vars};
-
-use orbit_common::OrbitError;
-
 use crate::output::common::sink::stderr_is_terminal;
-use orbit_core::app::host::{
-    BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapProbeOutcome, BwrapSource, probe_bwrap_fresh,
-    probe_bwrap_fresh_for_user,
-};
 
 const PROFILE_SOURCE: &str = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict";
 const PROFILE_TARGET: &str = "/etc/apparmor.d/bwrap-userns-restrict";

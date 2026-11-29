@@ -1,9 +1,6 @@
 //! `orbit workspace sync --all`: converge every workspace registered on this
 //! host, one result per workspace.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_core::app::workspace::{
     self, ManagedArtifactScope, WorkspaceConvergenceOutcome, WorkspaceConvergenceRecord,
@@ -11,6 +8,8 @@ use orbit_core::app::workspace::{
 };
 use serde::Serialize;
 use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use crate::command::{CommandOut, Payload};
 use crate::entry::resolved::Resolved;

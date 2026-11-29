@@ -1,8 +1,7 @@
 //! Completed job commands expose unsuccessful outcomes through their exit code.
 
-use std::fs;
-
 use serde_json::{Value, json};
+use std::fs;
 
 use super::{FAILED, Fixture, isolated_run_observation};
 

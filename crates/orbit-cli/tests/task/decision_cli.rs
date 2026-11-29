@@ -1,8 +1,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::Path;
-
 use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, post_notice};
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -16,6 +14,7 @@ use orbit_types::task::{
     TaskStatus,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
+use std::path::Path;
 
 use crate::isolated_cli_fixture::Fixture;
 

@@ -3,14 +3,13 @@
 //! other unscoped write stays refused by the claim fence: a comment combined
 //! with any other change, and any write from an agent identity.
 
-use std::path::Path;
-
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::isolated_cli_fixture::Fixture;
 

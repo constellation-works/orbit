@@ -1,10 +1,11 @@
 //! Record real subprocesses at the clock boundary, in an isolated fixture.
 
-use super::*;
 use orbit_types::workflow::automation::{
     CoverageBatch, CoverageClass, DeliveryAssociation, SourceRevision,
 };
 use std::collections::BTreeSet;
+
+use super::*;
 
 const SECOND: &str = "tick-other-consumer";
 

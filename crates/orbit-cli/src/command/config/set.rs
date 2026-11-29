@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use clap::Args;
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_common::Env;
@@ -9,6 +7,7 @@ use orbit_core::app::config::{
     Command, ConfigScope, ConfigWriteInit, Outcome, exec,
     refuse_indirect_uninitialized_caller_orbit,
 };
+use std::path::Path;
 
 use crate::command::CommandOut;
 

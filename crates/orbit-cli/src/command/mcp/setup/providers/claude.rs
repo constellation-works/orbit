@@ -1,13 +1,10 @@
-use std::fs;
-use std::path::Path;
-
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::fs::directory_lock::with_directory_lock;
 use orbit_types::tool::mcp_advertised_tool_name;
 use serde_json::{Map as JsonMap, Value as JsonValue};
-
-use crate::command::mcp::{ORBIT_MCP_SERVER_ID, safe_mcp_tool_names};
+use std::fs;
+use std::path::Path;
 
 use super::super::args::ScopeArg;
 use super::super::dispatch::ConfigTarget;
@@ -15,6 +12,7 @@ use super::super::format::*;
 use super::common::{
     ServerLaunch, preserve_json_operator, server_args, server_id, supply_json_root,
 };
+use crate::command::mcp::{ORBIT_MCP_SERVER_ID, safe_mcp_tool_names};
 
 pub(in crate::command::mcp::setup) fn apply_claude_init(
     target: &ConfigTarget,

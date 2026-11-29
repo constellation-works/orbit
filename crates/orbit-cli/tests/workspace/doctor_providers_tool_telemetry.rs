@@ -5,12 +5,11 @@
 //! successful changes while every run had an empty trace, and the diagnostic
 //! said only "installed".
 
-use std::fs;
-use std::path::Path;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
 
 use crate::git_repo;
 

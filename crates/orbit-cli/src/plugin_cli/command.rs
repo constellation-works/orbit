@@ -11,13 +11,12 @@
 //! There is no `git-foo` passthrough: a word that is not an installed,
 //! enabled plugin namespace is still clap's unknown-subcommand error.
 
-use std::sync::OnceLock;
-
 use clap::{Arg, ArgMatches, Command};
 use orbit_common::OrbitError;
 use orbit_common::process::shell::quote_posix_arg;
 use orbit_core::app::plugin::{PluginCliGroup, PluginCliVerb};
 use serde_json::json;
+use std::sync::OnceLock;
 
 use super::schema::{DerivedArg, clap_arg, derive_args, input_from_matches};
 use crate::command::tool::ToolRunArgs;

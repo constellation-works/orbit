@@ -1,11 +1,10 @@
 use clap::Args;
-use orbit_core::app::run::{Command, exec};
-use std::collections::HashSet;
-
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_core::app::run::CatalogReferenceLayer;
 use orbit_core::app::run::{ClaimedLeafStage, DrainClaimedLeaf};
+use orbit_core::app::run::{Command, exec};
+use orbit_core::app::run::{RunDetail, ShownRun};
 use orbit_core::app::run::{
     RunFailureCause, agent_invoke_result, display_steps_with_agent_execution_to_json,
 };
@@ -13,9 +12,7 @@ use orbit_core::app::run::{RunProviderProcess, RunScriptExecution};
 use orbit_types::workflow::JobRun;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
-
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
-use crate::output::common::timestamp::short_utc;
+use std::collections::HashSet;
 
 use super::drain_summary::{leaf_lines, pass_refusal_line, pass_throttle_line, pass_waiting_lines};
 use super::format::{
@@ -27,7 +24,8 @@ use super::steps;
 use super::steps::{
     RunRead, StepSource, run_header_text_with_lock_holders, step_record_payload, step_summary_table,
 };
-use orbit_core::app::run::{RunDetail, ShownRun};
+use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc;
 
 #[derive(Args)]
 #[command(

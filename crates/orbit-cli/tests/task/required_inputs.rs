@@ -1,7 +1,8 @@
 //! Required task inputs are discoverable before a write is attempted.
 
-use crate::isolated_cli_fixture::Fixture;
 use serde_json::{Value, json};
+
+use crate::isolated_cli_fixture::Fixture;
 
 #[test]
 fn task_add_reports_required_complexity_before_dispatch() {

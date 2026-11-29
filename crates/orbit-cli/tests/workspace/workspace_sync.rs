@@ -5,12 +5,11 @@
 //! Binary-level coverage for workspace managed-artifact convergence through
 //! `workspace sync` and `workspace init`.
 
-use std::path::{Path, PathBuf};
-
 use assert_cmd::assert::OutputAssertExt;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 use crate::git_repo;

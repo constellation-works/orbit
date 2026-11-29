@@ -1,11 +1,10 @@
 //! Text rendering for auto-task responses.
 
-use std::fmt::Write as _;
-
 use orbit_common::OrbitError;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_types::workflow::automation::recovery::{AutomationStall, RecoveryPreview, ResetPreview};
 use serde_json::Value;
+use std::fmt::Write as _;
 
 use super::prepare::StateFilter;
 use crate::command::{CommandOut, Payload};

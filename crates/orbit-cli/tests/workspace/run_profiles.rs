@@ -4,15 +4,14 @@
 //! `--accuracy` pairing recorded admission forecasts with the measured host
 //! minutes.
 
-use std::fs;
-use std::path::PathBuf;
-use std::time::Duration;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::{DateTime, DurationRound, SecondsFormat, Utc};
 use orbit_common::test_env;
 use rusqlite::{Connection, params};
 use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
 
 const GIB: i64 = 1024 * 1024 * 1024;
 

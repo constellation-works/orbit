@@ -1,13 +1,12 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::process::{Command, Stdio};
-use std::time::Duration;
-
 use chrono::Utc;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use crate::agents_fixture::{self, AgentsFixture, SeedRun};
 use crate::bound_server::{Announcement, BoundServer};

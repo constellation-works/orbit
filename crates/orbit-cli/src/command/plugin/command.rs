@@ -2,8 +2,6 @@ use clap::{Args, Subcommand};
 use orbit_common::Env;
 use orbit_core::Core;
 
-use crate::command::{CommandOut, ExecuteCore};
-
 use super::add::PluginAddArgs;
 use super::disable::PluginDisableArgs;
 use super::doctor::execute_doctor;
@@ -18,6 +16,7 @@ use super::sync::PluginSyncArgs;
 use super::test::PluginTestArgs;
 use super::upgrade::PluginUpgradeArgs;
 use super::validate::PluginValidateArgs;
+use crate::command::{CommandOut, ExecuteCore};
 
 const PLUGIN_COMMAND_AFTER_HELP: &str = "\
 Examples:

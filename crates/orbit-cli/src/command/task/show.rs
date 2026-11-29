@@ -7,8 +7,6 @@
 //! projection does not carry. Both arrive with the answer, as does the run
 //! that owns the task.
 
-use std::fmt::Write as _;
-
 use orbit_cmd::task_owner::WorkspaceIdentity;
 use orbit_common::OrbitError;
 use orbit_core::app::task::{Outcome, Shown};
@@ -18,6 +16,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::JobRun;
 use serde_json::{Map, Value};
+use std::fmt::Write as _;
 
 use super::output::{
     format_task_history_event, is_human_visible_history_event, warn_unresolved_crew,

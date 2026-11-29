@@ -1,14 +1,12 @@
-use std::collections::{HashMap, HashSet};
-
 use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::run::RunAuditEvent;
 use orbit_core::app::run::{Command, exec};
 use serde_json::{Value, json};
-
-use crate::command::{CommandOut, ExecuteCore, Payload};
+use std::collections::{HashMap, HashSet};
 
 use super::events::summarize_audit_event;
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 #[command(

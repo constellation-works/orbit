@@ -1,16 +1,14 @@
-use std::io::Write;
-
 use clap::{Args, ValueEnum};
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_core::app::audit::{Command, Outcome, exec};
 use orbit_types::telemetry::AuditEvent;
 use serde_json::Value;
-
-use crate::command::{CommandOut, ExecuteCore, Payload};
-use crate::parse::parse_since;
+use std::io::Write;
 
 use super::support::audit_event_to_json;
+use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::parse::parse_since;
 
 #[derive(Clone, ValueEnum)]
 pub enum ExportFormat {

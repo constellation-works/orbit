@@ -1,7 +1,8 @@
 //! Pilot receipt presentation through the built CLI with an isolated child store.
 
-use crate::isolated_cli_fixture::Fixture;
 use serde_json::json;
+
+use crate::isolated_cli_fixture::Fixture;
 
 fn approval_prints_latest_pilot_blocker_warnings_in_text_and_json() {
     let fixture = Fixture::new();

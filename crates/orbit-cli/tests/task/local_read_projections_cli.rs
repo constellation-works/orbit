@@ -2,6 +2,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use chrono::{DateTime, Utc};
+use isolated_cli_fixture::Fixture;
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
 };
@@ -20,7 +21,6 @@ use std::fs;
 use std::path::Path;
 
 use crate::isolated_cli_fixture;
-use isolated_cli_fixture::Fixture;
 
 fn local_read_projections_return_registered_keys_task_flow_and_artifact_manifest() {
     let fixture = Fixture::new();

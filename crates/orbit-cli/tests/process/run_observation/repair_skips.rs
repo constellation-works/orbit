@@ -1,8 +1,9 @@
 //! A persisted repair refusal reaches both CLI observation surfaces.
 
-use super::*;
 use orbit_types::workflow::PipelineState;
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn readiness_and_run_show_expose_the_last_pass_repair_refusal() {

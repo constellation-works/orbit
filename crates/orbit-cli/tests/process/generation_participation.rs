@@ -14,13 +14,12 @@
 // Integration fixtures use expect/unwrap for concise failure diagnostics.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use orbit_common::test_env;
+use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
-
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
 use crate::bound_server::{Announcement, BoundServer};

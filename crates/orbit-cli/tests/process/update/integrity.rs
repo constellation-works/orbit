@@ -10,16 +10,6 @@
 #[path = "integrity/probes.rs"]
 mod probes;
 
-use std::ffi::CString;
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::io::AsRawFd;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output};
-use std::time::{Duration, Instant};
-
 use orbit_cmd::update::converge::PROBE_TIMEOUT_ENV;
 use orbit_common::fs::generation::{
     Access, GenerationGuard, Participant, ParticipantRole, QUIESCE_TIMEOUT_ENV, RESUME_MCP_STDIO,
@@ -29,6 +19,15 @@ use orbit_common::test_env;
 use orbit_types::identity::lower_hex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::ffi::CString;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output};
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use super::output_of;

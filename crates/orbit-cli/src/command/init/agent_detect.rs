@@ -6,10 +6,9 @@
 //! `orbit_config::ConfigSeed`, and config loading itself never probes the
 //! host.
 
+use orbit_common::Env;
 use std::env;
 use std::path::PathBuf;
-
-use orbit_common::Env;
 
 /// Snapshot of which agent CLIs are available. Orbit executes agent activities
 /// through the CLI agent path only [ORB-10801], so a detected provider CLI is

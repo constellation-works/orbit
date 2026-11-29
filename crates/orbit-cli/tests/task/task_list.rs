@@ -4,10 +4,10 @@
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use orbit_types::task::TaskStatus;
 use serde_json::Value;
 
 use crate::task_workspace::{TaskSeed, TestWorkspace};
-use orbit_types::task::TaskStatus;
 
 fn workspace() -> TestWorkspace {
     let mut template = TaskSeed::new("");

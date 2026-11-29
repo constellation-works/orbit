@@ -7,11 +7,10 @@
 //! in `json`/`ndjson` mode the error is one JSON object; a command failure —
 //! a missing record included — exits `1`, and a usage error exits `2`.
 
-use std::path::{Path, PathBuf};
-use std::process::Output;
-
 use orbit_common::test_env;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Output;
 use tempfile::{TempDir, tempdir};
 
 const MISSING_TASK: &str = "ORB-99999999";

@@ -2,14 +2,13 @@ use clap::{Args, Subcommand};
 use orbit_common::Env;
 use orbit_core::Core;
 
-use crate::command::browser_kit::BrowserKitCommand;
-use crate::command::{CommandOut, ExecuteCore};
-
 use super::get::ConfigGetArgs;
 use super::keys::ConfigKeysArgs;
 use super::path::ConfigPathArgs;
 use super::set::ConfigSetArgs;
 use super::show::ConfigShowArgs;
+use crate::command::browser_kit::BrowserKitCommand;
+use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
 #[command(about = "Show or update Orbit configuration")]

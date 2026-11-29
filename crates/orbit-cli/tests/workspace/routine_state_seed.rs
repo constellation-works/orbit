@@ -7,12 +7,11 @@
 //! resolved owner and branch, and a dry-run clock tick evaluates it as a
 //! state trigger instead of failing on it.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 #[test]

@@ -1,8 +1,7 @@
-use orbit_core::app::run::FailureRow;
-
 use clap::Args;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use orbit_core::Core;
+use orbit_core::app::run::FailureRow;
 use orbit_core::app::run::{Command, exec};
 use orbit_core::app::run::{
     JobRunListParams, RunListFilter, RunListProfile, RunStateSelector, fold_run_incidents,
@@ -11,12 +10,11 @@ use orbit_core::app::run::{
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::json;
 
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
-use crate::output::common::color::Domain;
-
 use super::format::{format_duration, format_history_role, format_timestamp, format_waiting_line};
 use super::job::cli_job_run_to_json;
 use super::steps::RunRead;
+use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::color::Domain;
 
 const DEFAULT_HISTORY_LIMIT: usize = 50;
 /// The ERROR column's cap, counting the ellipsis, so one row stays scannable.
