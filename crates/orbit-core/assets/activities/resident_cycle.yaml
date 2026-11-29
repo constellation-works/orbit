@@ -262,9 +262,12 @@ spec:
       silent. Never post a second info notice.
     - One `kind: "warn"` notice for each blocker. A `warn` is for an act
       that needs a right this cycle lacks, and its title names the exact ask
-      (decide, fix a credential, merge #N). Where a decision channel is
-      registered, the channel sends the warn to the human once it has stood
-      `notice_after`. Key it by the blocker: give `linked_task`, or
+      (decide, fix a credential, merge #N). A `warn` reaches the dashboard and
+      `orbit attention` only. Sending it to the human needs a standing-notice
+      transport, which is not built, so a registered decision channel does not
+      send one. Once a transport exists, a channel sends a `warn` to the human
+      after it has stood `notice_after`; `notice_after = "off"` selects none,
+      so none is sent. Key it by the blocker: give `linked_task`, or
       `dedupe_key` `resident:<brief.task_id, lowercase>:warn:<blocker>`, so a
       repeat cycle updates it instead of opening another. A choice between
       options is raised as a decision request, as in Answerable decisions,
