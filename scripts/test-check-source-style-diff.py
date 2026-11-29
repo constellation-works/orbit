@@ -56,6 +56,11 @@ G2 = "use crate::alpha;\n"
 G3 = "pub use crate::beta;\n"
 G4 = '#[cfg(feature = "test-support")]\npub use crate::gamma;\n'
 GROUPS = {1: G1, 2: G2, 3: G3, 4: G4}
+INVERSE = '#[cfg(not(feature = "test-support"))]\npub use std::fmt;\n'
+ANY_GATE = '#[cfg(any(feature = "test-support", unix))]\npub use std::fmt;\n'
+COMMENTED_ATTRIBUTE = '#[allow(unused_imports)] // feature = "test-support"\npub use std::fmt;\n'
+SPACED_GATE = '#[cfg(feature /* explanation */ = "test-support")]\n'
+DOUBLE_NOT = '#[cfg(not(not(feature = "test-support")))]\n'
 TAIL = "\npub fn tail() -> u32 {\n    1\n}\n"
 PASSING = {
     "src/mod_tight.rs": "//! Doc.\n\nmod alpha;\nmod beta;\n\nuse std::fmt;\n" + TAIL,
@@ -67,6 +72,13 @@ PASSING = {
     "src/use_child_module.rs": "mod alpha;\n\nuse std::fmt;\n\nuse alpha::Thing;\n" + TAIL,
     "src/use_comment.rs": "use std::fmt;\n// Why io is here.\nuse std::io;\n\n" + G2 + TAIL,
     "src/use_test_support.rs": G3 + "\n" + G4 + TAIL,
+    # An inverse gate, a comment naming the feature and an `any` that may hold without it
+    # leave a re-export ordinary; a comment or whitespace in a positive gate does not.
+    "src/use_cfg_not_test_support.rs": INVERSE + "pub use std::io;\n" + TAIL,
+    "src/use_cfg_any_test_support.rs": ANY_GATE + "pub use std::io;\n" + TAIL,
+    "src/use_comment_names_feature.rs": COMMENTED_ATTRIBUTE + "pub use std::io;\n" + TAIL,
+    "src/use_test_support_commented.rs": G3 + "\n" + SPACED_GATE + "pub use crate::gamma;\n" + TAIL,
+    "src/use_test_support_all_not.rs": G3 + "\n" + DOUBLE_NOT + "pub use crate::gamma;\n" + TAIL,
     "src/use_external_crates.rs": "use std::fmt;\nuse alpha_crate::Thing;\n" + TAIL,
 }
 # Each fixture with the line and the start of the message it must report.
@@ -80,6 +92,19 @@ FAILING = {
     "src/fn_then_doc_mod.rs": ("pub fn head() {}\n/// Doc.\nmod alpha;\n", 2, "R12: no blank line before"),
     "src/use_cfg_in_outside.rs": (
         G1 + "#[cfg(test)]\nuse crate::delta;\n" + TAIL, 2, "R27: an import from inside the crate runs on"
+    ),
+    "src/use_comment_gate_joined.rs": (
+        "pub use std::io;\n" + SPACED_GATE + "pub use std::fmt;\n" + TAIL,
+        2,
+        "R27: a test-support re-export runs on",
+    ),
+    "src/use_all_gate_joined.rs": (
+        'pub use std::io;\n#[cfg(all(unix, feature = "test-support"))]\npub use std::fmt;\n' + TAIL,
+        2,
+        "R27: a test-support re-export runs on",
+    ),
+    "src/use_inverse_gate_order.rs": (
+        G4 + "\n" + INVERSE + TAIL, 4, "R27: a re-export comes after a test-support re-export"
     ),
     "src/use_split.rs": ("use std::fmt;\n\nuse other::Thing;\n" + TAIL, 3, "R27: a blank line splits"),
 }
@@ -260,6 +285,23 @@ class SourceStyleRules(unittest.TestCase):
         self.assertEqual(after["src/scrambled.rs"], REGROUPED)
         self.assertEqual(after["src/mod_gaps.rs"], MOD_CLOSED)
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
+    def test_fix_classifies_a_re_export_by_the_cfg_it_requires(self):
+        files = {
+            "src/inverse.rs": INVERSE + "use std::io;\n" + TAIL,
+            "src/spaced.rs": "pub use std::io;\n" + SPACED_GATE + "pub use std::fmt;\n" + TAIL,
+        }
+        root = scratch_repo(self, files)
+        fix(root, *files)
+        self.assertEqual(
+            (root / "src/inverse.rs").read_text(encoding="utf-8"),
+            "use std::io;\n\n" + INVERSE + TAIL,
+        )
+        self.assertEqual(
+            (root / "src/spaced.rs").read_text(encoding="utf-8"),
+            "pub use std::io;\n\n" + SPACED_GATE + "pub use std::fmt;\n" + TAIL,
+        )
+        self.assertEqual(check(root), [])
 
     def test_fix_changes_nothing_outside_the_use_block(self):
         root = scratch_repo(self, {"src/scrambled.rs": SCRAMBLED, "src/mod_gaps.rs": MOD_GAPS})

@@ -55,7 +55,8 @@ printed as file:line: rule: message, and any breach exits 1.
   own blank-line-separated run, in order: imports from outside the crate;
   imports from inside it (`crate::`, `super::`, `self::`, or a module or type
   the file declares), cfg-gated ones included; re-exports (`pub use`, any
-  `pub(...)`); re-exports whose attributes name `feature = "test-support"`.
+  `pub(...)`); re-exports whose `#[cfg(...)]` requires `feature = "test-support"`
+  (`not(...)` gates and comment text do not; comments and whitespace may part the tokens).
   A group out of order, two groups with no blank line between them and a
   group a blank line splits are each reported. A comment inside a group does
   not split it.
@@ -462,7 +463,10 @@ USE_GROUP_ORDER = (
     "the use groups are imports from outside the crate, imports from inside the crate, "
     "re-exports, then test-support re-exports"
 )
-TEST_SUPPORT = re.compile(r'\bfeature\s*=\s*"test-support"')
+CFG_TOKEN = re.compile(
+    r'\s+|//[^\n]*|/\*|(?:b|c)?r(#*)"|(?:b|c)?"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|.',
+    re.DOTALL,
+)
 INSIDE_ROOTS = {"crate", "super", "self"}
 
 
@@ -492,13 +496,101 @@ def use_statement(lines, head_row, unit_end):
     return re.sub(r"\s+", " ", code.split(";", 1)[0]).strip()
 
 
+def cfg_tokens(text):
+    """The tokens of `text` without whitespace and comments; a string keeps its quotes."""
+    tokens = []
+    at = 0
+    while at < len(text):
+        found = CFG_TOKEN.match(text, at)
+        token = found.group(0)
+        at = found.end()
+        if token.strip() == "" or token.startswith("//"):
+            continue
+        if token == "/*":
+            level = 1
+            while level and at < len(text):
+                if text.startswith("/*", at):
+                    level += 1
+                    at += 2
+                elif text.startswith("*/", at):
+                    level -= 1
+                    at += 2
+                else:
+                    at += 1
+            continue
+        if found.group(1) is not None:
+            close = text.find('"' + found.group(1), at)
+            body = text[at : len(text) if close == -1 else close]
+            at = len(text) if close == -1 else close + 1 + len(found.group(1))
+            token = '"' + body + '"'
+        tokens.append(token)
+    return tokens
+
+
+def parse_cfg(tokens, at):
+    """(predicate, next index) for the cfg predicate at tokens[at]; None when malformed."""
+    if at >= len(tokens) or not re.match(r"[A-Za-z_]", tokens[at]):
+        return None, at
+    name = tokens[at]
+    at += 1
+    if tokens[at : at + 1] == ["="]:
+        value = tokens[at + 1] if at + 1 < len(tokens) and tokens[at + 1].endswith('"') else None
+        return (name, value), at + 2
+    if tokens[at : at + 1] != ["("]:
+        return (name, None), at
+    at += 1
+    children = []
+    while at < len(tokens) and tokens[at] != ")":
+        child, at = parse_cfg(tokens, at)
+        if child is None:
+            return None, at
+        children.append(child)
+        if tokens[at : at + 1] == [","]:
+            at += 1
+    return ((name, children), at + 1) if tokens[at : at + 1] == [")"] else (None, at)
+
+
+def cfg_requires(predicate, holds=True):
+    """True when `predicate` being `holds` implies `feature = "test-support"` is enabled."""
+    if predicate is None:
+        return False
+    name, rest = predicate
+    if name == "feature" and isinstance(rest, str):
+        return holds and rest == '"test-support"'
+    if not isinstance(rest, list):
+        return False
+    if name == "not" and len(rest) == 1:
+        return cfg_requires(rest[0], not holds)
+    if name in ("all", "any") and rest:
+        every = (name == "all") != holds  # one child decides, or each must
+        decisions = [cfg_requires(child, holds) for child in rest]
+        return all(decisions) if every else any(decisions)
+    return False
+
+
+def requires_test_support(text):
+    """True when an outer `#[cfg(...)]` in the leading attributes needs test-support enabled."""
+    tokens = cfg_tokens(text)
+    at = 0
+    while tokens[at : at + 2] == ["#", "["]:
+        level = 1
+        end = at + 2
+        while end < len(tokens) and level:
+            level += (tokens[end] == "[") - (tokens[end] == "]")
+            end += 1
+        if tokens[at + 2 : at + 4] == ["cfg", "("]:
+            predicate, _ = parse_cfg(tokens, at + 2)  # `cfg` holding the one predicate
+            if predicate is not None and cfg_requires(("all", predicate[1])):
+                return True
+        at = end
+    return False
+
+
 def use_group(lines, start, head_row, unit_end, head, local):
     """1 to 4: the R27 group of one `use` unit."""
     if head.startswith("pub"):
-        attributes = "".join(
-            lines[row].text for row in range(start, head_row + 1) if not is_comment_only(lines[row])
-        )
-        return 4 if TEST_SUPPORT.search(attributes) else 3
+        attributes = "\n".join(lines[row].text for row in range(start, head_row + 1))
+        return 4 if requires_test_support(attributes) else 3
     tree = use_statement(lines, head_row, unit_end)
     if tree.startswith("::"):
         return 1
