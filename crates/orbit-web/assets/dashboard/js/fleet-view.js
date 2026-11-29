@@ -1,5 +1,5 @@
 // Observe › Fleet presentation. Registry mutation and probe state stay in hosts.js.
-import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime, requestJson, runHref, runsHref, submissionNoticeLines } from './common.js';
+import { el, fetchJson, formatDateTime, pinnedInfoHint, hostScope, relativeTime, requestJson, runHref, runsHref, submissionNoticeLines } from './common.js';
 import { describeResource, hostVerdict } from './host-resources.js';
 
 export function fleetButton(label, help, click, cls = '') {
@@ -221,7 +221,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     const notices = () => submissionNoticeLines(state.result).map(line => el('p', { text: line }));
     const acknowledge = () => {
       const history = el('a', { text: `Run history on ${target.name}` });
-      history.href = runsHref({ host: target.name, workspace: workspaceId, runState: 'all' });
+      history.href = runsHref({ host: hostScope(target), workspace: workspaceId, runState: 'all' });
       const button = fleetButton('I checked, start again', `Allow another pull start on ${target.name} after checking its run history`, () => {
         Object.assign(state, { phase: 'idle', error: null });
         state.show();
@@ -237,7 +237,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
       );
     } else if (state.phase === 'started') {
       const link = runId ? el('a', { text: runId }) : null;
-      if (link) link.href = runHref(runId, { host: target.name, workspace: workspaceId });
+      if (link) link.href = runHref(runId, { host: hostScope(target), workspace: workspaceId });
       nodes.push(el('p', {}, [`Run ${runId ? '' : '(no run id) '}${state.live || state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]), ...notices());
       if (runId) watchPull(state, target, workspaceId);
       else {
@@ -248,7 +248,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     } else {
       if (state.phase === 'settled') {
         const link = runId ? el('a', { text: runId }) : null;
-        if (link) link.href = runHref(runId, { host: target.name, workspace: workspaceId });
+        if (link) link.href = runHref(runId, { host: hostScope(target), workspace: workspaceId });
         nodes.push(el('p', {}, [`Last run${runId ? ' ' : ''}`, link, ` ${state.ended === 'success' ? 'finished' : state.ended}. It is no longer pulling.`]), ...notices());
       }
       const button = fleetButton(state.phase === 'starting' ? 'Starting…' : `Start pulling (${PULL_WINDOW})`, `Start a pull drain on ${target.name}`, start);
