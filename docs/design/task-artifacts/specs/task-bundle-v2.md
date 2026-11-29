@@ -3,7 +3,7 @@ type: design
 summary: "Spec: Task Bundle V2"
 tags: ["task-artifacts"]
 last_validated: 2026-11-02
-last_updated: 2026-11-02
+last_updated: 2026-11-29
 ---
 
 # Spec: Task Bundle V2
@@ -540,6 +540,7 @@ describes open, landed, unavailable and abandoned cover handling.
 ## Task References
 
 - [ORB-10332] — Retire review-thread task surfaces and leave their legacy sidecars inert.
+- [ORB-22844] — Removed the job that produced earlier regression links.
 - [ORB-10343] — Bound failure-history notes while retaining a command to retrieve the full durable error.
 - [ORB-11205] — Bound task-list hydration and eliminate repeated dashboard bundle reads.
 - [ORB-11349] — Coordinate full-bundle readers with concurrent lifecycle writers through the per-task lock.

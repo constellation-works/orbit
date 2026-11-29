@@ -2,7 +2,7 @@
 title: Condition Triggers — Overview
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 last_validated: 2026-11-03
 status: Draft
 stage: building
@@ -236,7 +236,8 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 | The `condition` kind and its subjects | [2_design.md §1–2](./2_design.md#1-position-a-condition-kind-beside-the-typed-kinds) | [ORB-19288] |
 | Firing semantics and evaluation | [2_design.md §3–4](./2_design.md#3-firing-semantics) | [ORB-20156] |
 | CEL schema, load-time checking and explain | [2_design.md §5, §9](./2_design.md#5-language-cel) | [ORB-19990] |
-| Actions and authority for high-authority targets | [2_design.md §6–7](./2_design.md#6-actions) | [ORB-20156] |
+| Missing per-evaluation cost backstop | [2_design.md §4](./2_design.md#4-evaluation) | [ORB-30462] |
+| Phase 2 actions; high-authority targets remain planned | [2_design.md §6–7](./2_design.md#6-actions) | [ORB-20156] |
 | Chains, `when:` guards and `clear-stall` | [2_design.md §11](./2_design.md#11-combining-and-chaining) | [ORB-20156] |
 | Retired state trigger sources | [2_design.md §10](./2_design.md#10-compatibility) | [ORB-22844] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
@@ -246,6 +247,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 - [ORB-19288] — designs condition triggers (this doc).
 - [ORB-19990] — shipped phase 1: CEL schema, load-time checking and `orbit automation explain`.
 - [ORB-20156] — shipped phase 2: firing for task and workspace scopes, `when:` guards, chains and `clear-stall`.
+- [ORB-30462] — tracks the missing per-evaluation cost backstop.
 - [ORB-22844] — retired the `finding_unverified` and `pilot_warnings_held` trigger sources with their routines.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
