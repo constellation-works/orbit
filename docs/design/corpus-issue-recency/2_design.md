@@ -21,9 +21,8 @@ for the former activity dispatch reader.
 
 The source is the issue's reviewed `## Occurrences` section. Historical
 imports may contain fenced JSON with a stable identity marker and a UTC
-timestamp in `date`. Reviewed imports also use Markdown tables with a
-`Date (UTC)` column, as in
-[the published-candidate issue](../../agents/corpus/issues/0006-candidate-adoption-refused.md#occurrences).
+timestamp in `date`. Reviewed imports also used Markdown tables with a
+`Date (UTC)` column; the issue corpus has since been removed.
 Both representations contribute dates so an issue's historical rank carries
 forward on the first regeneration.
 

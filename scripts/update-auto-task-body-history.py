@@ -9,6 +9,7 @@ their revisions; available revisions are recomputed to repair old fingerprints.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 
@@ -20,6 +21,7 @@ ASSETS = Path("crates/orbit-core/assets/auto_tasks")
 OUTPUT = ROOT / ASSETS / "body-history.json"
 SOURCES = ROOT / "crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json"
 PLACEHOLDER = "__ORBIT_BASE_BRANCH__"
+CORPUS_REFERENCE = re.compile(r"(?<![\w.-])docs/agents/corpus/([A-Za-z0-9_-]+)/")
 # A revision counts as landed only when reachable from an integration
 # branch. Task-branch commits are reachable from HEAD but, after a squash
 # merge, never become ancestors of the integration branch, so recording
@@ -79,6 +81,18 @@ def source(path, revision):
     if shown.returncode:
         raise ValueError(f"cannot read {path} at {revision}: {shown.stderr.strip()}")
     return shown.stdout
+
+
+def fixture_source(raw):
+    """Hide links to corpus directories that no longer exist in this checkout."""
+
+    def replace(match):
+        directory = ROOT / "docs/agents/corpus" / match.group(1)
+        if directory.is_dir():
+            return match.group(0)
+        return "<mapped-corpus-directory>/"
+
+    return CORPUS_REFERENCE.sub(replace, raw)
 
 
 def record(raw, revision):
@@ -215,13 +229,21 @@ def main():
         candidates += revisions
         for revision in candidates:
             raw = source(path, revision)
+            fixture_fallback = raw is None
             if raw == "":
                 continue
-            if raw is None:
+            if fixture_fallback:
                 raw = originals.get(revision)
             if raw is None:
                 raise ValueError(f"missing source fixture for {name} at {revision}")
-            candidate = record(raw, revision)
+            # A redacted fixture cannot reproduce the original digest. Keep
+            # its already-recorded body entry when history is unavailable.
+            candidate = next(
+                (old for old in history.get(name, [])
+                 if fixture_fallback and "<mapped-corpus-directory>" in raw
+                 and old["revision"] == revision),
+                None,
+            ) or record(raw, revision)
             # A current body needs no entry until superseded. Compare with the
             # candidate checkout, so an uncommitted successor still requires
             # the last landed body. Retain any current entry already recorded.
@@ -230,7 +252,7 @@ def main():
                 continue
             if not any(same_body(old, candidate) for old in records):
                 records.append(candidate)
-                snapshots[name][revision] = raw
+                snapshots[name][revision] = fixture_source(raw)
         records.sort(key=lambda item: (item["digest"], item["revision"]))
         history[name] = records
     stale = []

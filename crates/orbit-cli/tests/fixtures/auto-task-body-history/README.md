@@ -11,8 +11,11 @@ workspace sync and show. Their canonical body digests are in Core's compiled
 `assets/auto_tasks/body-history.json`; they do not depend on a fixture manifest
 claiming Orbit wrote the edited bytes.
 
-`sources.json` contains the unedited YAML for every entry in the compiled
-history, keyed by default name and source integration revision. Regenerate it
-alongside the history with `python3 scripts/update-auto-task-body-history.py`.
-The script uses it as a fallback source when a shallow checkout lacks older
-revisions, and CLI tests load representative historical bodies from it.
+`sources.json` contains YAML for entries in the compiled history, keyed by
+default name and source integration revision. When a historical body links to
+a corpus directory that no longer exists, the generator writes a generic
+corpus path in this fixture. It computes the compiled body digest from the
+original source, so the fixture stays free of stale paths without changing
+the recorded historical fingerprint. The script uses the fixture as a
+fallback when a shallow checkout lacks older revisions, and CLI tests load
+representative historical bodies from it.

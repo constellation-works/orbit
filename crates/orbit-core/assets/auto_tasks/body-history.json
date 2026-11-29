@@ -5222,6 +5222,32 @@
         "## Pin the commit",
         "## Rules and command surfaces"
       ],
+      "digest": "12648e395267a06d98b4acac171c979a01bc1ca9015cc8329b7fd2ea6b504992",
+      "revision": "302bca2e90f0a5bd574f481db622ef9132bc8360",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 3 15 * *"
+        },
+        "tags": [
+          "qa-full-sweep",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## File one surface-QA task per area",
+        "## File the roll-up",
+        "## Finish",
+        "## Inventory the user-facing surface",
+        "## Partition into bounded areas",
+        "## Pin the commit",
+        "## Rules and command surfaces"
+      ],
       "digest": "146df2e46646ebfcf5327945bd11223377022ed263f83747cb66c52126faac3e",
       "revision": "ccaefd0362f7349dbacbb3901b3c990a8ba614d4",
       "settings": {
@@ -6874,6 +6900,32 @@
       ],
       "digest": "9fa411f38f3afecf394cab9cf6ba209b1fe69e6bae8f8ceb219763db680e3f00",
       "revision": "68f88aabdb6a773114012f5c584a4a6d7f7a8a0a",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "20 7 * * 1"
+        },
+        "tags": [
+          "run-failure-patterns",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## 1. Windows",
+        "## 2. Measure the rate",
+        "## 3. Find the classes that drive it",
+        "## 4. Check coverage and effectiveness",
+        "## 5. Filing",
+        "## 6. Report and cursor",
+        "## Rules and command surfaces"
+      ],
+      "digest": "a553306d33a2d6356fa2d7185c44379b531a31c630ab1b0433472f6699ec33a3",
+      "revision": "d4bd2f7581aac158679649846524a45066c2ea15",
       "settings": {
         "complexity": "medium",
         "dedupe": "skip_if_open",
