@@ -926,6 +926,11 @@ here. Search the list and filter by state (**Answered**, **Superseded or
 expired**, or **All closed**) and kind (**Questions and grants**, **Task
 handling**, or **All**).
 
+A direct link to a decision request, `#knowledge/decisions/<request id>`, opens
+its detail even when the list does not show it. For an open request, the detail
+reads **Open: answer it on its task** and links to that task. Answer it there:
+this view has no answer buttons.
+
 ## Plugins
 
 **Plugins** lists the plugins installed on the selected host and how the
