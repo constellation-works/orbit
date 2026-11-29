@@ -8,7 +8,7 @@ use orbit_common::fs::io::atomic_write_text;
 use orbit_core::app::routine::RoutineSeedIdentity;
 use orbit_core::app::run::HostLifetime;
 use orbit_core::app::workspace::WorkspacePreset;
-use orbit_core::app::workspace::{InitOptions, init_workspace_at_root};
+use orbit_core::app::workspace::{self, InitOptions, init_workspace_at_root};
 use orbit_registry::workspace_registry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::identity::validate_machine_id;
@@ -20,12 +20,10 @@ use serde::Serialize;
 
 use crate::command::init::agent_detect::detect;
 use crate::command::init::config_seed_from_detection;
+use crate::command::workspace::support;
 use crate::command::{CommandOut, Payload};
 use crate::entry::resolved::Resolved;
 
-use super::super::support::{
-    detect_git_remote, dir_name_or_fallback, ensure_orbit_gitignore_entry,
-};
 use super::WorkspaceInitArgs;
 use super::WorkspaceInitResult;
 use super::browser_kit::offer_browser_kit;
@@ -173,9 +171,11 @@ impl WorkspaceInitArgs {
             _ => {}
         }
 
-        let name = self.name.unwrap_or_else(|| dir_name_or_fallback(cwd));
+        let name = self
+            .name
+            .unwrap_or_else(|| support::dir_name_or_fallback(cwd));
         let id = canonical_workspace_id(&name);
-        let git_remote = detect_git_remote(cwd, env)?;
+        let git_remote = support::detect_git_remote(cwd, env)?;
         let default_base_branch = checked_out_branch(cwd, env)?;
         // Every read of the registry below feeds the write at the end; the lock
         // keeps a concurrent sweep or init from saving over this registration.
@@ -319,7 +319,7 @@ impl WorkspaceInitArgs {
                         ..Default::default()
                     },
                 )?;
-                ensure_orbit_gitignore_entry(cwd, orbit_dir)?;
+                workspace::ensure_orbit_gitignore_entry(cwd, orbit_dir)?;
                 let mut checkout_added = false;
                 if let Some(existing) = registry.workspaces.iter_mut().find(|w| w.id == id) {
                     if let Some(ship_mode) = self.ship_mode {

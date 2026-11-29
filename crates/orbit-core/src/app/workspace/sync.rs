@@ -1,13 +1,17 @@
-//! Explicit convergence of the managed definitions used by one workspace.
+//! Explicit convergence of managed definitions for registered workspaces.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_common::protocol::yaml::parse_auto_task_yaml;
+use orbit_registry::{MachineIdentityState, inspect_machine_identity, workspace_registry};
+use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use serde::Serialize;
+
+use super::{gitignore, live_run};
 
 use crate::app::auto_task::migrate_settings_only_forks;
 use crate::app::auto_task::release_demoted_auto_tasks;
@@ -103,6 +107,254 @@ impl WorkspaceManagedArtifactSyncReport {
             .filter(|action| action.outcome == outcome)
             .count()
     }
+}
+
+/// Whether workspace sync previews or applies convergence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkspaceSyncMode {
+    /// Report pending managed-artifact changes.
+    Check,
+    /// Rewrite the managed definitions and checkout ignore block.
+    Apply,
+}
+
+/// A host-wide sync could not start, before any checkout was processed.
+#[derive(Debug, thiserror::Error)]
+pub enum WorkspaceConvergenceError {
+    /// The host registry could not be loaded.
+    #[error(transparent)]
+    Registry(OrbitError),
+    /// The machine identity could not be read.
+    #[error(transparent)]
+    Identity(OrbitError),
+    /// The host has no initialized machine identity.
+    #[error(
+        "cannot sync workspace managed artifacts without an initialized host identity; run `orbit init`, then `orbit workspace init`"
+    )]
+    MissingIdentity,
+}
+
+impl From<WorkspaceConvergenceError> for OrbitError {
+    fn from(error: WorkspaceConvergenceError) -> Self {
+        match error {
+            WorkspaceConvergenceError::Registry(error)
+            | WorkspaceConvergenceError::Identity(error) => error,
+            WorkspaceConvergenceError::MissingIdentity => Self::WorkspaceError(error.to_string()),
+        }
+    }
+}
+
+/// Convergence result for one registered checkout.
+#[derive(Debug)]
+pub struct WorkspaceConvergenceRecord {
+    /// The registered display name used to bind routines.
+    pub workspace_name: String,
+    /// The logical workspace identifier.
+    pub workspace_id: String,
+    /// The registered checkout path.
+    pub repo_root: PathBuf,
+    /// The result of applying or inspecting convergence.
+    pub outcome: WorkspaceConvergenceOutcome,
+}
+
+/// What convergence did or found at a registered checkout.
+#[derive(Debug)]
+pub enum WorkspaceConvergenceOutcome {
+    /// Managed-artifact changes were applied.
+    Synced(WorkspaceManagedArtifactSyncReport),
+    /// A check found managed-artifact changes to apply.
+    Pending(WorkspaceManagedArtifactSyncReport),
+    /// No managed-artifact changes were needed.
+    AlreadyCurrent(WorkspaceManagedArtifactSyncReport),
+    /// The checkout was passed over before reconciliation.
+    Skipped {
+        /// The reason displayed by workspace sync.
+        reason: String,
+        /// Allows doctor to distinguish ineligible checkouts from missing data.
+        has_data_directory: bool,
+    },
+    /// The checkout could not be inspected or synced.
+    Failed(OrbitError),
+}
+
+/// Inspect or converge the managed artifacts of the host's registered checkouts.
+/// A data root is claimed only after a checkout successfully inspects or syncs
+/// it, since a different checkout may have a different routine binding.
+/// Each checkout reconciles independently so failures leave other roots eligible.
+pub fn converge_host_workspaces(
+    global_root: &Path,
+    mode: WorkspaceSyncMode,
+) -> Result<Vec<WorkspaceConvergenceRecord>, WorkspaceConvergenceError> {
+    let registry =
+        workspace_registry::load_registry_from(&workspace_registry::registry_path_for(global_root))
+            .map_err(WorkspaceConvergenceError::Registry)?;
+    let machine_id = workspace_sync_machine_id(global_root)?;
+    let mut records = Vec::with_capacity(registry.checkouts.len());
+    let mut claimed_roots: BTreeMap<&Path, &str> = BTreeMap::new();
+    for checkout in &registry.checkouts {
+        // The strict registry loader has already validated the reference.
+        let workspace = workspace_registry::find_workspace_by_id(&registry, &checkout.workspace_id)
+            .ok_or_else(|| {
+                WorkspaceConvergenceError::Registry(OrbitError::WorkspaceError(format!(
+                    "registry has no workspace record for checkout '{}'",
+                    checkout.repo_root.display()
+                )))
+            })?;
+        let outcome = if let Some(first) = claimed_roots.get(checkout.orbit_dir.as_path()) {
+            WorkspaceConvergenceOutcome::Skipped {
+                reason: format!("shares its data root with workspace `{first}`"),
+                has_data_directory: true,
+            }
+        } else {
+            let outcome = converge_host_workspace_checkout(
+                global_root,
+                &machine_id,
+                workspace,
+                checkout,
+                mode,
+            );
+            if matches!(
+                outcome,
+                WorkspaceConvergenceOutcome::Synced(_)
+                    | WorkspaceConvergenceOutcome::Pending(_)
+                    | WorkspaceConvergenceOutcome::AlreadyCurrent(_)
+            ) {
+                claimed_roots.insert(&checkout.orbit_dir, &workspace.name);
+            }
+            outcome
+        };
+        records.push(WorkspaceConvergenceRecord {
+            workspace_name: workspace.name.clone(),
+            workspace_id: checkout.workspace_id.clone(),
+            repo_root: checkout.repo_root.clone(),
+            outcome,
+        });
+    }
+    Ok(records)
+}
+
+/// Converge one selected checkout without the host-wide eligibility guards.
+pub fn sync_registered_workspace_checkout(
+    global_root: &Path,
+    workspace: &Workspace,
+    checkout: &WorkspaceCheckout,
+    mode: WorkspaceSyncMode,
+) -> Result<WorkspaceManagedArtifactSyncReport, OrbitError> {
+    let machine_id = workspace_sync_machine_id(global_root)?;
+    converge_checkout(global_root, &machine_id, workspace, checkout, mode)
+}
+
+fn workspace_sync_machine_id(global_root: &Path) -> Result<String, WorkspaceConvergenceError> {
+    match inspect_machine_identity(global_root).map_err(WorkspaceConvergenceError::Identity)? {
+        MachineIdentityState::Present(identity) => Ok(identity.id),
+        MachineIdentityState::Absent => Err(WorkspaceConvergenceError::MissingIdentity),
+    }
+}
+
+fn converge_host_workspace_checkout(
+    global_root: &Path,
+    machine_id: &str,
+    workspace: &Workspace,
+    checkout: &WorkspaceCheckout,
+    mode: WorkspaceSyncMode,
+) -> WorkspaceConvergenceOutcome {
+    let has_data_directory = checkout.orbit_dir.is_dir();
+    if let Some(reason) = unsyncable_checkout(checkout, has_data_directory) {
+        return WorkspaceConvergenceOutcome::Skipped {
+            reason,
+            has_data_directory,
+        };
+    }
+    // A check can read mid-run. A sync must leave the managed definitions
+    // a drain or run is executing untouched.
+    if mode == WorkspaceSyncMode::Apply {
+        match live_run::workspace_live_run_ids(
+            super::store_opener(),
+            global_root,
+            &checkout.orbit_dir,
+        ) {
+            Ok(run_ids) if !run_ids.is_empty() => {
+                return WorkspaceConvergenceOutcome::Skipped {
+                    reason: live_runs_reason(&run_ids),
+                    has_data_directory,
+                };
+            }
+            Ok(_) => {}
+            Err(error) => return WorkspaceConvergenceOutcome::Failed(error),
+        }
+    }
+    match converge_checkout(global_root, machine_id, workspace, checkout, mode) {
+        Ok(report) if !report.has_pending_changes() => {
+            WorkspaceConvergenceOutcome::AlreadyCurrent(report)
+        }
+        Ok(report) if mode == WorkspaceSyncMode::Check => {
+            WorkspaceConvergenceOutcome::Pending(report)
+        }
+        Ok(report) => WorkspaceConvergenceOutcome::Synced(report),
+        Err(error) => WorkspaceConvergenceOutcome::Failed(error),
+    }
+}
+
+fn unsyncable_checkout(checkout: &WorkspaceCheckout, has_data_directory: bool) -> Option<String> {
+    if !checkout.repo_root.is_dir() {
+        return Some(format!(
+            "checkout path is missing: {}",
+            checkout.repo_root.display()
+        ));
+    }
+    if !gitignore::is_git_repo_root(&checkout.repo_root) {
+        return Some(format!(
+            "not a git checkout: {}",
+            checkout.repo_root.display()
+        ));
+    }
+    if !has_data_directory {
+        return Some(format!(
+            "Orbit data directory is missing: {}",
+            checkout.orbit_dir.display()
+        ));
+    }
+    None
+}
+
+fn live_runs_reason(run_ids: &[String]) -> String {
+    const LIVE_RUNS_NAMED: usize = 3;
+    let named = run_ids
+        .iter()
+        .take(LIVE_RUNS_NAMED)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = run_ids.len().saturating_sub(LIVE_RUNS_NAMED);
+    let more = if more > 0 {
+        format!(" and {more} more")
+    } else {
+        String::new()
+    };
+    format!("a live drain or run holds the workspace ({named}{more}); sync again once it ends")
+}
+
+fn converge_checkout(
+    global_root: &Path,
+    machine_id: &str,
+    workspace: &Workspace,
+    checkout: &WorkspaceCheckout,
+    mode: WorkspaceSyncMode,
+) -> Result<WorkspaceManagedArtifactSyncReport, OrbitError> {
+    // Bind routines to the registered workspace name, host and base branch.
+    let routine_identity =
+        RoutineSeedIdentity::new(&workspace.name, machine_id, &workspace.base_branch)?;
+    if mode == WorkspaceSyncMode::Apply {
+        // Rewrite the managed block in place without changing the Git index.
+        gitignore::ensure_orbit_gitignore_entry(&checkout.repo_root, &checkout.orbit_dir)?;
+    }
+    reconcile_workspace_managed_artifacts(
+        global_root,
+        &checkout.orbit_dir,
+        Some(&routine_identity),
+        &workspace.base_branch,
+        mode == WorkspaceSyncMode::Check,
+    )
 }
 
 /// Reconcile the host-global and workspace-local managed definitions used by

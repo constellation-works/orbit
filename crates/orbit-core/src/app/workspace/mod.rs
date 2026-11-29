@@ -7,6 +7,8 @@
 //! caller's own flow, which the app runs once it has admitted the command:
 //! that flow lives above this crate.
 
+mod gitignore;
+
 mod live_run;
 
 mod migrate;
@@ -62,6 +64,9 @@ pub use crate::composition::{
     store_opener, verify_workspace_layout_authority,
 };
 pub use crate::unit::workspace_auto::FleetReadinessFacts;
+pub use gitignore::{
+    ensure_orbit_gitignore_entry, manages_checkout_local_orbit_files, orbit_gitignore_path,
+};
 pub use live_run::workspace_live_run_ids;
 pub use orbit_runtime::{
     WorkspaceRuntimeBinding, is_global_orbit_root, managed_workspace_selector_from_env,
@@ -73,8 +78,10 @@ pub(crate) use product_profile::ProductProfile;
 pub(crate) use sync::reconcile_workspace_catalog_copies;
 pub use sync::{
     ManagedArtifactOutcome, ManagedArtifactScope, ManagedArtifactSyncAction,
-    WorkspaceManagedArtifactSyncReport, reconcile_workspace_managed_artifacts,
-    seed_absent_workspace_managed_artifacts,
+    WorkspaceConvergenceError, WorkspaceConvergenceOutcome, WorkspaceConvergenceRecord,
+    WorkspaceManagedArtifactSyncReport, WorkspaceSyncMode, converge_host_workspaces,
+    reconcile_workspace_managed_artifacts, seed_absent_workspace_managed_artifacts,
+    sync_registered_workspace_checkout,
 };
 
 /// The caller's own flow for a command whose body lives above this crate. It
