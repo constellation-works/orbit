@@ -1940,7 +1940,7 @@ fn run_show_counts_local_deferred_tasks_once() {
     );
     let dated = format!(
         "(as of the last completed pass at {})",
-        completed.format("%Y-%m-%d %H:%M:%SZ")
+        crate::short_time::short_utc(completed)
     );
     assert!(
         text.contains(&dated) && !text.contains("the owner answered"),
@@ -1971,7 +1971,10 @@ fn run_show_names_the_tasks_a_pull_drains_owner_kept_off_this_host() {
     contains_all(
         &text,
         &[
-            "Still waiting: 9 admissible, 2 deferred and 5 excluded backlog task(s) were never started at the last pass (the owner answered 2026-10-07 06:44:53Z)",
+            &format!(
+                "Still waiting: 9 admissible, 2 deferred and 5 excluded backlog task(s) were never started at the last pass (the owner answered {})",
+                crate::short_time::short_utc(answered)
+            ),
             "Task ORB-101: context_lock_conflict blocked-by=ORB-900",
             "Task ORB-102: owner_hold (held for a red base: make ci-lint)",
             "Task ORB-103: unmet_dependency waits-on ORB-901",

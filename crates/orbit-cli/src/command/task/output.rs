@@ -1,11 +1,10 @@
-use std::fmt::Write as _;
-
-use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_core::app::task::Written;
 use orbit_types::task::TaskHistoryEntry;
 use serde_json::Value;
+use std::fmt::Write as _;
 
 use crate::output::common::color::Domain;
+use crate::output::common::timestamp::short_utc_str;
 
 /// Which columns the caller filtered on, and so must keep even when the filter
 /// left them carrying a single value.
@@ -23,10 +22,6 @@ pub(super) struct TaskTableFilters {
 /// history projections keep every event for backward compatibility.
 pub(crate) fn is_human_visible_history_event(event: &str) -> bool {
     event != "commented"
-}
-
-pub(super) fn format_task_show_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 pub(super) fn format_task_history_event(entry: &TaskHistoryEntry) -> String {
@@ -192,8 +187,8 @@ pub(super) fn task_table(
                         .and_then(Value::as_str)
                         .unwrap_or("-"),
                 ),
-                Cell::new(format_task_table_timestamp(field("created_at"))),
-                Cell::new(format_task_table_timestamp(field("updated_at"))),
+                Cell::new(short_utc_str(field("created_at"))),
+                Cell::new(short_utc_str(field("updated_at"))),
             ]);
         }
         table.add_row(row);
@@ -293,18 +288,4 @@ fn json_str_list(value: &Value) -> String {
                 .join(", ")
         })
         .unwrap_or_default()
-}
-
-fn format_task_table_timestamp(value: &str) -> String {
-    parse_timestamp(value).map_or_else(
-        || value.to_string(),
-        |at| at.format("%Y-%m-%d %H:%M").to_string(),
-    )
-}
-
-/// A record timestamp as the tool serializes it (RFC 3339).
-pub(super) fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
 }

@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::prepare::StateFilter;
 use crate::command::{CommandOut, Payload};
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc;
 
 /// Build an auto-task response's payload. `name` is the requested definition.
 pub(super) fn render(
@@ -354,7 +355,7 @@ fn show(value: Value) -> CommandOut {
             out,
             "  stalled: {} since {}{}",
             stall.reason,
-            stall.since.to_rfc3339(),
+            short_utc(stall.since),
             stall
                 .crew_hold
                 .map(|hold| format!(" — {}", hold.summary()))
@@ -558,7 +559,7 @@ fn reset_summary(name: &str, preview: &ResetPreview) -> String {
             out,
             "  stalled: {} since {}",
             stall.reason,
-            stall.since.to_rfc3339()
+            short_utc(stall.since)
         );
     }
 

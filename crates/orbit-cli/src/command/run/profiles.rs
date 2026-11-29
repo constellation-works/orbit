@@ -13,6 +13,7 @@ use orbit_core::app::run::{Command, exec};
 use serde_json::json;
 
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc;
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -391,8 +392,8 @@ fn summary(report: &ForecastAccuracy) -> String {
     format!(
         "{} admission forecasts since {} through {}; drain={}; mode={}; error is forecast minus measured.",
         report.forecasts,
-        report.since.to_rfc3339(),
-        report.report_at.to_rfc3339(),
+        short_utc(report.since),
+        short_utc(report.report_at),
         report.selection.drain.as_deref().unwrap_or("all"),
         report.selection.mode.as_deref().unwrap_or("all"),
     )
@@ -416,7 +417,7 @@ fn error_cells(summary: &ErrorSummary, value: impl Fn(f64) -> String) -> Vec<com
         Cell::new(format!(
             "{} at {}",
             value(worst.error),
-            worst.minute_at.format("%m-%d %H:%MZ")
+            short_utc(worst.minute_at)
         )),
     ]
 }

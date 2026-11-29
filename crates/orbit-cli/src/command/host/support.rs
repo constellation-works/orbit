@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::list::list_payload;
 use super::show::show_payload;
 use crate::command::{CommandOut, Payload};
+use crate::output::common::timestamp::short_utc;
 
 pub(super) const UNKNOWN: &str = "unknown";
 
@@ -146,11 +147,11 @@ pub(super) fn host_block(host: &HostRow) -> String {
         let _ = writeln!(
             text,
             "  since:       {} by {}",
-            mark.since.to_rfc3339(),
+            short_utc(mark.since),
             mark.set_by
         );
         if let Some(until) = mark.until {
-            let _ = writeln!(text, "  until:       {}", until.to_rfc3339());
+            let _ = writeln!(text, "  until:       {}", short_utc(until));
         }
     }
     if let Some(error) = &host.error {

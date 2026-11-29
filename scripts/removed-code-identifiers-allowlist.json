@@ -233,5 +233,10 @@
     "identifier": "contention",
     "doc": "website/src/content/docs/reference/cli.md",
     "reason": "Names the `orbit task locks contention` CLI subcommand, not the removed `app::run` constructor `Command::contention`."
+  },
+  {
+    "identifier": "host_local",
+    "doc": "docs/runbooks/RB-07-distributed-drain.md",
+    "reason": "Names the `host_local` field of a requeue answer, not the removed routine list zone-conversion helper."
   }
 ]

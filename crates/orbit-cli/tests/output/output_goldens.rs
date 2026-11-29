@@ -378,20 +378,21 @@ fn task_pilot_json_flag_selects_structured_output() {
 
 /// Replace the two sources of run-to-run non-determinism a fresh workspace
 /// still carries once identity and geometry are pinned: wall-clock
-/// timestamps (`created_at`/`updated_at`, and the table's own
-/// `%Y-%m-%d %H:%M` formatting) and this test's own temp-directory paths
-/// (which `skill list --json` echoes back verbatim).
+/// timestamps (`created_at`/`updated_at`, and the CLI's short UTC forms:
+/// `HH:MM`, `MM-DD HH:MM` and `YYYY-MM-DD HH:MM`) and this test's own
+/// temp-directory paths (which `skill list --json` echoes back verbatim).
 fn redact(text: &str, home: &Path) -> String {
     static RFC3339: OnceLock<Regex> = OnceLock::new();
-    static SHORT_DATE: OnceLock<Regex> = OnceLock::new();
+    static SHORT_UTC: OnceLock<Regex> = OnceLock::new();
     let rfc3339 = RFC3339.get_or_init(|| {
         Regex::new(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
             .expect("valid regex")
     });
-    let short_date = SHORT_DATE
-        .get_or_init(|| Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}").expect("valid regex"));
+    let short_utc = SHORT_UTC.get_or_init(|| {
+        Regex::new(r"\b(?:\d{4}-)?(?:\d{2}-\d{2} )?\d{2}:\d{2}\b").expect("valid regex")
+    });
     let text = rfc3339.replace_all(text, "<TIMESTAMP>");
-    let text = short_date.replace_all(&text, "<DATE>");
+    let text = short_utc.replace_all(&text, "<TIMESTAMP>");
     text.replace(&home.display().to_string(), "<HOME>")
 }
 

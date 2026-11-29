@@ -11,6 +11,7 @@ use orbit_types::tool::{
 use serde_json::Value;
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc;
 
 use super::support::audit_event_to_json;
 
@@ -42,7 +43,7 @@ impl ExecuteCore for AuditShowArgs {
         let mut out = String::new();
         let _ = writeln!(out, "ID:                {}", event.id);
         let _ = writeln!(out, "Execution ID:      {}", event.execution_id);
-        let _ = writeln!(out, "Timestamp:         {}", event.timestamp.to_rfc3339());
+        let _ = writeln!(out, "Timestamp:         {}", short_utc(event.timestamp));
         let _ = writeln!(out, "Command:           {}", event.command);
         let _ = writeln!(
             out,

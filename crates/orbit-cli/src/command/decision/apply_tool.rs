@@ -4,6 +4,7 @@ use super::support::serialize;
 use crate::command::{CommandOut, Payload};
 use crate::output::common::payload::Block;
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc;
 
 pub(super) fn render_allow(outcome: Outcome) -> CommandOut {
     let tool = outcome.into_apply_tool()?;
@@ -45,7 +46,7 @@ pub(super) fn render_list(outcome: Outcome) -> CommandOut {
             }
             .to_string(),
             tool.allowed_by.clone(),
-            tool.allowed_at.format("%Y-%m-%d %H:%M UTC").to_string(),
+            short_utc(tool.allowed_at),
             tool.manifest_digest.clone(),
         ]);
     }

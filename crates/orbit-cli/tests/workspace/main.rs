@@ -22,6 +22,10 @@ mod git_repo;
 mod isolated_test;
 #[path = "../support/routine_runs.rs"]
 mod routine_runs;
+/// The CLI's short UTC time form, so expected human text follows the clock.
+#[allow(dead_code)]
+#[path = "../../src/output/common/timestamp.rs"]
+mod short_time;
 #[cfg(unix)]
 #[path = "../support/workflow_gate.rs"]
 mod workflow_gate;

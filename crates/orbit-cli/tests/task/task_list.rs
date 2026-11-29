@@ -66,8 +66,9 @@ fn task_grants_are_visible_beside_requirements_and_in_history() {
         .find(|entry| entry["event"] == "granted_tools_changed")
         .unwrap();
     assert!(text.contains(grant["by"].as_str().unwrap()), "{text}");
+    // The grant is minutes old, so the short UTC form is its `HH:MM`.
     assert!(
-        text.contains(&grant["at"].as_str().unwrap()[..19]),
+        text.contains(&grant["at"].as_str().unwrap()[11..16]),
         "{text}"
     );
     assert!(text.contains("orbit.auto_task:update"), "{text}");

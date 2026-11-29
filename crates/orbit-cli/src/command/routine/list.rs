@@ -1,14 +1,13 @@
-use std::path::Path;
-
-use chrono::{DateTime, Local, SecondsFormat};
 use clap::Args;
 use comfy_table::Cell;
 use orbit_cmd::registry_routines::{routine_statuses, routine_statuses_for_workspace};
 use orbit_core::app::routine::{FireField, RetiredRoutine, RoutineField, RoutineStatus};
 use serde_json::json;
+use std::path::Path;
 
 use crate::command::{CommandOut, Payload};
 use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc_str;
 
 const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[
     ("name", RoutineField::Name),
@@ -92,7 +91,7 @@ impl RoutineListArgs {
             let last_fire = status
                 .last_fire
                 .as_ref()
-                .map(|fire| format!("{} @ {}", fire.state.as_str(), host_local(&fire.slot)))
+                .map(|fire| format!("{} @ {}", fire.state.as_str(), short_utc_str(&fire.slot)))
                 .unwrap_or_else(|| "—".to_string());
             table.add_row(vec![
                 Cell::new(&status.routine.definition.name),
@@ -115,7 +114,7 @@ impl RoutineListArgs {
                     status
                         .next_due
                         .as_deref()
-                        .map_or_else(|| "—".to_string(), host_local)
+                        .map_or_else(|| "—".to_string(), short_utc_str)
                 }),
                 Cell::new(last_fire),
             ]);
@@ -210,20 +209,6 @@ impl RoutineListArgs {
     }
 }
 
-/// An RFC 3339 instant in the host's zone, to the second, so the NEXT DUE and
-/// LAST FIRE cells of one row read in the same zone whichever zone each source
-/// recorded. Text that is not an RFC 3339 instant is shown as recorded.
-fn host_local(raw: &str) -> String {
-    DateTime::parse_from_rfc3339(raw).map_or_else(
-        |_| raw.to_string(),
-        |instant| {
-            instant
-                .with_timezone(&Local)
-                .to_rfc3339_opts(SecondsFormat::Secs, false)
-        },
-    )
-}
-
 /// One line for a routine whose circuit breaker is open: its error class,
 /// next trial and the reset command. Shared with `routine show`.
 pub(super) fn tripped_notice(status: &RoutineStatus) -> Option<String> {
@@ -231,7 +216,7 @@ pub(super) fn tripped_notice(status: &RoutineStatus) -> Option<String> {
     let name = &status.routine.definition.name;
     let next_trial = status
         .next_trial_at()
-        .map_or_else(|| "unknown".to_string(), |at| host_local(&at));
+        .map_or_else(|| "unknown".to_string(), |at| short_utc_str(&at));
     Some(format!(
         "tripped [{name}]: stopped after repeated {} failures; next trial {next_trial} \
          (orbit routine breaker reset {name})",
@@ -260,7 +245,7 @@ fn condition_notice(name: &str, condition: &serde_json::Value) -> String {
         line.push_str(&format!(
             "; last skip {} @ {}",
             skip["reason"].as_str().unwrap_or_default(),
-            skip["at"].as_str().map_or_else(String::new, host_local)
+            skip["at"].as_str().map_or_else(String::new, short_utc_str)
         ));
     }
     if condition["ownership"]

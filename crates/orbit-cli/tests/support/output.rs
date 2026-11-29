@@ -24,8 +24,10 @@ pub mod render;
 pub mod sink;
 #[path = "../../src/output/common/table.rs"]
 pub mod table;
+#[path = "../../src/output/common/timestamp.rs"]
+pub mod timestamp;
 
 /// Mirrors `crate::output::common` so the production paths resolve here too.
 pub mod common {
-    pub use super::{color, json, payload, pipe, render, sink, table};
+    pub use super::{color, json, payload, pipe, render, sink, table, timestamp};
 }

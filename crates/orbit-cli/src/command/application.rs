@@ -1,8 +1,5 @@
 //! Operator consent and credential lifecycle for scoped applications.
 
-use std::path::PathBuf;
-
-use chrono::SecondsFormat;
 use clap::{Args, Subcommand};
 use orbit_common::OrbitError;
 use orbit_core::Core;
@@ -11,8 +8,10 @@ use orbit_types::tool::{
     ApplicationConsent, ApplicationConstraint, ApplicationOperation, ApplicationScope,
     ApplicationTaskPredicate,
 };
+use std::path::PathBuf;
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc;
 
 #[derive(Args)]
 #[command(
@@ -128,9 +127,7 @@ fn constrained_scope_summary(
         line.push_str("; callbacks ");
         line.push_str(&callbacks.join(" | "));
     }
-    let expires = consent
-        .expires_at
-        .to_rfc3339_opts(SecondsFormat::Secs, true);
+    let expires = short_utc(consent.expires_at);
     line.push_str(&format!("; expires {expires}"));
     if let Some(limit) = &scope.rate_limit {
         line.push_str(&format!(

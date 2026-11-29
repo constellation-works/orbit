@@ -9,6 +9,7 @@ use orbit_core::app::run::{DrainWindowExtensionOutcome, DrainWorkerLimitChangePr
 use serde_json::json;
 
 use crate::command::{CommandOut, ExecuteCore, Payload};
+use crate::output::common::timestamp::short_utc;
 use crate::parse::parse_duration_seconds;
 
 #[derive(Args)]
@@ -74,6 +75,10 @@ impl ExecuteCore for RunExtendArgs {
             .previous_deadline
             .to_rfc3339_opts(SecondsFormat::Secs, true);
         let deadline = change.deadline.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let (previous_short, deadline_short) = (
+            short_utc(change.previous_deadline),
+            short_utc(change.deadline),
+        );
         let doc = json!({
             "run_id": change.run_id,
             "job_id": change.job_id,
@@ -87,12 +92,12 @@ impl ExecuteCore for RunExtendArgs {
         });
         let mut text = if change.outcome == DrainWindowExtensionOutcome::Unchanged {
             format!(
-                "job run {} already admits until {deadline}; a shorter window does not shorten it",
+                "job run {} already admits until {deadline_short}; a shorter window does not shorten it",
                 change.run_id
             )
         } else {
             format!(
-                "job run {} now admits until {deadline}, was {previous} (revision {})",
+                "job run {} now admits until {deadline_short}, was {previous_short} (revision {})",
                 change.run_id, change.revision
             )
         };

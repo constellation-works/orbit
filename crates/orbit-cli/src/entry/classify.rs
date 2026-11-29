@@ -1,6 +1,7 @@
 use orbit_common::fs::generation::ParticipantRole;
 
 use crate::command;
+use crate::output::common::timestamp::short_utc;
 
 /// Long-lived commands that must reap JSONL archives even when the active
 /// file is within budget. `--help` never reaches here: clap exits in
@@ -95,7 +96,7 @@ pub(super) fn report_refused_clock_tick(
         Ok(hold) => format!(
             "{} tick(s) in a row since {}",
             hold.refused_ticks,
-            hold.started_at.to_rfc3339()
+            short_utc(hold.started_at)
         ),
         Err(record_error) => format!("the refusal could not be recorded: {record_error}"),
     };

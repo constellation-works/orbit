@@ -469,8 +469,9 @@ fn one_shot_tail_renders_supervisor_agent_output_with_provider_source() {
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let words: Vec<&str> = stdout.split_whitespace().collect();
+    // The time column is `HH:MM` today and two words on an earlier day.
     assert_eq!(
-        &words[1..],
+        &words[words.len() - 7..],
         ["claude", "INF", "[stdout]", "hello", "from", "the", "agent"],
         "agent output must render as `provider  INF  [stream] line`: {stdout}"
     );
@@ -497,7 +498,7 @@ fn one_shot_tail_labels_a_double_colon_target_by_its_last_segment() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let words: Vec<&str> = stdout.split_whitespace().collect();
     assert_eq!(
-        &words[1..],
+        &words[words.len() - 3..],
         ["step_runner", "INF", "qualified"],
         "a `::` target must show the same source label as the dashboard: {stdout}"
     );
