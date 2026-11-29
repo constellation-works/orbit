@@ -109,3 +109,7 @@
 .fleet-pull { display: grid; gap: var(--space-8); margin-top: var(--space-8); }
 .fleet-pull code { font-family: var(--font-mono); font-size: var(--text-xs); }
 .fleet-pull .settings-btn { justify-self: start; }
+/* The receipt line keeps a gutter for its notices icon with or without one, so
+   gaining notices never rewraps it; the icon sits in the gutter, out of flow. */
+.fleet-pull-receipt { position: relative; padding-right: var(--space-24); }
+.fleet-pull-receipt > .info-hint { position: absolute; top: -12px; right: -10px; margin: 0; }
