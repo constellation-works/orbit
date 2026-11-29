@@ -5,7 +5,7 @@ use orbit_types::workflow::automation::members::{StateMember, StateTriggerKind};
 
 use super::super::Host;
 use super::host::already_preparing;
-use crate::application::automation::preparation;
+use crate::app::automation::preparation;
 use crate::application::task::pilot;
 
 impl Host<'_> {
@@ -135,13 +135,12 @@ impl Host<'_> {
 
         for id in &member.task_ids {
             let task = self.cached_task(id)?;
-            let current =
-                match crate::application::automation::incidents::observe(self.runtime, &task) {
-                    Ok((key, _)) => key,
-                    Err(error) => {
-                        return Ok(MemberAdmission::Retire(error.to_string()));
-                    }
-                };
+            let current = match crate::app::automation::incidents::observe(self.runtime, &task) {
+                Ok((key, _)) => key,
+                Err(error) => {
+                    return Ok(MemberAdmission::Retire(error.to_string()));
+                }
+            };
 
             if current != member.fingerprint {
                 return Ok(MemberAdmission::Retire("material_changed".into()));

@@ -112,7 +112,7 @@ pub fn auto_task_toggle_command(
                     actual_enabled: current.enabled,
                 });
             }
-            if rt.auto_task_enabled(&current) == enabled {
+            if crate::app::automation::auto_task_enabled(rt, &current) == enabled {
                 return Ok(AutoTaskToggleOutcome::AlreadySet(current));
             }
             Some(expected_enabled)

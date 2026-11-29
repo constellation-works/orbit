@@ -13,6 +13,7 @@ use crate::runtime::run_input::non_empty;
 
 use super::draw::{permitted_candidates, random_crew_ticket, weighted_candidates, weighted_draw};
 use super::purpose::task_crew_purpose;
+use super::types::PoolHost;
 
 impl OrbitRuntime {
     /// Recover legacy assignment provenance only from the latest assignment
@@ -191,7 +192,8 @@ impl OrbitRuntime {
         let required = self.effective_task_host_labels(tags, requires_labels);
         let task_os = self.label_narrowed_os(TaskOsRequirement::from_tags(tags), &required);
         if let Some(route) = self.task_type_pool_route(complexity, tags, context_files)
-            && let Some((candidates, _)) = self.type_pool_candidates(&route, Some(&task_os))?
+            && let Some((candidates, _)) =
+                self.type_pool_candidates(&route, PoolHost::Serving(&task_os))?
         {
             let source = route.crew_source();
             let draw_source = source.to_string();
@@ -209,8 +211,11 @@ impl OrbitRuntime {
         }
         let pools = self.capture_auto_crew_pools(&Value::Null)?;
         if let Some(complexity) = complexity
-            && let Some((candidates, _)) =
-                self.creation_complexity_pool_candidates(Some(complexity), &pools, &task_os)?
+            && let Some((candidates, _)) = self.complexity_pool_candidates(
+                Some(complexity),
+                &pools,
+                PoolHost::Serving(&task_os),
+            )?
         {
             let source = CrewSource::Pool(complexity);
             let draw_source = source.to_string();

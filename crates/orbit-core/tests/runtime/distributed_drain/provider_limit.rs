@@ -3,6 +3,7 @@
 //! until the reading lapses, then runs them again in the same drain.
 
 use chrono::{Duration, SubsecRound};
+use orbit_types::task::HostOs;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 
 use super::*;
@@ -58,6 +59,22 @@ model = \"gpt-luna\"
 [crews.opus]
 provider = \"claude\"
 model = \"claude-opus\"
+";
+
+/// A pool whose second member is a macOS-only muse crew, as the owner and
+/// the follower both configure it.
+const MUSE_POOL_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"sol:1000000\", \"muse-wonder:1\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.muse-wonder]
+provider = \"muse\"
+model = \"muse-spark-1.3\"
 ";
 
 /// A Codex usage-window reading of `used_percent` resetting at `resets_at`,
@@ -327,6 +344,26 @@ fn an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting() 
     );
 }
 
+/// A missing launcher is not a provider usage limit, so the pool policy
+/// leaves the explicit pin waiting even when another pool member can run.
+fn an_explicit_crew_failing_preflight_waits_under_the_pool_setting() {
+    let owner = POOL_CREWS.replacen(
+        "[workflow]\n",
+        "[workflow]\nprovider_limit_explicit_crews = \"pool\"\n",
+        1,
+    );
+    let pair = Pair::with_configs(&owner, POOL_CREWS, &[Some("sol")]);
+    pair.follower_cli("codex", "orbit-test-no-such-provider-cli");
+    let drain = pair.run_drain();
+    let pass = pair.pass(&drain);
+
+    let excluded = exclusions(&pass, "sol");
+    assert_eq!(excluded.len(), 1, "{pass:#}");
+    assert_eq!(excluded[0]["source"], "preflight", "{pass:#}");
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    assert_eq!(recorded_crew(&pair, &pair.tasks[0]).0, "sol");
+}
+
 /// With every member of the pool limited there is nothing to redraw to, so
 /// the task is not offered.
 fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
@@ -358,12 +395,88 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     );
 }
 
+/// A Linux owner cannot run the pool's macOS-only member, but the macOS
+/// follower that pulls can: with the drawn crew over its limit there, the
+/// task is offered on that member, not left waiting or drawn elsewhere.
+fn a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower() {
+    let pair = Pair::with_owner_host(MUSE_POOL_CREWS, MUSE_POOL_CREWS, &[None], |owner| {
+        owner.with_host_os(Some(HostOs::Linux))
+    });
+    crate::host_os_executor::declare_muse_macos(&pair.wire.owner);
+    let mut pair = pair;
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    let task = pair.tasks[0].clone();
+    let (drawn, source) = recorded_crew(&pair, &task);
+    assert_eq!(drawn, "sol", "the Linux owner drew a member it can run");
+    assert_eq!(source.as_deref(), Some("pool:low"));
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    assert_eq!(pair.claimed_task(&leaf), task);
+    let receipt = pair.admission(&leaf).receipt.expect("receipt");
+    assert!(receipt.crew_unavailable.is_empty(), "{receipt:#?}");
+    let offered = receipt.task.expect("the offered task");
+    assert_eq!(offered.crew.as_deref(), Some("muse-wonder"), "{offered:#?}");
+    assert_eq!(
+        offered.crew_source.as_ref().map(ToString::to_string),
+        Some("pool:low".to_string()),
+        "{offered:#?}"
+    );
+}
+
+/// A pool excluded by the follower's OS cannot escape to the default crew.
+fn a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default() {
+    let config = MUSE_POOL_CREWS.replace(
+        "low_complexity_crews = [\"sol:1000000\", \"muse-wonder:1\"]",
+        "low_complexity_crews = [\"muse-wonder:1\"]",
+    );
+    let mut pair = Pair::with_owner_host(&config, &config, &[None], |owner| {
+        crate::host_os_executor::declare_muse_macos(&owner);
+        owner.with_host_os(Some(HostOs::Macos))
+    });
+    crate::host_os_executor::declare_muse_macos(&pair.follower);
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    assert_eq!(
+        recorded_crew(&pair, &pair.tasks[0]),
+        ("muse-wonder".into(), Some("pool:low".into()))
+    );
+    let drain = pair
+        .run_drain_with_input(json!({"destination": pair.destination, "allowed_crews": ["sol"]}));
+
+    let pass = pair.pass(&drain);
+
+    assert!(
+        pass["crews"]["runnable"]
+            .as_array()
+            .is_some_and(|crews| crews.iter().any(|crew| crew == "sol")),
+        "the outside default is runnable: {pass:#}"
+    );
+    assert!(
+        pair.owner_claims().is_empty(),
+        "the pool task must wait: {pass:#}"
+    );
+    assert!(
+        !pair.wire.calls("orbit.task.pull").is_empty(),
+        "the follower attempted admission: {pass:#}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses_scenarios,
+    a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default,
     a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member,
+    a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower,
     an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull,
     an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting,
+    an_explicit_crew_failing_preflight_waits_under_the_pool_setting,
     a_pool_drawn_task_waits_when_every_pool_member_is_limited,
     an_owners_limit_does_not_hold_an_unlimited_executor,
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses,

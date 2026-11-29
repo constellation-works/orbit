@@ -78,7 +78,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
             .map(Repaired::OrphanTaskStores)
     })?;
     run(repairs.automation_pins, &|| {
-        crate::application::automation::release_unreferenced_attempt_pins(runtime)
+        crate::app::automation::release_unreferenced_attempt_pins(runtime)
             .map(Repaired::AutomationPins)
     })?;
     run(repairs.retired_config_keys, &|| {

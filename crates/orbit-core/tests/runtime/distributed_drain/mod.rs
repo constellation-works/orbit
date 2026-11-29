@@ -138,13 +138,8 @@ fn evaluate_landing(
     orbit_core::test_support::with_delivery_source_clock(
         move || now,
         || {
-            orbit_core::application::automation::evaluate_auto_task(
-                runtime,
-                definition,
-                false,
-                Utc::now(),
-            )
-            .unwrap()
+            orbit_core::app::automation::evaluate_auto_task(runtime, definition, false, Utc::now())
+                .unwrap()
         },
     )
 }

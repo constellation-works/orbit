@@ -8,6 +8,8 @@ created_date: 2026-09-26
 updated_date: 2026-11-25
 last_validated: 2026-09-26
 related: [STD-01-cli-surface, STD-02-rust-architecture-and-errors, STD-04-testing-and-verification, STD-05-security-boundaries]
+binds:
+  globs: ["**/*.rs"]
 ---
 
 # Concurrency and process safety

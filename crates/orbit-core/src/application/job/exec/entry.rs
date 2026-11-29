@@ -245,7 +245,7 @@ impl OrbitRuntime {
         // Once Start succeeds, setup errors belong to this run and must reach
         // the same terminal lifecycle as execution errors in detached workers.
         let outcome = (|| {
-            let bundle = self.run_bundle_crews(&run, &input);
+            let bundle = crate::app::port::JobAutomation(self).run_bundle_crews(&run, &input);
             self.record_run_crew_for_job(&run.run_id, &input, yaml_path, bundle)?;
             self.record_event(OrbitEvent::JobRunStarted {
                 job_id: run.job_id.clone(),

@@ -378,6 +378,7 @@ pub(crate) fn release(
     Ok(true)
 }
 
+#[cfg(feature = "test-support")]
 /// Pin `attempt`'s frozen source in this runtime's own namespace, exactly as
 /// admission does, and return the ref.
 pub fn pin_attempt_source(

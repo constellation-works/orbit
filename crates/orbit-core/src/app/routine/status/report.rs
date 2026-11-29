@@ -167,7 +167,7 @@ pub(super) fn routine_statuses_from_store(
     let now = now_utc.with_timezone(&Local);
 
     let mut statuses = Vec::with_capacity(collection.routines.len());
-    let source_cache = crate::application::automation::SourceCache::default();
+    let source_cache = crate::app::automation::SourceCache::default();
     // The sweep skips a duplicate owner before evaluating it, so its status says so.
     let duplicate_owners: Vec<bool> = collection
         .routines
@@ -196,7 +196,7 @@ pub(super) fn routine_statuses_from_store(
                 .map_or_else(
                     || serde_json::json!({"reason": "source_unavailable"}),
                     |(_, runtime)| {
-                        match crate::application::automation::inspect_routine_with_cache(
+                        match crate::app::automation::inspect_routine_with_cache(
                             runtime,
                             &routine.definition,
                             now_utc,

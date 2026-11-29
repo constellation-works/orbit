@@ -7,7 +7,7 @@
 //! the backoff ends or a later success or auth probe clears the hold.
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
-use orbit_core::application::automation::evaluate_routine;
+use orbit_core::app::automation::evaluate_routine;
 use orbit_core::application::contracts::PULL_DRAIN_JOB;
 use orbit_core::application::job::JobRunListParams;
 use orbit_engine::Recovery;

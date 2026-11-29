@@ -4820,8 +4820,34 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         assert!(!is_check_repair(&error), "{case}: {error}");
         assert!(refresh.is_none(), "{case}: no green base, no refresh");
         if case == "pending_tip_stays_red" {
-            assert_eq!(base_red.len(), 1, "{case}: one hold per base head");
+            // The pending observation may write one minimal hold; the proven
+            // matching failure on the same base must still write its evidence,
+            // once, however many polls repeat it.
+            let proven = base_red
+                .iter()
+                .filter(|record| record.retains_failure_evidence())
+                .collect::<Vec<_>>();
+            assert_eq!(proven.len(), 1, "{case}: one proven hold: {base_red:?}");
+            assert!(
+                base_red.len() <= 2,
+                "{case}: repeated polls add no hold: {base_red:?}"
+            );
             assert!(polls >= 3, "{case}: repeated polls retain the hold");
+            // Shared-base admission proves a circular wait only from a
+            // known-red record naming the checks, signature and base commit.
+            let record = proven[0];
+            assert_eq!(record.path.as_deref(), Some("known_red_base"), "{case}");
+            assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
+            assert_eq!(record.failing_check_names(), ["lint", "test"], "{case}");
+            for check in record.checks.as_ref().unwrap() {
+                assert_eq!(check["base_commit"], tip.as_str(), "{case}: {check}");
+                assert!(
+                    check["signature"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("broken_base")),
+                    "{case}: the matching signature is retained: {check}"
+                );
+            }
         } else if case == "skipped_tip_red_parent" {
             assert!(
                 base_red
@@ -4980,6 +5006,34 @@ fn held_conflict_recovers_after_base_turns_green() {
                     .count(),
                 1
             );
+            if case == "reported_conflict" {
+                let history = host.history(TASK_ID);
+                let entry = history
+                    .iter()
+                    .find(|entry| entry.event == PR_AUTO_FIX_BASE_RED_EVENT)
+                    .unwrap();
+                let record = PrAutoFixBaseRed::from_entry(entry).unwrap();
+                assert_eq!(
+                    entry.decision,
+                    Some(TaskDecision::PrAutoFixBaseRed(record.clone()))
+                );
+                assert_eq!(record.failed_head, fx.candidate);
+                assert_eq!(record.path.as_deref(), Some("known_red_base"));
+                assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()));
+                assert_eq!(record.failing_check_names(), ["test"]);
+                let checks = record.checks.as_ref().unwrap();
+                assert_eq!(checks.len(), 1);
+                assert_eq!(checks[0]["base_commit"], tip);
+                assert_eq!(
+                    checks[0]["signature"],
+                    "error[e0433]: cannot find module `broken_base`"
+                );
+                assert!(
+                    !history
+                        .iter()
+                        .any(|entry| PrAutoFixHeadFailure::from_entry(entry).is_some())
+                );
+            }
             assert_eq!(repair_attempts(&host).len(), 1);
             assert_eq!(
                 repair_attempts(&host)[0].blocker,
@@ -4993,6 +5047,36 @@ fn held_conflict_recovers_after_base_turns_green() {
                 .expect("recovered conflict is published");
             assert_eq!(fx.remote_tip(BRANCH), recovered);
             assert_eq!(output["merge"]["head_sha"], recovered);
+        },
+    );
+}
+
+/// A conflict with no decisive base result must not acquire a proven hold.
+#[test]
+fn conflicting_pending_base_has_no_proven_red_hold() {
+    auto_fix_table(
+        "auto_fix::conflicting_pending_base_has_no_proven_red_hold",
+        "pending inconclusive",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            let shared = "error[E0433]: cannot find module `broken_base`\n";
+            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
+            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
+            fx.commit_on_base(FEATURE, "base conflicts with candidate\n");
+            let tip = fx.remote_tip(BASE);
+            if case == "pending" {
+                plant_commit_ci(&fx, &tip, 31, "", "");
+            }
+            fx.script_checks(&["dirty_failure"]);
+            let input = waited_auto_fix_input(&fx, 10, Some(5));
+            let _ = super::complete_with_logical_clock(&host, &input);
+            assert!(
+                host.history(TASK_ID)
+                    .iter()
+                    .filter_map(PrAutoFixBaseRed::from_entry)
+                    .all(|record| record.path.as_deref() != Some("known_red_base")),
+                "{case}"
+            );
         },
     );
 }

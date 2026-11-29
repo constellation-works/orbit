@@ -202,12 +202,13 @@ impl TaskCommitBoundary {
         // peek outside the boundary only picks the route: the replay reads
         // the receipt again once any pending commit is settled, and a
         // mutation whose receipt lands after the peek finds it inside the
-        // admission section.
+        // admission section. A recorded mutation replays before any guard,
+        // since the guard only gates a first commit.
         let recorded = self
             .store
             .task_coordination_row(&self.workspace_id, RECEIPT, &receipt_id)?
             .is_some();
-        let replayed = if recorded && guard.is_none() {
+        let replayed = if recorded {
             self.enter_ordinary(|| self.replay_claim_receipt(auth, mutation, &receipt_id, &input))?
         } else {
             None

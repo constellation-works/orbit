@@ -24,8 +24,8 @@ use super::{
 };
 use crate::app::auto_task::SchedulerOptions;
 use crate::app::auto_task::run_auto_task_scheduler_with_cache;
+use crate::app::automation::SourceCache;
 use crate::app::routine::lease::sweep_owner_lease_lifetimes;
-use crate::application::automation::SourceCache;
 use crate::application::store_opener::StoreOpener;
 use crate::runtime::host_signal::{HostSignalProbe, default_host_signal_probe};
 

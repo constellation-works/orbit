@@ -350,7 +350,7 @@ impl OrbitRuntime {
         if let Some(run) = named.into_iter().next() {
             return Ok(Some(run.run_id));
         }
-        self.pilot_holder_run(task_id)
+        crate::app::port::JobAutomation(self).pilot_holder_run(task_id)
     }
 
     /// Reject caller-provided string `task_ids` (such as CLI `--input

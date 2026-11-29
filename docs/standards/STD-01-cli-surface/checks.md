@@ -31,6 +31,8 @@ The **Gate** column names what an adopting repo wires up. The **Orbit instance**
 | R14 | Rendering unit tests at a pinned width (never read the width from the environment in tests) | `src/output/tests/table.rs`; `tests/table_rendering.rs` |
 | R15 | Rendering unit test for `…`, and one that an unknown width does not truncate; detail-command coverage is review-only (keep a table of truncatable columns and their detail commands) | `src/output/tests/table.rs#overflow_is_truncated_with_a_single_ellipsis`; `src/output/tests/sink.rs#absent_width_disables_truncation_rather_than_defaulting_to_eighty`; `references/detail-commands.md` |
 | R16 | Integration test: an empty result gives empty stdout (or exactly `[]` under `--json`), a stderr line, and exit 0 | `tests/table_rendering.rs#a_list_with_no_matches_…`; `tests/json_output_stability.rs#empty_list_json_is_exactly_an_empty_array` |
+| R37 | review-only | — |
+| R38 | review-only | — |
 | R17 | Grep guard in CI: no TTY, width, or color-env query outside the one resolver module; manifest review that clap is built without `color` and `wrap_help` | `scripts/check-terminal-state-guard.sh` (run by `scripts/ci-guardrails.sh`); `src/output/tests/sink.rs#no_color_disables_color_and_outranks_clicolor_force`; `src/output/tests/gating.rs` |
 | R18 | review-only | — |
 | R19 | Integration test: a failing `--json` call puts `{error, code}` on stderr and nothing on stdout; a usage error's first stderr line starts with `error:` | review-only in Orbit (no CLI test pins `print_error`) |

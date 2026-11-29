@@ -92,7 +92,7 @@ pub(in crate::app::doctor) fn doctor_check_job_runs(
 pub(in crate::app::doctor) fn doctor_check_stalled_automation(
     runtime: &OrbitRuntime,
 ) -> WorkspaceDoctorResult {
-    let stalled = match crate::application::automation::stalled_consumers(runtime) {
+    let stalled = match crate::app::automation::stalled_consumers(runtime) {
         Ok(stalled) => stalled,
         Err(error) => {
             return check(
@@ -102,8 +102,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
             );
         }
     };
-    let unresolvable = match crate::application::automation::unresolvable_delivery_branches(runtime)
-    {
+    let unresolvable = match crate::app::automation::unresolvable_delivery_branches(runtime) {
         Ok(unresolvable) => unresolvable,
         Err(error) => {
             return check(
@@ -114,20 +113,19 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
         }
     };
 
-    let unadmittable =
-        match crate::application::automation::unadmittable_delivery_definitions(runtime) {
-            Ok(unadmittable) => unadmittable,
-            Err(error) => {
-                return check(
-                    "automation-consumers",
-                    WorkspaceDoctorStatus::Warning,
-                    format!("cannot resolve delivery automation ownership: {error}"),
-                );
-            }
-        };
+    let unadmittable = match crate::app::automation::unadmittable_delivery_definitions(runtime) {
+        Ok(unadmittable) => unadmittable,
+        Err(error) => {
+            return check(
+                "automation-consumers",
+                WorkspaceDoctorStatus::Warning,
+                format!("cannot resolve delivery automation ownership: {error}"),
+            );
+        }
+    };
 
     let now = chrono::Utc::now();
-    let wedged = match crate::application::automation::wedged_delivery_consumers(runtime, now) {
+    let wedged = match crate::app::automation::wedged_delivery_consumers(runtime, now) {
         Ok(wedged) => wedged,
         Err(error) => {
             return check(
@@ -185,7 +183,7 @@ pub(in crate::app::doctor) fn doctor_check_stalled_automation(
                     "{} ({}, stalled {} min)",
                     consumer.definition(),
                     consumer.stall.reason,
-                    crate::application::automation::stalled_minutes(&consumer.stall, now)
+                    crate::app::automation::stalled_minutes(&consumer.stall, now)
                 )
             })
             .collect::<Vec<_>>()

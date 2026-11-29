@@ -1304,7 +1304,20 @@ fn required_checks_the_head_has_not_reported_are_awaited_before_completion(sandb
     for (case, checks, policy, max_wait, reads, refusal) in rows_by_name! {
         "appears" => (&["unreported", "unreported", "success"][..], true, 30, 4, None);
         "never" => (&["unreported"][..], true, 10, 2, Some("timed out after 10s"));
-        "unreadable" => (&["unreported"][..], false, 60, 5, Some("required reviews or checks are not satisfied"))
+        "unreadable" => (
+            &["unreported"][..], false, 60, 5,
+            Some("required reviews or checks are not satisfied")
+        );
+        // [ORB-30362] A null rollup is a new head with no check yet: it waits like an empty one.
+        "null appears" => (
+            &["unreported_null", "unreported_null", "success"][..], true, 30, 4, None
+        );
+        "null never" => (&["unreported_null"][..], true, 10, 2, Some("timed out after 10s"));
+        // A rollup that is neither a list nor null still refuses as unreadable.
+        "malformed rollup" => (
+            &["malformed_rollup"][..], true, 30, 1,
+            Some("status check rollup is unreadable")
+        )
     } {
         let (fx, host) = fx_host(sandbox);
         open_for_completion(&fx, &host);

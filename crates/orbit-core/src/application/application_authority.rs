@@ -148,7 +148,7 @@ impl OrbitRuntime {
                 )?;
                 let mut output = auto_task_output(&definition, warnings)?;
                 output["effective_enabled"] =
-                    serde_json::json!(self.auto_task_enabled(&definition));
+                    serde_json::json!(crate::app::automation::auto_task_enabled(self, &definition));
                 Ok(Some(output))
             }
             _ => Ok(None),

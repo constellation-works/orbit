@@ -912,27 +912,18 @@ remain pipeline-owned; full CI is separately run on the PR.
 
 ## Worktree lifecycle shared setup
 
-All 48 `v2_worktree_lifecycle::worktree_contracts_N` rows keep their scenario
-functions, names, `cfg(unix)` gates and assertions. The rows now share the
-fixture steps they used to repeat: checkout setup (`setup_checkout`,
-`gc_checkout`, `landing_checkout`), GC reports, Git queries (`head`, `status`,
-`branch`), substitute providers (`install_provider`,
-`PreparedRebase::with_provider`), conflict fields and recovery input, the
-agent-loop spec and audit sink, and the preserved-candidate requeue and
-resume steps. The two held-candidate rows share one body
-(`assert_held_candidate_resumes_carried`). The `worktree_families!` macro builds each
-family's rows from the function names, so the reported row names are
-unchanged. Scenarios no longer wrap themselves in `isolated`, because the
-family test already runs them in an isolated child under the same deadline.
+`worktree_families!` registers all 50 named rows in `landing_identity` and the
+nine `worktree_contracts_N` tests. Each family retains its row order and platform
+gates and runs in an isolated child under the shared deadline. The upgrade
+refusal and wait timeout rows call `assert_held_candidate_resumes_carried` with
+their own failed step and hold decision. Both names still emit their original
+`qa-scenario-pass` markers.
 
-The family declarations use `worktree_families!` to share the isolation and
-scenario runner while retaining all nine test names and their original row
-partitions. `Fixture::hosted` and `Fixture::with_checkout` build independent
-repositories and hosts; `Fixture::with_provider` installs the substitute CLI
-before applying the existing host-copy rules. The nested-repository scenario
-keeps its explicit provider path because it replaces the script between
-stages. `PreservedCandidate::feature` names the common candidate contents;
-`assert_fresh` shares the unchanged outcome, base-head and clean-tree checks
-between spec/discard and held-candidate retirement cases. Typed fixture record
-helpers share in-memory map reads and writes without sharing stores between
-scenarios or retaining a lock during dispatch. No scenario is retired.
+The `worktree_lifecycle_support/` modules contain the checkout scenarios, the
+GC scenarios and the host's runtime capability implementations. Singleton and
+bundled checkouts use the same admission helper. The local landing rows share
+the setup for the checkout holding `main`, and branch selection runs local and
+remote synchronization as named cases with the same base and checkout checks.
+`PreservedCandidate::feature_on_advanced_base` prepares the common feature
+candidate and returns the exact base commit for rows that assert its identity.
+Each scenario still owns its fixture repository, host and audit state.

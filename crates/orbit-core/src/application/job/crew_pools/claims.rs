@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use super::draw::weighted_draw;
+use super::types::PoolHost;
 use crate::OrbitRuntime;
 use crate::application::job::JobExperimentPort;
 use crate::runtime::engine::crew::{
@@ -14,8 +15,9 @@ use crate::runtime::engine::crew::{
 };
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
-use orbit_types::identity::Crew;
+use orbit_types::identity::{Crew, same_crew_family};
 use orbit_types::task::{CrewSource, Task, is_valid_orb_task_id};
+use orbit_types::workflow::CrewExclusionSource;
 use serde_json::Value;
 
 impl OrbitRuntime {
@@ -88,14 +90,16 @@ impl OrbitRuntime {
     ///
     /// An automatic assignment (a complexity, type or purpose pool, or the
     /// default) is drawn again from its own pool. An explicit crew or a legacy
-    /// pin is drawn again, from its complexity pool, only under
+    /// pin excluded by a provider usage limit is drawn again, from its complexity pool, only under
     /// `workflow.provider_limit_explicit_crews = "pool"`; under `wait` it
     /// keeps waiting. The pool is the configured one, narrowed by the
-    /// executor's own window alone: this host's readings and holds belong to
-    /// its own work, and the executor has already folded its provider limits
-    /// into `request.crews`. A pool with no member the executor can run
-    /// leaves the task unchanged, so the owner reports the skip as
-    /// `crew_unavailable`. The task record is not written: the leaf reports
+    /// executor's own window and host OS alone: this host's readings, holds
+    /// and OS belong to its own work, and the executor has already folded its
+    /// provider limits into `request.crews`. A member whose executor
+    /// `host_os` excludes the requesting executor is not offered; the store
+    /// still screens the task's `os:` tags against that executor. A pool with
+    /// no member the executor can run leaves the task unchanged, so the owner
+    /// reports the skip as `crew_unavailable`. The task record is not written: the leaf reports
     /// the crew it ran and settlement records it.
     fn redraw_unrunnable_pool_crew(
         &self,
@@ -120,6 +124,9 @@ impl OrbitRuntime {
         let automatic = self
             .task_crew_source(task)?
             .filter(CrewSource::is_automatic);
+        // Members are filtered by the executor's OS, not this host's: an
+        // owner on another OS still offers a member only the executor runs.
+        let host = PoolHost::Executor(request.os);
         let (candidates, draw_source) = match &automatic {
             Some(source) => {
                 // The view names no member, so the draw covers the source's
@@ -127,12 +134,45 @@ impl OrbitRuntime {
                 let mut view = task.clone();
                 view.crew = None;
                 view.crew_source = Some(source.clone());
-                self.unheld_task_crew_candidates(&view, &pools)?
+                let (candidates, draw_source) =
+                    self.unheld_task_crew_candidates(&view, &pools, host)?;
+                // Resolution normally falls through to another pool or the default
+                // when this host excludes every member. A claim redraw must stay
+                // within the recorded pool instead of offering that fallback.
+                let expected = match source {
+                    CrewSource::Pool(tier) => {
+                        pools.get(tier.as_str()).map(|pool| pool.source.clone())
+                    }
+                    CrewSource::Purpose(purpose) => {
+                        orbit_types::workflow::CrewPurpose::parse(purpose)
+                            .map(|purpose| purpose.config_key().to_string())
+                    }
+                    CrewSource::Type { task_type, tier } => {
+                        Some(orbit_config::type_complexity_crews_key(task_type, *tier))
+                    }
+                    _ => None,
+                };
+                if matches!(
+                    source,
+                    CrewSource::Pool(_) | CrewSource::Purpose(_) | CrewSource::Type { .. }
+                ) && expected.as_deref() != Some(draw_source.as_str())
+                {
+                    return Ok(None);
+                }
+                (candidates, draw_source)
             }
             None if self.provider_limit_policy().explicit_crews
-                == ProviderLimitExplicitCrews::Pool =>
+                == ProviderLimitExplicitCrews::Pool
+                && crews.excluded.iter().any(|exclusion| {
+                    same_crew_family(&exclusion.crew, drawn)
+                        && exclusion.source == CrewExclusionSource::ProviderLimit
+                })
+                && !crews.excluded.iter().any(|exclusion| {
+                    same_crew_family(&exclusion.crew, drawn)
+                        && exclusion.source != CrewExclusionSource::ProviderLimit
+                }) =>
             {
-                match self.complexity_pool_candidates(task.complexity, &pools)? {
+                match self.complexity_pool_candidates(task.complexity, &pools, host)? {
                     Some(pool) => pool,
                     None => return Ok(None),
                 }

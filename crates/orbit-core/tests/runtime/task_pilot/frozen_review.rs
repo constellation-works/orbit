@@ -10,7 +10,7 @@ use super::*;
 use orbit_engine::RunLifecycle;
 
 use orbit_automation::delivery::input_digest;
-use orbit_core::application::automation::evaluate_auto_task;
+use orbit_core::app::automation::evaluate_auto_task;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_store::TaskReservationReleaseReason;
 use orbit_types::workflow::automation::{

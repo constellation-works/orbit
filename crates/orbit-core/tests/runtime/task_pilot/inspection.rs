@@ -186,8 +186,7 @@ fn inspection_uses_cached_origin_and_preserves_unfetched_source_reasons() {
     workspace.git(&["update-ref", "refs/remotes/origin/main", &origin]);
     let now = Utc::now();
     let inspect = |definition: &RoutineDefinition| {
-        orbit_core::application::automation::inspect_routine(&workspace.runtime, definition, now)
-            .unwrap()
+        orbit_core::app::automation::inspect_routine(&workspace.runtime, definition, now).unwrap()
     };
     let source = |diagnostic: orbit_types::workflow::automation::AutomationDiagnostic| {
         diagnostic.state.unwrap().members.unwrap().pending[&task.id]
@@ -237,8 +236,7 @@ fn inspection_of_a_repository_libgit2_cannot_open_matches_the_in_process_read() 
     workspace.git(&["update-ref", "refs/remotes/origin/main", &origin]);
     let now = Utc::now();
     let inspect = |definition: &RoutineDefinition| {
-        orbit_core::application::automation::inspect_routine(&workspace.runtime, definition, now)
-            .unwrap()
+        orbit_core::app::automation::inspect_routine(&workspace.runtime, definition, now).unwrap()
     };
     let delivery = |branch: &str| -> RoutineDefinition {
         serde_json::from_value(json!({

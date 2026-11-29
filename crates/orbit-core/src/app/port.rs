@@ -4,11 +4,32 @@
 //! and the higher app implementing it. Each binding exposes the implementor
 //! under its port name and asserts at compile time that it satisfies the trait.
 
+use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
+use crate::app::resident::ResidentRoutineStatusPort;
+use crate::app::review::{
+    ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
+};
+use crate::app::{agent, codebase};
+use crate::application::job::{
+    JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
+    JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
+};
+use crate::application::tag_instructions::TagInstructionExperimentPort;
+use crate::application::task::{
+    TaskAutomationPort, TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort,
+    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
+    TaskSweepFilingPort, TaskWorkspaceAutoPort,
+};
+use crate::unit::distributed::{
+    DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
+};
+use crate::unit::landing;
+
 pub(crate) use super::auto_task::{
     AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
     JobPort as JobAutoTask,
 };
-pub(crate) use super::automation::TaskPort as TaskAutomation;
+pub(crate) use super::automation::{JobPort as JobAutomation, TaskPort as TaskAutomation};
 pub(crate) use super::evolution::TaskPort as TaskEvolution;
 pub(crate) use super::experiment::{
     DistributedPort as DistributedExperiment, JobPort as JobExperiment,
@@ -24,34 +45,12 @@ pub(crate) use super::review::{
     AutomationPort as AutomationReview, JobPort as JobReview, TaskPort as TaskReview,
 };
 pub(crate) use super::routine::ResidentRoutineStatus;
-use crate::app::resident::ResidentRoutineStatusPort;
-use crate::app::review::{
-    ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
-};
-use crate::app::{agent, codebase};
-use crate::application::automation::{
-    AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort,
-};
-use crate::application::job::{
-    JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobDrainLeafPort, JobDrainPort,
-    JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
-};
-use crate::application::tag_instructions::TagInstructionExperimentPort;
-use crate::application::task::{
-    TaskAutomationPort, TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort,
-    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
-    TaskSweepFilingPort, TaskWorkspaceAutoPort,
-};
 pub(crate) use crate::unit::admission::{
     DistributedPort as DistributedAdmission, JobPort as JobAdmission,
-};
-use crate::unit::distributed::{
-    DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
 };
 pub(crate) use crate::unit::distributed::{
     JobPort as JobDrain, ReviewPort as ReviewDistributed, TaskPort as TaskDistributed,
 };
-use crate::unit::landing;
 pub(crate) use crate::unit::landing::ReviewPort as ReviewLandingDispatch;
 pub(crate) use crate::unit::pull_drain::JobPort as JobPullSettlement;
 pub(crate) use crate::unit::sweep_filing::TaskPort as TaskSweepFiling;
@@ -94,6 +93,7 @@ const _: () = {
     const fn binds_automation_board<T: AutomationBoardPort>() {}
     const fn binds_automation_review<T: AutomationReviewPort>() {}
     const fn binds_job_auto_concurrency<T: JobAutoConcurrencyPort>() {}
+    const fn binds_job_automation<T: JobAutomationPort>() {}
     const fn binds_job_drain<T: JobDrainPort>() {}
     const fn binds_job_drain_leaf<T: JobDrainLeafPort>() {}
     const fn binds_job_pull_settlement<T: JobPullSettlementPort>() {}
@@ -103,6 +103,7 @@ const _: () = {
     binds_automation_board::<AutomationBoard<'_>>();
     binds_automation_review::<AutomationReview<'_>>();
     binds_job_auto_concurrency::<JobAutoConcurrency<'_>>();
+    binds_job_automation::<JobAutomation<'_>>();
     binds_job_drain::<JobDrain<'_>>();
     binds_job_drain_leaf::<JobDrainLeaf<'_>>();
     binds_job_pull_settlement::<JobPullSettlement<'_>>();

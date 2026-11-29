@@ -8,6 +8,9 @@ created_date: 2026-09-26
 updated_date: 2026-11-25
 last_validated: 2026-09-26
 related: [STD-01-cli-surface, STD-02-rust-architecture-and-errors, STD-03-concurrency-and-process-safety, STD-04-testing-and-verification]
+binds:
+  tags: [security, security-review]
+  globs: ["**/orbit-exec/**", "**/cw-supervise/**", "**/cw-fs/**", "**/security/**", "**/sandbox/**", "**/linux_sandbox/**", "**/linux_landlock/**", "**/macos_sandbox/**", "**/*exec*", "**/*spawn*", "**/*process*", "**/*path*", "**/*socket*", "**/*serve*", "**/*listen*", "**/*http*", "**/*redact*", "**/*secret*", "**/*token*", "**/*auth*", "**/fs/**", "**/fs.rs"]
 ---
 
 # Security boundaries

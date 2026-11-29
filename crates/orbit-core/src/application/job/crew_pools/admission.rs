@@ -21,7 +21,9 @@ use super::draw::{
     DrawWeighting, auto_task_id, permitted_candidates, pools_from_input, weighted_candidates,
     weighted_draw,
 };
-use super::types::{COMPLEXITIES, CapturedCrewPools, POLICY_PIPELINES, POOLS_KEY, SELECTION_KEY};
+use super::types::{
+    COMPLEXITIES, CapturedCrewPools, POLICY_PIPELINES, POOLS_KEY, PoolHost, SELECTION_KEY,
+};
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack};
 use crate::application::task::TaskRecords;
 
@@ -311,7 +313,7 @@ impl OrbitRuntime {
             && let Some(pool) = &experiment_pool
         {
             let (members, _) = self
-                .pool_member_candidates(&pool.entries, &pool.source, None)?
+                .pool_member_candidates(&pool.entries, &pool.source, PoolHost::Executing)?
                 .ok_or_else(|| {
                     OrbitError::PolicyDenied(format!("{} has no runnable crew", pool.source))
                 })?;
@@ -553,7 +555,9 @@ impl OrbitRuntime {
     ) -> Result<bool, OrbitError> {
         // The replacement must be a drawable, non-gated member of the
         // task's complexity pool, not a purpose or default fallback.
-        let Some((pool, _)) = self.complexity_pool_candidates(Some(plan.complexity), pools)? else {
+        let Some((pool, _)) =
+            self.complexity_pool_candidates(Some(plan.complexity), pools, PoolHost::Executing)?
+        else {
             return Ok(false);
         };
         let pool = self

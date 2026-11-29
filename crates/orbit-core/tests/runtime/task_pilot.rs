@@ -50,7 +50,7 @@ use std::sync::Arc;
 
 use chrono::{Duration, Utc};
 use orbit_automation::delivery::digest;
-use orbit_core::application::automation::{
+use orbit_core::app::automation::{
     consumer_key, evaluate_routine, pin_attempt_source, release_unreferenced_attempt_pins,
 };
 use orbit_core::application::task::TaskAddParams;

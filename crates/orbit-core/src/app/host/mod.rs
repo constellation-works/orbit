@@ -14,7 +14,9 @@
 //!
 //! Host-registry commands start machine-global without selecting a workspace,
 //! so they run outside the chokepoint in `app/exec.rs`: a surface calls [`run`]
-//! or the named functions directly and keeps its own authorization. When show
+//! or the named functions directly and keeps its own authorization. The
+//! dashboard's edits go through [`dashboard_edit`], which leaves the
+//! `dashboard.operations` row in the global store. When show
 //! or remove reports a remote host's dependents, the app reads the global
 //! workspace registry and uses [`PullDrains`] to inspect matching registered
 //! replica checkouts read-only for pending or running pull drains. Those
@@ -23,6 +25,8 @@
 //! them in as [`Ports`].
 
 pub mod browser_kit;
+
+mod dashboard;
 
 mod dependent;
 
@@ -39,6 +43,7 @@ use orbit_registry::hosts::HostEntry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use serde::Serialize;
 
+pub use dashboard::{DashboardHostEdit, dashboard_edit};
 pub use dependent::dependents_of;
 pub use doctor::doctor_hosts_row;
 pub use list::{

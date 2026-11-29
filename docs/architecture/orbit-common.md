@@ -1,6 +1,6 @@
 ---
 type: context
-summary: Architecture map for orbit-common: what it owns, main modules, dependencies and entry points.
+summary: "Architecture map for orbit-common: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-11-25
 tags: [architecture, orbit-common]
 ---

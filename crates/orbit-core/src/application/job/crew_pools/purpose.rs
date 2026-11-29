@@ -12,6 +12,7 @@ use orbit_config::canonical_crew_pool;
 use orbit_types::task::{Task, TaskComplexity};
 use orbit_types::workflow::{CREW_PURPOSE_TAG_PREFIX, CrewPurpose};
 
+use super::types::PoolHost;
 use crate::OrbitRuntime;
 use crate::application::contracts::{
     CI_FAILURE_TAG, CODE_SCANNING_TAG, CrewCandidate, DEPENDABOT_TAG,
@@ -32,6 +33,17 @@ impl OrbitRuntime {
         &self,
         purpose: CrewPurpose,
         inspection: bool,
+    ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
+        self.purpose_pool_candidates_on(purpose, inspection, PoolHost::Executing)
+    }
+
+    /// [`Self::purpose_pool_candidates`] for the members `host`'s hosts can
+    /// run. A creation draw (`PoolHost::Serving`) never reaches a purpose pool.
+    pub(super) fn purpose_pool_candidates_on(
+        &self,
+        purpose: CrewPurpose,
+        inspection: bool,
+        host: PoolHost<'_>,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
         if !purpose.has_purpose_key() {
             return Ok(None);
@@ -57,7 +69,10 @@ impl OrbitRuntime {
         let declared = self.declared_executor_host_os()?;
         let candidates = enabled
             .into_iter()
-            .filter(|candidate| self.crew_runs_on_host(&candidate.crew, &declared))
+            .filter(|candidate| match host {
+                PoolHost::Executor(os) => Self::crew_runs_on_os(&candidate.crew, &declared, os),
+                _ => self.crew_runs_on_host(&candidate.crew, &declared),
+            })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
             tracing::info!(

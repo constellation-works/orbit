@@ -3,7 +3,7 @@
 
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::{SchedulerOptions, run_auto_task_scheduler_at};
-use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::{
     AcceptedCoverage, AutomationState, BatchState, ExaminationCheck, evidence_template,
 };

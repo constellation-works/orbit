@@ -55,6 +55,7 @@ pub struct Column {
     align: CellAlignment,
     sizing: Sizing,
     overflow: Overflow,
+    optional: bool,
     keep_when_uniform: bool,
     neutral_when_filtered: bool,
 }
@@ -71,6 +72,7 @@ impl Column {
             align: CellAlignment::Left,
             sizing: Sizing::Flexible,
             overflow: Overflow::Tail,
+            optional: false,
             keep_when_uniform: false,
             neutral_when_filtered: false,
         }
@@ -81,6 +83,14 @@ impl Column {
     #[must_use]
     pub fn fixed(mut self) -> Self {
         self.sizing = Sizing::Fixed;
+        self
+    }
+
+    /// Allow this column to be hidden under terminal width pressure.
+    #[allow(dead_code)] // Available for commands that opt into optional columns.
+    #[must_use]
+    pub fn optional(mut self) -> Self {
+        self.optional = true;
         self
     }
 
@@ -436,9 +446,8 @@ impl Table {
     }
 
     /// Fit the visible columns into `sink_width`: shrink flexible columns widest
-    /// first down to the floor, then drop them from the right. Fixed columns
-    /// never move, so the same result set at two widths differs only in
-    /// truncation and column presence.
+    /// first down to the floor, then drop them from the right. If necessary,
+    /// drop optional fixed columns from the right; required fixed cells stay whole.
     fn resolve_widths(
         &self,
         visible: &[usize],
@@ -472,6 +481,17 @@ impl Table {
             let Some(position) = layout
                 .iter()
                 .rposition(|(index, _)| self.columns[*index].sizing == Sizing::Flexible)
+            else {
+                break;
+            };
+            let (index, _) = layout.remove(position);
+            dropped.push(self.columns[index].header.clone());
+        }
+
+        while total_width(&layout) > limit {
+            let Some(position) = layout
+                .iter()
+                .rposition(|(index, _)| self.columns[*index].optional)
             else {
                 break;
             };

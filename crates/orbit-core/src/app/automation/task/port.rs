@@ -11,8 +11,8 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::app::automation::members;
+use crate::app::automation::preparation;
 use crate::app::automation::source::Source;
-use crate::application::automation::preparation;
 use crate::application::contracts::PilotFingerprints;
 use crate::application::contracts::PilotTaskReservation;
 use crate::application::task::{SourceGit, TaskAutomationPort};
@@ -48,7 +48,7 @@ impl TaskAutomationPort for TaskPort<'_> {
         run_id: Option<&str>,
         task_ids: &[String],
     ) -> Result<PilotTaskReservation, OrbitError> {
-        crate::application::automation::reserve_pilot_run_tasks(self.0, run_id, task_ids)
+        crate::app::automation::reserve_pilot_run_tasks(self.0, run_id, task_ids)
     }
 
     fn state_claim(&self, value: &Value) -> Result<Option<MemberAttempt>, OrbitError> {

@@ -70,7 +70,7 @@ the collision guard, so only the versioned `enabled: false` counts.
 
 The state is read once per admission pass from the checkout the drain runs in, by the same
 read that loads the pilots today
-(`crates/orbit-core/src/application/automation/preparation.rs`, `FootprintPilots::load`).
+(`crates/orbit-core/src/app/automation/preparation.rs`, `FootprintPilots::load`).
 Nothing is stored on a task. Enabling the routine again applies the present rule from the
 next pass: unprepared backlog tasks wait for the pilot, and a leaf that was admitted without
 a lock holds the tree until it ends.

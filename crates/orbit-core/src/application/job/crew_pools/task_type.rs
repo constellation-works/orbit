@@ -10,8 +10,9 @@
 
 use orbit_common::OrbitError;
 use orbit_config::{OTHER_TYPE, canonical_crew_pool, type_complexity_crews_key};
-use orbit_types::task::{CrewSource, Task, TaskComplexity, TaskOsRequirement};
+use orbit_types::task::{CrewSource, Task, TaskComplexity};
 
+use super::types::PoolHost;
 use crate::OrbitRuntime;
 use crate::application::contracts::CrewCandidate;
 
@@ -62,12 +63,12 @@ impl OrbitRuntime {
 
     /// The enabled members of `route`'s pool this host may draw, with the
     /// `workflow.type_complexity_crews.<type>.<tier>` key they come from.
-    /// `task_os` selects the creation filter, as for the complexity pools.
+    /// `host` selects the filter, as for the complexity pools.
     /// `None` when the pool is unset, or wholly disabled or excluded.
     pub(crate) fn type_pool_candidates(
         &self,
         route: &TypePoolRoute,
-        task_os: Option<&TaskOsRequirement>,
+        host: PoolHost<'_>,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
         let crew_settings = self.admission_crew_settings();
         let Some(raw) = crew_settings
@@ -78,7 +79,7 @@ impl OrbitRuntime {
         };
         let key = type_complexity_crews_key(&route.task_type, route.tier);
         let pool = canonical_crew_pool(raw, &crew_settings.crews, &key)?;
-        self.pool_member_candidates(&pool.entries, &key, task_os)
+        self.pool_member_candidates(&pool.entries, &key, host)
     }
 
     /// The type pool `task` was assigned from, when its source is
@@ -99,7 +100,7 @@ impl OrbitRuntime {
                 task_type: task_type.to_string(),
                 tier,
             },
-            None,
+            PoolHost::Executing,
         )
     }
 }

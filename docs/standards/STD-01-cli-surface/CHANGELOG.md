@@ -2,6 +2,9 @@
 
 Version history of [STD-01](STD-01.md). Adopting repos pin the `version:` in its frontmatter as `STD-01@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-11-29, version unchanged):** Frontmatter `binds` set to the values the owner approved (ORB-29717, from ORB-29563's proposed diff); editorial, version unchanged.
+- **v5 (2026-11-29):** Add R37: a human table fits the terminal width with fixed and flexible columns, optional columns dropped from the right and named on stderr, and no cut of a fixed cell (scribe standard-33).
+  - Add R38: a human view prints one short UTC time form across the CLI, and the full RFC 3339 stamp stays in machine output (scribe standard-33).
 - **v4 (2026-11-25):** Clarify command grammar for top-level cross-resource and tool-wide verbs (scribe standard-5).
 - **v3 (2026-11-25):** v3 (2026-11-24): R25 also covers environment variables and configuration keys. Each environment variable a program reads is one documented constant, the environment is read only through those constants, and the usage doc's table is generated from that list (scribe standard-17, ORB-28029).
 - **Editorial (2026-09-26, version unchanged):** split into a directory. `STD-01.md` keeps the rules, *Applies to* and *Deviations*; *Why*, *Machine checks*, *Exemplars* and this changelog moved to `why.md`, `checks.md`, `exemplars.md` and `CHANGELOG.md`. No rule changed.

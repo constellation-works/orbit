@@ -8,6 +8,8 @@ created_date: 2026-10-25
 updated_date: 2026-11-28
 last_validated: 2026-10-25
 related: [STD-04-testing-and-verification]
+binds:
+  globs: ["docs/design/**"]
 ---
 
 # Design docs and feature tracking

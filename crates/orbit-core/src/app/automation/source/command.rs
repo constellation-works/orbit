@@ -1,6 +1,6 @@
 //! Bounded child processes and git plumbing for one source pass.
 
-use crate::application::automation::SourceCache;
+use crate::app::automation::SourceCache;
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::process::supervisor::{

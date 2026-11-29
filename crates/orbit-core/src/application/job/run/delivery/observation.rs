@@ -495,7 +495,7 @@ impl OrbitRuntime {
     }
 
     pub(super) fn delivery_repository(&self) -> Option<String> {
-        self.source_repository()
+        crate::app::port::JobAutomation(self).source_repository()
     }
 
     /// The first of `runs`, the task's runs newest first as `(run_id,

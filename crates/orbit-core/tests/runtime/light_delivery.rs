@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use chrono::Utc;
-use orbit_core::application::automation::evaluate_auto_task;
+use orbit_core::app::automation::evaluate_auto_task;
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;

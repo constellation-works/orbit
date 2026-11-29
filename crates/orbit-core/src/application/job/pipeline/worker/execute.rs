@@ -203,7 +203,7 @@ impl OrbitRuntime {
                     }
                 }
             }
-            let bundle = self.run_bundle_crews(run, &input);
+            let bundle = crate::app::port::JobAutomation(self).run_bundle_crews(run, &input);
             self.record_run_crew_for_job(&run.run_id, &input, yaml_path, bundle)?;
 
             if announce_start {
