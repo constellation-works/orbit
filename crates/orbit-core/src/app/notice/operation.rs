@@ -128,6 +128,7 @@ fn list_filter(input: &OperationInput) -> Result<NoticeListFilter, OrbitError> {
         None => defaults.limit,
     };
     Ok(NoticeListFilter {
+        isolate_unreadable: false,
         status: match input.optional_string("status")? {
             Some(status) => NoticeStatusFilter::parse(&status)
                 .ok_or_else(|| invalid("`status` must be open, closed, expired or all"))?,

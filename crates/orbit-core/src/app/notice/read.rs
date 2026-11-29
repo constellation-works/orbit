@@ -159,6 +159,7 @@ pub(crate) fn list_notices(
     let mut linked_cache = LinkedTaskCache::default();
     let done = linked_done_tasks_cached(rt, candidates.iter().copied(), &mut linked_cache);
     let mut notices = Vec::new();
+    let mut degraded = Vec::new();
     for row in &candidates {
         // A linked task can close even an expired notice. Once its
         // status is known, discard old effective endings before parsing.
@@ -175,7 +176,14 @@ pub(crate) fn list_notices(
         }) {
             continue;
         }
-        let mut notice = parse_notice_row(row)?;
+        let mut notice = match parse_notice_row(row) {
+            Ok(notice) => notice,
+            Err(error) if filter.isolate_unreadable => {
+                degraded.push(error.to_string());
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         notice.resolve_effective_status(now, linked_at);
         let inactive_since = match notice.status {
             EffectiveStatus::Open => None,
@@ -217,10 +225,7 @@ pub(crate) fn list_notices(
     for notice in &mut notices {
         fill_linked_status(rt, notice, &mut linked_cache);
     }
-    Ok(NoticeListing {
-        notices,
-        degraded: Vec::new(),
-    })
+    Ok(NoticeListing { notices, degraded })
 }
 
 /// One notice in any effective state; the history is included for the

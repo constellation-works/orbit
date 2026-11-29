@@ -584,6 +584,73 @@ fn a_standing_warn_is_one_member_and_other_notices_are_not() {
     assert_eq!(due.batch.len(), 3, "{due:?}");
 }
 
+fn digest_keeps_approvals_and_standing_notices_when_a_record_is_unreadable() {
+    let fx = fixture_with("[decision_channel]\nenabled = true\n");
+    fx.register_channel();
+    let task = fx.task();
+    let standing = post_at(
+        &fx,
+        &orchestrator(),
+        Posted {
+            kind: NoticeKind::Warn,
+            title: "Standing warning",
+            key: "healthy",
+            scope: None,
+            linked_task: None,
+            opened_minutes_ago: 90,
+        },
+    );
+    let damaged = post_at(
+        &fx,
+        &orchestrator(),
+        Posted {
+            kind: NoticeKind::Info,
+            title: "Damaged notice",
+            key: "damaged",
+            scope: None,
+            linked_task: None,
+            opened_minutes_ago: 90,
+        },
+    );
+    fx.runtime
+        .sqlite_store()
+        .unwrap()
+        .write(|tx| {
+            assert!(
+                tx.notice()
+                    .close(&damaged.id, damaged.revision, Utc::now(), "{")?
+            );
+            Ok(())
+        })
+        .unwrap();
+
+    let first = fx.digest(&fx.runtime);
+    assert_eq!(first["notices"][0]["id"], standing.id);
+    assert_eq!(first["notices"].as_array().unwrap().len(), 1);
+    let request = first["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|request| request["task_id"] == task)
+        .unwrap();
+    assert_eq!(first["raised"].as_array().unwrap().len(), 1);
+    assert!(
+        first["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains(&damaged.id))
+    );
+    let second = fx.digest(&fx.runtime);
+    assert_eq!(second["requests"][0]["id"], request["id"]);
+    assert!(second["raised"].as_array().unwrap().is_empty());
+    assert_eq!(second["notices"][0]["id"], standing.id);
+    assert_eq!(
+        fx.runtime.get_task_decision_requests(&task).unwrap().len(),
+        1
+    );
+}
+
 fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
     let fx = fixture_with("[decision_channel]\nenabled = true\n");
     fx.register_channel();
@@ -937,6 +1004,7 @@ fn notice_after_rejects_a_duration_outside_its_bounds() {
 crate::scenario_table!(
     mutable_scenarios,
     a_standing_warn_is_one_member_and_other_notices_are_not,
+    digest_keeps_approvals_and_standing_notices_when_a_record_is_unreadable,
     a_repost_or_corroboration_after_notify_does_not_mint_a_member,
     a_member_settles_when_the_notice_closes,
     a_member_settles_when_the_notice_expires,
