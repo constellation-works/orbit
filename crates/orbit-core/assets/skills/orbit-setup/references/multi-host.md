@@ -65,8 +65,13 @@ write-free open before the report with a `workspace_error` that tells you to
 run `orbit workspace init`. A checkout that was initialized and then removed
 from the registry (`orbit workspace remove` keeps the checkout's local state)
 still opens, so the report refuses it with `not_replica_checkout` and the role
-`unregistered`. Register a replica, or register it again, with
-`orbit workspace init --role replica --owner <owner-machine-id>`.
+`unregistered`. To register it again, pass the name used by its original
+registration. If it was initialized without `--name`, use the checkout's
+directory name:
+
+```bash
+orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>
+```
 
 From the dashboard, Observe › Fleet's membership table registers the same
 replica without a terminal on that host: a `not registered` cell opens a form

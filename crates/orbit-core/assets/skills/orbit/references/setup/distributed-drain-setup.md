@@ -126,11 +126,14 @@ machine comes from the caller-chosen session label described above.
 If both hosts initialized the same repo as owners, stop competing drains on the
 host that will become a replica, reconcile in-flight runs and reservations,
 export tasks that must move, then re-register. An owner checkout is never
-rebound in place, so drop its registration first (registry only; `.orbit` stays):
+rebound in place, so drop its registration first (registry only; `.orbit` stays).
+Before removal, record its name from `orbit workspace show`. Use the same
+workspace name when registering it as a replica. If the checkout was initialized
+with `--name`, pass that original value; otherwise use its directory name:
 
 ```bash
 ORBIT_OPERATOR=1 orbit workspace remove <workspace-id>
-orbit workspace init --role replica --owner <owner-machine-id>
+orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>
 orbit workspace show
 orbit workspace role <workspace-id> replica --owner <owner-machine-id>
 ```

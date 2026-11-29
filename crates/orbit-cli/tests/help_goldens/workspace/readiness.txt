@@ -31,8 +31,9 @@ Exits 1 when a row fails. An owner checkout is refused with its role
 refused before the report runs and told to run `orbit workspace init`. A checkout that
 was initialized but whose workspace registration was removed keeps its local state, so it
 reaches the report and is refused with role `unregistered`
-(`not_replica_checkout`). Register a replica, or register it again, with
-`orbit workspace init --role replica --owner <owner-machine-id>`.
+(`not_replica_checkout`). To register it again, use the original `--name` value (or the
+checkout directory name if it was initialized without `--name`):
+`orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>`.
 
 Examples:
   orbit workspace readiness

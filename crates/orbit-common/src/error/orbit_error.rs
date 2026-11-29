@@ -84,8 +84,9 @@ pub enum OrbitError {
     /// `unregistered` when the registry has no checkout at this path.
     #[error(
         "this checkout is not a replica: its role is `{role}`. Replica readiness reads only a \
-         checkout registered with `orbit workspace init --role replica --owner \
-         <owner-machine-id>`"
+         checkout registered with `orbit workspace init --role replica --name \
+         <original-workspace-name> --owner <owner-machine-id>`. Reuse the original `--name` \
+         value, or the checkout directory name if it was initialized without `--name`."
     )]
     NotReplicaCheckout {
         /// The checkout's role.
