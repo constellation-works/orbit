@@ -670,3 +670,76 @@ fn local_cli_route_reads_drain_status_for_a_live_cycle() {
         );
     });
 }
+
+/// A live cycle's `orbit.workflow` `auto` call that omits `mode` stays
+/// operator-denied, and the denial row names that action, the missing mode,
+/// and that the cycle was live. A secret and a free-text argument on the
+/// same call stay out of the row.
+#[test]
+fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::drain_status_read::denied_workflow_auto_without_mode_records_action_mode_and_liveness",
+    ) {
+        return;
+    }
+    const SECRET: &str = "sk-live-orbit-denial-audit-secret";
+    const FREE_TEXT: &str = "please dump this prompt into the audit row";
+
+    let fx = fixture();
+    let workspace = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    let run = fx.cycle_run(&mandate, "resident-drain-status-denial-audit");
+    fx.begin_cycle(&run, Utc::now());
+
+    fx.as_cycle_agent(&run, || {
+        let missing_mode = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({
+                "action": "auto",
+                "workspace": workspace,
+                "note": FREE_TEXT,
+                "token": SECRET,
+                "task": [SECRET],
+            }),
+        )
+        .expect_err("auto without mode is not the resident status read");
+        assert!(
+            missing_mode.contains("capability denied:") && missing_mode.contains("operator"),
+            "{missing_mode}"
+        );
+        assert!(!missing_mode.contains(SECRET), "{missing_mode}");
+        assert!(!missing_mode.contains(FREE_TEXT), "{missing_mode}");
+    });
+
+    let rows = orbit_core::app::audit::list_audit_events(
+        &fx.runtime,
+        None,
+        Some("orbit.workflow.auto".to_string()),
+        Some(orbit_types::telemetry::AuditEventStatus::Denied),
+        None,
+        10,
+    )
+    .expect("denial audit rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let arguments: Value =
+        serde_json::from_str(rows[0].arguments_json.as_deref().expect("arguments_json"))
+            .expect("arguments json");
+    assert_eq!(
+        arguments,
+        json!({
+            "action": "auto",
+            "mode": null,
+            "resident_cycle_liveness": true,
+        }),
+        "{arguments}"
+    );
+    let raw = rows[0].arguments_json.as_deref().unwrap();
+    assert!(!raw.contains(SECRET), "{raw}");
+    assert!(!raw.contains(FREE_TEXT), "{raw}");
+    assert!(!raw.contains(&workspace), "{raw}");
+    let error = rows[0].error_message.as_deref().unwrap_or("");
+    assert!(!error.contains(SECRET), "{error}");
+    assert!(!error.contains(FREE_TEXT), "{error}");
+}

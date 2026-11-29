@@ -25,7 +25,7 @@ use super::super::callback::{
 };
 use super::audit_store::{
     AuditedToolCall, BrokeredAudit, ToolDispatchAuditContext, ToolDispatchOutcome,
-    execute_tool_dispatch_with_audit_store,
+    execute_tool_dispatch_with_audit_store, stamp_registered_tool_denial_liveness_if_absent,
 };
 #[cfg(unix)]
 use super::entry::broker_entry_point;
@@ -623,19 +623,33 @@ impl OrbitRuntime {
             audit,
             |params, invocation| self.record_audit_event_with_invocation(params, invocation),
             |input| {
-                self.admit_application_call(
-                    name,
-                    &input,
-                    &mut application_session,
-                    application_enforcement,
-                )?;
-                enforce_plugin_callback_allowlist(
-                    env,
-                    &self.global_root(),
-                    self.stores().host_store(),
-                    name,
-                )?;
-                dispatch(input)
+                let result = (|| {
+                    self.admit_application_call(
+                        name,
+                        &input,
+                        &mut application_session,
+                        application_enforcement,
+                    )?;
+                    enforce_plugin_callback_allowlist(
+                        env,
+                        &self.global_root(),
+                        self.stores().host_store(),
+                        name,
+                    )?;
+                    dispatch(input)
+                })();
+                if result.is_err() {
+                    // The registered-tool path stamps the host's run when it
+                    // handled the call. A refusal before that still records
+                    // whether this process's managed run is a live cycle.
+                    let live =
+                        crate::runtime::run_input::managed_run_context_run_id_from_env(self.env())
+                            .is_some_and(|run_id| {
+                                crate::app::resident::is_live_resident_cycle_run(self, &run_id)
+                            });
+                    stamp_registered_tool_denial_liveness_if_absent(live);
+                }
+                result
             },
         )
     }
