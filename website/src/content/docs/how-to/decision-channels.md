@@ -191,13 +191,25 @@ This is a write. It raises missing `proposed_approval` and `review_approval`
 requests, each with `approve` and `reject` answers. Calling again does not
 raise a duplicate while the request is open.
 
-The JSON has three lists:
+The JSON includes these lists:
 
 | Field | Contents |
 |---|---|
 | `requests` | The digest: approval requests, plus requests nearing expiry. |
 | `raised` | Requests this call created. |
 | `expiring` | Open requests that expire within 24 hours. |
+| `notices` | Optional standing notices; omitted when none qualify or notices are disabled. |
+
+Each `notices` entry has five fields: `id`, `title`, `workspace` (the notice's
+home workspace `id` and `name`), `linked_task` (the linked task, or `null`) and `age_seconds`
+(whole seconds since it was opened). Only readable, effective-open `warn`
+notices from this workspace or the global scope qualify. Operator-authored
+notices and resident status-line notices are excluded, and a notice must have
+been open for at least `[decision_channel] notice_after` (60 minutes by
+default). The list includes notices that still stand whether or not the
+transport has already notified the human. It is ordered oldest first, with
+notice id breaking ties.
+Setting `notice_after = "off"` or disabling the decision channel omits it.
 
 The digest sends no message and approves nothing. The plugin renders and
 delivers it. For every open request, use `orbit decision list`. Agents are

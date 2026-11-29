@@ -58,7 +58,18 @@ and `expiring` (every still-open request expiring within 24 hours). Repeated cal
 reuse requests for unchanged task bindings, while newly eligible tasks can add
 requests. A task with an open plugin request is skipped for approval requests.
 With the decision channel disabled in this workspace, the call raises
-nothing, writes nothing and returns no requests.
+nothing, writes nothing and returns no requests or notice list.
+
+When enabled, the result can also include `notices`, ordered oldest first
+(notice id breaks ties). Each entry has `id`, `title`, `workspace` (the home
+workspace's `id` and `name`), `linked_task` (or `null`), and `age_seconds`
+(whole seconds since opening). Only readable,
+effective-open `warn` notices in this workspace or globally qualify; operator-
+authored notices and resident status-line notices are excluded. A notice must
+have been open for `notice_after` (60 minutes by default). The list includes
+notices that still stand whether or not the transport has already notified the
+human. The field is omitted when none qualify, when `notice_after` is `off`, or
+when the decision channel is disabled.
 
 `orbit.decision` action `list` (`orbit.decision.list`) lists open human decision
 requests on held work (or all with `include_closed`), filtered by `gate`,

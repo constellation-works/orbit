@@ -842,8 +842,14 @@ through its callback session or by the operator, never by an agent session
 (`caller_not_allowed`); a plugin the channel is not bound to, and an
 unregistered or revoked channel, are refused (`channel_not_registered`,
 `channel_revoked`) and nothing is raised. With `[decision_channel]` disabled
-the digest raises nothing, writes nothing and returns no requests. Rendering,
-batching, quiet hours and multi-answer parsing stay the plugin's (§6, §8).
+the digest raises nothing, writes nothing and returns no requests. The optional
+`notices` list follows the standing-notice selection in §13.2: readable,
+effective-open `warn` notices from non-operators, excluding resident
+status-line notices, ordered oldest first, with their `id`, `title`,
+`workspace`, optional `linked_task` and elapsed `age_seconds`; ties use notice
+id. The field is omitted when no notice qualifies, `notice_after` is `off`, or
+the decision channel is disabled (§13.5). Rendering, batching, quiet hours and
+multi-answer parsing stay the plugin's (§6, §8).
 
 ## 8. Noise control and transport failure
 
