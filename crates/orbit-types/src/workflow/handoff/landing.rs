@@ -1,7 +1,10 @@
 //! Landing records of a handoff: attempts, stop evidence, event names and
 //! operator retry requests.
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::task::TaskHistoryEntry;
 
 /// [ORB-16890] Times a task returns to the backlog because its handed-off
 /// candidate fails its own required check at landing, after its one
@@ -19,6 +22,10 @@ pub const LANDING_REPAIR_REQUEUED_EVENT: &str = "landing_repair_requeued";
 /// journal records it too, when it settles a revoked handoff's claim in the
 /// same commit.
 pub const EXTERNAL_MERGE_SETTLED_EVENT: &str = "external_merge_settled";
+
+/// Status event of an owner landing completion. Its note is the landing's
+/// JSON evidence, read through [`LandingCompletedNote::from_history_entry`].
+pub const LANDING_COMPLETED_EVENT: &str = "landing_completed";
 
 /// History event of an owner landing that waits for its base branch to
 /// recover from a failure inherited from it, before the landing deadline.
@@ -238,6 +245,169 @@ pub struct LandingRetryReceipt {
     pub actor: String,
     pub attempt: u32,
     pub created_at: DateTime<Utc>,
+}
+
+/// The note of a [`LANDING_COMPLETED_EVENT`] history entry: the owner
+/// landing's JSON evidence, read once.
+///
+/// Writers own the stored bytes; this type only reads them. Unknown keys are
+/// ignored, and a field whose stored value has another shape reads as absent,
+/// as the untyped readers it replaces treated it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct LandingCompletedNote {
+    /// How the candidate was delivered.
+    #[serde(default, deserialize_with = "lenient")]
+    pub delivery: Option<LandingCompletedDelivery>,
+    /// The outcome of reconciling an unresolved local merge intent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub reconciled: Option<LandingReconciled>,
+    /// The handed-off candidate commit.
+    #[serde(default, deserialize_with = "lenient")]
+    pub candidate: Option<String>,
+    /// The local ref a local landing verified or advanced.
+    #[serde(default, deserialize_with = "lenient")]
+    pub landing_ref: Option<String>,
+    /// The delivery identity friction resolution retries from.
+    #[serde(default, deserialize_with = "lenient")]
+    pub friction_resolution: Option<LandingFrictionResolution>,
+}
+
+impl LandingCompletedNote {
+    /// Parse the note of a [`LANDING_COMPLETED_EVENT`] entry: `None` for
+    /// another event, a missing note, or a note that is not a JSON object.
+    pub fn from_history_entry(entry: &TaskHistoryEntry) -> Option<Self> {
+        if entry.event != LANDING_COMPLETED_EVENT {
+            return None;
+        }
+        Self::parse(entry.note.as_deref()?)
+    }
+
+    /// Parse one stored note: `None` unless it is a JSON object.
+    pub fn parse(note: &str) -> Option<Self> {
+        let object =
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(note).ok()?;
+        serde_json::from_value(serde_json::Value::Object(object)).ok()
+    }
+
+    /// The merge commit of a pull-request delivery.
+    pub fn merge_commit(&self) -> Option<&str> {
+        self.pull_request().map(|pr| pr.merge_commit.as_str())
+    }
+
+    /// The merged pull request's evidence, for a pull-request delivery.
+    pub fn pull_request(&self) -> Option<&LandingCompletedPullRequest> {
+        match &self.delivery {
+            Some(LandingCompletedDelivery::PullRequest(pr)) => Some(pr),
+            _ => None,
+        }
+    }
+
+    /// Whether the candidate itself landed on a local ref: a `local_candidate`
+    /// delivery, or a reconciled intent whose target contains the candidate.
+    pub fn is_local_landing(&self) -> bool {
+        self.delivery
+            == Some(LandingCompletedDelivery::Local(
+                LandingCompletedLocalDelivery::LocalCandidate,
+            ))
+            || self.reconciled == Some(LandingReconciled::LocalTargetContainsCandidate)
+    }
+
+    /// Whether the delivery landed no commit of its own: `already_landed`
+    /// or `no_diff`.
+    pub fn is_clean_tree(&self) -> bool {
+        matches!(
+            self.delivery,
+            Some(LandingCompletedDelivery::Local(
+                LandingCompletedLocalDelivery::AlreadyLanded
+                    | LandingCompletedLocalDelivery::NoDiff
+            ))
+        )
+    }
+
+    /// The landed commit: a pull request's merge commit, else the candidate
+    /// of a local landing. Returned as stored, unvalidated.
+    pub fn landed_commit(&self) -> Option<&str> {
+        self.merge_commit().or_else(|| {
+            self.is_local_landing()
+                .then_some(self.candidate.as_deref())
+                .flatten()
+        })
+    }
+
+    /// The branch [`landed_commit`](Self::landed_commit) landed on: a pull
+    /// request's base ref, else a local landing's ref. Returned as stored.
+    pub fn landed_branch(&self) -> Option<&str> {
+        match self.pull_request() {
+            Some(pr) => pr.base_ref.as_deref(),
+            None => self
+                .is_local_landing()
+                .then_some(self.landing_ref.as_deref())
+                .flatten(),
+        }
+    }
+}
+
+/// The `delivery` of a [`LandingCompletedNote`]: a merged pull request's
+/// evidence object, or the name of a delivery with no external merge.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum LandingCompletedDelivery {
+    /// The verified merge of the candidate pull request.
+    PullRequest(LandingCompletedPullRequest),
+    /// A delivery that performed no pull-request merge.
+    Local(LandingCompletedLocalDelivery),
+}
+
+/// The verified evidence of a merged candidate pull request.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LandingCompletedPullRequest {
+    /// The commit the provider reports the merge created.
+    pub merge_commit: String,
+    /// The branch the pull request merged into.
+    #[serde(default, deserialize_with = "lenient")]
+    pub base_ref: Option<String>,
+}
+
+/// A [`LandingCompletedDelivery`] with no pull-request merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LandingCompletedLocalDelivery {
+    /// The candidate was fast-forwarded onto, or found in, the landing ref.
+    LocalCandidate,
+    /// A covering commit already on the landing ref delivered the task.
+    AlreadyLanded,
+    /// The clean base itself was the delivery.
+    NoDiff,
+}
+
+/// The `reconciled` outcome of a [`LandingCompletedNote`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LandingReconciled {
+    /// The local target already contains the candidate.
+    LocalTargetContainsCandidate,
+    /// The local target does not contain the candidate.
+    LocalTargetUnchanged,
+}
+
+/// The `friction_resolution` of a [`LandingCompletedNote`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct LandingFrictionResolution {
+    /// The commit that delivered the task.
+    pub commit: String,
+    /// The pull request that delivered it, when one did.
+    #[serde(default, deserialize_with = "lenient")]
+    pub pr_number: Option<u64>,
+}
+
+/// Read an optional field leniently: a value of another shape is absent.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 /// The landing repair requeues that count against a task's budget, from its

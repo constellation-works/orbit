@@ -473,7 +473,7 @@ impl TaskCommitBoundary {
             PostDeployRecord::read(history)?.is_some_and(|record| !record.outstanding().is_empty());
         params.status = (!owes).then_some(TaskStatus::Done);
         params.status_note = Some(evidence.into());
-        params.status_event = Some("landing_completed".into());
+        params.status_event = Some(LANDING_COMPLETED_EVENT.into());
         Ok(())
     }
 

@@ -7,6 +7,9 @@ mod final_recovery;
 mod gate_note;
 #[path = "handoff/clean_tree.rs"]
 mod handoff;
+
+#[path = "handoff/landing_completed.rs"]
+mod handoff_landing_completed;
 mod host_evidence;
 mod job;
 mod job_v2;

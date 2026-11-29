@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
-use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, LANDING_COMPLETED_EVENT, LandingCompletedNote,
+};
 
 use crate::context::{PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
 
@@ -81,17 +83,9 @@ fn commit_subject(process_env: &orbit_common::Env, workspace: &Path, sha: &str) 
 /// note records a pull-request merge commit.
 fn landed_commit_from_history(history: &[TaskHistoryEntry]) -> Option<String> {
     history.iter().rev().find_map(|entry| {
-        if entry.event == "landing_completed" {
-            let note: serde_json::Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
-            return note
-                .pointer("/delivery/merge_commit")
-                .and_then(serde_json::Value::as_str)
-                .or_else(|| {
-                    (note["delivery"] == "local_candidate"
-                        || note["reconciled"] == "local_target_contains_candidate")
-                        .then(|| note["candidate"].as_str())
-                        .flatten()
-                })
+        if entry.event == LANDING_COMPLETED_EVENT {
+            return LandingCompletedNote::from_history_entry(entry)?
+                .landed_commit()
                 .map(ToOwned::to_owned);
         }
         if entry.to_status != Some(TaskStatus::Done) {

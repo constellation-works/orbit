@@ -24,7 +24,7 @@ use orbit_types::task::{
     resolves_relation_targets,
 };
 use orbit_types::workflow::RESIDENT_TAG;
-use serde_json::Value;
+use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
 
 use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
@@ -291,12 +291,11 @@ fn landing_resolution(history: &[TaskHistoryEntry]) -> Option<LandingResolution>
             pr_number: None,
         });
     }
-    if entry.event == "landing_completed" {
-        let value: Value = serde_json::from_str(note).ok()?;
-        let resolution = value.get("friction_resolution")?;
+    if entry.event == LANDING_COMPLETED_EVENT {
+        let resolution = LandingCompletedNote::from_history_entry(entry)?.friction_resolution?;
         return Some(LandingResolution {
-            commit: resolution.get("commit")?.as_str()?.to_string(),
-            pr_number: resolution.get("pr_number").and_then(Value::as_u64),
+            commit: resolution.commit,
+            pr_number: resolution.pr_number,
         });
     }
     let (pr_number, commit) = pull_request_delivery(note)?;
