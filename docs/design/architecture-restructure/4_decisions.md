@@ -424,6 +424,27 @@ No R19 breach exists. A change that adds one of these findings fails the gate, i
 | R26 | the wrapper | 2,585 breaches |
 | R6–R10, R17, R24, R25 | review only | none |
 
+## Source-style checker gates STD-12@6 R12's mod block and R27 ahead of the re-pin
+
+**Recorded:** 2026-11-29 · [ORB-30229]
+**Code anchors:** `scripts/check-source-style.py`, `scripts/check-source-style-diff.py`
+
+### Context
+
+STD-12@6 changes R12 (v5: consecutive `mod x;` declarations form one block) and adds R27 (v6: four `use` groups, each its own blank-line-separated run). Its adoption note says the check script and its fixes land in or before the re-pin change, so the gate lands first. The vendored standard still reads `STD-12@4` until the re-pin.
+
+### Decision
+
+- The checker no longer comes unchanged from the template: Orbit's copy adds R12's mod block, R27 and a `--fix [--mod-block]` mode, and the wrapper pins the new digest. The rest of the decision above stands.
+- R12 neither requires nor reports a blank line between consecutive `mod x;` declarations. It still reports a missing one around the module documentation, the mod block, the use block, top-level items and `impl` methods.
+- R27 reads each file-scope run of `use` items and reports a group out of order, two groups run together and a group a blank line splits. A path that starts at `crate`, `super`, `self` or a module or type the file declares is inside the crate.
+- `--fix` regroups each use block and sorts each comment-free stretch as rustfmt does; `--mod-block` closes and sorts each run of `mod x;` lines. It changes nothing else and is idempotent. Over the whole tree at `8954e268e` it rewrote 3,033 files, after which `cargo fmt --check` passed in both workspaces, the checker reported no R27 finding and every other rule's count was unchanged. That run was reverted: this change edits no Rust source.
+- The wrapper gates R27 like the other rules: a changed file may not add a finding.
+
+### Scoped deviation: recorded R27 debt
+
+At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The task's `r27-violations.json` artifact lists them by crate; the cleanup is filed as crate-sized tasks from that list.
+
 ## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
 
 **Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`
@@ -498,6 +519,7 @@ Verification: at `f1df352b3` each item name was searched with `rg -w` across `cr
 - [ORB-28969] — adopted the STD-12 declaration and literal order gate with a shrinking root baseline.
 - [ORB-29039] — added the written module-order guard and review rules for remaining lint gaps.
 - [ORB-28985] — adopted the shared source-style checker as a differential gate and recorded its debt and remaining gates.
+- [ORB-30229] — gated STD-12@6 R12's mod block and R27, with a fixer, ahead of the re-pin.
 - [ORB-15932] — set the noun-by-noun order the conversions follow.
 - [ORB-28391] — chose a worker's task reads when `Stored` is built.
 - [ORB-28392] — chose coordination writes from the role.

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The STD-12 source-style checks that stable rustfmt cannot make.
 
-Run through scripts/check-source-style.sh (R12, R13, R16, R19, R21, R22, R26) and
-scripts/check-singular-names.sh (R1); each passes its mode as the first
-argument. Every tracked or new `.rs` file is read, apart from a file whose
+Run in `style` mode (R12, R13, R16, R19, R21, R22, R26, R27) or `names` mode (R1),
+given as the first argument; in Orbit, scripts/check-source-style-diff.py runs
+both and gates the findings a change adds. `--fix [--mod-block] [PATH...]`
+rewrites each file's use block into the R27 groups and, with `--mod-block`,
+closes the blank lines inside each run of `mod x;` declarations; see Fixes. Every tracked or new `.rs` file is read, apart from a file whose
 leading comment block says `@generated`, which STD-12 exempts. Each breach is
 printed as file:line: rule: message, and any breach exits 1.
 
@@ -14,10 +16,12 @@ printed as file:line: rule: message, and any breach exits 1.
   which STD-02 R19 fixes (`<module>/tests/`, `mod tests;`). Module names are
   read from `mod` declarations, inline or with `#[path]`, as well as from
   paths. ALLOWED_SINGULARS holds singulars that end in `s`.
-- R12: a blank line separates the module documentation (`//!`, `/*! */` and
-  inner attributes) from what follows, the use block from the items around
-  it, each top-level item from the next, and each method of an `impl`
-  (file-scope or in an inline module) from the member before and after it.
+- R12 (STD-12@6): a blank line separates the module documentation (`//!`,
+  `/*! */` and inner attributes) from what follows, the mod block and the use
+  block from the items around them, each top-level item from the next, and
+  each method of an `impl` (file-scope or in an inline module) from the member
+  before and after it. Consecutive `mod x;` declarations form one block, like
+  the use block: a blank line between them is neither required nor reported.
   Doc comments, comments and attributes belong to the item they precede, and
   a comment inside a use block does not split it.
 - R13: no line is longer than 100 characters, the width R11 and R13 fix;
@@ -47,6 +51,23 @@ printed as file:line: rule: message, and any breach exits 1.
   members of an impl written over several lines are read.
 - R26: no path contains `super::super` (also `super::{super::…}`), read from
   the code with comments and string contents blanked.
+- R27 (STD-12@6): a file-scope run of `use` items forms four groups, each its
+  own blank-line-separated run, in order: imports from outside the crate;
+  imports from inside it (`crate::`, `super::`, `self::`, or a module or type
+  the file declares), cfg-gated ones included; re-exports (`pub use`, any
+  `pub(...)`); re-exports whose attributes name `feature = "test-support"`.
+  A group out of order, two groups with no blank line between them and a
+  group a blank line splits are each reported. A comment inside a group does
+  not split it.
+
+Fixes (`--fix`): each file-scope use block is rewritten into the R27 groups,
+in order, one blank line apart, each group sorted as rustfmt (style edition
+2024) sorts a run; each item keeps its comments and attributes. A block with
+a comment that a blank line parts from every item is left alone and named on
+stderr. With `--mod-block`, each run of `mod x;` declarations that only blank
+lines part is closed up and sorted by name, as rustfmt sorts it; a run with a
+`#[macro_use]` module is left alone. Nothing else changes, a second run
+changes nothing, and a file that says @generated is skipped.
 
 Known limits, left to review:
 - R1 reads names, so it cannot tell an irregular plural (`children`) from a
@@ -54,6 +75,9 @@ Known limits, left to review:
 - R16 also reads a `use` written inside a macro's tokens (`stringify!`) as an
   import.
 - R19 checks that the comment is there, not that it gives a real reason.
+- R27 reads the use items at file scope, not those inside an inline module or
+  a function. It reads a path's first segment, so a path through a name a
+  `use` brought in, or an `extern crate` alias, counts as outside the crate.
 - R19 finds `rustfmt::skip` as written; a spelling with a comment inside the
   path (`#[rustfmt /* … */ :: skip]`) is not found.
 - R21 and R22 read an item by its written head, so an item a macro expands
@@ -308,10 +332,13 @@ def check_blank_lines(path, lines, report):
     scan_units(path, lines, begin, len(lines), 0, "module", report)
 
 
-def scan_units(path, lines, begin, end, depth, mode, report):
-    """The items at `depth` in lines[begin:end], in `mode` module, impl or nested."""
+def units(lines, begin, end, depth):
+    """(first row, head row, last row, head) of each item at `depth` in lines[begin:end].
+
+    A unit's first row is its first doc comment, comment or attribute. A comment
+    that a blank line parts from every item belongs to none.
+    """
     row = begin
-    previous = None
     while row < end:
         line = lines[row]
         if line.is_blank():
@@ -351,8 +378,24 @@ def scan_units(path, lines, begin, end, depth, mode, report):
                 break
             unit_end += 1
         unit_end = min(unit_end, end - 1)
+        yield unit_start, head_row, unit_end, head
+        row = unit_end + 1
+
+
+def is_mod_declaration(head):
+    """True for an out-of-line `mod x;`, not an inline module."""
+    declared = MOD_HEAD.match(head)
+    return declared is not None and declared.group(5) == ";"
+
+
+def scan_units(path, lines, begin, end, depth, mode, report):
+    """The items at `depth` in lines[begin:end], in `mode` module, impl or nested."""
+    previous = None
+    for unit_start, head_row, unit_end, head in units(lines, begin, end, depth):
         if USE_HEAD.match(head):
             kind = "use"
+        elif mode == "module" and is_mod_declaration(head):
+            kind = "mod"
         elif mode == "impl" and FN_HEAD.match(head):
             kind = "method"
         else:
@@ -360,13 +403,15 @@ def scan_units(path, lines, begin, end, depth, mode, report):
         if previous is not None and mode != "nested":
             gap = lines[previous[1] + 1 : unit_start]
             separated = any(between.is_blank() for between in gap)
-            same_use_block = previous[0] == "use" and kind == "use"
+            same_block = previous[0] == kind and kind in ("use", "mod")
             grouped_members = mode == "impl" and "method" not in (previous[0], kind)
-            if not separated and not same_use_block and not grouped_members:
+            if not separated and not same_block and not grouped_members:
                 if mode == "impl":
                     where = "member of an impl"
                 elif "use" in (kind, previous[0]):
                     where = "use block"
+                elif "mod" in (kind, previous[0]):
+                    where = "mod block"
                 else:
                     where = "top-level item"
                 report(path, unit_start + 1, "R12", f"no blank line before this {where}")
@@ -377,7 +422,6 @@ def scan_units(path, lines, begin, end, depth, mode, report):
             elif body is not None and MOD_HEAD.match(head):
                 scan_units(path, lines, body[0], body[1], depth + 1, "nested", report)
         previous = (kind, unit_end)
-        row = unit_end + 1
 
 
 def body_range(lines, head_row, unit_end, depth):
@@ -386,6 +430,297 @@ def body_range(lines, head_row, unit_end, depth):
         if lines[row].end_depth == depth + 1 and "{" in lines[row].code_text:
             return (row + 1, unit_end + 1) if row < unit_end else None
     return None
+
+
+# -- R27 ---------------------------------------------------------------------
+
+USE_GROUP_NAMES = {
+    1: "an import from outside the crate",
+    2: "an import from inside the crate",
+    3: "a re-export",
+    4: "a test-support re-export",
+}
+USE_GROUP_RUNS = {
+    1: "the imports from outside the crate",
+    2: "the imports from inside the crate",
+    3: "the re-exports",
+    4: "the test-support re-exports",
+}
+USE_GROUP_ORDER = (
+    "the use groups are imports from outside the crate, imports from inside the crate, "
+    "re-exports, then test-support re-exports"
+)
+TEST_SUPPORT = re.compile(r'\bfeature\s*=\s*"test-support"')
+INSIDE_ROOTS = {"crate", "super", "self"}
+
+
+def local_names(lines):
+    """The modules and types the file's top level declares, which a `use` path may start at."""
+    names = set()
+    for _, _, _, head in units(lines, 0, len(lines), 0):
+        declared = MOD_HEAD.match(head)
+        if declared:
+            names.add(declared.group(4))
+        type_def = TYPE_HEAD.match(head)
+        if type_def:
+            names.add(type_def.group(2))
+        trait = re.match(r"^" + VIS + r"(?:unsafe\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)", head)
+        if trait:
+            names.add(trait.group(1))
+    return names
+
+
+def use_statement(lines, head_row, unit_end):
+    """The `use` tree of a unit, without its visibility, `use` and `;`."""
+    code = " ".join(
+        [strip_attributes(lines[head_row].code_text)]
+        + [lines[row].code_text for row in range(head_row + 1, unit_end + 1)]
+    )
+    code = re.sub(r"^(pub(\([^)]*\))?\s+)?use\s+", "", code.strip())
+    return re.sub(r"\s+", " ", code.split(";", 1)[0]).strip()
+
+
+def use_group(lines, start, head_row, unit_end, head, local):
+    """1 to 4: the R27 group of one `use` unit."""
+    if head.startswith("pub"):
+        attributes = "".join(
+            lines[row].text for row in range(start, head_row + 1) if not is_comment_only(lines[row])
+        )
+        return 4 if TEST_SUPPORT.search(attributes) else 3
+    tree = use_statement(lines, head_row, unit_end)
+    if tree.startswith("::"):
+        return 1
+    first = re.match(r"\{?\s*(?:r#)?([A-Za-z_][A-Za-z0-9_]*)", tree)
+    if first and (first.group(1) in INSIDE_ROOTS or first.group(1) in local):
+        return 2
+    return 1
+
+
+def use_blocks(lines):
+    """Each run of file-scope `use` units, as lists of (start, head_row, end, group)."""
+    local = local_names(lines)
+    blocks = []
+    current = []
+    for start, head_row, end, head in units(lines, module_header_end(lines), len(lines), 0):
+        if not USE_HEAD.match(head):
+            if current:
+                blocks.append(current)
+            current = []
+            continue
+        current.append((start, head_row, end, use_group(lines, start, head_row, end, head, local)))
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+def parted(lines, earlier, later):
+    """True when a blank line parts the unit `earlier` from the unit `later`."""
+    return any(line.is_blank() for line in lines[earlier[2] + 1 : later[0]])
+
+
+def check_use_order(path, lines, report):
+    for block in use_blocks(lines):
+        highest = 0
+        closed = set()  # groups whose run a blank line has ended
+        previous = None
+        for unit in block:
+            group = unit[3]
+            fresh = previous is None or previous[3] != group or parted(lines, previous, unit)
+            if previous is not None and parted(lines, previous, unit):
+                closed.add(previous[3])
+            if fresh:
+                name = USE_GROUP_NAMES[group]
+                if group < highest:
+                    report(path, unit[0] + 1, "R27",
+                           f"{name} comes after {USE_GROUP_NAMES[highest]}; {USE_GROUP_ORDER}")
+                elif previous is not None and previous[3] != group and not parted(lines, previous, unit):
+                    report(path, unit[0] + 1, "R27",
+                           f"{name} runs on from {USE_GROUP_NAMES[previous[3]]}; "
+                           "a blank line parts each use group from the next")
+                elif group in closed:
+                    report(path, unit[0] + 1, "R27",
+                           f"a blank line splits {USE_GROUP_RUNS[group]}; each use group is one run")
+            highest = max(highest, group)
+            previous = unit
+
+
+# -- R27 and R12 fixes ---------------------------------------------------------
+
+def version_key(name):
+    """rustfmt's version sort: `_` first, then digit runs by value, then other characters."""
+    key = []
+    for found in re.finditer(r"_|[0-9]+|.", name):
+        piece = found.group(0)
+        if piece == "_":
+            key.append((0, 0, 0))
+        elif piece.isdigit():
+            key.append((1, int(piece), -len(piece)))
+        else:
+            key.append((2, ord(piece), 0))
+    return key
+
+
+def split_top(text, separator):
+    """`text` split on `separator` outside braces."""
+    parts = []
+    level = 0
+    piece = ""
+    at = 0
+    while at < len(text):
+        if text[at] == "{":
+            level += 1
+        elif text[at] == "}":
+            level -= 1
+        if level == 0 and text.startswith(separator, at):
+            parts.append(piece)
+            piece = ""
+            at += len(separator)
+            continue
+        piece += text[at]
+        at += 1
+    parts.append(piece)
+    return [part.strip() for part in parts]
+
+
+def tree_key(tree):
+    """A sort key for a `use` tree in rustfmt's order (style edition 2024)."""
+    segments = []
+    for segment in split_top(tree, "::"):
+        if segment.startswith("{"):
+            inner = [tree_key(part) for part in split_top(segment[1:-1], ",") if part]
+            segments.append((5, inner))
+            continue
+        if segment == "*":
+            segments.append((4, []))
+            continue
+        name = segment.partition(" as ")[0]  # rustfmt leaves aliases of one path in place
+        rank = {"self": 0, "super": 1, "crate": 2}.get(name)
+        segments.append((rank, []) if rank is not None else (3, version_key(name)))
+    return segments
+
+
+def unit_text(lines, unit):
+    return [line.text for line in lines[unit[0] : unit[2] + 1]]
+
+
+def covered(lines, block):
+    """True when every non-blank line from the block's first row to its last is in a unit."""
+    rows = set()
+    for unit in block:
+        rows.update(range(unit[0], unit[2] + 1))
+    return all(row in rows or lines[row].is_blank() for row in range(block[0][0], block[-1][2] + 1))
+
+
+def leading_comment_rows(lines, unit):
+    """The comment lines (not doc comments) that open a unit."""
+    rows = 0
+    for line in lines[unit[0] : unit[1]]:
+        if not is_comment_only(line) or any(kind == "outer_doc" for kind, _ in line.comments):
+            break
+        rows += 1
+    return rows
+
+
+def fixed_use_block(lines, block):
+    """The block's lines regrouped into the R27 groups, in their order and one blank line apart.
+
+    A group keeps its items' order, apart from sorting each stretch that no comment
+    line breaks, as rustfmt sorts it. A comment line stays where it opens a stretch.
+    """
+    out = []
+    for group in (1, 2, 3, 4):
+        members = [unit for unit in block if unit[3] == group]
+        if members and out:
+            out.append("")
+        stretch = []
+        for unit in members + [None]:
+            comments = leading_comment_rows(lines, unit) if unit is not None else 0
+            if unit is None or comments:
+                stretch.sort(key=lambda item: item[0])
+                for _, text in stretch:
+                    out.extend(text)
+                stretch = []
+            if unit is None:
+                break
+            text = unit_text(lines, unit)
+            out.extend(text[:comments])
+            key = tree_key(use_statement(lines, unit[1], unit[2]))
+            stretch.append((key, text[comments:]))
+    return out
+
+
+def mod_runs(lines):
+    """Each run of file-scope `mod x;` units with only blank lines between them."""
+    runs = []
+    current = []
+    for start, head_row, end, head in units(lines, module_header_end(lines), len(lines), 0):
+        unit = (start, head_row, end, MOD_HEAD.match(head))
+        joined = current and all(line.is_blank() for line in lines[current[-1][2] + 1 : start])
+        if is_mod_declaration(head) and (joined or not current):
+            current.append(unit)
+            continue
+        if len(current) > 1:
+            runs.append(current)
+        current = [unit] if is_mod_declaration(head) else []
+    if len(current) > 1:
+        runs.append(current)
+    return runs
+
+
+def fixed_mod_run(lines, run):
+    """The run's lines with no blank line between them, sorted by name as rustfmt does."""
+    if any("macro_use" in lines[row].code_text for unit in run for row in range(unit[0], unit[1] + 1)):
+        return None  # rustfmt does not reorder a `#[macro_use]` module
+    out = []
+    for unit in sorted(run, key=lambda unit: version_key(unit[3].group(4))):
+        out.extend(unit_text(lines, unit))
+    return out
+
+
+def fix_text(path, text, mod_block):
+    """The text with its use block in the R27 groups and, with `mod_block`, one mod run."""
+    trailing = text.endswith("\n")
+    lines, _ = lex(text[:-1] if trailing else text)
+    edits = []  # (first row, last row, replacement lines)
+    for block in use_blocks(lines):
+        replacement = fixed_use_block(lines, block)
+        current = [line.text for line in lines[block[0][0] : block[-1][2] + 1]]
+        if replacement == current:
+            continue
+        if not covered(lines, block):
+            print(f"{path}:{block[0][0] + 1}: R27: not fixed; a comment stands apart from the "
+                  "use items", file=sys.stderr)
+            continue
+        edits.append((block[0][0], block[-1][2], replacement))
+    if mod_block:
+        for run in mod_runs(lines):
+            replacement = fixed_mod_run(lines, run)
+            current = [line.text for line in lines[run[0][0] : run[-1][2] + 1]]
+            if replacement is not None and replacement != current:
+                edits.append((run[0][0], run[-1][2], replacement))
+    if not edits:
+        return text
+    rows = [line.text for line in lines]
+    for first, last, replacement in sorted(edits, reverse=True):
+        rows[first : last + 1] = replacement
+    return "\n".join(rows) + ("\n" if trailing else "")
+
+
+def fix_files(paths, mod_block):
+    changed = 0
+    for path in paths:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        lines, _ = lex(text)
+        if leading_comments_say_generated(lines):
+            continue
+        fixed = fix_text(path, text, mod_block)
+        if fixed != text:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(fixed)
+            changed += 1
+    print(f"source-style fix: rewrote {changed} of {len(paths)} file(s)")
+    return 0
 
 
 # -- R13 ---------------------------------------------------------------------
@@ -848,6 +1183,15 @@ def configured_width():
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "style"
+    if mode == "--fix":
+        options = [arg for arg in sys.argv[2:] if arg.startswith("--")]
+        unknown = [arg for arg in options if arg != "--mod-block"]
+        if unknown:
+            print(f"source-style fix: unknown option {unknown[0]}; the one option is --mod-block",
+                  file=sys.stderr)
+            return 2
+        paths = [arg for arg in sys.argv[2:] if not arg.startswith("--")] or tracked_sources()
+        return fix_files(paths, "--mod-block" in options)
     breaches = []
 
     def report(path, row, rule, message):
@@ -875,11 +1219,12 @@ def main():
             check_blank_lines(path, lines, report)
             check_width(path, lines, literals, report)
             check_use_groups(path, lines, report)
+            check_use_order(path, lines, report)
             check_skips(path, lines, report)
             check_item_order(path, lines, 0, len(lines), 0, report)
             check_deep_super(path, lines, report)
         label = "source-style"
-        rules = "R12, R13, R16, R19, R21, R22, R26"
+        rules = "R12, R13, R16, R19, R21, R22, R26, R27"
 
     if breaches:
         print("\n".join(breaches), file=sys.stderr)
