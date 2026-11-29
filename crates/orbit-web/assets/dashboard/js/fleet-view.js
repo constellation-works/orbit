@@ -217,8 +217,16 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     if (state.error && state.phase !== 'unknown') nodes.push(el('p', { class: 'fleet-membership-conflict', text: `Not started: ${state.error}` }));
     const runId = state.result?.run_id;
     // The start receipt's warning and note lines, the same projection the Tasks
-    // dock shows, so a validation-gate drift on the first pull is not lost.
-    const notices = () => submissionNoticeLines(state.result).map(line => el('p', { text: line }));
+    // dock shows, so a validation-gate drift on the first pull is not lost. They
+    // sit behind a warn icon on the receipt line, whose bubble is out of flow, so
+    // gaining or losing them never moves the rows below (STD-07 R5). The line
+    // reserves the icon's gutter either way, so its wrapping does not change.
+    const receipt = children => {
+      const lines = submissionNoticeLines(state.result);
+      const hint = lines.length ? pinnedInfoHint(lines.join('\n')) : null;
+      hint?.classList.add('warn');
+      return el('p', { class: 'fleet-pull-receipt' }, [...children, hint]);
+    };
     const acknowledge = () => {
       const history = el('a', { text: `Run history on ${target.name}` });
       history.href = runsHref({ host: hostScope(target), workspace: null, historyWorkspace: workspaceId, runState: 'all', windowOverride: 'all' });
@@ -238,7 +246,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     } else if (state.phase === 'started') {
       const link = runId ? el('a', { text: runId }) : null;
       if (link) link.href = runHref(runId, { host: hostScope(target), workspace: workspaceId });
-      nodes.push(el('p', {}, [`Run ${runId ? '' : '(no run id) '}${state.live || state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]), ...notices());
+      nodes.push(receipt([`Run ${runId ? '' : '(no run id) '}${state.live || state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]));
       if (runId) watchPull(state, target, workspaceId);
       else {
         // Without a run id the run cannot be read, so it cannot be seen to settle.
@@ -249,7 +257,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
       if (state.phase === 'settled') {
         const link = runId ? el('a', { text: runId }) : null;
         if (link) link.href = runHref(runId, { host: hostScope(target), workspace: workspaceId });
-        nodes.push(el('p', {}, [`Last run${runId ? ' ' : ''}`, link, ` ${state.ended === 'success' ? 'finished' : state.ended}. It is no longer pulling.`]), ...notices());
+        nodes.push(receipt([`Last run${runId ? ' ' : ''}`, link, ` ${state.ended === 'success' ? 'finished' : state.ended}. It is no longer pulling.`]));
       }
       const button = fleetButton(state.phase === 'starting' ? 'Starting…' : `Start pulling (${PULL_WINDOW})`, `Start a pull drain on ${target.name}`, start);
       button.disabled = Boolean(reason) || state.phase === 'starting';
