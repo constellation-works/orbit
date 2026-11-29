@@ -366,9 +366,13 @@ it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
   `MemoryHigh` drops to a narrowed `MemoryMax`. A percentage machine memory value is
   resolved against `/proc/meminfo`; a grant `CPUQuota` applies even when the machine
   sets none. Only the CLI sets these ceilings; a grant answered from the dashboard or a
-  decision request takes the machine values. If that per-script scope is unavailable,
-  `warn` or `off` permits the step to continue in the worker's cgroup; `strict` refuses
-  the step. A worker with an unavailable scope is likewise refused under `strict`.
+  decision request takes the machine values. Under `warn`, a failed script-scope
+  availability check lets the step continue in the worker's cgroup. If the check
+  succeeds but the selected scoped launcher later fails, the step fails without an
+  unscoped retry. `off` skips the script-scope probe and runs the script in the worker's
+  cgroup without its own scope, unless strict containment overrides it. `strict` refuses
+  the step when its required scope is unavailable. A worker with an unavailable scope
+  is likewise refused under `strict`.
   Thus a script may run with neither scope under the default mode and can exhaust
   host resources. `CPUQuota` is optional and systemd enforces it only where the user
   manager delegates the CPU controller; elsewhere it may be accepted but not enforced.
@@ -737,7 +741,7 @@ a binary that can't enforce its grant.
 |---|---|---|
 | `machine.script_timeout_max_seconds` | `3600` | Ceiling on any grant's `timeout_max_seconds` on this host |
 | `machine.script_scratch_max_bytes` | `1GiB` | Ceiling on any grant's scratch size |
-| `machine.worker_containment` | (existing; defaults to `warn`) | On Linux, `warn` falls back to the caller's cgroup with a warning only when the worker-scope availability check fails; a later failure of the selected worker launcher fails startup without an uncontained retry. A script has a separate scope check: `warn` or `off` permits it to continue in the worker's cgroup when that script scope is unavailable. On macOS, `warn` runs an in-worker watchdog instead ([ORB-19251]), which is not kernel containment. `off` skips worker scopes with a Linux warning; `strict` refuses a worker or script step whose required scope can't be created, and every script step on macOS (§3) |
+| `machine.worker_containment` | (existing; defaults to `warn`) | On Linux, `warn` falls back to the caller's cgroup only when the worker-scope availability check fails; a later failure of the selected worker launcher fails startup without an uncontained retry. A script has a separate scope check: under `warn`, a failed check falls back to the worker's cgroup, but a later failure of the selected scoped launcher fails the step without an unscoped retry. `off` skips worker scopes (with a Linux warning) and the script-scope probe, so a script runs without its own scope in the worker's cgroup unless strict containment overrides it. On macOS, `warn` runs an in-worker watchdog instead ([ORB-19251]), which is not kernel containment. `strict` refuses a worker or script step whose required scope can't be created, and every script step on macOS (§3) |
 | `machine.worker_memory_max`, `machine.worker_memory_high`, `machine.worker_tasks_max`, `machine.worker_cpu_quota` | (existing) | The per-script scope's limits, and the ceilings a grant's `memory_max_bytes`, `tasks_max` and `cpu_quota_percent` are capped at when the scope is built (§3 Resources) |
 
 Host keys, not workspace keys, meant as ceilings on every grant's limits. As built, the
