@@ -786,8 +786,15 @@ main.tasks-layout > .controls {
     grid-template-areas:
       "title title"
       "meta quick";
-    /* Leave room for the action's 8px upper tap band below the title. */
+  }
+  /* Clear the action's 8px upper tap band with a 10px title-to-meta gap. */
+  #tasks-body > .row:not(.no-quick) {
     row-gap: var(--space-10);
+  }
+  /* A row or group without an action does not need tap-band clearance. */
+  #tasks-body > .row.no-quick,
+  #tasks-body[data-quick-actions="none"] > .row {
+    row-gap: var(--space-2);
   }
   #tasks-body > .row.no-quick .task-quick-cell { display: flex; }
   #tasks-body[data-quick-actions="none"] > .row,
