@@ -606,7 +606,14 @@ fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<V
 /// `collection`, a missing operation as `unknown`; `run_id` and `job_id`
 /// default to `null`.
 pub(super) fn normalize_retryable_error(error: Value) -> CiRetryableError {
-    let fields = SnapshotErrorFields::deserialize(&error).unwrap_or_default();
+    // The persisted snapshot contract uses object-shaped rows. Serde also
+    // accepts a sequence for a derived struct, which can assign positional
+    // values to `run_id` and `job_id`; keep malformed rows unscoped instead.
+    let fields = if error.is_object() {
+        SnapshotErrorFields::deserialize(&error).unwrap_or_default()
+    } else {
+        SnapshotErrorFields::default()
+    };
     let text = |value: &Option<Value>| value.as_ref().and_then(Value::as_str).map(str::to_owned);
     let message = text(&fields.message.or(fields.error))
         .unwrap_or_else(|| "CI handoff operation failed".to_string());
