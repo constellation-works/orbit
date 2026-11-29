@@ -32,9 +32,10 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
   `null` for fields they leave unset, so `null` clearing would silently drop
   a schedule.
 - **Input:** an RFC 3339 instant with an offset. The CLI also accepts a local
-  `YYYY-MM-DDTHH:MM` and interprets it in the host's zone. The confirmation is
-  one short UTC stamp (`YYYY-MM-DD HH:MM`); structured task output retains the
-  RFC 3339 UTC value.
+  `YYYY-MM-DDTHH:MM` and interprets it in the host's zone. Human confirmation
+  uses a short UTC stamp: `HH:MM` for the current UTC date, `MM-DD HH:MM` for
+  another date in the current UTC year, and `YYYY-MM-DD HH:MM` for a date in
+  another UTC year. Structured task output retains the RFC 3339 UTC value.
 - **Lifecycle:** status transitions never change it. A task can be scheduled
   in any status. The hold only matters in `backlog`.
 
