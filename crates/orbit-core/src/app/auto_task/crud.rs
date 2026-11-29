@@ -361,7 +361,7 @@ pub fn auto_task_update(
                 "waive_batch cannot be combined with a definition edit".into(),
             ));
         }
-        let consumer = crate::application::automation::consumer_key(rt, "auto-task", name)?;
+        let consumer = crate::app::automation::consumer_key(rt, "auto-task", name)?;
         let actor = write_actor(rt)?;
         orbit_automation::delivery::waive(
             &rt.sqlite_store()?,

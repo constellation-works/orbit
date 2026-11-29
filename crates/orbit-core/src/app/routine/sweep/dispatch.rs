@@ -12,7 +12,7 @@ use serde_json::json;
 use super::super::loader;
 use super::{RoutineDispatch, RunOwnerLiveness};
 use crate::OrbitRuntime;
-use crate::application::automation::SourceCache;
+use crate::app::automation::SourceCache;
 use crate::application::job::run_owner_liveness;
 
 /// Production dispatch over the per-workspace runtimes discovered this pass.
@@ -33,7 +33,7 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
             .runtimes
             .get(&routine.source_orbit_dir)
             .ok_or_else(|| OrbitError::Execution("routine source missing".into()))?;
-        crate::application::automation::evaluate_routine_with_cache(
+        crate::app::automation::evaluate_routine_with_cache(
             runtime,
             &routine.definition,
             dry_run,

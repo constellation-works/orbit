@@ -6,7 +6,7 @@ use std::fs;
 
 use chrono::{Duration, Utc};
 use orbit_core::app::auto_task::AutoTaskAddParams;
-use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::automation::{AcceptedCoverage, BatchState};
 use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};

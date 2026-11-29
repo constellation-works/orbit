@@ -174,7 +174,7 @@ impl<'a> Source<'a> {
 
             let association = match matching.as_slice() {
                 [] => None,
-                [pr] => Some(crate::application::automation::provider_association(
+                [pr] => Some(crate::app::automation::provider_association(
                     pr,
                     &repository,
                     branch,
@@ -190,7 +190,7 @@ impl<'a> Source<'a> {
             unresolved.insert(sha.clone(), "landing_span_pending".into());
         }
 
-        let deliveries = crate::application::automation::group_provider_deliveries(
+        let deliveries = crate::app::automation::group_provider_deliveries(
             self,
             state,
             &repository,

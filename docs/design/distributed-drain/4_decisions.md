@@ -215,7 +215,7 @@ top-tier crew*, read by crew selection and ignored by admission.
 ## Blocked tasks wait for a reader, not a classifier
 
 **Recorded:** 2026-09 · [ORB-12488]
-**Code anchors:** `crates/orbit-core/src/application/automation/incidents.rs`, `crates/orbit-core/src/application/task/final_recovery.rs::apply_final_recovery`, `crates/orbit-core/assets/jobs/blocked_task_recovery_pipeline.yaml`
+**Code anchors:** `crates/orbit-core/src/app/automation/incidents.rs`, `crates/orbit-core/src/application/task/final_recovery.rs::apply_final_recovery`, `crates/orbit-core/assets/jobs/blocked_task_recovery_pipeline.yaml`
 
 ### Context
 

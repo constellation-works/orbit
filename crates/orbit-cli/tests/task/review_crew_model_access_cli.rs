@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Write as _;
 
 use chrono::{Duration, Utc};
-use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::{

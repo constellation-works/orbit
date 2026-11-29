@@ -26,9 +26,7 @@ use super::{
     ReviewDistributedPort, local_route_before_landing_conflict, local_route_before_pr_conflict,
 };
 use crate::OrbitRuntime;
-use crate::application::automation::{
-    AfterLandingHealth, after_landing_health, after_landing_switch,
-};
+use crate::app::automation::{AfterLandingHealth, after_landing_health, after_landing_switch};
 
 /// Every automatic-review switch as this workspace resolves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

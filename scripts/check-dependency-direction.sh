@@ -1366,6 +1366,10 @@ if dependency_matches -n "crate::application::(${contracts_higher})\\b" \
   echo "orbit-core application contracts must not import the application modules"
   fail=1
 fi
+if ! super_chains_into "$app_src" contracts 'crate::app::automation' named-path; then
+  echo "orbit-core application contracts must not name app::automation"
+  fail=1
+fi
 # [ORB-22623] Schedule display state keeps contracts below app::auto_task.
 if ! super_chains_into "$app_src" contracts 'crate::app::auto_task' named-path include-tests; then
   echo "orbit-core application contracts must not name app::auto_task"
@@ -1688,17 +1692,12 @@ done
 
 # [ORB-17924], [ORB-17943] `task` reaches the state scheduler and its bounded
 # `Source` Git reader only through `task::TaskAutomationPort` and
-# `task::SourceGit`, with no allowlist. The scheduler's flows are moving into
+# `task::SourceGit`, with no allowlist. The scheduler lives in
 # `app::automation`, which implements the port on `TaskPort` bound in
-# `app::port`; a path naming `app::automation` is the same edge. A call to an inherent `OrbitRuntime`
-# method that automation defines is the same edge by name [ORB-22035].
-if dependency_matches -n 'crate::application::automation\b|(super::)+automation\b' \
-  "$app_src/task" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^}]*\bautomation\b' \
-    "$app_src/task" -g '*.rs' -g '!**/tests/**' ||
-  ! super_chains_into "$app_src" task automation ||
-  ! super_chains_into "$app_src" task 'crate::app::automation' named-path ||
-  ! inherent_calls_into "$app_src" task automation '' '' ||
+# `app::port`; a path naming `app::automation` is the reintroduced edge. A call
+# to an inherent `OrbitRuntime` method that automation defines is the same
+# edge by name [ORB-22035].
+if ! super_chains_into "$app_src" task 'crate::app::automation' named-path ||
   ! inherent_calls_into "$app_src" task app/automation '' '' "$core_src"; then
   echo "orbit-core task must reach automation through task::TaskAutomationPort and must not call its inherent methods"
   fail=1
@@ -1797,10 +1796,10 @@ fi
 # admission and the auto drain's concurrency mode and leaf settlement only
 # through the ports it owns (`ReviewAdmissionHook`, `JobAutomationPort`,
 # `JobAdmissionPort`, `JobAutoConcurrencyPort`, `JobDrainLeafPort`
-# [ORB-23198]). `automation` implements its port on `OrbitRuntime`.
-# `app::review`, `unit::admission` and `unit::workspace_auto` implement theirs
-# on adapters bound in `app::port`; the lower-module guard below refuses any
-# `app::review` path. The job name and filing tags
+# [ORB-23198]). `app::automation`, `app::review`, `unit::admission` and
+# `unit::workspace_auto` implement theirs on adapters bound in `app::port`;
+# the lower-module guard below refuses any `app::review` path. The job name
+# and filing tags
 # it shares with `review` and `sweep_filing` are contracts. A path, a grouped
 # tree, a `super::` chain out of `job` into any of them, or a call to an
 # inherent method they define (derived from their `impl OrbitRuntime`
@@ -1810,16 +1809,9 @@ fi
 # installation and claimed-leaf capture validation reach it only through
 # `JobExperimentPort`, and the pool they read is the
 # `contracts::ExperimentCrewPool` value.
-job_upper_modules='automation'
-if dependency_matches -n "crate::application::(${job_upper_modules})\\b" \
-  "$app_src/job" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U "crate::application::\\{[^}]*\\b(${job_upper_modules})\\b" \
-    "$app_src/job" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" job "$job_upper_modules" '' '' ||
-  ! inherent_calls_into "$app_src" job app/review '' '' "$core_src" ||
+if ! inherent_calls_into "$app_src" job app/review '' '' "$core_src" ||
   ! inherent_calls_into "$app_src" job app/automation '' '' "$core_src" ||
-  ! super_chains_into "$app_src" job 'crate::app::automation' named-path ||
-  ! super_chains_into "$app_src" job "$job_upper_modules"; then
+  ! super_chains_into "$app_src" job 'crate::app::automation' named-path; then
   echo "orbit-core job must reach review and automation through its job ports"
   fail=1
 fi
@@ -1827,7 +1819,7 @@ fi
 # Lower application modules reach `app::review` only through the ports they
 # own (`TaskReviewPort`, `ReviewAdmissionHook`, `AutomationReviewPort`), which
 # `app::review` implements on adapters bound in app::port.
-for lower_module in contracts task job automation; do
+for lower_module in contracts task job; do
   if ! super_chains_into "$app_src" "$lower_module" 'crate::app::review' named-path; then
     echo "orbit-core ${lower_module} must not name app::review; use lower-owned ports bound in app::port"
     fail=1
@@ -1871,9 +1863,9 @@ guard_upper_layer() {
     fail=1
   fi
 }
-automation_upper_calls='configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_boundary'
-guard_upper_layer automation '' "$automation_upper_calls"
-guard_upper_layer app/automation '' "$automation_upper_calls" "$core_src"
+guard_upper_layer app/automation '' \
+  'configured_pool_members|review_pool_by_os|select_review_crew|review_crew_candidates|admission_boundary' \
+  "$core_src"
 guard_upper_layer app/review '' \
   'admission_boundary|owner_completion_authority|owner_ship_contract|distributed_owner_machine_id' \
   "$core_src"
@@ -1895,7 +1887,7 @@ fi
 
 # Only the lower-owned ports reach the moved units from application code.
 # The drain, pull settlement and admission adapters are bound in app::port.
-for lower_module in contracts task job automation; do
+for lower_module in contracts task job; do
   if ! super_chains_into "$app_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
     echo "orbit-core ${lower_module} must reach higher units through ports the lower module owns"
     fail=1
@@ -1949,12 +1941,10 @@ done
 # reached, is a reintroduced edge. The downward edges from `app::auto_task`
 # stay legal.
 auto_task_path='crate::app::auto_task'
-for auto_task_consumer in automation job; do
-  if ! super_chains_into "$app_src" "$auto_task_consumer" "$auto_task_path" named-path; then
-    echo "orbit-core ${auto_task_consumer} must reach app::auto_task through its auto-task port bound in app::port"
-    fail=1
-  fi
-done
+if ! super_chains_into "$app_src" job "$auto_task_path" named-path; then
+  echo "orbit-core job must reach app::auto_task through its auto-task port bound in app::port"
+  fail=1
+fi
 if ! super_chains_into "$core_src" app/automation "$auto_task_path" named-path; then
   echo "orbit-core app::automation must reach app::auto_task through its auto-task port bound in app::port"
   fail=1
@@ -2023,16 +2013,10 @@ if [[ ! -d "$core_src/app/routine" ]]; then
   echo "dependency scan path missing: $core_src/app/routine" >&2
   fail=1
 fi
-for lower_module in automation contracts; do
-  routine_scan_tests=
-  if [[ "$lower_module" == contracts ]]; then
-    routine_scan_tests=include-tests
-  fi
-  if ! super_chains_into "$app_src" "$lower_module" 'crate::app::routine' named-path "$routine_scan_tests"; then
-    echo "orbit-core ${lower_module} must not name app::routine; use lower-owned contracts"
-    fail=1
-  fi
-done
+if ! super_chains_into "$app_src" contracts 'crate::app::routine' named-path include-tests; then
+  echo "orbit-core contracts must not name app::routine; use lower-owned contracts"
+  fail=1
+fi
 if ! super_chains_into "$core_src/app" automation 'crate::app::routine' named-path; then
   echo "orbit-core app::automation must not name app::routine; use lower-owned contracts"
   fail=1
@@ -2147,11 +2131,7 @@ done
 for retired_path in \
   "$repo_root/crates/orbit-core/src/command" \
   "$core_src/application/review" \
-  "$core_src/application/automation/condition" \
-  "$core_src/application/automation/members" \
-  "$core_src/application/automation/source" \
-  "$core_src/application/automation/explain" \
-  "$core_src/application/automation/task" \
+  "$core_src/application/automation" \
   "$repo_root/crates/orbit-runtime/src/orbit_tool_host" \
   "$repo_root/crates/orbit-runtime/src/engine/runtime_host.rs"; do
   if [[ -e "$retired_path" ]]; then
@@ -2164,7 +2144,7 @@ done
 # Core may gather authoritative facts, but must not grow a second checkpoint
 # implementation or hashing/coverage acceptance path [ORB-11331].
 if dependency_matches -n 'automation_commit\(|Sha256' \
-  "$repo_root/crates/orbit-core/src/application/automation" "$core_src/app/automation" \
+  "$core_src/app/automation" \
   --glob '*.rs' --glob '!**/tests/**'; then
   echo "Core automation must use the shared scheduling/checkpoint contract"
   fail=1

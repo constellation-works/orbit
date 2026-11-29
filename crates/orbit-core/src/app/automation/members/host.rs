@@ -1,9 +1,9 @@
 //! The state consumer's entry point and its per-evaluation caches.
 
 use crate::OrbitRuntime;
+use crate::app::automation::preparation::InstructionSnapshot;
 use crate::app::automation::source::Source;
-use crate::application::automation::preparation::InstructionSnapshot;
-use crate::application::automation::{PinOwner, consumer_key, preparation};
+use crate::app::automation::{PinOwner, consumer_key, preparation};
 use chrono::{DateTime, Utc};
 use orbit_automation::{
     AutomationError, automation_error_to_orbit,
@@ -33,9 +33,7 @@ impl<'a> Host<'a> {
             trigger,
             dry_run,
             policy: preparation::resolve_policy(runtime, Some(trigger)),
-            incidents: RefCell::new(
-                crate::application::automation::incidents::IncidentSession::new(),
-            ),
+            incidents: RefCell::new(crate::app::automation::incidents::IncidentSession::new()),
             instructions: RefCell::new(BTreeMap::new()),
             owner: RefCell::new(None),
             head: RefCell::new(None),
@@ -119,7 +117,7 @@ pub(crate) fn evaluate_with_cache(
     definition: &RoutineDefinition,
     dry_run: bool,
     now: DateTime<Utc>,
-    cache: Option<&crate::application::automation::SourceCache>,
+    cache: Option<&crate::app::automation::SourceCache>,
 ) -> Result<AutomationDiagnostic, OrbitError> {
     let trigger = definition
         .trigger

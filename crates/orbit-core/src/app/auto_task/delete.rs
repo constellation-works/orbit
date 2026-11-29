@@ -23,7 +23,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::automation::{
+use crate::app::automation::{
     ConsumerTeardown, consumer_teardown_refusals, tear_down_auto_task_consumer,
 };
 use crate::runtime::audit::system::{

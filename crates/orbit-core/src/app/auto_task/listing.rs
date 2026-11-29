@@ -13,8 +13,8 @@ use super::schedule::next_scheduled_slot;
 use super::scheduler::ListedAutoTask;
 use super::state::{AutoTaskCursor, cursor_state_path, cursor_store};
 use crate::OrbitRuntime;
+use crate::app::automation::delivery_ownership_refusal;
 use crate::app::plugin::is_listed;
-use crate::application::automation::delivery_ownership_refusal;
 use crate::application::contracts::ScheduleDisplayState;
 
 /// Why a listed definition never fires on this host. The file stays exactly
@@ -33,7 +33,7 @@ pub enum AutoTaskSkip {
 pub struct AutoTaskListingRow {
     pub listed: ListedAutoTask,
     /// The enabled state the scheduler acts on, which every listing filters
-    /// and labels by (`OrbitRuntime::auto_task_enabled`).
+    /// and labels by (`automation::auto_task_enabled`).
     pub effective_enabled: bool,
     /// Why it never fires here, if it does not.
     pub skip: Option<AutoTaskSkip>,
@@ -151,7 +151,7 @@ fn listing_row(
     cursor_state_unavailable: bool,
     now: DateTime<Utc>,
 ) -> AutoTaskListingRow {
-    let effective_enabled = rt.auto_task_enabled(&listed.definition);
+    let effective_enabled = crate::app::automation::auto_task_enabled(rt, &listed.definition);
     let (skip, skipped_reason) = match &listed.skipped_reason {
         Some(reason) => (Some(AutoTaskSkip::PluginInactive), Some(reason.clone())),
         None => match delivery_ownership_refusal(rt, &listed.definition) {

@@ -249,7 +249,7 @@ pub(in crate::adapter::tool_host) fn control(
             )?
             .into_definition(&name)?;
             json!({"enabled":d.enabled,
-                "effective_enabled":runtime.auto_task_enabled(&d)})
+                "effective_enabled":crate::app::automation::auto_task_enabled(runtime, &d)})
         }
         ("auto_task", "mint") => {
             if !boolean(&input, "acknowledge_unconditional")? {

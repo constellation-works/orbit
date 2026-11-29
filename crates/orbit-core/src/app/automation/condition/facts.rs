@@ -18,8 +18,8 @@ use orbit_types::workflow::{AutoTaskAcceptedHistory, AutoTaskDefinition, JobRunS
 use serde::Serialize;
 
 use crate::OrbitRuntime;
-use crate::application::automation::AutomationAutoTaskPort;
-use crate::application::automation::AutomationBoardPort;
+use crate::app::automation::AutomationAutoTaskPort;
+use crate::app::automation::AutomationBoardPort;
 
 /// The board-independent inputs: the definition's own minted tasks, which
 /// `board` leaves out, and its `self` history.

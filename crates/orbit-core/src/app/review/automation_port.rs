@@ -13,8 +13,8 @@ use orbit_types::workflow::automation::{AutomationState, SourcePage};
 use super::coverage::exclusions;
 use super::crew::configured_pool_members;
 use crate::OrbitRuntime;
+use crate::app::automation::AutomationReviewPort;
 use crate::app::automation::source::Source;
-use crate::application::automation::AutomationReviewPort;
 use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
 
 /// Review's implementation of the automation-owned [`AutomationReviewPort`],

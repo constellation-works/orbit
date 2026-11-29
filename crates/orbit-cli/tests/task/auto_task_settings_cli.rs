@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use orbit_common::security::release::sha256_hex;
-use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::{Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK};
 use serde_json::{Value, json};
 

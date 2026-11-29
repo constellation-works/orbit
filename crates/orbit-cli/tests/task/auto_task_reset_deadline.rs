@@ -9,7 +9,7 @@ use std::{
 
 use chrono::Utc;
 use orbit_core::app::auto_task::AutoTaskDeleteParams;
-use orbit_core::application::automation::{consumer_key, evaluate_auto_task, reset_auto_task};
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task, reset_auto_task};
 use orbit_types::workflow::automation::recovery::ResetRequest;
 
 use crate::{

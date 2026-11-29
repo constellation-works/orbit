@@ -125,8 +125,7 @@ fn clock_tick_expired_source_preserves_debt_without_running_commands() {
     let path = recording_runner(&fixture);
     let store = runtime.sqlite_store().unwrap();
     let before = [CONSUMER, SECOND].map(|name| {
-        let key =
-            orbit_core::application::automation::consumer_key(&runtime, "auto-task", name).unwrap();
+        let key = orbit_core::app::automation::consumer_key(&runtime, "auto-task", name).unwrap();
         store
             .read()
             .and_then(|snapshot| snapshot.automation().state(&key))
@@ -211,8 +210,7 @@ fn clock_tick_shares_fetch_and_each_lookup_across_consumers() {
     );
     let store = runtime.sqlite_store().unwrap();
     for name in [CONSUMER, SECOND] {
-        let key =
-            orbit_core::application::automation::consumer_key(&runtime, "auto-task", name).unwrap();
+        let key = orbit_core::app::automation::consumer_key(&runtime, "auto-task", name).unwrap();
         let state = store
             .read()
             .and_then(|snapshot| snapshot.automation().state(&key))
@@ -261,8 +259,7 @@ fn clock_tick_leaves_two_parked_consumers_with_24_obligations_untouched() {
         (CONSUMER, BatchState::Exhausted),
         (SECOND, BatchState::Failed),
     ] {
-        let key =
-            orbit_core::application::automation::consumer_key(&runtime, "auto-task", name).unwrap();
+        let key = orbit_core::app::automation::consumer_key(&runtime, "auto-task", name).unwrap();
         let mut state = store
             .read()
             .and_then(|snapshot| snapshot.automation().state(&key))

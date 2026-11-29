@@ -288,7 +288,7 @@ diagnostic, never as a fresh baseline
 
 **Decision.** Conditions are evaluated in the existing clock tick, next to routines and
 auto-tasks. They share that tick's `SourceCache`
-(`crates/orbit-core/src/application/automation/source_cache.rs`) and its deadline.
+(`crates/orbit-core/src/app/automation/source_cache.rs`) and its deadline.
 Change signals are hints that make a pass sooner or cheaper. They are never needed
 for a correct result.
 

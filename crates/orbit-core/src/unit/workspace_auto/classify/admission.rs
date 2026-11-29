@@ -456,7 +456,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
         waiting_by_reason: BTreeMap::new(),
         consecutive_idle_passes: 0,
         resource_throttle: resource.throttle.clone(),
-        task_pilot_warning: runtime.task_pilot_warning(),
+        task_pilot_warning: crate::app::automation::task_pilot_warning(runtime),
         admission_refusal: None,
         last_pass_error_code: None,
         last_pass_error: None,

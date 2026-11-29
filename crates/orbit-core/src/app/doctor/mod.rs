@@ -99,7 +99,7 @@ use crate::Core;
 use crate::OrbitRuntime;
 use crate::bootstrap::linux_sandbox_host::BwrapProbeOutcome;
 
-pub use crate::application::automation::AttemptPinCleanup;
+pub use crate::app::automation::AttemptPinCleanup;
 pub use artifact::{
     ArtifactCondition, ArtifactFinding, ArtifactHealth, ArtifactKind, ArtifactProvenance,
     inspect_definition_artifacts, remove_stale_definition_artifacts,

@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::ExplainedDefinition;
 use crate::OrbitRuntime;
-use crate::application::automation::AutomationAutoTaskPort;
+use crate::app::automation::AutomationAutoTaskPort;
 
 /// The `orbit.automation.explain` payload for `job:<name>`.
 #[derive(Debug, Serialize)]

@@ -160,7 +160,7 @@ impl MemberHost for Host<'_> {
         }
 
         // Pin the source the attempt froze so the run can still reach it later.
-        crate::application::automation::pin_attempt(&self.source(), &self.owner()?, attempt)?;
+        crate::app::automation::pin_attempt(&self.source(), &self.owner()?, attempt)?;
 
         let origin = match self.trigger.kind {
             StateTriggerKind::PreparationEligible => "preparation",
@@ -214,7 +214,7 @@ impl MemberHost for Host<'_> {
 
     fn release(&self, attempt: &MemberAttempt) {
         if let Err(error) = self.owner().and_then(|owner| {
-            crate::application::automation::release_attempt_pin(&self.source(), &owner, attempt)
+            crate::app::automation::release_attempt_pin(&self.source(), &owner, attempt)
         }) {
             tracing::warn!(
                 routine = self.routine,

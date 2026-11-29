@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use orbit_core::application::automation::{consumer_key, evaluate_routine};
+use orbit_core::app::automation::{consumer_key, evaluate_routine};
 use orbit_core::application::task::{FinalRecoveryCompletion, FinalRecoveryRequest};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;

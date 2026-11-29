@@ -20,7 +20,7 @@ pub(crate) use revision::RemoteObservation;
 #[cfg(test)]
 pub(crate) use revision::{arm_expire_source_after_next_head, clear_expired_source};
 
-use crate::application::automation::SourceCache;
+use crate::app::automation::SourceCache;
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, delivery::digest};
 use orbit_common::Env;

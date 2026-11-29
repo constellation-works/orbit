@@ -55,9 +55,7 @@ pub(crate) fn admit_pull_request(
             )
         })
         .collect::<BTreeMap<_, _>>();
-    for (task, runs) in
-        crate::application::automation::preparation::active_task_pilot_preparations(rt)?
-    {
+    for (task, runs) in crate::app::automation::active_task_pilot_preparations(rt)? {
         admission_holds.entry(task).or_insert_with(|| {
             format!(
                 "active task-pilot preparation holds it: {}",
@@ -170,7 +168,7 @@ pub(crate) fn admit_pull_request(
     }
     // Match local dispatch's expiry boost and its best-effort fallback:
     // unreadable deadlines affect ordering, never admission eligibility.
-    let expiring_tasks = match crate::application::automation::expiring_frozen_batch_tasks(
+    let expiring_tasks = match crate::app::automation::expiring_frozen_batch_tasks(
         rt,
         chrono::Utc::now(),
     ) {

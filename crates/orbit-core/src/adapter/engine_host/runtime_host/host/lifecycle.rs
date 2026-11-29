@@ -41,7 +41,7 @@ impl RunLifecycle for EngineHost<'_> {
         &self,
         request: &orbit_types::workflow::automation::DirectLandingRequest,
     ) -> Result<(), OrbitError> {
-        crate::application::automation::record_direct_landing_intent(self.runtime, request)
+        crate::app::automation::record_direct_landing_intent(self.runtime, request)
     }
 
     fn record_direct_landing(

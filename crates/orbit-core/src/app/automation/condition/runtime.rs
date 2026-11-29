@@ -6,7 +6,7 @@ use super::enable::{ConditionEnablePreview, ConditionStallCleared, enable_previe
 use super::evaluate::{ConditionDefinition, condition_consumer, condition_refusal};
 use super::status::condition_definition_for;
 use crate::OrbitRuntime;
-use crate::application::automation::AutomationAutoTaskPort;
+use crate::app::automation::AutomationAutoTaskPort;
 
 /// The enable dry run of a condition auto-task (§9): what enabling it now
 /// would baseline or fire, and whether `max_matches` refuses it. Writes

@@ -1,7 +1,7 @@
 //! Read-only diagnostics share persisted scheduler state; inspection never ticks.
 
 use crate::OrbitRuntime;
-use crate::application::automation::AutomationAutoTaskPort;
+use crate::app::automation::AutomationAutoTaskPort;
 use chrono::{DateTime, Utc};
 use orbit_automation::{AutomationError, delivery};
 use orbit_common::OrbitError;
@@ -154,7 +154,7 @@ pub fn unresolvable_delivery_branches(
         else {
             continue;
         };
-        if !runtime.auto_task_enabled(&definition)
+        if !super::auto_task_enabled(runtime, &definition)
             || !ownership::resolve(runtime, declared.owner_machine.as_deref()).owned_here
         {
             continue;
@@ -187,7 +187,7 @@ pub(crate) fn delivery_ownership_refusal(
     else {
         return None;
     };
-    if !runtime.auto_task_enabled(definition) {
+    if !super::auto_task_enabled(runtime, definition) {
         return None;
     }
 
@@ -317,7 +317,7 @@ fn inspect_auto_task_inner(
             epoch: &epoch,
             trigger: &trigger,
             ownership,
-            enabled: runtime.auto_task_enabled(definition),
+            enabled: super::auto_task_enabled(runtime, definition),
             admission_deferred,
             adopts_settings: true,
             definition: Some(definition),
@@ -327,6 +327,7 @@ fn inspect_auto_task_inner(
     )
 }
 
+#[cfg(feature = "test-support")]
 pub fn inspect_routine(
     runtime: &OrbitRuntime,
     definition: &RoutineDefinition,
