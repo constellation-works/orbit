@@ -72,12 +72,16 @@ const DESCRIBED_FAILURES: usize = 5;
 /// (`make: *** Waiting for unfinished jobs....`). The tail skips them so it
 /// ends on the failing guard's output [ORB-30432]. Make's other `make: ***`
 /// lines (`No rule to make target`, `missing separator`) are the failure
-/// itself and stay.
+/// itself and stay. The recipe-exit footer stays too when it is the only
+/// diagnostic: a silent failed recipe prints nothing else [ORB-30536].
 const TAIL_BOOKKEEPING_PREFIXES: [&str; 3] = [
     "ci-guardrails-phase:",
-    "make: *** [",
+    MAKE_RECIPE_FOOTER_PREFIX,
     "make: *** Waiting for unfinished jobs",
 ];
+
+/// Start of make's recipe-exit footer (`make: *** [Makefile:9: target] Error 1`).
+const MAKE_RECIPE_FOOTER_PREFIX: &str = "make: *** [";
 
 /// Which base a required command failed on, and the command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,9 +406,17 @@ fn is_tail_bookkeeping(line: &str) -> bool {
         .any(|prefix| line.starts_with(prefix))
 }
 
+/// Whether `line` reads as a diagnostic (`tool: message`, `path: message`)
+/// rather than a progress line such as `checking prerequisites`.
+fn is_tail_diagnostic(line: &str) -> bool {
+    line.contains(": ")
+}
+
 /// The last [`BASELINE_RED_TAIL_LINES`] non-blank lines of `output` without
 /// the trailing bookkeeping of [`TAIL_BOOKKEEPING_PREFIXES`], color codes
-/// dropped and each line bounded. Output made only of bookkeeping keeps its
+/// dropped and each line bounded. Make's recipe-exit footer stays when no
+/// other kept line is a diagnostic, so a silent failed recipe still names its
+/// target and exit status. Output made only of bookkeeping keeps its
 /// unfiltered tail.
 fn output_tail(output: &str) -> Vec<String> {
     let all = output
@@ -412,11 +424,20 @@ fn output_tail(output: &str) -> Vec<String> {
         .map(|line| strip_ansi(line).trim().to_string())
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
-    let findings = all
+    let mut findings = all
         .iter()
         .filter(|line| !is_tail_bookkeeping(line))
         .cloned()
         .collect::<Vec<_>>();
+    if !findings.is_empty() && !findings.iter().any(|line| is_tail_diagnostic(line)) {
+        findings = all
+            .iter()
+            .filter(|line| {
+                line.starts_with(MAKE_RECIPE_FOOTER_PREFIX) || !is_tail_bookkeeping(line)
+            })
+            .cloned()
+            .collect();
+    }
     let lines = if findings.is_empty() { all } else { findings };
     lines[lines.len().saturating_sub(BASELINE_RED_TAIL_LINES)..]
         .iter()

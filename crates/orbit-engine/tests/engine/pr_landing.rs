@@ -2542,6 +2542,22 @@ fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_err
             "{route}: the make error stays in the tail: {message}"
         );
     }
+    // A silent failed recipe keeps its footer beside earlier progress output.
+    let footer = "make: *** [Makefile:2: all] Error 7";
+    let command = format!(
+        "test ! -e src/feature.txt || {{ echo 'checking prerequisites' >&2; \
+         echo \"{footer}\" >&2; exit 7; }}"
+    );
+    host.require_commands(&[&command]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert!(
+            message.contains(&format!(
+                "the output ends `checking prerequisites` / `{footer}`"
+            )),
+            "{route}: the recipe footer stays in the tail: {message}"
+        );
+    }
     // Output made only of phase records keeps a non-empty tail.
     let command = "test ! -e src/feature.txt || { \
                    echo 'ci-guardrails-phase: style wall_seconds=1 exit=2' >&2; exit 2; }";
