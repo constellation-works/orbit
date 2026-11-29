@@ -40,8 +40,12 @@ impl Fixture {
         // Plugin commands report resolved paths (a plugin root, a skill link's
         // target, the workspace a render names), and the assertions compare
         // them with these, so root the fixture at a resolved temp directory.
-        // The default macOS one sits behind the `/var` symlink.
-        let temp = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("tempdir");
+        // The default macOS one sits behind the `/var` symlink. The prefix also
+        // exercises path arguments with whitespace in every plugin scenario.
+        let temp = tempfile::Builder::new()
+            .prefix("temp with space ")
+            .tempdir_in(test_env::canonical_temp_dir())
+            .expect("tempdir");
         let home = temp.path().join("home");
         let work = temp.path().join("work");
         if marked_ancestor {
