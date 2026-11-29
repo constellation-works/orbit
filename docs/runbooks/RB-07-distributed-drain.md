@@ -588,10 +588,13 @@ orbit workspace role <workspace-id> replica --owner <owner-machine-id>
 A checkout that is registered as an owner cannot be rebound in place: both
 commands refuse with "refusing to rebind". Once its drains are quiet, drop the
 registration (registry only; `.orbit` and its tasks stay) and register it again:
+Capture its name with `orbit workspace show` before removal. Reuse that name
+with `--name` during replica registration; when it was initialized without
+`--name`, use the checkout directory name.
 
 ```bash
 ORBIT_OPERATOR=1 orbit workspace remove <workspace-id>
-orbit workspace init --role replica --owner <owner-machine-id>
+orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>
 ```
 
 Check the replica with `orbit workspace readiness` (`--json` for the report

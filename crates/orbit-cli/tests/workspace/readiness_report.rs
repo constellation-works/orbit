@@ -44,6 +44,14 @@ impl Fixture {
     /// A checkout whose `origin` is `origin`, or a local bare repository
     /// when `None`, registered with `workspace`.
     fn new(origin: Option<&str>, workspace: &[&str]) -> Self {
+        Self::with_workspace_name(origin, Some("readiness"), workspace)
+    }
+
+    fn with_workspace_name(
+        origin: Option<&str>,
+        workspace_name: Option<&str>,
+        workspace: &[&str],
+    ) -> Self {
         let root = tempdir().expect("fixture root");
         let home = root.path().join("home");
         let repo = root.path().join("repo");
@@ -71,7 +79,10 @@ impl Fixture {
             "--task-prefix",
             "RDY",
         ]);
-        let mut args = vec!["workspace", "init", "--name", "readiness"];
+        let mut args = vec!["workspace", "init"];
+        if let Some(name) = workspace_name {
+            args.extend_from_slice(&["--name", name]);
+        }
         args.extend_from_slice(workspace);
         assert!(
             fixture.orbit(&args).status.success(),
@@ -625,6 +636,7 @@ fn a_deregistered_checkout_with_retained_state_is_refused_as_unregistered_not_as
         Some("https://github.com/example/readiness.git"),
         &["--role", "replica", "--owner", OWNER_MACHINE],
     );
+    let original_workspace = replica.json(&["workspace", "show", "--json"])["workspace"].clone();
     assert!(replica.orbit(&["task", "list"]).status.success());
     let removed = replica.orbit_with(
         &replica.repo,
@@ -645,13 +657,37 @@ fn a_deregistered_checkout_with_retained_state_is_refused_as_unregistered_not_as
         .or_else(|_| serde_json::from_slice(&output.stdout))
         .expect("one JSON error");
     assert!(
+        error["error"].as_str().unwrap().contains(
+            "orbit workspace init --role replica --name <original-workspace-name> --owner"
+        ),
+        "{error}"
+    );
+    assert!(
         error["error"]
             .as_str()
             .unwrap()
-            .contains("orbit workspace init --role replica --owner <owner-machine-id>"),
+            .contains("Reuse the original `--name` value"),
         "{error}"
     );
     assert_eq!(changed(&before, &replica.state()), Vec::<PathBuf>::new());
+
+    let recovered = replica.orbit(&[
+        "workspace",
+        "init",
+        "--role",
+        "replica",
+        "--name",
+        "readiness",
+        "--owner",
+        OWNER_MACHINE,
+        "--format",
+        "json",
+    ]);
+    assert!(recovered.status.success(), "{recovered:?}");
+    let recovered: Value = serde_json::from_slice(&recovered.stdout).expect("init JSON");
+    assert_eq!(recovered["id"], original_workspace["id"]);
+    assert_eq!(recovered["name"], original_workspace["name"]);
+    assert_eq!(recovered["role"], "replica");
 
     // A fresh checkout on the same host never reaches that refusal.
     let fresh = replica.home.parent().expect("fixture root").join("fresh");
@@ -662,6 +698,40 @@ fn a_deregistered_checkout_with_retained_state_is_refused_as_unregistered_not_as
     assert!(!output.status.success(), "{output:?}");
     let error: Value = serde_json::from_slice(&output.stderr).expect("one JSON error");
     assert_eq!(error["code"], "workspace_error", "{error}");
+}
+
+#[test]
+fn a_deregistered_checkout_using_its_directory_name_can_be_reregistered_without_name() {
+    let replica = Fixture::with_workspace_name(
+        Some("https://github.com/example/readiness.git"),
+        None,
+        &["--role", "replica", "--owner", OWNER_MACHINE],
+    );
+    let original_workspace = replica.json(&["workspace", "show", "--json"])["workspace"].clone();
+    assert_eq!(original_workspace["name"], "repo");
+
+    let removed = replica.orbit_with(
+        &replica.repo,
+        &["workspace", "remove", "repo"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert!(removed.status.success(), "{removed:?}");
+
+    let recovered = replica.orbit(&[
+        "workspace",
+        "init",
+        "--role",
+        "replica",
+        "--owner",
+        OWNER_MACHINE,
+        "--format",
+        "json",
+    ]);
+    assert!(recovered.status.success(), "{recovered:?}");
+    let recovered: Value = serde_json::from_slice(&recovered.stdout).expect("init JSON");
+    assert_eq!(recovered["id"], original_workspace["id"]);
+    assert_eq!(recovered["name"], original_workspace["name"]);
+    assert_eq!(recovered["role"], "replica");
 }
 
 /// The refusal a failed `workspace readiness --json` writes, as one JSON error.
