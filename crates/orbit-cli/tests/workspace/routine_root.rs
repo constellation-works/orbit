@@ -176,7 +176,9 @@ fn routine_list_preserves_unchanged_registry_modification_time() {
 }
 
 /// NEXT DUE and LAST FIRE read in the CLI's short UTC form whatever the host
-/// zone, so one row never mixes zones [ORB-14709].
+/// zone, so one row never mixes zones [ORB-14709]. `routine show` of the same
+/// routine reads its due, fire, pause and breaker instants the same way
+/// [ORB-30444].
 fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
     let fixture = Fixture::initialized();
     let root_arg = fixture.root.to_string_lossy().into_owned();
@@ -239,6 +241,125 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
     assert!(
         row.contains(&format!("succeeded @ {last_fire}")),
         "the UTC fire reads in short UTC whatever the host zone ({last_fire}):\n{row}"
+    );
+
+    // The detail view reads the list's clock: the due time, the fire, the
+    // pause and the breaker event are short UTC in the same host zone, and its
+    // JSON keeps the full instants. The token slot is not a time, so it prints
+    // as recorded.
+    let database =
+        rusqlite::Connection::open(fixture.root.join("orbit.db")).expect("host database");
+    database
+        .execute(
+            "INSERT INTO routine_breaker_events (routine_name, event, actor, detail, run_id, at) \
+             VALUES (?1, 'tripped', 'sweep', 'timeout', 'jrun-zone-fixture', '2026-01-15T08:00:00+00:00')",
+            [&scheduled],
+        )
+        .expect("record a breaker event");
+    database
+        .execute(
+            "INSERT INTO routine_fires (routine_name, slot, attempt, state, run_id, source_workspace, created_at, updated_at) \
+             VALUES (?1, 'manual-token', 1, 'succeeded', 'jrun-token-fixture', 'routine-root', \
+                     '2026-01-15T08:02:00+00:00', '2026-01-15T08:02:00+00:00')",
+            [&scheduled],
+        )
+        .expect("record a fire with a non-time slot");
+    drop(database);
+    run_success(
+        &fixture.repo,
+        &fixture.home,
+        &["--root", &root_arg, "routine", "pause", &scheduled],
+        None,
+    );
+
+    let show_args = [
+        "--root",
+        root_arg.as_str(),
+        "routine",
+        "show",
+        scheduled.as_str(),
+    ];
+    let detail = run_text_with_env(
+        &fixture.repo,
+        &fixture.home,
+        &show_args,
+        None,
+        &[("TZ", "Asia/Kolkata")],
+    );
+    // The cron projects in the host zone, so the JSON run takes the same zone
+    // as the text runs and compares the same occurrence.
+    let detail_json = run_json_with_env(
+        &fixture.repo,
+        &fixture.home,
+        &[show_args.as_slice(), &["--format", "json"]].concat(),
+        None,
+        &[("TZ", "Asia/Kolkata")],
+    );
+    let detail_next_due = detail_json["next_due"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a full next_due instant in the detail JSON: {detail_json}"));
+    let paused_at = detail_json["paused_at"]
+        .as_str()
+        .unwrap_or_else(|| panic!("a full paused_at instant in the detail JSON: {detail_json}"));
+    let breaker_short = crate::short_time::short_utc_str("2026-01-15T08:00:00+00:00");
+    let next_due = next_due.trim();
+
+    assert_eq!(
+        next_due,
+        crate::short_time::short_utc_str(detail_next_due),
+        "detail and list show the same next occurrence in short UTC:\n{detail}"
+    );
+    assert!(
+        detail
+            .lines()
+            .any(|line| line == format!("Next due: {next_due}")),
+        "detail's Next due reads in short UTC like the list's NEXT DUE:\n{detail}"
+    );
+    assert!(
+        detail.contains(&format!(
+            "Paused: yes (since {})",
+            crate::short_time::short_utc_str(paused_at)
+        )),
+        "the pause reads in short UTC:\n{detail}"
+    );
+    assert!(
+        detail.contains(&format!(
+            "  [tripped] {breaker_short} by sweep (timeout) run jrun-zone-fixture"
+        )),
+        "the breaker event reads in short UTC:\n{detail}"
+    );
+    assert!(
+        detail.contains(&format!(
+            "[succeeded] slot {last_fire} attempt 1 run jrun-zone-fixture"
+        )),
+        "the UTC fire reads in short UTC in the detail:\n{detail}"
+    );
+    assert!(
+        detail.contains("[succeeded] slot manual-token attempt 1 run jrun-token-fixture"),
+        "a non-time slot prints as recorded:\n{detail}"
+    );
+    assert!(
+        regex::Regex::new(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
+            .expect("full instant pattern")
+            .is_match(detail_next_due),
+        "structured next_due keeps the full instant: {detail_next_due}"
+    );
+    assert_eq!(
+        detail_json["breaker_events"][0]["at"], "2026-01-15T08:00:00+00:00",
+        "structured breaker event keeps the full instant"
+    );
+    let json_fires = detail_json["recent_fires"]
+        .as_array()
+        .expect("recent fires in the detail JSON");
+    assert!(
+        json_fires
+            .iter()
+            .any(|fire| fire["slot"] == "2026-01-15T08:00:00+00:00"),
+        "structured recent fire keeps the full slot instant: {detail_json}"
+    );
+    assert!(
+        json_fires.iter().any(|fire| fire["slot"] == "manual-token"),
+        "structured recent fire keeps the non-time slot as recorded: {detail_json}"
     );
     assert_home_empty(&fixture.home);
 }
@@ -715,6 +836,16 @@ fn run_success(cwd: &Path, home: &Path, args: &[&str], orbit_root: Option<&Path>
 }
 
 fn run_json(cwd: &Path, home: &Path, args: &[&str], orbit_root: Option<&Path>) -> Value {
+    run_json_with_env(cwd, home, args, orbit_root, &[])
+}
+
+fn run_json_with_env(
+    cwd: &Path,
+    home: &Path,
+    args: &[&str],
+    orbit_root: Option<&Path>,
+    envs: &[(&str, &str)],
+) -> Value {
     let mut command = cargo_bin_cmd!("orbit");
     test_env::clear_inherited_authority(|name| {
         command.env_remove(name);
@@ -722,7 +853,8 @@ fn run_json(cwd: &Path, home: &Path, args: &[&str], orbit_root: Option<&Path>) -
     command
         .current_dir(cwd)
         .env("HOME", home)
-        .env("USERPROFILE", home);
+        .env("USERPROFILE", home)
+        .envs(envs.iter().copied());
     if let Some(root) = orbit_root {
         command.env("ORBIT_ROOT", root);
     }

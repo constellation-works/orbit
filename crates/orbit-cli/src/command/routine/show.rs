@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crate::command::{CommandOut, Payload};
+use crate::output::common::timestamp::short_utc_str;
 use clap::Args;
 use orbit_cmd::registry_routines::routine_statuses;
 use orbit_common::OrbitError;
@@ -195,7 +196,7 @@ impl RoutineShowArgs {
             status
                 .paused_at
                 .as_deref()
-                .map(|at| format!("yes (since {at})"))
+                .map(|at| format!("yes (since {})", short_utc_str(at)))
                 .unwrap_or_else(|| "no".to_string())
         );
         let _ = writeln!(
@@ -209,7 +210,10 @@ impl RoutineShowArgs {
             let _ = writeln!(
                 out,
                 "Next due: {}",
-                status.next_due.as_deref().unwrap_or("unknown")
+                status
+                    .next_due
+                    .as_deref()
+                    .map_or_else(|| "unknown".to_string(), short_utc_str)
             );
         }
         if let Some(notice) = super::list::tripped_notice(status) {
@@ -236,7 +240,11 @@ impl RoutineShowArgs {
                 let _ = writeln!(
                     out,
                     "  [{}] {} by {}{}{}",
-                    event.event, event.at, event.actor, detail, run
+                    event.event,
+                    short_utc_str(&event.at),
+                    event.actor,
+                    detail,
+                    run
                 );
             }
         }
@@ -259,7 +267,7 @@ impl RoutineShowArgs {
                     out,
                     "  [{}] slot {} attempt {}{}{}",
                     fire.state.as_str(),
-                    fire.slot,
+                    short_utc_str(&fire.slot),
                     fire.attempt,
                     run,
                     detail
