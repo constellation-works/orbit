@@ -1,9 +1,9 @@
 //! Regression checks for the retired provider lanes (ORB-18096).
 
-use super::lib::{roots, write_config};
-
-use crate::ResolvedConfig;
 use tempfile::tempdir;
+
+use super::lib::{roots, write_config};
+use crate::ResolvedConfig;
 
 #[test]
 fn crew_naming_a_retired_provider_fails_with_named_refusal() {

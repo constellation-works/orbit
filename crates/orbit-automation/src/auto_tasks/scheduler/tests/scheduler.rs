@@ -1,8 +1,3 @@
-use crate::auto_tasks::loader::auto_tasks_dir;
-use crate::auto_tasks::scheduler::{
-    AutoTaskDispatch, ChangeProbe, SchedulerFault, SchedulerOptions, inject_scheduler_fault,
-    run_auto_task_scheduler_at, set_admission_overlap_barrier, set_after_load_barriers,
-};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_store::compose::auto_task::{cursor_state_path, cursor_store};
@@ -14,6 +9,12 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use tempfile::tempdir;
+
+use crate::auto_tasks::loader::auto_tasks_dir;
+use crate::auto_tasks::scheduler::{
+    AutoTaskDispatch, ChangeProbe, SchedulerFault, SchedulerOptions, inject_scheduler_fault,
+    run_auto_task_scheduler_at, set_admission_overlap_barrier, set_after_load_barriers,
+};
 
 struct TestDispatch {
     definition_root: PathBuf,

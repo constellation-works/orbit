@@ -1,14 +1,12 @@
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Component, Path};
 
-use serde_json::Value;
-
+use super::pattern::redact_all;
 use crate::error::FrictionNotLocal;
 use crate::{
     ArtifactOrigin, DependencyNotDelivered, OrbitError, RecoverableVcsConflict, WorkspaceClaimHeld,
 };
-
-use super::pattern::redact_all;
 
 /// Scrub sensitive environment values and known secret patterns from JSON strings.
 ///

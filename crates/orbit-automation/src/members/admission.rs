@@ -1,13 +1,14 @@
 //! Acknowledge a claimed member attempt with Core, or retire it as failed input.
 
+use orbit_store::Store;
+use orbit_types::workflow::automation::{members::*, *};
+use std::collections::BTreeSet;
+
 use super::evaluate::{active_batch, diagnostic_with_batch, member_state};
 use super::observe::{CAPACITY, retire_superseded};
 use super::{MemberAdmission, MemberHost};
 use crate::checkpoint::commit;
 use crate::{AutomationError, DeferredReason};
-use orbit_store::Store;
-use orbit_types::workflow::automation::{members::*, *};
-use std::collections::BTreeSet;
 
 /// Acknowledge the active attempt with Core. `batch` carries the due reasons
 /// of a claim made this pass; a resumed claim reports its members as admitted.

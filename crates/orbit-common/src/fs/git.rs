@@ -1,13 +1,12 @@
-use crate::env_vars;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::OrbitError;
-use crate::process::run_bounded_capped;
-
 use super::io::{try_with_exclusive_file_lock, with_exclusive_file_lock};
+use crate::OrbitError;
+use crate::env_vars;
+use crate::process::run_bounded_capped;
 
 /// Lock file inside the git common directory that serializes Orbit-owned
 /// updates of remote-tracking refs.

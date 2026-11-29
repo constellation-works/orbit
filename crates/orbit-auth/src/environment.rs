@@ -86,11 +86,10 @@ mod platform {
     }
 }
 
+use orbit_common::OrbitError;
 use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
-
-use orbit_common::OrbitError;
 
 /// The account the operator becomes to run listener-user commands, by
 /// convention.

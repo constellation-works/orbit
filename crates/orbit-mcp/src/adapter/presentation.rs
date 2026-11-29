@@ -1,6 +1,10 @@
 //! Adapter-owned desktop entrypoints and static MCP Apps resource.
 //! All data and mutation authority remains behind McpHost.
 
+use orbit_common::OrbitError;
+use orbit_types::tool::{McpPresentationRead, McpToolDefinition, mcp_advertised_tool_name};
+use rmcp::model::{MetaObject, Resource, ResourceContents, Tool, ToolAnnotations};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -9,10 +13,6 @@ use crate::presentation_definition::{
     PRESENTATION_ACTIONS, PRESENTATION_TOOL_NAME, PRESENTATION_TOOL_TITLE, PresentationKind,
     is_presentation_tool, presentation_action,
 };
-use orbit_common::OrbitError;
-use orbit_types::tool::{McpPresentationRead, McpToolDefinition, mcp_advertised_tool_name};
-use rmcp::model::{MetaObject, Resource, ResourceContents, Tool, ToolAnnotations};
-use serde_json::{Value, json};
 
 pub(super) const RESOURCE_URI: &str = "ui://orbit/control-center/v1/index.html";
 const MIME: &str = "text/html;profile=mcp-app";

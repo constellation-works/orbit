@@ -24,8 +24,6 @@ mod error;
 mod pattern;
 mod values;
 
-pub use values::redact_secret_values_text;
-
 pub use env::{
     init_process_redaction, is_sensitive_env_name, redact_sensitive_env_bytes,
     redact_sensitive_env_json, redact_sensitive_env_text,
@@ -38,3 +36,4 @@ pub use pattern::{
     PatternRedactor, argv_redactor, is_high_confidence_single_token_credential, redact_all,
     redact_all_bytes,
 };
+pub use values::redact_secret_values_text;

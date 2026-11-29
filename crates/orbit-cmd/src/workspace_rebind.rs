@@ -1,7 +1,5 @@
 //! Host-local checkout relocation, with a durable decision before projections.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::{git::run_git, io::atomic_write_text};
 use orbit_common::observability::audit_id::audit_execution_id;
@@ -16,6 +14,7 @@ use orbit_store::maintenance::task_registry::{
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::workspace::{WorkspaceCheckout, git_remotes_equivalent};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 const PENDING_REBIND: &str = "workspace-rebind-pending.json";
 

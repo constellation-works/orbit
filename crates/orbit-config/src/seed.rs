@@ -13,13 +13,12 @@
 //! built-in crews; init never invents a `custom` crew table whose only
 //! purpose is to be pointed at.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::write_text_with_parent;
 use orbit_types::identity::{Crew, crew_reference_base, resolve_crew};
 use orbit_types::workflow::ShipMode;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::crew_defaults::builtin_default_crews;
 use crate::layering::WORKSPACE_REPLACE_ONLY_KEYS;

@@ -1,11 +1,13 @@
-/// The environment variable a shell reads its attention wait grant from.
-/// A flag would put the token in the process list.
-pub use crate::env_vars::ORBIT_ATTENTION_WAIT_TOKEN as ATTENTION_WAIT_TOKEN_ENV;
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, mcp_only, operation_registry,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
+/// The environment variable a shell reads its attention wait grant from.
+/// A flag would put the token in the process list.
+pub use crate::env_vars::ORBIT_ATTENTION_WAIT_TOKEN as ATTENTION_WAIT_TOKEN_ENV;
 
 /// The MCP client name the federated aggregator initializes its hops with.
 /// A destination honours `candidate_read` only from a session that names it.

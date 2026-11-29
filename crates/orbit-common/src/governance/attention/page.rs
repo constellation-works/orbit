@@ -1,7 +1,7 @@
 //! The public response: ordering, delta cursor and limit, applied once by the
 //! outermost responder (one host's local call, or the federated aggregator
 //! after it merged every destination's candidate set).
-use super::cursor;
+
 use chrono::{DateTime, Utc};
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
@@ -10,6 +10,8 @@ use orbit_types::tool::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+
+use super::cursor;
 
 /// The cap on hashes one cursor carries; older entries beyond it are dropped.
 const CURSOR_SEEN_CAP: usize = 1000;

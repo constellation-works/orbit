@@ -1,17 +1,15 @@
 //! launchd loading, program inspection and sweep health.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::path::home_dir;
+use std::path::{Path, PathBuf};
 
+use super::{manager_error, query};
 use crate::inspect::{
     ClockUnitVerdict, RunningBinary, inspect_clock_unit_at, probe_program_version,
 };
 use crate::manager::{ClockCommandRunner, ClockPlatform, ManagerCommand, ManagerCommandOutput};
 use crate::settings::LAUNCHD_LABEL;
-
-use super::{manager_error, query};
 
 /// Host facts the launchd health checks need, injected so tests can drive a
 /// missing program or a penalty-boxed agent without a real macOS host.

@@ -7,10 +7,11 @@ mod observe;
 pub mod preparation;
 mod reconcile;
 
-use crate::AutomationError;
 use chrono::{DateTime, Utc};
 use orbit_types::workflow::automation::{members::*, *};
 use std::collections::{BTreeMap, BTreeSet};
+
+use crate::AutomationError;
 
 pub use evaluate::evaluate;
 

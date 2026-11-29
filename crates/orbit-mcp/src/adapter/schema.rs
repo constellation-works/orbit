@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use orbit_common::governance::friction::{DEFAULT_FRICTION_TAGS, FRICTION_TITLE_MAX_CHARS};
 use orbit_common::governance::tool_schema::tool_input_schema_for;
 use orbit_types::tool::{
@@ -8,6 +6,7 @@ use orbit_types::tool::{
 };
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use super::name_map::sanitize_tool_name;
 

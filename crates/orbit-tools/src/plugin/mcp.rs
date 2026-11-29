@@ -22,17 +22,16 @@
 //! Only the map of sessions is behind the backend's own lock; each session
 //! has its own, so one caller's slow call does not hold up another session.
 
+use orbit_common::OrbitError;
+use orbit_common::process::OwnedChild;
+use orbit_exec::{EnvironmentMode, ExecRequest, Sandbox, StdinMode};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::ChildStdin;
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
-use orbit_common::process::OwnedChild;
-use orbit_exec::{EnvironmentMode, ExecRequest, Sandbox, StdinMode};
-use serde_json::{Value, json};
 
 use super::backend::PluginBackendSpec;
 use super::callback::PluginCallbackSession;

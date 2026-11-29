@@ -1,9 +1,10 @@
 //! Operator waivers for settled failed or exhausted batches.
 
-use crate::{AutomationError, DeferredReason, checkpoint};
 use chrono::{DateTime, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation::*;
+
+use crate::{AutomationError, DeferredReason, checkpoint};
 
 /// Waive only settled failed/exhausted work; retain its code as a coverage gap.
 pub fn waive(

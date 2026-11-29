@@ -7,13 +7,12 @@
 //! and worktree GC until they exit, so the record keeps its reason for
 //! `orbit doctor` and every refused tick says so.
 
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
 
 use super::paths::{CLOCK_HOLD, validated_generation_record_path, validated_generation_root};
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};

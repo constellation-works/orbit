@@ -17,9 +17,6 @@
 //! There is deliberately no trust-on-first-use fallback — the first fetch is
 //! exactly the one whoever controls the URL would tamper with.
 
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-
 use orbit_common::fs::archive::{BoundedReader, member_path_refusal};
 use orbit_common::observability::logging::format_error_chain;
 use orbit_common::security::child_env::allowlisted_child_env;
@@ -32,6 +29,8 @@ use orbit_types::plugin::{
     MANIFEST_FILE_NAME, PLUGIN_DIR_NAME, is_full_commit_id, parse_archive_digest, plugin_root_in,
     remote_archive_source,
 };
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 use super::loader::{plugin_symlink_refusal, refuse_plugin_tree_symlinks};
 use crate::TIMEOUT_LONG_MS;

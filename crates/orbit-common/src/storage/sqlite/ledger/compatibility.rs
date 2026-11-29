@@ -1,11 +1,11 @@
-use crate::storage::sqlite::sqlite_error;
-use crate::{OrbitError, StorageLayer};
 use rusqlite::{Connection, params};
 
 use super::{LedgeredDatabase, Migration};
 use crate::storage::compatibility::{
     CompatibilityRecord, CompatibilityRefusal, ForwardCompatibleOpen, evaluate_newer_state,
 };
+use crate::storage::sqlite::sqlite_error;
+use crate::{OrbitError, StorageLayer};
 
 /// `schema_meta` key carrying the forward-compatibility record (ORB-12434).
 /// Deliberately outside the `migration.v<NNNN>` namespace the ledger scans.

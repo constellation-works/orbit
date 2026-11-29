@@ -1,7 +1,6 @@
+use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
-
-use serde::Serialize;
 
 use super::holders::{FileLockHolderInfo, describe_shared_holders};
 

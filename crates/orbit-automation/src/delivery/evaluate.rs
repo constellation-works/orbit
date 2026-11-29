@@ -1,13 +1,14 @@
 //! One evaluation pass: baseline, reconcile, observe, then admit what is due.
 
+use orbit_store::Store;
+use orbit_types::workflow::automation;
+use orbit_types::workflow::automation::*;
+
 use super::adopt::{Adoption, adopt};
 use super::reconcile::{reconcile, retire_covered_prefix};
 use super::{DEFINITION_CHANGED, DeliveryHost, Evaluation, input_digest, observe, stall};
 use crate::checkpoint::{commit, diagnostic};
 use crate::{AutomationError, DeferredReason};
-use orbit_store::Store;
-use orbit_types::workflow::automation;
-use orbit_types::workflow::automation::*;
 
 /// What admitting the claimed attempt left behind.
 enum Admission {

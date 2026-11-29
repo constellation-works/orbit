@@ -1,11 +1,10 @@
 //! Global-over-workspace layering.
 
+use orbit_config::ConfigRoots;
+use orbit_config::{ConfigSnapshot, ResolvedConfig};
 use tempfile::tempdir;
 
 use super::default_crew_write_config;
-use orbit_config::ConfigRoots;
-
-use orbit_config::{ConfigSnapshot, ResolvedConfig};
 
 #[test]
 fn workspace_file_does_not_inherit_security_relevant_global_keys() {

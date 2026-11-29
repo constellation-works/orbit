@@ -1,8 +1,8 @@
-use super::review_layers_write_config;
 use orbit_config::ConfigRoots;
-
 use orbit_config::ResolvedConfig;
 use tempfile::tempdir;
+
+use super::review_layers_write_config;
 
 const IDENTITY: &str =
     "[machine]\nid = \"hm_0123456789abcdef\"\nname = \"dk-server-1\"\ntask_prefix = \"DE\"\n";

@@ -7,14 +7,16 @@
 //! poster class (operator, orchestrator or agent) is derived from the
 //! caller's session in core, never from input, which is why post and close
 //! refuse unknown fields.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+use serde_json::{Value, json};
+
 use crate::governance::operation::{
     CliArgKind, CliConstraint, CliHelp, Effect, EnumValue, NounSpec, OperationInput, OperationSpec,
     ParamSpec, ParamType, ToolOnlyRegistration, UnknownFields, both, cli_only, free_text, mcp_only,
     operation_registry, required,
 };
 use crate::{NoticeRefusalCode, OrbitError};
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-use serde_json::{Value, json};
 
 /// The fleet-notice noun's shared declaration.
 pub const NOTICE: NounSpec<NoticeVerb> = NounSpec {

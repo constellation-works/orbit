@@ -2,9 +2,6 @@
 //! client files, registered workspaces' routines, browser kit, task-store
 //! partitions and service environments.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use orbit_common::{Env, OrbitError};
 use orbit_core::app::doctor::{
     BrowserKit, Host, KitProblem, OrphanTaskStoreRemoval, TaskStorePartition, TaskStorePartitions,
@@ -14,6 +11,8 @@ use orbit_core::app::host::KitLayout;
 use orbit_core::app::host::browser_kit;
 use orbit_core::app::routine::RoutineStatusReport;
 use orbit_types::identity::CrewEnvVar;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::task_store::{
     UnclaimedPartition, inspect_task_store_partitions, remove_unclaimed_task_stores,

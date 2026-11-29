@@ -1,11 +1,10 @@
 //! Render and install the platform clock unit, and the sweep log it writes to.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::fs::path::home_dir;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::converge::clear_clock_reload_pending;
 use super::manager::{ClockCommandRunner, ClockPlatform, ManagerCommand, NativeClockCommandRunner};

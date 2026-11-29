@@ -1,10 +1,9 @@
 //! Complete-frame stdout writes and flushed-response accounting.
 
+use rmcp::model::{ErrorData, ServerJsonRpcMessage};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
-
-use rmcp::model::{ErrorData, ServerJsonRpcMessage};
 use tokio::io::AsyncWrite;
 
 use super::tracking;

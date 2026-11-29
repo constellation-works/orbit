@@ -1,7 +1,8 @@
 //! Parsing of RFC 3339 timestamps read back from stored records.
 
-use crate::OrbitError;
 use chrono::{DateTime, Utc};
+
+use crate::OrbitError;
 
 /// Parses an RFC 3339 timestamp read from a stored record, as UTC.
 pub fn parse_stored_timestamp(raw: &str) -> Result<DateTime<Utc>, OrbitError> {

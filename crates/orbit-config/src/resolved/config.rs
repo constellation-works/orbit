@@ -1,10 +1,9 @@
 //! Resolved configuration construction and admitted consumer settings.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::identity::{Crew, HumanCrew};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::compatibility::{
     CompatibilityKeys, deprecated_keys_present, reject_retired_backend_overrides,

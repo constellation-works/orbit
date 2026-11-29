@@ -11,12 +11,11 @@
 //! scratch `RUSTUP_HOME` and must keep working. An install whose resolved root
 //! is outside the workspace (the usual `~/.rustup`) is unchanged.
 
+use orbit_common::OrbitError;
 use orbit_common::env_vars;
+use orbit_common::tracing;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-
-use orbit_common::OrbitError;
-use orbit_common::tracing;
 
 const DENY_MODIFY_RULE: &str = "**/*.env.*";
 const DOCS_RELATIVE: &str = "share/doc/rust/html/core/macro.env.html";

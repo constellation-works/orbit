@@ -1,5 +1,6 @@
-use super::default_crew_write_config;
 use orbit_config::ConfigRoots;
+
+use super::default_crew_write_config;
 
 /// `workflow.purpose_crews.final_recovery` as one load admits it from `config.toml`.
 fn final_recovery_pool(body: &str) -> Result<Vec<String>, String> {

@@ -11,10 +11,10 @@ use std::io;
 use std::process::{Child, ExitStatus};
 use std::rc::Rc;
 use std::time::Duration;
+use wait_timeout::ChildExt;
 
 #[cfg(all(test, unix))]
 use crate::OrbitError;
-use wait_timeout::ChildExt;
 
 /// How long supervision sleeps between polls of an injected wait hook that
 /// reports the child still running.

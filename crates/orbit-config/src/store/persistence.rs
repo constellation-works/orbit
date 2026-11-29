@@ -1,10 +1,9 @@
 //! Config store ownership, locking and atomic persistence.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text, create_private_dir_all, with_exclusive_file_lock};
 use orbit_common::security::redaction::redact_home_dir;
+use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item};
 
 use crate::ConfigRoots;

@@ -8,10 +8,6 @@
 //!
 //! It adds no dependency edge — `orbit-cmd` already joins Core to Registry.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-
 use orbit_common::{Env, OrbitError};
 use orbit_core::app::workspace::Opening;
 use orbit_registry::workspace_registry;
@@ -20,6 +16,9 @@ use orbit_runtime::workspace::catalog::{
     FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
 };
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry, WorkspaceStatus};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::registry_runtime::RegisteredRuntimeFactory;
 

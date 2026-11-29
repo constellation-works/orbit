@@ -1,13 +1,12 @@
 //! Retired configuration keys, migration refusals and compatibility warnings.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_types::workflow::activity_job::{
     RETIRED_BACKEND_MIGRATION, RETIRED_PROVIDER_MIGRATION, check_retired_backend_value,
     retired_provider_id,
 };
+use std::path::Path;
 
 use crate::config_document;
 use crate::registry;

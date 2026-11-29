@@ -40,16 +40,13 @@ mod tracking;
 mod unix;
 mod writer;
 
-use std::path::PathBuf;
-
 use rmcp::model::InitializeRequestParams;
+use std::path::PathBuf;
 
 pub use lifecycle::stdin_supports_handover;
 pub(crate) use lifecycle::{lifecycle_interval, resumed_session, serve};
-
 /// Carries a resumed session's state into the replacement image.
 pub use orbit_common::env_vars::ORBIT_MCP_RESUME as RESUME_ENV;
-
 /// Debug-build fixture only. Milliseconds between stdio lifecycle checks.
 /// Release builds keep the two-second budget whatever this says. Values
 /// outside 20ms..=2s are ignored so a fixture can only shorten the tick.

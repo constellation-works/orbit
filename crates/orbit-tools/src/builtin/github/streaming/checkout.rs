@@ -1,7 +1,6 @@
-use std::collections::{HashMap, HashSet};
-
 use orbit_common::security::redaction::redact_all;
 use orbit_common::text::ceil_char_boundary;
+use std::collections::{HashMap, HashSet};
 
 use super::model::{
     CHECKOUT_MARKERS, CheckoutEvidence, MAX_CHECKOUT_EVIDENCE_LINE_BYTES, MAX_SHA_LEN, MIN_SHA_LEN,

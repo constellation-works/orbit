@@ -1,6 +1,7 @@
-use crate::providers::common::render_prompt_with_embedded_envelope;
 use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
 use orbit_types::identity::ReasoningEffort;
+
+use crate::providers::common::render_prompt_with_embedded_envelope;
 
 pub(crate) struct CodexCliTransport {
     model: Option<String>,

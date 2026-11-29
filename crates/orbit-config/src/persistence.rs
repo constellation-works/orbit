@@ -1,9 +1,8 @@
 //! Resolved persistent artifact store paths derived from explicit roots; imports `orbit-types` only.
 
-use std::path::{Path, PathBuf};
-
 use orbit_types::workspace::WorkspacePaths;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 /// Holds the resolved paths for all persistent artifact stores.
 ///

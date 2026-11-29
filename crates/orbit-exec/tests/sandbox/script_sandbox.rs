@@ -416,15 +416,14 @@ mod macos {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::path::{Path, PathBuf};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::time::Duration;
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 use orbit_exec::{
     ScriptRunEnd, ScriptSandboxNetwork, ScriptSandboxRequest, ScriptSandboxSpec,
     run_script_sandboxed,
 };
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::time::Duration;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn script_sandbox_available(test: &str) -> bool {

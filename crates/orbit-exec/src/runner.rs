@@ -1,16 +1,15 @@
 //! Subprocess execution request (`ExecRequest`), environment/stdin modes, and `run_process` entry points; imports `process`, `sandbox`, `supervision`, `orbit-common`, and `orbit-types`.
 
+use orbit_common::OrbitError;
+use orbit_common::process::supervisor::{Outcome, SupervisedChild};
+use orbit_common::security::redaction::is_sensitive_env_name;
+use orbit_types::tool::ExecutionResult;
 use std::io::PipeWriter;
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::process::{Child, ChildStdout};
 use std::thread;
 use std::time::Instant;
-
-use orbit_common::OrbitError;
-use orbit_common::process::supervisor::{Outcome, SupervisedChild};
-use orbit_common::security::redaction::is_sensitive_env_name;
-use orbit_types::tool::ExecutionResult;
 
 use crate::sandbox::Sandbox;
 use crate::supervision::{ExecSupervision, supervise};

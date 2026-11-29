@@ -5,11 +5,12 @@
 //! `orbit job` subcommands that overlap them keep their own CLI contracts and
 //! authorization, so no CLI surface is derived from here.
 
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType, RetiredField,
     ToolOnlyRegistration, UnknownFields, mcp_only, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The tool-only workflow-run noun.
 pub const WORKFLOW: NounSpec<WorkflowVerb> = NounSpec {

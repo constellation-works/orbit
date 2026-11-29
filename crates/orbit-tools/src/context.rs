@@ -1,9 +1,8 @@
 //! Per-call tool context and the caller, binding, and grant types it carries.
 
+use orbit_policy::PolicyEngine;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-use orbit_policy::PolicyEngine;
 
 use super::fs_audit::FsAuditLogger;
 use super::host::{OrbitToolHost, ReservationOwnerContext};

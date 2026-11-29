@@ -47,16 +47,15 @@
 #![allow(clippy::expect_used, clippy::print_stderr, clippy::unwrap_used)]
 #![cfg(unix)]
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
 use orbit_exec::{
     BuildPhaseNetwork, BuildSandboxSpec, MacosNetworkAccess, append_macos_file_mask,
     append_macos_network_access, append_macos_read_boundary, append_macos_subpath_mask,
     compile_macos_sandbox_profile,
 };
 use orbit_types::policy::ResolvedFsProfile;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const UPDATE_ENV: &str = "ORBIT_UPDATE_SANDBOX_GOLDENS";
 /// Set on the child only: where it writes the rendered cases.

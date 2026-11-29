@@ -11,10 +11,9 @@
 //! would put every client in one bucket. `Forwarded` (RFC 7239) is never
 //! read, so a client cannot choose which header is believed.
 
+use orbit_common::OrbitError;
 use std::fmt;
 use std::net::IpAddr;
-
-use orbit_common::OrbitError;
 
 /// One trusted-proxy entry: an address, or a CIDR range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

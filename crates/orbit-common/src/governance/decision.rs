@@ -18,12 +18,14 @@
 //! Registering, listing, revoking and rotating a channel are operator CLI
 //! verbs with no MCP scope, like answering, and so are allowing, revoking
 //! and listing the plugin apply tools a plugin decision request may name.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliGroup, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec,
     ParamType, ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only, operation_registry,
     required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The decision noun's shared declaration.
 pub const DECISION: NounSpec<DecisionVerb> = NounSpec {

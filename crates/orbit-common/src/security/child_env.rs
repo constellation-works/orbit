@@ -25,12 +25,12 @@
 //! withheld: inheritance is not a way to hand `ORBIT_OPERATOR` or
 //! `ORBIT_WORKSPACE_CLAIM_TOKEN` to a child.
 
-use crate::env_vars;
+use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
 use std::collections::{BTreeMap, BTreeSet};
 
-use orbit_types::identity::{CrewEnvSource, CrewEnvVar};
-
 use super::operator_env::read_secret_file;
+use crate::env_vars;
+
 /// The managed activity's wall-clock deadline, in milliseconds since the Unix
 /// epoch. The CLI runner stamps it from the provider's own supervision bound,
 /// so a nested `proc.spawn` can run as long as the activity has left, under the

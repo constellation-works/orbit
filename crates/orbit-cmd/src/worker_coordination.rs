@@ -1,9 +1,6 @@
 //! Compose a runtime with the existing owner MCP transport: a managed
 //! worker's coordination route, and a follower drain's route to its owner.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_core::app::tool::{self, ToolEntryPoint};
 use orbit_core::app::workspace::Opening;
@@ -15,6 +12,8 @@ use orbit_mcp::{McpHost, McpSessionAuthority};
 use orbit_tools::{DrainOwnerTransport, OwnerCoordinator};
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext, tool_operation_name};
 use serde_json::Value;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 struct WorkerOwner {
     runtime: Opening,

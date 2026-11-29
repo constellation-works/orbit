@@ -3,11 +3,10 @@
 //! scorecard. `workflow.crew_performance_types` is its deprecated spelling,
 //! translated on load ([`crate::alias`]).
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::path_glob::RelativePathGlob;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// The key as written in `config.toml`.
 pub const TASK_TYPES_KEY: &str = "workflow.task_types";

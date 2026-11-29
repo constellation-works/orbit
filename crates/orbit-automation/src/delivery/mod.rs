@@ -11,9 +11,10 @@ pub mod reset;
 pub mod stall;
 mod waiver;
 
-use crate::AutomationError;
 use chrono::{DateTime, Utc};
 use orbit_types::workflow::automation::*;
+
+use crate::AutomationError;
 
 pub(crate) use digest::json_definition_epoch;
 pub use digest::{definition_epoch, digest, input_digest};

@@ -6,6 +6,7 @@
 //! port: on a shared host that could be another user's process, and a
 //! dashboard started with a different `--root` would show the wrong registry.
 
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -13,8 +14,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-
-use serde_json::{Value, json};
 use url::Url;
 
 /// Printed by `orbit web serve` once its listener is bound.

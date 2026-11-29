@@ -1,9 +1,11 @@
 //! Evolution is a capability-gap ledger, separate from friction repairs.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 /// Shared evolution surface declaration.
 pub const EVOLUTION: NounSpec<EvolutionVerb> = NounSpec {
     cli_name: "evolution",

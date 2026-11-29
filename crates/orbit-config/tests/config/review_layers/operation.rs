@@ -1,17 +1,15 @@
 //! Review preferences and the translation of deprecated review keys
 //! [ORB-13992].
 
-use std::sync::{Arc, Mutex};
-
-use tempfile::tempdir;
-
-use super::review_layers_write_config;
 use orbit_config::ConfigRoots;
-
 use orbit_config::OperationLayerSource;
 use orbit_config::ResolvedConfig;
 use orbit_config::admit_config_key;
 use orbit_config::admit_settable_config_key;
+use std::sync::{Arc, Mutex};
+use tempfile::tempdir;
+
+use super::review_layers_write_config;
 
 const CODEQL_RULE: &str = "[[review.host_evidence]]\n\
     kind = \"codeql\"\n\

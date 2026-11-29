@@ -4,9 +4,6 @@
 //! calls GitHub counted that no guarded call on the host made, and keeps an
 //! exhausted window's spend after the window ends.
 
-use std::collections::BTreeMap;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use orbit_common::ProviderReadThrottle;
 use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::GithubCaller::{Agent, Delivery};
@@ -14,6 +11,8 @@ use orbit_tools::github_quota::{
     self, ConsumerCalls, FixtureGh, GithubQuotaPolicy, GithubQuotaStore, GithubResourceStatus,
     ObservedQuota, RESOURCE_CORE, RateLimitAnswer,
 };
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::TempDir;
 
 fn now() -> u64 {

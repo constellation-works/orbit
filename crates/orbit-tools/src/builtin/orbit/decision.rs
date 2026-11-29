@@ -9,8 +9,7 @@
 //! the registration and verifies the token; the channel-administration
 //! and apply-tool allowlist verbs are operator CLI only and refused here
 //! like answering.
-use super::operation::GuardedModes;
-use crate::ToolContext;
+
 use orbit_common::{
     OrbitError,
     governance::{
@@ -19,6 +18,9 @@ use orbit_common::{
     },
 };
 use serde_json::Value;
+
+use super::operation::GuardedModes;
+use crate::ToolContext;
 
 impl GuardedModes for DecisionVerb {
     fn tool_only_registration(self) -> Option<ToolOnlyRegistration> {

@@ -3,11 +3,10 @@
 //! mutation under the registry lock; teardown saves deregistration last so a
 //! failed deletion remains retryable with the same selector.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
+use std::path::{Path, PathBuf};
 
 use crate::task_store::{self, UnclaimedPartition};
 

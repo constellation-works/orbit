@@ -28,9 +28,6 @@
 //! the retry with `retry_deadline_expired` instead of minting (see the crew
 //! hold section of `docs/design/automation-triggers/references/operations.md`).
 
-use super::{DeliveryHost, Evaluation, recovery};
-use crate::checkpoint::{diagnostic, next_generation};
-use crate::{AutomationError, DeferredReason};
 use chrono::{DateTime, Duration, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation::recovery::{
@@ -38,6 +35,10 @@ use orbit_types::workflow::automation::recovery::{
     SYSTEM_ACTOR,
 };
 use orbit_types::workflow::automation::{AutomationDiagnostic, AutomationState};
+
+use super::{DeliveryHost, Evaluation, recovery};
+use crate::checkpoint::{diagnostic, next_generation};
+use crate::{AutomationError, DeferredReason};
 
 /// The observed revision is no longer an ancestor of the configured head.
 pub const HISTORY_DIVERGED: &str = "history_diverged";

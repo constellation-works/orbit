@@ -2,12 +2,11 @@
 //! workspace through what composition opened. A test turns the opening into
 //! the runtime with `orbit_core`'s test-only `Opening::into_runtime`.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_core::app::workspace::Opening;
 use orbit_runtime::OrbitRuntimeRoots;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
+use std::path::Path;
 
 use crate::registry_runtime::RegisteredRuntimeFactory;
 

@@ -1,10 +1,11 @@
-#[cfg(any(test, feature = "test-support"))]
-use super::clock::refusal_clock;
-use super::{clock::*, record::*, types::*};
 use orbit_common::ProviderReadThrottle;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+#[cfg(any(test, feature = "test-support"))]
+use super::clock::refusal_clock;
+use super::{clock::*, record::*, types::*};
 
 /// Directory under the Orbit data root.
 const STORE_DIRECTORY: [&str; 2] = ["state", "github-quota"];

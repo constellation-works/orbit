@@ -1,12 +1,10 @@
 //! Reading, parsing, merging, and editing TOML documents.
 
+use orbit_common::OrbitError;
 use std::path::Path;
 
-use orbit_common::OrbitError;
-
-use crate::config_io::read_config_file;
-
 use super::load::ConfigDocument;
+use crate::config_io::read_config_file;
 
 pub(super) fn read_config_document(path: &Path) -> Result<Option<ConfigDocument>, OrbitError> {
     let Some(raw) = read_config_file(path)? else {

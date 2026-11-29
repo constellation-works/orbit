@@ -4,21 +4,19 @@
 //! Reads a caller-local file into the bounded, path-free payload a spoke
 //! connector sends to its hub.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::open_read_only_no_follow;
 use orbit_common::fs::physical::resolve_symlinks;
+use orbit_common::governance::operation::OperationVerb;
+use orbit_common::governance::task::TaskVerb;
 use orbit_common::protocol::tool_input::{TOOL_INPUT_IDENTITY_KEYS, reject_unknown_tool_fields};
 use orbit_common::tracing;
 use orbit_types::policy::FsOperation;
 use orbit_types::task::{MAX_TASK_ARTIFACT_CONTENT_BYTES, TaskArtifact, canonical_artifact_path};
 use orbit_types::workflow::{REVIEW_REPORT_ARTIFACT, ReviewReport};
 use serde_json::{Map, Value, json};
-
-use orbit_common::governance::operation::OperationVerb;
-use orbit_common::governance::task::TaskVerb;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use crate::ToolContext;
 

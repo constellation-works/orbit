@@ -13,16 +13,15 @@
 #[path = "listener_peer.rs"]
 mod peer;
 
+use orbit_common::OrbitError;
+use orbit_types::tool::ToolSessionContext;
+use rmcp::ServiceExt;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
-
-use orbit_common::OrbitError;
-use orbit_types::tool::ToolSessionContext;
-use rmcp::ServiceExt;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};

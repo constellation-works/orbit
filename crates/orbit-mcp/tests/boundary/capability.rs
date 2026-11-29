@@ -1,10 +1,9 @@
 //! Destination capability classes through the exported classifier.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use orbit_mcp::federated::{CapabilityClasses, McpToolClass, ensure_tool_class_held};
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceCheckoutRole};
+use std::path::PathBuf;
 
 /// A replica answers for its own checkout, so it must not answer an owner
 /// question about receipts, claims, or the ship contract admission resolves.

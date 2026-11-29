@@ -1,14 +1,8 @@
 //! Per-value sources, shadowed layers, and fallbacks.
 
+use orbit_types::identity::Crew;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-use orbit_types::identity::Crew;
-
-use crate::config_document;
-use crate::crew_defaults::builtin_default_crews;
-use crate::registry::ConfigSnapshot;
-use crate::resolved::{ResolvedConfig, crews_from_raw};
 
 use super::document::{crew_entry, empty_document, merge_tables};
 use super::load::ConfigDocument;
@@ -16,6 +10,10 @@ use super::{
     ConfigFallback, ConfigValueSource, ConfigValueSourceKind, DEFAULT_CREW_KEY,
     EffectiveConfigValue, ShadowReason, ShadowedConfigValue, WORKSPACE_REPLACE_ONLY_KEYS,
 };
+use crate::config_document;
+use crate::crew_defaults::builtin_default_crews;
+use crate::registry::ConfigSnapshot;
+use crate::resolved::{ResolvedConfig, crews_from_raw};
 
 /// What a key resolves to when neither file sets it.
 struct BelowFiles {

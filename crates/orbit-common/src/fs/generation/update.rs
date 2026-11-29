@@ -32,11 +32,10 @@
 //! ever leaving that authority unheld; the updater lends it to its migration
 //! child (see the `fence_loan` module) and pins again afterwards.
 
+use fs2::FileExt;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-use fs2::FileExt;
 
 use super::admission::{
     Admission, GenerationGuard, PROBE_SETTLE, Participant, admission, quiesce_bound,

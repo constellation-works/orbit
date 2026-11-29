@@ -1,11 +1,10 @@
 //! Releasing a pin while an updater probes who holds the generation.
 
+use fs2::FileExt;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
-
-use fs2::FileExt;
 
 use super::super::super::identity::{Access, CompatibilityIdentity, LedgerCompatibility};
 use super::super::super::paths::ADMISSION_LOCK;

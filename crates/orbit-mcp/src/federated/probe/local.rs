@@ -1,10 +1,9 @@
 //! In-process delivery and selection between local and remote probes.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use super::super::config::Destination;
 use super::contracts::{DestinationProbe, DestinationSnapshot, RoutedSession};

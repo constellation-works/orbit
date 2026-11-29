@@ -12,12 +12,13 @@
 //! refuses, so reset must still work there. What it does refuse is destroying
 //! state under a live action, unless the operator forces it.
 
-use super::recovery;
-use crate::{AutomationError, DeferredReason};
 use chrono::{DateTime, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation::recovery::*;
 use orbit_types::workflow::automation::{AutomationState, DeliveryTrigger, SourceRevision};
+
+use super::recovery;
+use crate::{AutomationError, DeferredReason};
 
 /// One reset request against one consumer, already resolved by the host.
 pub struct Reset<'a> {

@@ -2,9 +2,8 @@
 
 use std::path::Path;
 
-use crate::settings::{LAUNCHD_LABEL, SYSTEMD_UNIT};
-
 use super::ClockStatus;
+use crate::settings::{LAUNCHD_LABEL, SYSTEMD_UNIT};
 
 /// Why `orbit doctor`'s `clock-unit` row must not be ok.
 ///

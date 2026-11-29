@@ -1,6 +1,3 @@
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::automation::members::PreparationFreshness;
@@ -10,6 +7,8 @@ use orbit_types::workflow::{
     PR_ORCHESTRATION_TRAILER, PR_SCREENSHOT_SECTION, PR_SIGNATURE, PrBodyTemplateSource,
     TemplateSurface,
 };
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::machine::{
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, MachineSettings,

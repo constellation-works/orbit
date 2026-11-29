@@ -4,11 +4,10 @@
 //! programs, so it lives beside `tool`/`context`/`host` rather than inside
 //! the `proc.spawn` builtin leaf.
 
-use orbit_common::env_vars;
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use orbit_common::env_vars;
 use orbit_common::tracing;
+use std::path::Path;
 
 use crate::ToolContext;
 

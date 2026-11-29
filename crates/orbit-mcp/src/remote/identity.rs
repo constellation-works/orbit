@@ -1,13 +1,11 @@
 //! Server-local identity facts attached to one MCP stdio session.
 
+use orbit_common::{Env, OrbitError};
+use orbit_registry::{MachineIdentityState, inspect_machine_identity, os_hostname};
+use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
-
-use orbit_common::{Env, OrbitError};
-use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
-
-use orbit_registry::{MachineIdentityState, inspect_machine_identity, os_hostname};
 
 /// Pinned mcp-bridge conformance-v1 audit label. Deliberately keeps the
 /// `host/` spelling through the ORB-12725 rename: it is a wire value other

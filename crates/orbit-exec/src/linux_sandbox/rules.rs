@@ -1,6 +1,7 @@
-use super::*;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+
+use super::*;
 
 /// The existing paths each glob rule body matches, keyed by that body.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

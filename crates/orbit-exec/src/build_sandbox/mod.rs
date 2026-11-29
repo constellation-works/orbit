@@ -29,11 +29,10 @@ mod script_macos_inputs;
 mod script_roots;
 mod supervise;
 
+use orbit_common::OrbitError;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-use orbit_common::OrbitError;
 
 pub use linux::compile_linux_build_argv;
 pub use macos::compile_macos_build_profile;

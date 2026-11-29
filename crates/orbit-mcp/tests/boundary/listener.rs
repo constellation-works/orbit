@@ -1,16 +1,15 @@
 //! Initialization deadlines and session recovery through the actual TCP API.
 
-use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_mcp::{ListenerExposure, McpHost, McpListener};
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext};
 use rmcp::ServiceExt;
 use rmcp::model::ClientConfig;
 use serde_json::Value;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 

@@ -2,16 +2,15 @@
 #![cfg(target_os = "linux")]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-
 use orbit_common::OrbitError;
 use orbit_exec::{
     LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapSpawnRequest, compile_linux_bwrap_argv,
     compile_linux_bwrap_argv_with_authority, probe_bwrap, spawn_under_linux_bwrap,
 };
 use orbit_types::policy::ResolvedFsProfile;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 
 #[test]
 fn runtime_sockets_are_hidden_from_workers_and_descendants() {

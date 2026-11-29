@@ -26,11 +26,10 @@
 //! macOS runs the same request under `macos-sandbox-script-v1`
 //! (`script_macos`), with the same probes, supervision and limits.
 
+use orbit_common::OrbitError;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-use orbit_common::OrbitError;
 
 use super::PLUGIN_BUILD_LOG_CAP_BYTES;
 use super::linux::{display, push_credential_denies, push_ro_bind, push_runtime_table};

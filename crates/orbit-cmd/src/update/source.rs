@@ -9,6 +9,11 @@
 
 mod unpack;
 
+use orbit_common::observability::logging::format_error_chain;
+use orbit_common::{Env, OrbitError};
+use orbit_core::app::update::source::{
+    MAX_RELEASE_METADATA_BYTES, asset_limit, read_bounded, too_large,
+};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,13 +23,8 @@ use std::time::Duration;
 pub use orbit_common::env_vars::ORBIT_INSTALL_REPO as RELEASE_REPO_ENV;
 /// Environment variable naming a local release mirror directory.
 pub use orbit_common::env_vars::ORBIT_UPDATE_RELEASE_DIR as RELEASE_DIR_ENV;
-use orbit_common::observability::logging::format_error_chain;
-use orbit_common::{Env, OrbitError};
 pub(super) use orbit_core::app::update::source::MAX_METADATA_BYTES;
 pub use orbit_core::app::update::source::ReleaseSource;
-use orbit_core::app::update::source::{
-    MAX_RELEASE_METADATA_BYTES, asset_limit, read_bounded, too_large,
-};
 
 /// Repository the HTTP source reads releases from unless overridden.
 pub const DEFAULT_RELEASE_REPO: &str = "constellation-works/orbit";

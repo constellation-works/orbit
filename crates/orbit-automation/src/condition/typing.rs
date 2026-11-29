@@ -3,12 +3,11 @@
 //! tracking for optional fields, literal cross-read indexes and comprehension
 //! nesting.
 
-use std::collections::HashMap;
-
 use cel::IdedExpr;
 use cel::common::ast::{CallExpr, ComprehensionExpr, Expr, LiteralValue, SelectExpr, SourceInfo};
 use orbit_types::workflow::automation::ConditionScope;
 use orbit_types::workflow::is_valid_auto_task_name;
+use std::collections::HashMap;
 
 use super::ast::{path_of, string_list_literal, string_literal};
 use super::check::{ConditionReads, MAX_COMPREHENSION_NESTING};

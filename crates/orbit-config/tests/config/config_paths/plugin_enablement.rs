@@ -3,7 +3,6 @@
 use orbit_config::{
     ConfigRoots, ResolvedConfig, load_workspace_plugin_enablement, workspace_config_sets_policy,
 };
-
 use tempfile::tempdir;
 
 const PERMISSIVE_GLOBAL: &str = r#"

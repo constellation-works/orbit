@@ -7,10 +7,9 @@
 //! replace only the content between the markers; content outside is
 //! byte-preserved.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
+use std::path::{Path, PathBuf};
 
 /// Asset block embedded at compile time. The asset contains the marker pair
 /// literally so a read-render-write round-trip is byte-stable when the asset

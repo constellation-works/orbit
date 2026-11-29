@@ -1,9 +1,10 @@
 //! Security invariant: inject an arbitrary alias bind before credential masking.
 //! The public compiler cannot specify this constructed bind destination.
 
+use credentials::append_credential_masks;
+
 use super::linux_sandbox::*;
 use crate::credential_paths::credential_read_denies;
-use credentials::append_credential_masks;
 
 struct HomeFixture {
     _temp: tempfile::TempDir,

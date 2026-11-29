@@ -3,11 +3,6 @@
 #![allow(clippy::expect_used, clippy::print_stdout, clippy::unwrap_used)]
 #![cfg(target_os = "linux")]
 
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::fs::symlink;
-use std::process::Stdio;
-
 use orbit_common::OrbitError;
 use orbit_exec::{
     BUNDLED_BWRAP_PATH, BwrapProbeOutcome, HOST_BWRAP_PATH, LINUX_STABLE_BUILD_MOUNT,
@@ -20,6 +15,10 @@ use orbit_exec::{
 };
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::workflow::{HostEvidenceReason, HostSandboxCommand, judge_host_test_output};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::symlink;
+use std::process::Stdio;
 
 /// Credential-mask compilation reads the launcher's HOME/CARGO_HOME, so an
 /// in-process env guard cannot isolate it from parallel tests that only read

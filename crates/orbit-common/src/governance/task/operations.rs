@@ -17,6 +17,7 @@
 
 use orbit_types::task::TASK_SHOW_DELIVERY_FIELD;
 use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+use serde_json::{Map, Value};
 
 use super::lifecycle_operations::{
     BLOCK_TRIAGE, DELETE, RECONCILE_REVIEW, RECOVER_CLAIM, REJECT, REPILOT, REQUEUE,
@@ -33,7 +34,6 @@ use crate::governance::operation::{
     cli_only, defaulted, mcp_only, operation_registry, preserve_empty,
 };
 use crate::protocol::tool_input::required_string;
-use serde_json::{Map, Value};
 
 /// The task noun.
 pub const TASK: NounSpec<TaskVerb> = NounSpec {

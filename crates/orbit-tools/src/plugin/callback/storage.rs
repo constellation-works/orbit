@@ -1,5 +1,6 @@
-use super::*;
 use orbit_common::security::token;
+
+use super::*;
 
 /// What one file in the session directory turned out to hold.
 enum SessionScan {

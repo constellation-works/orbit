@@ -46,17 +46,16 @@ mod resolution;
 mod session;
 mod storage;
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::mem::ManuallyDrop;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::process::ancestry::{
     current_parent_pid, current_process_group, process_start_key,
 };
 use orbit_types::plugin::PluginProvenance;
 use serde::{Deserialize, Serialize};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::mem::ManuallyDrop;
+use std::path::{Path, PathBuf};
 
 use crate::upsert_env;
 

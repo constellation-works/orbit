@@ -7,9 +7,8 @@
 //! holds the app's global actions: open the window, restart the server, check
 //! for or install an update, launch at login and quit.
 
-use std::sync::Arc;
-
 use orbit_desktop::watcher::{AttentionItem, DashboardRoute};
+use std::sync::Arc;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Manager, Wry};

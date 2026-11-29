@@ -25,18 +25,18 @@
 //! the task-registry binding and copies catalog checkout evidence so a
 //! leftover partition stays classifiable [ORB-12223].
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_registry::workspace_registry;
 use orbit_runtime::UNBOUND_DATA_DIR_PARTITION_ID;
-pub use orbit_store::maintenance::task_registry::task_workspaces_dir;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
 use orbit_types::task::is_valid_orb_task_id;
 use orbit_types::workspace::WorkspaceCheckout;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+pub use orbit_store::maintenance::task_registry::task_workspaces_dir;
 
 /// One partition directory that no registry claims, with the amount of task
 /// data it still holds.

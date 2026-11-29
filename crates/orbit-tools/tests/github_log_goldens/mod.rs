@@ -1,11 +1,11 @@
 //! Public GitHub CLI parsing and recovery contracts over sanitized fixtures.
-use std::io::Write;
-use std::path::{Path, PathBuf};
 
 use orbit_tools::github_cli as gh;
 #[cfg(unix)]
 use orbit_tools::{ToolContext, ToolRegistry};
 use serde_json::{Value, json};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use tempfile::TempDir;
 

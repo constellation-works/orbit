@@ -1,9 +1,10 @@
 #[cfg(target_os = "macos")]
-use super::macos_audit_support::*;
-#[cfg(target_os = "macos")]
 use orbit_exec::compile_macos_sandbox_profile;
 use orbit_exec::{MacosLoginKeychainAccess, macos_login_keychain_access};
 use orbit_types::policy::ResolvedFsProfile;
+
+#[cfg(target_os = "macos")]
+use super::macos_audit_support::*;
 
 /// A disposable `$HOME` holding a stand-in login keychain, so keychain tests
 /// exercise the real clause set without touching operator credentials.

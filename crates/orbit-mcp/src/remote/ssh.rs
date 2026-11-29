@@ -1,12 +1,11 @@
 //! Shared SSH connection defaults for direct and federated MCP sessions.
 
-use std::fs;
-use std::path::Path;
-use std::process::Command;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_text_volatile, create_private_dir_all};
 use orbit_common::fs::path::ssh_socket_dir;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 /// `ConnectTimeout`: how long one TCP connect to a host may take.
 ///

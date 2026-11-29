@@ -6,8 +6,6 @@
 //! Load-time condition checks and their evaluation, through the public
 //! `check_condition` and `ConditionEvaluator` boundaries.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_automation::condition::{
     BoardFacts, ConditionCarrier, ConditionEvaluator, ConditionFacts, ConditionReads, GUARD_FALSE,
@@ -15,6 +13,7 @@ use orbit_automation::condition::{
     check_job_waits,
 };
 use orbit_types::workflow::automation::ConditionTrigger;
+use std::collections::BTreeMap;
 
 fn task_condition(when: &str) -> ConditionTrigger {
     serde_json::from_value(serde_json::json!({"scope": "task", "when": when})).unwrap()

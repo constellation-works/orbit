@@ -11,12 +11,11 @@ mod probe;
 mod remote;
 mod route;
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_core::app::host::{HostRow, Ports, Probe, ProbedHost, PullDrains};
 use orbit_registry::hosts::HostEntry;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
+use std::path::Path;
 
 use crate::registry_runtime::RegisteredRuntimeFactory;
 

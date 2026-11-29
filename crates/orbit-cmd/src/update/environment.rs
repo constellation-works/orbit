@@ -1,16 +1,15 @@
 //! The installation, platform, and workspace an update runs against.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-
 use orbit_common::security::release::TrustedReleaseKey;
 use orbit_common::{Env, OrbitError};
-
-use super::source::release_source_from_env;
-use crate::registry_runtime::RegisteredRuntimeFactory;
 use orbit_core::app::update::channel::{self, InstallChannel};
 use orbit_core::app::update::converge;
 use orbit_core::app::update::{UpdateEnvironment, UpdateWorkspace, admission_authorities};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+use super::source::release_source_from_env;
+use crate::registry_runtime::RegisteredRuntimeFactory;
 
 /// Resolve the initialized workspace this process's convergence steps use.
 ///

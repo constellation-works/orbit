@@ -5,10 +5,9 @@
 //! (`docs/design/activity-job/specs/auto-task-step.md` §2). Nothing outside
 //! these tables is in the schema.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::automation::ConditionScope;
+use std::collections::{BTreeMap, BTreeSet};
 
 const TASK_FIELDS: &[Field] = &[
     required("id", FieldType::String),

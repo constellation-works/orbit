@@ -6,11 +6,13 @@
 //! listing are reads any caller may make. Every write is the operator's: each
 //! write tool is a governed operation that refuses agent sessions, and the
 //! CLI reaches the same tools, so an agent envelope is refused there too.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, free_text, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The experiment noun's shared declaration.
 pub const EXPERIMENT: NounSpec<ExperimentVerb> = NounSpec {

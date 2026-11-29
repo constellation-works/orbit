@@ -1,5 +1,6 @@
 //! Digesting the running executable image, and verifying it is the installed one.
 
+use orbit_types::identity::lower_hex;
 use std::fs::File;
 use std::io::Read;
 #[cfg(target_os = "macos")]
@@ -7,8 +8,6 @@ use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
-
-use orbit_types::identity::lower_hex;
 // Every command whose generation root lacks a cached digest hashes its whole
 // executable, and a debug build is about 200 MB. sha2 0.11 detects the SHA-2
 // instructions at run time on both x86 and aarch64; 0.10 hashed in software on

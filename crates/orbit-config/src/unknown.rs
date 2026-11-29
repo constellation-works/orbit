@@ -1,12 +1,11 @@
 //! Forward-compatible diagnostics for settings this binary does not read.
 
-use std::collections::{BTreeSet, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_common::text;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use crate::operation::REVIEW_HOST_EVIDENCE_KEY;
 use crate::registry::{

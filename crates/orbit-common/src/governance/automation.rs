@@ -2,11 +2,13 @@
 //! `orbit.automation.*` tools: explaining a condition trigger over live state,
 //! or a job's auto-task steps as checked at load, and the operator's audited
 //! clear of a stalled condition.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The automation noun's shared declaration.
 pub const AUTOMATION: NounSpec<AutomationVerb> = NounSpec {

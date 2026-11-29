@@ -2,12 +2,11 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::collections::{HashMap, HashSet};
-
 use orbit_desktop::watcher::{
     AttentionKind, DashboardRoute, PollSummary, RouteTarget, TRAY_ITEM_LIMIT, Watcher,
 };
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use url::Url;
 
 struct Dashboard {

@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant};
-
 use tempfile::TempDir;
 
 pub const WAIT: Duration = Duration::from_secs(10);

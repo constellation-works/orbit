@@ -19,6 +19,7 @@ use super::supervisor::{
     OutputSink, SinkVerdict, Stdin, Stream, SupervisedChild, Supervision, Termination,
 };
 use crate::OrbitError;
+
 // Preserve the existing bounded-boundary fault fixtures on the shared loop.
 #[cfg(all(test, unix))]
 pub(super) use super::supervisor::seam::{SupervisionFailure, with_supervision_failure};

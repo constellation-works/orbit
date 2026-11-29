@@ -6,6 +6,7 @@
 //! new address. Callers supply resolved addresses and a monotonic clock; this
 //! module never reads headers, tokens, sockets or the Orbit store.
 
+use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::sync::{
@@ -13,8 +14,6 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
-
-use chrono::{DateTime, Utc};
 
 // Names are supplied by trusted surfaces, but cap slots even for a buggy caller.
 const MAX_SLOTS_PER_KEY: usize = 16;

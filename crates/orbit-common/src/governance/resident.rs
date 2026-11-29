@@ -10,11 +10,13 @@
 //! human's words to a resident verbatim and can never change its authority;
 //! control pauses, resumes, stops, wakes, takes over or releases it, which
 //! only ever narrows or restores firing under the existing authority.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
     ToolOnlyRegistration, UnknownFields, both, free_text, mcp_only, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The resident noun's shared declaration.
 pub const RESIDENT: NounSpec<ResidentVerb> = NounSpec {

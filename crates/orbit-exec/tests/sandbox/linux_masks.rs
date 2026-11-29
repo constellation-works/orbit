@@ -1,11 +1,13 @@
 #![cfg(target_os = "linux")]
-use super::linux_sandbox::profile;
+
 use orbit_common::OrbitError;
 use orbit_exec::{
     LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapCommand, LinuxBwrapMask,
     compile_linux_bwrap_argv_with_authority,
 };
 use std::{fs, path::PathBuf};
+
+use super::linux_sandbox::profile;
 
 #[cfg(target_os = "linux")]
 struct MaskFixture {

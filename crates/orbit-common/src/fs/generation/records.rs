@@ -1,11 +1,10 @@
 //! The admission files: opening them, and the v1 digest and v2 compatibility records.
 
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-
-use fs2::FileExt;
-use serde::{Deserialize, Serialize};
 
 use super::GENERATION_CONTRACT;
 use super::identity::Envelope;

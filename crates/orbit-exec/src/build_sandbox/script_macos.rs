@@ -24,9 +24,8 @@
 //! profile), file metadata stays visible as in the build profile, and
 //! privacy permissions (TCC) apply on top of the profile.
 
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
+use std::path::PathBuf;
 
 use super::macos::{
     DEV_WRITE_ALLOW, deny_default_preamble, physical, push_credential_denies, runtime_read_filters,

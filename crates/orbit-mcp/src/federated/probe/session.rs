@@ -1,15 +1,14 @@
 //! Bounded MCP session I/O, request deadlines, and lost-answer classification.
 
+use orbit_common::{LOCK_BUSY_ERROR_CODE, OrbitError, RemoteToolCode};
+use orbit_types::tool::mcp_advertised_tool_name;
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStderr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
-
-use orbit_common::{LOCK_BUSY_ERROR_CODE, OrbitError, RemoteToolCode};
-use orbit_types::tool::mcp_advertised_tool_name;
-use serde_json::{Value, json};
 
 use super::super::config::Destination;
 use super::contracts::DestinationSnapshot;

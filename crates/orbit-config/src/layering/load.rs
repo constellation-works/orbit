@@ -1,11 +1,13 @@
 //! Layered loading and admission of staged config documents.
 
+use orbit_common::OrbitError;
+use orbit_common::security::redaction::redact_home_dir;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use orbit_common::OrbitError;
-use orbit_common::security::redaction::redact_home_dir;
-
+use super::document::{empty_document, merge_tables, parse_config_document, read_config_document};
+use super::provenance::{effective_values, source_for_crew_field};
+use super::{EffectiveConfig, WORKSPACE_REPLACE_ONLY_KEYS};
 use crate::ConfigRoots;
 use crate::alias::translate_deprecated_keys;
 use crate::config_document;
@@ -17,10 +19,6 @@ use crate::plugin_enablement::{
 };
 use crate::registry::{CONFIG_KEY_REGISTRY, GLOBAL_ONLY_KEY_PREFIX, resolve_bounded_range};
 use crate::resolved::{ResolvedConfig, warn_compatibility_keys};
-
-use super::document::{empty_document, merge_tables, parse_config_document, read_config_document};
-use super::provenance::{effective_values, source_for_crew_field};
-use super::{EffectiveConfig, WORKSPACE_REPLACE_ONLY_KEYS};
 
 pub(super) struct ConfigDocument {
     pub(super) path: PathBuf,

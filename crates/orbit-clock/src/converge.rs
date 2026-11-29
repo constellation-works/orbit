@@ -1,10 +1,9 @@
 //! Repair an installed clock unit that has drifted from the running binary.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::inspect::{RunningBinary, systemd_unit_safety_issue};
 use super::install::{

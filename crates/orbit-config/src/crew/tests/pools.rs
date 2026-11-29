@@ -1,9 +1,10 @@
 //! The `name[:weight]` pool grammar, admitted once for configuration,
 //! `orbit config set` and CLI overrides alike [ORB-12604].
 
-use crate::canonical_crew_pool;
 use orbit_types::identity::{Crew, CrewAssignment};
 use std::collections::BTreeMap;
+
+use crate::canonical_crew_pool;
 
 const SETTING: &str = "workflow.medium_complexity_crews";
 

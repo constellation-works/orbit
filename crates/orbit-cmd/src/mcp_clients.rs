@@ -5,11 +5,10 @@
 //! `mcp-registration` row reads them, from the CLI and the dashboard alike, so
 //! the path table lives here once. Nothing in this module writes a file.
 
+use orbit_common::{Env, OrbitError};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-use orbit_common::{Env, OrbitError};
 
 /// The server name Orbit registers under in every client's config.
 pub const ORBIT_MCP_SERVER_ID: &str = "orbit";

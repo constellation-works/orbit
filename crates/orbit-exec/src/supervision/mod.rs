@@ -5,10 +5,6 @@
 //! drain budget and the stopped-descendant watch. Supervision diagnostics are
 //! appended to the captured stderr.
 
-use std::io::PipeWriter;
-use std::sync::atomic::AtomicBool;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::process::output_capture::capture_limit_from_env;
 use orbit_common::process::stopped_descendants::stopped_descendant_threshold;
@@ -16,6 +12,10 @@ use orbit_common::process::supervisor::{
     CaptureSink, Outcome, OutputSink, RelaySink, Stdin, Stream, SupervisedChild, Supervision,
     Termination,
 };
+use std::io::PipeWriter;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
 pub use orbit_common::process::supervisor::{
     INTERRUPTED_SIGNAL_NOTE, OUTPUT_CAPTURE_LIMIT_NOTE, ProcessStopCause, TERMINATION_STATUS_NOTE,
 };

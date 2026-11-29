@@ -1,7 +1,6 @@
+use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use std::collections::HashMap;
-
-use orbit_common::OrbitError;
 
 use crate::agent::{AgentConfig, ProviderOptions};
 use crate::providers::claude::claude_cli::{CLAUDE_CLI_FIXED_ENV, ClaudeCliTransport};

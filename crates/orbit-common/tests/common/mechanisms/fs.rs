@@ -1,8 +1,7 @@
 //! Workspace confinement, symlink-safe removal and advisory file locks.
 
-use std::io;
-
 use orbit_common::fs::io::with_exclusive_file_lock;
+use std::io;
 use tempfile::TempDir;
 
 #[cfg(unix)]

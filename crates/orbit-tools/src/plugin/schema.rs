@@ -3,11 +3,10 @@
 //! registry, `orbit tool show` and the MCP adapter all speak parameters; a
 //! manifest speaks JSON Schema.
 
-use std::sync::Arc;
-
 use orbit_common::governance::tool_schema::tool_input_schema_for;
 use orbit_types::tool::ToolParam;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 /// Keywords whose value is instance data rather than a subschema: a `$ref`
 /// key inside one of them is a plain object the tool exchanges, not a

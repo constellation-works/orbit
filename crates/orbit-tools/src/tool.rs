@@ -1,9 +1,8 @@
 //! Tool contract and the input helpers shared by builtin tools.
 
-use serde_json::Value;
-
 use orbit_common::OrbitError;
 use orbit_types::tool::{McpIdRouteDeclaration, ToolParam, ToolSchema};
+use serde_json::Value;
 
 use super::context::ToolContext;
 

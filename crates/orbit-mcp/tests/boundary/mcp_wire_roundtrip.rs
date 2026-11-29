@@ -2,10 +2,6 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::collections::BTreeSet;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
 use orbit_mcp::{ListenerExposure, McpHost, McpListener, OrbitToolServer};
 use orbit_types::tool::{
@@ -14,6 +10,9 @@ use orbit_types::tool::{
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientConfig, RequestMetaObject};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 use tokio::net::TcpStream;
 

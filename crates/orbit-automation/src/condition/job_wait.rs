@@ -4,12 +4,11 @@
 //! [ORB-20158] evaluates the checked expressions each pass through
 //! `ConditionEvaluator::for_job_wait`.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use cel::IdedExpr;
 use cel::common::ast::Expr;
 use chrono::{DateTime, Duration, Utc};
 use orbit_types::workflow::{JobV2, JobV2Step, JobV2StepBody};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::ast::{path_of, string_literal};
 use super::check::{CheckedExpression, ConditionCheckError, ConditionReads, check_expression};

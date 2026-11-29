@@ -4,11 +4,12 @@ mod members;
 mod recovery;
 mod transition;
 
-use crate::{AutomationError, DeferredReason};
 use orbit_common::OrbitError;
 use orbit_store::Store;
 use orbit_types::workflow::automation::*;
 use orbit_types::workflow::automation::{BatchState, BatchWaiver, recovery::RecoveryRecord};
+
+use crate::{AutomationError, DeferredReason};
 
 /// The generation a successor of `state` carries, or the deferral that stops
 /// a write once the counter is exhausted.

@@ -1,8 +1,9 @@
 //! Exact manifest file capabilities at the public profile/spawn boundary.
 
+use orbit_types::plugin::parse_grants;
+
 use super::support::scoped_spec;
 use super::*;
-use orbit_types::plugin::parse_grants;
 
 fn fixture_spec(root: &Path, file: &Path) -> PluginBackendSpec {
     let plugin = root.join("plugin");

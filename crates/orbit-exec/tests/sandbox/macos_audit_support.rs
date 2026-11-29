@@ -1,9 +1,7 @@
+use orbit_exec::compile_macos_sandbox_profile;
+use orbit_types::policy::ResolvedFsProfile;
 #[cfg(target_os = "macos")]
 use std::path::{Path, PathBuf};
-
-use orbit_types::policy::ResolvedFsProfile;
-
-use orbit_exec::compile_macos_sandbox_profile;
 
 /// Provider used by profile tests that are not about the per-provider
 /// credential carve-out. Codex keeps every default credential deny, so a test

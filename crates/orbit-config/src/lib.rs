@@ -123,14 +123,11 @@ mod store;
 mod tag_instructions;
 mod unknown;
 
-pub use unknown::{UnknownConfigKey, unknown_config_keys_at, unknown_config_keys_present};
+use orbit_common::OrbitError;
+use std::path::{Path, PathBuf};
 
 use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_type as crew_task_type};
 use document::{io as config_io, parse as config_toml, paths as config_document};
-
-use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
 
 pub use alias::deprecated_key_rewrites;
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
@@ -199,6 +196,7 @@ pub use seeding::{
 };
 pub use store::{ConfigScope, ConfigStore, WorkspaceInitMode};
 pub use tag_instructions::{TagInstructionSetting, TagInstructionSettings};
+pub use unknown::{UnknownConfigKey, unknown_config_keys_at, unknown_config_keys_present};
 
 /// Read the `[machine]` table from the global `config.toml` at `global_root`.
 ///

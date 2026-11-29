@@ -4,8 +4,6 @@
 //! oscillation guards, and records new fires as intents. Pure: the caller
 //! supplies the observations and commits the result.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_types::workflow::automation::{
     CONDITION_FIRED_RETENTION_DAYS, CONDITION_OSCILLATION_FIRES_PER_HOUR,
@@ -14,6 +12,7 @@ use orbit_types::workflow::automation::{
     ConditionState, ConditionSubject, ConditionTrigger, MAX_CONDITION_CHAIN_DEPTH,
 };
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::evaluate::{SelfFacts, Truth};
 use crate::AutomationError;

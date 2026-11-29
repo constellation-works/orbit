@@ -4,11 +4,10 @@
 //! (`dir:` / `file:` / `symbol:` / `module:` / `command:`) shared by task
 //! scopes and context-file selectors.
 
+use serde::Serialize;
 use std::fmt::{Display, Formatter};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-
-use serde::Serialize;
 use thiserror::Error;
 
 use crate::OrbitError;

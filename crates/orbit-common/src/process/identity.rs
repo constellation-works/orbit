@@ -19,14 +19,15 @@
 //! written in* and readers refuse to judge liveness across a namespace
 //! boundary.
 
-#[cfg(all(unix, not(target_os = "linux")))]
-use super::bounded::{BoundedRunError, run_bounded_capped_typed};
 #[cfg(unix)]
 use std::io;
 #[cfg(all(unix, not(target_os = "linux")))]
 use std::process::Command;
 #[cfg(all(unix, not(target_os = "linux")))]
 use std::time::Duration;
+
+#[cfg(all(unix, not(target_os = "linux")))]
+use super::bounded::{BoundedRunError, run_bounded_capped_typed};
 
 /// Prefix on versioned identity tokens. Persisted tokens that start with this
 /// prefix were written by the stable strategy and must match exactly.

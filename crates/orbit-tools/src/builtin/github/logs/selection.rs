@@ -1,9 +1,10 @@
-use super::super::LogSelection;
-use super::super::log_cache::LogCache;
-use crate::TIMEOUT_LONG_MS;
 use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 use serde_json::Value;
+
+use super::super::LogSelection;
+use super::super::log_cache::LogCache;
+use crate::TIMEOUT_LONG_MS;
 
 /// Cap on returned checkout-evidence lines. Evidence is a handful of lines per
 /// job; a much larger match set means the pattern caught noise, not evidence.

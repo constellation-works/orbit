@@ -3,16 +3,15 @@
 // inherited parent read access. Fixture setup uses unwrap/expect for readability.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::collections::HashMap;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_policy::PolicyEngine;
 use orbit_tools::{ToolContext, ToolRegistry};
 use orbit_types::policy::{FsProfile, PolicyDef, PolicyTimestamp};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
 use tempfile::tempdir;
 
 /// The `denyRead` set shipped in `crates/orbit-core/assets/policies/default.yaml`.

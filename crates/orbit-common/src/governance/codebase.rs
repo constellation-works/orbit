@@ -1,10 +1,12 @@
 //! The read-only codebase analytics operations: the rankings the dashboard's
 //! Analytics › Codebase view shows, and one path's detail behind them.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliArgKind, CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType,
     Redaction, ToolOnlyRegistration, UnknownFields, both, defaulted, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 /// The codebase noun's shared declaration.
 pub const CODEBASE: NounSpec<CodebaseVerb> = NounSpec {

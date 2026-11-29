@@ -28,9 +28,8 @@
 //! a binary that predates the writer classification (no `read_only` list)
 //! opens read-only at most, as it did before writers were covered.
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 /// Record format this binary writes. A reader that meets a higher format
 /// refuses rather than guessing; format 1 is therefore extended only by

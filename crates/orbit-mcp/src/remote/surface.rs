@@ -1,8 +1,7 @@
 //! Canonical MCP definitions assembled from their owning registries.
 
-use std::sync::{Arc, OnceLock};
-
 use orbit_types::tool::{McpToolDefinition, McpToolDefinitionError};
+use std::sync::{Arc, OnceLock};
 
 static CANONICAL_DEFINITIONS: OnceLock<Arc<CanonicalDefinitions>> = OnceLock::new();
 

@@ -5,8 +5,6 @@
 //! two steps is finished by the next pass under the same key, so an edge
 //! admits its action exactly once.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation::{
@@ -14,6 +12,7 @@ use orbit_types::workflow::automation::{
     ConditionTrigger,
 };
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 use super::firing::{ConditionObservation, PassSettings, advance_pass};
 use crate::{AutomationError, DeferredReason};

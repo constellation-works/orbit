@@ -1,15 +1,12 @@
 //! Source-path confinement and review-report validation for
 //! `orbit.task.artifact.put`.
 
-use std::sync::{Arc, Mutex};
-
-use serde_json::json;
-
 use orbit_common::OrbitError;
-use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
-
 use orbit_tools::{OrbitBuiltinAction, OrbitTaskScope, OrbitToolHost, ToolContext, ToolRegistry};
+use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
+use serde_json::json;
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Default)]
 struct RecordingHost {

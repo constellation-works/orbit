@@ -2,8 +2,9 @@
 //! checkpoint settles, exhausts or retires that attempt, and never while a
 //! retry or a concurrent evaluator can still claim it [ORB-14164].
 
-use super::*;
 use orbit_automation::DeferredReason;
+
+use super::*;
 
 const CONSUMER: &str = "fixture/released-attempts";
 

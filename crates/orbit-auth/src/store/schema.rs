@@ -1,11 +1,10 @@
 //! Ordered schema migrations for the listener's lease token store.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::compatibility::{MigrationCompatibility, StateComponent};
 use orbit_common::storage::sqlite::{ledger, sqlite_store_error};
 use rusqlite::Connection;
+use std::path::Path;
 
 const DATABASE: ledger::LedgeredDatabase = ledger::LedgeredDatabase {
     component: StateComponent::FeatureSchema,

@@ -15,12 +15,13 @@
 //! Nothing here covers, waives or discards debt. Coverage still requires valid
 //! evidence from the assigned executor of an admitted action.
 
-use crate::{AutomationError, DeferredReason, checkpoint};
 use chrono::{DateTime, Utc};
 use orbit_store::Store;
 use orbit_types::workflow::automation;
 use orbit_types::workflow::automation::recovery::*;
 use orbit_types::workflow::automation::*;
+
+use crate::{AutomationError, DeferredReason, checkpoint};
 
 /// How many audited recoveries a preview reports.
 pub(super) const HISTORY_LIMIT: usize = 10;

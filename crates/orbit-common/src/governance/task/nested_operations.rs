@@ -1,12 +1,13 @@
 //! Nested task operations, preserving the shipped CLI and MCP contracts.
 
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use super::aliased_task_id;
 use super::operations::{TaskOperation, TaskVerb};
 use crate::governance::operation::{
     CliArgKind, CliConstraint, CliHelp, Effect, ParamType, RETIRED_AGENT_FIELD, UnknownFields,
     aliased, both, cli_only, defaulted, mcp_only, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
 
 pub(super) const ARTIFACT_PUT: TaskOperation = TaskOperation {
     verb: TaskVerb::ArtifactPut,

@@ -25,15 +25,15 @@
 //! starts against a fresh generation root, so without it every one of them
 //! hashes its whole debug image again.
 
+use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
-
 use crate::OrbitError;
+
 /// Set to an absolute directory to share image digests between the processes
 /// of a debug build's test run.
 ///

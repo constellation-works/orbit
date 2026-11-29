@@ -13,9 +13,8 @@ use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::remote::workspace_for_discovery;
-
 use super::config::{Destination, MachineQualifiedSelector};
+use crate::remote::workspace_for_discovery;
 
 /// Whether the configured destination answered this call's live probe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

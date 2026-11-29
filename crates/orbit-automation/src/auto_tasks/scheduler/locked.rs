@@ -1,9 +1,3 @@
-use super::dispatch::AutoTaskDispatch;
-use super::faults::{SchedulerFault, fail_if_injected};
-use super::fire::guard_hold;
-use super::preconditions::{Precondition, preconditions};
-use super::report::{AutoTaskFireReport, action, pending_claim_report, skip_reason, skipped};
-use crate::auto_tasks::schedule::{AutoTaskDueDecision, decide_due};
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::timestamp::parse_stored_timestamp;
@@ -11,6 +5,13 @@ use orbit_store::compose::auto_task::AutoTaskWriteRepository;
 use orbit_types::workflow::{
     AutoTaskCursor, AutoTaskDefinition, AutoTaskPendingClaim, DedupePolicy,
 };
+
+use super::dispatch::AutoTaskDispatch;
+use super::faults::{SchedulerFault, fail_if_injected};
+use super::fire::guard_hold;
+use super::preconditions::{Precondition, preconditions};
+use super::report::{AutoTaskFireReport, action, pending_claim_report, skip_reason, skipped};
+use crate::auto_tasks::schedule::{AutoTaskDueDecision, decide_due};
 
 pub(super) fn fire_locked(
     host: &dyn AutoTaskDispatch,

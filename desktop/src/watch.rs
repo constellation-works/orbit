@@ -23,11 +23,10 @@
 //! count and notify once. A click on a failure or review notification opens
 //! the dashboard at that run or task; the tray lists the same rows.
 
-use std::sync::Arc;
-use std::time::Duration;
-
 use orbit_desktop::watcher::{Notice, PollSummary, Watcher};
 use serde_json::Value;
+use std::sync::Arc;
+use std::time::Duration;
 use tauri::{AppHandle, Url};
 
 use crate::sidecar::Sidecar;

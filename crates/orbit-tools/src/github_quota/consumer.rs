@@ -8,8 +8,9 @@
 //! runs or commits they read, so the record shows which call site spent the
 //! window's quota.
 
-use super::GithubCaller;
 use orbit_exec::ExecRequest;
+
+use super::GithubCaller;
 
 /// The longest label the record keeps.
 const MAX_LABEL_CHARS: usize = 120;

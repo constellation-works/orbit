@@ -1,13 +1,13 @@
 //! One material fingerprint used by scheduling, apply and readiness consumers.
 
-use std::collections::BTreeMap;
-
-use crate::{AutomationError, delivery::json_definition_epoch};
 use orbit_types::task::{Task, TaskStatus};
 use orbit_types::workflow::automation::members::{
     MaterialField, PreparationEligibility, PreparationPolicy, SourceSensitivity,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+use crate::{AutomationError, delivery::json_definition_epoch};
 
 pub const CONTRACT: &str = "material_v2";
 

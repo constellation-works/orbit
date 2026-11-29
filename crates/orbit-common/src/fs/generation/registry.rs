@@ -16,15 +16,14 @@
 //! it at their safe points; newcomers of any other identity are refused until
 //! it resolves.
 
+use chrono::{DateTime, SecondsFormat, Utc};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-use chrono::{DateTime, SecondsFormat, Utc};
-use fs2::FileExt;
-use serde::{Deserialize, Serialize};
 
 use super::identity::{Access, CompatibilityIdentity};
 use super::paths::validated_generation_root;

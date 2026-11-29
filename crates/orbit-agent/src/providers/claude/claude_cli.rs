@@ -1,6 +1,7 @@
+use orbit_types::identity::ReasoningEffort;
+
 use crate::providers::common::render_prompt_with_embedded_envelope;
 use crate::types::response_envelope_json_schema_arg;
-use orbit_types::identity::ReasoningEffort;
 
 /// [ORB-13664] Headless `-p --json-schema` mode forces the StructuredOutput
 /// call as soon as the agent ends its turn, so a validation gate started with

@@ -2,16 +2,16 @@
 //! the same effective configuration as its replacement, warns by name, and
 //! keeps the layer that decided it.
 
-use tempfile::tempdir;
-
-use super::isolated;
-use super::operation::{capture_logs, warned_deprecated};
-use super::review_layers_write_config;
 use orbit_config::ConfigRoots;
 use orbit_config::ConfigValueSourceKind;
 use orbit_config::OperationLayerSource;
 use orbit_config::ResolvedConfig;
 use orbit_config::load_effective_config;
+use tempfile::tempdir;
+
+use super::isolated;
+use super::operation::{capture_logs, warned_deprecated};
+use super::review_layers_write_config;
 
 /// One config pair written as files: the global then the workspace body.
 struct Layers {

@@ -2,7 +2,10 @@ use super::*;
 
 /// Informational namespace the backend already carries. Not the gate.
 pub use orbit_common::env_vars::ORBIT_PLUGIN as ORBIT_PLUGIN_ENV;
-
+/// Backend marker, accepted only as evidence to refuse a caller without the
+/// host-issued descriptor. Older hosts stamped their retired token here;
+/// current hosts stamp a non-secret marker that never authorizes a callback.
+pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK as ORBIT_PLUGIN_CALLBACK_ENV;
 /// Names the callback descriptor when it is not [`PLUGIN_CALLBACK_FD`].
 ///
 /// Stamped by the host as information and as the seam a test uses; it is not
@@ -10,11 +13,6 @@ pub use orbit_common::env_vars::ORBIT_PLUGIN as ORBIT_PLUGIN_ENV;
 /// inspected, and a number holding anything but this host's own session
 /// record is no credential at all.
 pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK_FD as ORBIT_PLUGIN_CALLBACK_FD_ENV;
-
-/// Backend marker, accepted only as evidence to refuse a caller without the
-/// host-issued descriptor. Older hosts stamped their retired token here;
-/// current hosts stamp a non-secret marker that never authorizes a callback.
-pub use orbit_common::env_vars::ORBIT_PLUGIN_CALLBACK as ORBIT_PLUGIN_CALLBACK_ENV;
 
 /// The descriptor the host maps the session record onto in a backend child.
 ///
