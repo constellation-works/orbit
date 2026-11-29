@@ -318,8 +318,10 @@ moved the backlog forecast out of `task` to its own place in the order:
   handoff-to-claim read `landing_claim` lives in `task/handoff_claim.rs`, so
   task and job no longer resolve claims through landing. Review dispatches
   at the same acceptance and approval points through its own
-  `review::ReviewLandingDispatchPort`, implemented in `landing/review_port.rs`;
-  failures are still logged and leave the durable request pending [ORB-22708].
+  `review::ReviewLandingDispatchPort`. `app/port.rs` implements the port for
+  `ReviewLandingDispatch`, its alias of `unit::landing::ReviewPort`, and
+  delegates to `landing::dispatch_recorded_authority`; failures are still
+  logged and leave the durable request pending [ORB-22708].
 - **Selector matching.** `search` sits outside the order, above `task`: it
   reads task candidates and uses the pure matcher owned by
   `task/selector_match.rs`, exported as `task::task_selectors_contain_path`.
