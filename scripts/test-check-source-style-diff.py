@@ -267,6 +267,45 @@ class SourceStyleRules(unittest.TestCase):
         self.assertEqual((root / "src/mod_gaps.rs").read_text(encoding="utf-8"), MOD_GAPS)
         self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
 
+    def test_metadata_across_blank_lines_keeps_enabled_items(self):
+        use = ("#[cfg(any())]\n\nuse std::io;\nuse std::fmt;\n\n"
+               "pub fn live() -> Option<fmt::Error> { None }\n")
+        mods = ("#[cfg(any())]\n\nmod zeta;\n/// Alpha.\n\nmod alpha;\n\n"
+                "pub fn live() { alpha::live(); }\n")
+        root = scratch_repo(self, {"src/use_case.rs": use, "src/mod_case.rs": mods,
+                                   "src/alpha.rs": "pub fn live() {}\n"})
+        def compile_file(path):
+            result = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(root / "fixture.rmeta"), path],
+                cwd=root, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        for path in ("src/use_case.rs", "src/mod_case.rs"):
+            compile_file(path)
+        fix(root, "--mod-block", "src/use_case.rs", "src/mod_case.rs")
+        for path in ("src/use_case.rs", "src/mod_case.rs"):
+            compile_file(path)
+        self.assertIn("#[cfg(any())]\n\nuse std::io;", (root / "src/use_case.rs").read_text())
+        changed = (root / "src/mod_case.rs").read_text()
+        self.assertIn("#[cfg(any())]\n\nmod zeta;", changed)
+        self.assertIn("/// Alpha.\n\nmod alpha;", changed)
+
+    def test_unsafe_boundaries_are_reported_and_left_intact(self):
+        files = {
+            "src/comment.rs": "pub use std::fmt; /* imports remain documented\nafter regrouping */\nuse std::io;\n",
+            "src/shared.rs": "pub use std::fmt; use std::io;\n",
+            "src/mods.rs": "mod zeta; /* documented\nmore */\nmod alpha;\n",
+        }
+        root = scratch_repo(self, files)
+        findings = check(root)
+        self.assertTrue(any("src/shared.rs:1: R27:" in line for line in findings), findings)
+        result = fix(root, "--mod-block", *files)
+        for path, original in files.items():
+            self.assertEqual((root / path).read_text(), original)
+            self.assertIn(path + ":1:", result.stderr)
+            self.assertIn("not fixed", result.stderr)
+
     def test_fix_keeps_the_file_when_the_write_fails(self):
         # A child limited to 1024 bytes of file size cannot write the fixed text.
         body = "".join(f"// Comment {n} on a line of its own.\n" for n in range(40))

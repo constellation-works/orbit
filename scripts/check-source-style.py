@@ -64,7 +64,8 @@ Fixes (`--fix`): each file-scope use block is rewritten into the R27 groups,
 in order, one blank line apart, each group sorted as rustfmt (style edition
 2024) sorts a run; each item keeps its comments and attributes. A block with
 a comment that a blank line parts from every item is left alone and named on
-stderr. With `--mod-block`, each run of `mod x;` declarations that only blank
+stderr. A block with a shared declaration line or a multiline comment crossing
+a declaration boundary is also left intact and named on stderr. With `--mod-block`, each run of `mod x;` declarations that only blank
 lines part is closed up and sorted by name, as rustfmt sorts it; a run with a
 `#[macro_use]` module is left alone. Nothing else changes, a second run
 changes nothing, and a file that says @generated is skipped. A file is replaced
@@ -340,8 +341,8 @@ def check_blank_lines(path, lines, report):
 def units(lines, begin, end, depth):
     """(first row, head row, last row, head) of each item at `depth` in lines[begin:end].
 
-    A unit's first row is its first doc comment, comment or attribute. A comment
-    that a blank line parts from every item belongs to none.
+    A unit's first row is its first doc comment, comment or attribute. Attributes
+    and doc comments stay attached across blank lines; other detached comments do not.
     """
     row = begin
     while row < end:
@@ -357,15 +358,21 @@ def units(lines, begin, end, depth):
         unit_start = row
         head_row = None
         cursor = row
+        attached = False
         while cursor < end:
             current = lines[cursor]
             if current.is_blank() and head_row is None:
-                break
+                if not attached:
+                    break
+                cursor += 1
+                continue
             if is_comment_only(current):
+                attached |= any(kind == "outer_doc" for kind, _ in current.comments)
                 cursor += 1
                 continue
             stripped = strip_attributes(current.code_text)
             if stripped == "" and current.code_text.strip().startswith("#"):
+                attached = True
                 cursor = attribute_end(lines, cursor) + 1
                 continue
             head_row = cursor
@@ -523,7 +530,35 @@ def parted(lines, earlier, later):
     return any(line.is_blank() for line in lines[earlier[2] + 1 : later[0]])
 
 
+def split_shared_use_lines(lines):
+    """Make shared-line use items visible to R27, retaining their original row numbers."""
+    expanded = []
+    origins = []
+    for row, line in enumerate(lines):
+        code = line.code_text
+        depth = line.start_depth
+        start = 0
+        for index, char in enumerate(code):
+            if char in "{([":
+                depth += 1
+            elif char in "})]":
+                depth -= 1
+            elif char == ";" and depth == 0 and USE_HEAD.match(strip_attributes(code[index + 1:])):
+                expanded.append(line.text[start:index + 1])
+                origins.append(row + 1)
+                start = index + 1
+        expanded.append(line.text[start:])
+        origins.append(row + 1)
+    return lex("\n".join(expanded))[0], origins
+
+
 def check_use_order(path, lines, report):
+    lines, origins = split_shared_use_lines(lines)
+
+    emit = report
+
+    def report(path, row, rule, message):
+        emit(path, origins[row - 1], rule, message)
     for block in use_blocks(lines):
         highest = 0
         closed = set()  # groups whose run a blank line has ended
@@ -616,6 +651,18 @@ def covered(lines, block):
     return all(row in rows or lines[row].is_blank() for row in range(block[0][0], block[-1][2] + 1))
 
 
+def unsafe_boundary(lines, block):
+    """A line-based edit must not split a comment or another declaration."""
+    first, last = block[0][0], block[-1][2]
+    if any(lines[row].starts_in_comment for row in range(first, min(last + 2, len(lines)))):
+        return True
+    for unit in block:
+        code = lines[unit[2]].code_text
+        if ";" in code and code.split(";", 1)[1].strip():
+            return True
+    return False
+
+
 def leading_comment_rows(lines, unit):
     """The comment lines (not doc comments) that open a unit."""
     rows = 0
@@ -688,6 +735,10 @@ def fix_text(path, text, mod_block):
     lines, _ = lex(text[:-1] if trailing else text)
     edits = []  # (first row, last row, replacement lines)
     for block in use_blocks(lines):
+        if unsafe_boundary(lines, block):
+            print(f"{path}:{block[0][0] + 1}: R27: not fixed; shared line or multiline comment "
+                  "crosses a declaration boundary", file=sys.stderr)
+            continue
         replacement = fixed_use_block(lines, block)
         current = [line.text for line in lines[block[0][0] : block[-1][2] + 1]]
         if replacement == current:
@@ -699,6 +750,10 @@ def fix_text(path, text, mod_block):
         edits.append((block[0][0], block[-1][2], replacement))
     if mod_block:
         for run in mod_runs(lines):
+            if unsafe_boundary(lines, run):
+                print(f"{path}:{run[0][0] + 1}: R12: not fixed; shared line or multiline comment "
+                      "crosses a declaration boundary", file=sys.stderr)
+                continue
             replacement = fixed_mod_run(lines, run)
             current = [line.text for line in lines[run[0][0] : run[-1][2] + 1]]
             if replacement is not None and replacement != current:
