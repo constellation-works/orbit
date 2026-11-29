@@ -154,8 +154,6 @@ decision history is not authority.
 
 Only a merged `current` rule whose review
 date has not passed and whose `depends_on` digests still match may be cited.
-A weekly consolidation proposes rule edits as a pull request and never edits
-a rule outside that pull request; a human merge is what makes a rule current.
 An answer that changes lasting behaviour or policy is carried by the task it
 unblocks into the doc, config or code that owns it, in that task's PR.
 

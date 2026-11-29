@@ -112,7 +112,7 @@ pub struct PrecedentCitation {
     pub rule_id: String,
     /// Human answers the rule was curated from.
     pub citations: Vec<PrecedentSource>,
-    /// The operator set `auto` on the rule. Consolidation never does.
+    /// The operator set `auto` on the rule.
     pub operator_approved: bool,
     /// Task status to restore when the operator reverses the answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]

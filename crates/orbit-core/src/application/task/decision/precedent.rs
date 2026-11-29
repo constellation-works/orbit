@@ -284,7 +284,7 @@ impl OrbitRuntime {
     /// Set `auto` on one current rule. Only an operator label may call this.
     /// `auto_set_by` becomes `operator` when auto is turned on, and is cleared
     /// when auto is turned off. The edited file is the one-line curation edit
-    /// the operator commits; consolidation never calls this.
+    /// the operator commits.
     pub fn set_decision_rule_auto(
         &self,
         rule_ref: &str,

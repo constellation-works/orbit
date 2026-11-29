@@ -1083,8 +1083,8 @@ for `veto <n>` / `confirm <n>` replies under the §6 grammar. The dashboard and
 request, restores the recorded task status, comments the veto, and notifies the
 human. It does not undo downstream work that already started, which is why only
 `routine` and `reversible` requests qualify. `confirm` records the human's
-confirmation; only a confirmed model answer becomes a precedent or a corpus
-entry. An expired review leaves the answer standing and unconfirmed.
+confirmation; a confirmed model answer becomes a precedent only through a
+curated rule. An expired review leaves the answer standing and unconfirmed.
 
 As implemented: the review binds as `{kind: model_answer, request_id,
 answered_at}` and stays current while that model answer stands, so a veto, an
@@ -1095,8 +1095,7 @@ until a human answers or the review expires), and the review is left out of
 `expiring`. `confirm` writes a `decision_model_confirmed` event (the human, the
 request and the model's `answered_at`), which the built-in precedent provider
 reads as `human_confirmed`, and reads back as the resolution's derived
-`confirmation`; it then appends the corpus entry with the confirming human as the
-answerer. A model answer and the review answer append none.
+`confirmation`. No answer appends a corpus entry.
 
 ### 11.4 Consulting the consumer before notifying
 
