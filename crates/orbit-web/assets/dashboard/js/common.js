@@ -857,10 +857,15 @@ function selectedRunHost() {
 }
 
 // A dashboard address for `hash`, scoped by `host`, `workspace` (the reserved
-// `all` token for the aggregate view) and the time window.
+// `all` token for the aggregate view) and the time window. A null host leaves
+// the address bare; the empty string writes the explicit empty marker that
+// `initHostSwitcher` reads as the serving host, so the link holds when the
+// host's name changes or its listing fails and a remembered remote cannot
+// capture it.
 function scopedHref(hash, { host, workspace, runState }) {
   const query = new URLSearchParams();
-  if (host) query.set("host", host);
+  if (host === "") query.set("host", "");
+  else if (host) query.set("host", host);
   if (workspace) query.set("workspace", workspace);
   else if (isAggregateView() || isAggregateLinked()) query.set("workspace", ALL_WORKSPACES_TOKEN);
   if (!workspace) for (const id of selectedWorkspaces) query.append("workspaces", id);
@@ -874,6 +879,12 @@ function scopedHref(hash, { host, workspace, runState }) {
 /// in-dashboard link that should survive a new tab, a copy or a reload.
 export function scopedHashHref(hash) {
   return scopedHref(hash, { host: selectedRunHost(), workspace: currentWorkspace });
+}
+
+/// A host row's address scope: its name, or the empty serving-host marker for
+/// the serving host, whose mutable name is not an address.
+export function hostScope(row) {
+  return row?.local ? "" : row?.name || null;
 }
 
 /// The dashboard address of run `runId`, on `host` in `workspace`. Every run
