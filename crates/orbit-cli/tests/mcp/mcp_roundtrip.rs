@@ -594,6 +594,32 @@ impl<C> McpClient<C> {
         find_tool(&self.listed_tools(), name).clone()
     }
 
+    /// The advertised tool names, owned so the session stays usable.
+    fn advertised(&mut self) -> BTreeSet<String> {
+        let listed = self.tools_list();
+        tool_names(&listed)
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// `orbit_task_update` on `id` with `fields` merged in; must succeed.
+    fn update_task(&mut self, id: &str, fields: Value) -> Value {
+        self.call_tool_ok("orbit_task_update", merged(json!({ "id": id }), fields))
+    }
+
+    /// `orbit_task_add` of a low-complexity task with `fields` merged in.
+    fn add_task_with(&mut self, title: &str, fields: Value) -> Value {
+        let base = json!({ "title": title, "description": title, "complexity": "low" });
+        self.call_tool_ok("orbit_task_add", merged(base, fields))
+    }
+
+    /// `orbit_task_add` of a low-complexity task that must be refused.
+    fn add_task_err(&mut self, title: &str, fields: Value) -> Value {
+        let base = json!({ "title": title, "description": title, "complexity": "low" });
+        self.call_tool_err("orbit_task_add", merged(base, fields))
+    }
+
     /// `orbit_task_show` for one task, which must succeed.
     fn show_task(&mut self, id: &str) -> Value {
         self.call_tool_ok("orbit_task_show", json!({ "id": id }))
@@ -623,6 +649,13 @@ impl<C> McpClient<C> {
         assert_eq!(error["code"], code, "{name} {arguments}: {error}");
         error
     }
+}
+
+/// Spawn `command` piped and complete the handshake as client `name`,
+/// announcing `workspace` at initialize only when one is given.
+fn handshake(command: &mut Command, name: &str, workspace: Option<&str>) -> McpClient {
+    let params = McpClient::initialize_params(name, workspace);
+    McpClient::initialized(command.spawn_piped(), params).0
 }
 
 /// Write an executable no-op named `name` into `bin`, standing in for an agent
@@ -812,11 +845,59 @@ fn assert_selector_optional<C>(client: &mut McpClient<C>, tool: &str) {
     );
     let schema = find_tool(tools_array(&listed), tool);
     assert!(
-        schema["inputSchema"]["required"]
-            .as_array()
-            .is_none_or(|required| !required.iter().any(|field| field == "workspace")),
+        !requires_selector(schema),
         "a bound session must advertise {tool}'s selector as optional: {schema}"
     );
+}
+
+/// Assert an unbound session lists `tool` with the shared, required selector.
+fn assert_selector_required(listed: &Value, tool: &str) {
+    let description = tool_workspace_description(listed, tool);
+    assert_eq!(description, SHARED_WORKSPACE_DESCRIPTION, "{tool}");
+    let schema = find_tool(tools_array(listed), tool);
+    assert!(
+        requires_selector(schema),
+        "{tool} selector must be required: {schema}"
+    );
+}
+
+/// `base` with every top-level field of `extra` set over it.
+fn merged(mut base: Value, extra: Value) -> Value {
+    if let Value::Object(fields) = extra {
+        for (key, value) in fields {
+            base[key] = value;
+        }
+    }
+    base
+}
+
+/// Whether a listed tool's schema requires the `workspace` selector.
+fn requires_selector(tool: &Value) -> bool {
+    tool["inputSchema"]["required"]
+        .as_array()
+        .is_some_and(|required| required.iter().any(|field| field == "workspace"))
+}
+
+/// Split a fixed CLI argv written as one line; no argument holds a space.
+fn argv(line: &str) -> Vec<&str> {
+    line.split_whitespace().collect()
+}
+
+/// Assert an optional audit column is present and starts with `prefix`.
+#[track_caller]
+fn assert_prefixed(value: &Option<String>, prefix: &str) {
+    assert!(
+        value.as_deref().is_some_and(|id| id.starts_with(prefix)),
+        "expected a {prefix}* value, got {value:?}"
+    );
+}
+
+/// Assert each JSON pointer of `value` holds its expected value.
+#[track_caller]
+fn assert_pointers(value: &Value, expected: &[(&str, Value)]) {
+    for (pointer, want) in expected {
+        assert_eq!(value.pointer(pointer), Some(want), "{pointer}: {value}");
+    }
 }
 
 /// A command's stdout parsed as JSON.
@@ -840,6 +921,16 @@ fn message_contains(value: &Value, needle: &str) -> bool {
 fn assert_message_parts(error: &Value, parts: &[&str]) {
     for part in parts {
         assert!(message_contains(error, part), "missing {part:?}: {error}");
+    }
+}
+
+#[track_caller]
+fn assert_message_lacks(error: &Value, parts: &[&str]) {
+    for part in parts {
+        assert!(
+            !message_contains(error, part),
+            "unexpected {part:?}: {error}"
+        );
     }
 }
 
@@ -1012,20 +1103,11 @@ fn agents_show_missing_row_names_scorecard_and_window_recovery() {
             "no work in the window has no row",
         ],
     );
-    for part in [
-        "unconfigured",
-        "not configured",
-        "unknown crew",
-        "--window",
-        "orbit agents",
-        "orbit.agents.",
-        "dashboard",
-    ] {
-        assert!(
-            !message_contains(&refused, part),
-            "the MCP refusal excludes other surfaces and configuration diagnoses ({part}): {refused}"
-        );
-    }
+    // The MCP refusal excludes other surfaces and configuration diagnoses.
+    let excluded = "unconfigured|not configured|unknown crew|--window|orbit agents|orbit.agents.";
+    let mut excluded: Vec<&str> = excluded.split('|').collect();
+    excluded.push("dashboard");
+    assert_message_lacks(&refused, &excluded);
 }
 
 /// Write the host's `machine.mcp.toolsets` selection.
@@ -1060,17 +1142,16 @@ fn opt_in_toolsets_are_withheld_by_default_and_restored_by_flag_or_config() {
         ("federated", &["--operator", "--mode", "federated"][..]),
     ] {
         let mut client = workspace.serve_with_args(args);
-        let listed = client.tools_list();
-        let names = tool_names(&listed);
+        let names = client.advertised();
         for kept in ["orbit_decision", "orbit_task_show"] {
             assert!(
-                names.contains(&kept),
+                names.contains(kept),
                 "{case}: {kept} left the default surface"
             );
         }
         for (tool, toolset) in OPT_IN {
             assert!(
-                !names.contains(&tool),
+                !names.contains(tool),
                 "{case}: {tool} is advertised by default"
             );
             let refused = client.assert_tool_error(tool, json!({}), "toolset_not_enabled");
@@ -1083,74 +1164,55 @@ fn opt_in_toolsets_are_withheld_by_default_and_restored_by_flag_or_config() {
         }
     }
 
-    let mut flagged = workspace.serve_with_args(&[
+    // `orbit tool run` reaches a toolset's tools without enabling it.
+    let listed = stdout_json(&workspace.tool_ok("orbit.notice.list", json!({})));
+    assert!(
+        listed["notices"].is_array(),
+        "tool run notice list: {listed}"
+    );
+
+    // (case, host config, argv, env, toolsets that must be listed). A managed
+    // run's dispatch stamp overrides the configured host selection.
+    let all = ["experiments", "analytics", "decision-channel", "notice"];
+    let flag = [
         "--operator",
         "--toolset",
         "experiments,analytics,decision-channel,notice",
-    ]);
-    let listed = flagged.tools_list();
-    let names = tool_names(&listed);
-    for (tool, _) in OPT_IN {
-        assert!(names.contains(&tool), "--toolset did not restore {tool}");
-    }
-
-    let mut everything = workspace.serve_with_args(&["--operator", "--toolset", "all"]);
-    let listed = everything.tools_list();
-    let names = tool_names(&listed);
-    for (tool, _) in OPT_IN {
-        assert!(names.contains(&tool), "--toolset all did not list {tool}");
-    }
-
-    // `orbit tool run` reaches a toolset's tools without enabling it.
-    let listed = stdout_json(&tool_ok_at(
-        &workspace.work,
-        &workspace.home,
-        "orbit.notice.list",
-        json!({}),
-    ));
-    assert!(
-        listed["notices"].is_array(),
-        "orbit tool run notice list: {listed}"
+    ];
+    let stamp = [("ORBIT_ACTIVITY_MCP_TOOLSETS", "notice")];
+    let (op, op_all) = (["--operator"], ["--operator", "--toolset", "all"]);
+    type Case<'a> = (
+        &'a str,
+        Option<&'a str>,
+        &'a [&'a str],
+        &'a [(&'a str, &'a str)],
+        &'a [&'a str],
     );
-
-    set_host_toolsets(&workspace, &["notice"]);
-    let mut noticed = workspace.serve_with_args(&["--operator"]);
-    let listed = noticed.tools_list();
-    let names = tool_names(&listed);
-    for (tool, toolset) in OPT_IN {
-        assert_eq!(
-            names.contains(&tool),
-            toolset == "notice",
-            "machine.mcp.toolsets = [\"notice\"] must restore exactly the notice tools: {tool}"
-        );
-    }
-
-    set_host_toolsets(&workspace, &["experiments"]);
-    let mut configured = workspace.serve_with_args(&["--operator"]);
-    let listed = configured.tools_list();
-    let names = tool_names(&listed);
-    for (tool, toolset) in OPT_IN {
-        assert_eq!(
-            names.contains(&tool),
-            toolset == "experiments",
-            "machine.mcp.toolsets = [\"experiments\"] must restore exactly the experiment \
-             tools: {tool}"
-        );
-    }
-
-    // A managed run uses its dispatch stamp instead of the host config.
-    let mut stamped = workspace.serve_with_args_and_env(
-        &["--operator"],
-        &[("ORBIT_ACTIVITY_MCP_TOOLSETS", "notice")],
-    );
-    let listed = stamped.tools_list();
-    let names = tool_names(&listed);
-    for (tool, toolset) in OPT_IN {
-        assert_eq!(
-            names.contains(&tool),
-            toolset == "notice",
-            "a stamped notice toolset must override the configured experiments: {tool}"
-        );
+    let cases: [Case; 5] = [
+        ("--toolset list", None, &flag, &[], &all),
+        ("--toolset all", None, &op_all, &[], &all),
+        ("config notice", Some("notice"), &op, &[], &["notice"]),
+        (
+            "config experiments",
+            Some("experiments"),
+            &op,
+            &[],
+            &["experiments"],
+        ),
+        ("stamp over config", None, &op, &stamp, &["notice"]),
+    ];
+    for (case, config, args, env, expected) in cases {
+        if let Some(toolset) = config {
+            set_host_toolsets(&workspace, &[toolset]);
+        }
+        let names = workspace.serve_with_args_and_env(args, env).advertised();
+        for (tool, toolset) in OPT_IN {
+            assert_eq!(
+                names.contains(tool),
+                expected.contains(&toolset),
+                "{case}: {tool} listing must match the enabled toolsets {expected:?}"
+            );
+        }
     }
 }
 
@@ -1179,15 +1241,11 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
         .expect("seed a disposable task");
     let task_id = task["id"].as_str().expect("created task id");
     let input = json!({"id": task_id, "force": true});
+    let delete = "orbit.task.delete";
+    let as_human = runtime.run_tool_as_human(delete, input.clone());
     for (path, result) in [
-        (
-            "runtime",
-            runtime.run_tool("orbit.task.delete", input.clone()),
-        ),
-        (
-            "human attribution",
-            runtime.run_tool_as_human("orbit.task.delete", input.clone()),
-        ),
+        ("runtime", runtime.run_tool(delete, input.clone())),
+        ("human", as_human),
     ] {
         assert!(
             matches!(result, Err(orbit_common::OrbitError::CapabilityDenied(_))),
@@ -1210,14 +1268,9 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
                     ..ToolSessionContext::default()
                 },
             );
-            assert!(
-                result.is_err(),
-                "agent deletion reached {entry:?}/{transport:?}: {result:?}"
-            );
-            assert!(
-                runtime.get_task(task_id).is_ok(),
-                "{entry:?}/{transport:?} deleted the task"
-            );
+            let path = format!("{entry:?}/{transport:?}");
+            assert!(result.is_err(), "agent deletion reached {path}: {result:?}");
+            assert!(runtime.get_task(task_id).is_ok(), "{path} deleted the task");
         }
     }
     // Positive control: the same handler really deletes when an operator authorizes it.
@@ -1238,11 +1291,8 @@ fn agent_task_deletion_is_denied_through_every_dispatch_path() {
     for args in [vec![], vec!["--remote-caller-machine-id", "hm_agent"]] {
         let mut client = workspace.serve_with_args(&args);
         for name in ["orbit_task_delete", "orbit.task.delete"] {
-            client.assert_tool_error(
-                name,
-                json!({"id": real_task_id, "force": true}),
-                "tool_not_found",
-            );
+            let guessed = json!({"id": real_task_id, "force": true});
+            client.assert_tool_error(name, guessed, "tool_not_found");
             let shown = client.show_task(&real_task_id);
             assert_eq!(shown["id"], real_task_id, "MCP deletion destroyed the task");
         }
@@ -1458,21 +1508,14 @@ fn operator_tools_list_stays_within_byte_budget() {
             .find(|(tool, _)| tool == name)
             .map(|(_, size)| *size)
     };
-    let update = size_of("orbit_task_update").expect("orbit_task_update is advertised");
-    let add = size_of("orbit_task_add").expect("orbit_task_add is advertised");
-    let list = size_of("orbit_task_list").expect("orbit_task_list is advertised");
-    assert!(
-        update <= TASK_UPDATE_BUDGET,
-        "orbit_task_update is {update} chars; budget is {TASK_UPDATE_BUDGET}"
-    );
-    assert!(
-        add <= TASK_ADD_BUDGET,
-        "orbit_task_add is {add} chars; budget is {TASK_ADD_BUDGET}"
-    );
-    assert!(
-        list <= TASK_LIST_BUDGET,
-        "orbit_task_list is {list} chars; budget is {TASK_LIST_BUDGET}"
-    );
+    for (name, budget) in [
+        ("orbit_task_update", TASK_UPDATE_BUDGET),
+        ("orbit_task_add", TASK_ADD_BUDGET),
+        ("orbit_task_list", TASK_LIST_BUDGET),
+    ] {
+        let size = size_of(name).unwrap_or_else(|| panic!("{name} is advertised"));
+        assert!(size <= budget, "{name} is {size} chars; budget is {budget}");
+    }
     assert!(
         total <= OPERATOR_LIST_BUDGET,
         "operator tools/list is {total} chars across {} tools; budget is {OPERATOR_LIST_BUDGET}; largest: {sizes:?}",
@@ -1489,25 +1532,13 @@ fn task_add_accepts_dependencies_in_the_creation_write() {
     let workspace = McpWorkspace::init();
     let mut client = workspace.serve();
     let first_id = client.add_task("Prerequisite", "Disposable prerequisite");
+    let codex = |dependencies: Value| json!({ "model": "codex", "dependencies": dependencies });
 
-    let added = client.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "Dependent", "description": "Disposable dependent",
-            "complexity": "low", "model": "codex",
-            "dependencies": [first_id.clone()],
-        }),
-    );
-    let shown = client.call_tool_ok("orbit_task_show", json!({"id": added["id"]}));
+    let added = client.add_task_with("Dependent", codex(json!([first_id])));
+    let shown = client.show_task(&id_of(&added));
     assert_eq!(shown["dependencies"], json!([first_id]));
 
-    let refused_blank = client.call_tool_err(
-        "orbit_task_add",
-        json!({
-            "title": "Blank", "description": "Never stored", "complexity": "low",
-            "model": "codex", "dependencies": [" "],
-        }),
-    );
+    let refused_blank = client.add_task_err("Blank", codex(json!([" "])));
     assert!(
         refused_blank
             .to_string()
@@ -1515,38 +1546,21 @@ fn task_add_accepts_dependencies_in_the_creation_write() {
         "{refused_blank}"
     );
 
-    let unknown = client.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "Unknown", "description": "Disposable unknown prerequisite",
-            "complexity": "low", "model": "codex", "dependencies": ["ORB-99999"],
-        }),
-    );
-    assert!(
-        unknown
-            .to_string()
-            .contains("dependency task 'ORB-99999' was not found"),
-        "{unknown}"
-    );
-    let updated = client.call_tool_ok(
-        "orbit_task_update",
-        json!({"id": added["id"], "model": "codex", "dependencies": ["ORB-99999"]}),
-    );
-    assert!(
-        updated
-            .to_string()
-            .contains("dependency task 'ORB-99999' was not found"),
-        "{updated}"
-    );
+    // An unreadable id is stored with the same warning on create and update.
+    let unknown = client.add_task_with("Unknown", codex(json!(["ORB-99999"])));
+    let updated = client.update_task(&id_of(&added), codex(json!(["ORB-99999"])));
+    for warned in [unknown, updated] {
+        let text = warned.to_string();
+        assert!(
+            text.contains("dependency task 'ORB-99999' was not found"),
+            "{text}"
+        );
+    }
 
-    let guarded = client.call_tool_err(
-        "orbit_task_add",
-        json!({
-            "title": "Guarded", "description": "Never stored", "complexity": "low",
-            "model": "codex", "request_id": "deps-guarded-1", "dependencies": [first_id],
-            "workspace": workspace.work.to_str().unwrap(),
-        }),
-    );
+    let mut guarded = codex(json!([first_id]));
+    guarded["request_id"] = json!("deps-guarded-1");
+    guarded["workspace"] = json!(utf8(&workspace.work));
+    let guarded = client.add_task_err("Guarded", guarded);
     assert!(guarded.to_string().contains("dependencies"), "{guarded}");
 }
 
@@ -1598,105 +1612,45 @@ fn advertised_descriptions_are_complete_and_value_lists_move_to_enums() {
     // (tool, field, expected values): each set is advertised as an `enum`,
     // on the property itself or on its array items.
     let resident_rights = ResidentRight::ALL.map(ResidentRight::as_str);
-    let enum_cases: &[(&str, &str, &[&str])] = &[
-        (
-            "orbit_task_add",
-            "priority",
-            &["low", "medium", "high", "critical"],
-        ),
-        (
-            "orbit_task_add",
-            "complexity",
-            &["low", "medium", "hard", "xhard"],
-        ),
-        (
-            "orbit_task_add",
-            "type",
-            &["feature", "bug", "refactor", "chore"],
-        ),
-        (
-            "orbit_task_add",
-            "origin",
-            &["operator_request", "orchestrator_initiative", "automation"],
-        ),
-        (
-            "orbit_task_update",
-            "status",
-            &[
-                "proposed",
-                "backlog",
-                "someday",
-                "in-progress",
-                "review",
-                "done",
-                "blocked",
-                "archived",
-                "rejected",
-            ],
-        ),
-        (
-            "orbit_task_update",
-            "priority",
-            &["low", "medium", "high", "critical"],
-        ),
-        (
-            "orbit_task_update",
-            "complexity",
-            &["low", "medium", "hard", "xhard"],
-        ),
-        (
-            "orbit_task_update",
-            "type",
-            &["feature", "bug", "refactor", "chore"],
-        ),
-        (
-            "orbit_task_update",
-            "origin",
-            &["operator_request", "orchestrator_initiative", "automation"],
-        ),
-        (
-            "orbit_task_list",
-            "status",
-            &[
-                "proposed",
-                "backlog",
-                "in-progress",
-                "review",
-                "done",
-                "blocked",
-                "archived",
-                "rejected",
-                "someday",
-            ],
-        ),
-        (
-            "orbit_task_list",
-            "type",
-            &["feature", "bug", "refactor", "chore"],
-        ),
-        (
-            "orbit_task_list",
-            "origin",
-            &["operator_request", "orchestrator_initiative", "automation"],
-        ),
+    let priority: &[&str] = &["low", "medium", "high", "critical"];
+    let complexity: &[&str] = &["low", "medium", "hard", "xhard"];
+    let kind: &[&str] = &["feature", "bug", "refactor", "chore"];
+    let origin: &[&str] = &["operator_request", "orchestrator_initiative", "automation"];
+    let mut statuses = vec![
+        "proposed",
+        "backlog",
+        "someday",
+        "in-progress",
+        "review",
+        "done",
+    ];
+    statuses.extend(["blocked", "archived", "rejected"]);
+    let mut list_statuses = statuses.clone();
+    let someday = list_statuses.remove(2);
+    list_statuses.push(someday);
+    let windows = "1h 24h 7d 30d 90d all last50 last200 last500 last1000";
+    let windows = argv(windows);
+    let mut enum_cases: Vec<(&str, &str, &[&str])> = Vec::new();
+    for tool in ["orbit_task_add", "orbit_task_update"] {
+        enum_cases.extend([
+            (tool, "priority", priority),
+            (tool, "complexity", complexity),
+        ]);
+        enum_cases.extend([(tool, "type", kind), (tool, "origin", origin)]);
+    }
+    enum_cases.extend([
+        ("orbit_task_update", "status", &statuses[..]),
+        ("orbit_task_list", "status", &list_statuses[..]),
+        ("orbit_task_list", "type", kind),
+        ("orbit_task_list", "origin", origin),
         ("orbit_task_list", "runs_on", &["linux", "macos", "windows"]),
-        (
-            "orbit_task_list",
-            "priority",
-            &["low", "medium", "high", "critical"],
-        ),
+        ("orbit_task_list", "priority", priority),
         (
             "orbit_agents_scorecard",
             "role",
             &["implementers", "reviewers", "pilots"],
         ),
-        (
-            "orbit_agents_scorecard",
-            "window",
-            &[
-                "1h", "24h", "7d", "30d", "90d", "all", "last50", "last200", "last500", "last1000",
-            ],
-        ),
+        ("orbit_agents_scorecard", "window", &windows),
         (
             "orbit_agents_ci_failures",
             "class",
@@ -1705,8 +1659,8 @@ fn advertised_descriptions_are_complete_and_value_lists_move_to_enums() {
         ("orbit_task_eligible", "status", &["backlog", "proposed"]),
         ("orbit_resident_grant", "add", &resident_rights),
         ("orbit_resident_grant", "remove", &resident_rights),
-    ];
-    for (tool_name, field, expected) in enum_cases {
+    ]);
+    for (tool_name, field, expected) in &enum_cases {
         let tool = find_tool(&tools, tool_name);
         let property = &tool["inputSchema"]["properties"][field];
         let advertised = property["enum"]
@@ -1861,25 +1815,10 @@ fn mcp_schemas_omit_model_and_session_records_provenance() {
             "attribution comes from the session",
         ],
     );
-    let added = client.call_tool_err(
-        "orbit_task_add",
-        json!({
-            "title": "Alias refused",
-            "description": "The context alias is gone.",
-            "complexity": "low",
-            "context": "file:README.md",
-        }),
-    );
+    let liar = json!({ "model": "gpt-liar" });
+    let added = client.add_task_err("Alias refused", json!({ "context": "file:README.md" }));
     assert_message_parts(&added, &["unknown field 'context'", "context_files"]);
-    let created = client.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "Unattributed MCP create",
-            "description": "A tool-input model must not become the audit model.",
-            "complexity": "low",
-            "model": "gpt-liar",
-        }),
-    );
+    let created = client.add_task_with("Unattributed MCP create", liar.clone());
     let created_id = id_of(&created);
     assert_ne!(
         created["created_by"].as_str(),
@@ -1893,6 +1832,16 @@ fn mcp_schemas_omit_model_and_session_records_provenance() {
     assert_message_parts(&context, &["unknown field 'context'", "context_files"]);
     drop(client);
 
+    // The newest `orbit.task.add` audit row whose session model is `model`.
+    let task_add_row = |model: &str| {
+        let rows = audit_rows(&workspace, &["--tool", "orbit.task.add"]);
+        let found = rows.as_array().and_then(|all| {
+            all.iter()
+                .find(|row| row["session_model"] == model)
+                .cloned()
+        });
+        found.unwrap_or_else(|| panic!("no task add audit row for {model}: {rows}"))
+    };
     let rows = audit_rows(&workspace, &["--tool", "orbit.task.add"]);
     let adds = rows.as_array().expect("task add audit rows");
     assert!(!adds.is_empty(), "task add must leave an audit row");
@@ -1922,28 +1871,15 @@ fn mcp_schemas_omit_model_and_session_records_provenance() {
             ("ORBIT_ACTIVITY_TOOLS", "orbit.task.add"),
         ],
     );
-    let attributed = managed.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "Session crew provenance",
-            "description": "The job model wins over a tool-input model.",
-            "complexity": "low",
-            "model": "gpt-liar",
-        }),
-    );
+    let attributed = managed.add_task_with("Session crew provenance", liar.clone());
     assert_eq!(attributed["created_by"], "codex");
     assert_eq!(attributed["created_by_model"], "gpt-6-sol");
     drop(managed);
-    let managed_rows = audit_rows(&workspace, &["--tool", "orbit.task.add"]);
-    let managed_row = managed_rows
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["session_model"] == "gpt-6-sol"))
-        .expect("managed task add audit row");
+    let managed_row = task_add_row("gpt-6-sol");
     assert_ne!(
         managed_row["role"], "unverified",
         "a managed worker keeps its crew role: {managed_row}"
     );
-    assert_ne!(managed_row["session_model"], "gpt-liar");
 
     let config_path = workspace.home.join(".orbit/config.toml");
     let baseline = std::fs::read_to_string(&config_path).expect("read the seeded config");
@@ -1955,24 +1891,9 @@ fn mcp_schemas_omit_model_and_session_records_provenance() {
     )
     .expect("define the orchestrator crew");
     let mut orchestrated = workspace.serve_with_args(&["--orchestrator", "session-orch"]);
-    orchestrated.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "Orchestrator session model",
-            "description": "The crew model wins over clientInfo and a tool-input model.",
-            "complexity": "low",
-            "model": "gpt-liar",
-        }),
-    );
+    orchestrated.add_task_with("Orchestrator session model", liar);
     drop(orchestrated);
-    let orchestrated_rows = audit_rows(&workspace, &["--tool", "orbit.task.add"]);
-    let orchestrated_row = orchestrated_rows
-        .as_array()
-        .and_then(|rows| {
-            rows.iter()
-                .find(|row| row["session_model"] == "gpt-orch-session")
-        })
-        .expect("orchestrator task add audit row");
+    let orchestrated_row = task_add_row("gpt-orch-session");
     assert_eq!(
         orchestrated_row["role"], "unverified",
         "an orchestrator crew model must not become the role: {orchestrated_row}"
@@ -2136,17 +2057,12 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     const HEAD: &str = "2222222222222222222222222222222222222222";
     const LANDED: &str = "3333333333333333333333333333333333333333";
     const RUN_ID: &str = "jrun-20261003-0000-dl";
+    use orbit_types::workflow::{JobRunState, JobRunStep, JobTargetType, PipelineState};
 
     let workspace = McpWorkspace::init();
     let mut client = workspace.serve_with_args(&["--toolset", "runs"]);
-    let task_id = client.add_task(
-        "Deliver over MCP",
-        "Observed through the public delivery read.",
-    );
-    let foreign_task_id = client.add_task(
-        "Task outside delivery run",
-        "Not submitted with the delivery run.",
-    );
+    let task_id = client.add_task("Deliver over MCP", "Observed through the delivery read.");
+    let foreign_task_id = client.add_task("Task outside delivery run", "Not submitted with it.");
     assert_ne!(foreign_task_id, task_id);
 
     // The run row and its checkpoints, written against the fixture's own
@@ -2172,11 +2088,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
             ],
         )
         .expect("seed delivery run");
-    let mut state = orbit_types::workflow::PipelineState::new(
-        RUN_ID.to_string(),
-        "task_pr_pipeline".to_string(),
-        json!({}),
-    );
+    let mut state = PipelineState::new(RUN_ID.into(), "task_pr_pipeline".into(), json!({}));
     for (step_id, output) in [
         (
             "commit",
@@ -2198,12 +2110,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         ),
     ] {
         let index = shipped_step_index("task_pr_pipeline", step_id);
-        state.record_step(
-            index,
-            orbit_types::workflow::JobRunState::Success,
-            Some(output.clone()),
-            None,
-        );
+        state.record_step(index, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output(step_id, output);
     }
     runtime
@@ -2221,29 +2128,25 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     // Without a run ID the read answers from the newest delivery run.
     let newest = delivery(&mut client, None);
     assert_eq!(newest, observed);
-    assert_eq!(observed["delivery_status"], "landed", "{observed}");
-    assert_eq!(observed["workspace_id"], json!(workspace_id));
-    assert_eq!(observed["commit"]["status"], "committed");
-    assert_eq!(observed["commit"]["base_sha"], BASE);
-    assert_eq!(observed["commit"]["head_sha"], HEAD);
-    assert_eq!(observed["commit"]["provenance"]["activity"], "git_commit");
-    assert_eq!(observed["landing"]["status"], "merged");
-    assert_eq!(observed["landing"]["method"], "pull_request");
-    assert_eq!(observed["landing"]["landed_commit"], LANDED);
-    assert_eq!(observed["landing"]["pr_number"], 4242);
-    const DELIVERY_FIELDS: [&str; 11] = [
-        "schema_version",
-        "workspace_id",
-        "repository",
-        "task_id",
-        "run_id",
-        "job_id",
-        "run_state",
-        "run_finished_at",
-        "delivery_status",
-        "commit",
-        "landing",
-    ];
+    assert_pointers(
+        &observed,
+        &[
+            ("/delivery_status", json!("landed")),
+            ("/workspace_id", json!(workspace_id)),
+            ("/commit/status", json!("committed")),
+            ("/commit/base_sha", json!(BASE)),
+            ("/commit/head_sha", json!(HEAD)),
+            ("/commit/provenance/activity", json!("git_commit")),
+            ("/landing/status", json!("merged")),
+            ("/landing/method", json!("pull_request")),
+            ("/landing/landed_commit", json!(LANDED)),
+            ("/landing/pr_number", json!(4242)),
+        ],
+    );
+    let delivery_fields = argv(
+        "schema_version workspace_id repository task_id run_id job_id run_state \
+         run_finished_at delivery_status commit landing",
+    );
     assert_eq!(
         observed
             .as_object()
@@ -2251,7 +2154,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
             .keys()
             .map(String::as_str)
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from(DELIVERY_FIELDS),
+        delivery_fields.iter().copied().collect::<BTreeSet<_>>(),
         "the observation is a closed, bounded shape"
     );
     assert!(
@@ -2266,7 +2169,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         json!({ "id": foreign_task_id, "field": "delivery", "run_id": RUN_ID }),
         "invalid_input",
     );
-    for field in DELIVERY_FIELDS {
+    for field in &delivery_fields {
         assert!(
             foreign.get(field).is_none(),
             "refused delivery response included observation field {field}: {foreign}"
@@ -2274,50 +2177,35 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     }
 
     // The full run view is still the operator's.
-    client.assert_tool_error(
-        "orbit_run",
-        json!({"action": "show", "id": RUN_ID }),
-        "capability_denied",
-    );
+    let show_run = json!({"action": "show", "id": RUN_ID });
+    client.assert_tool_error("orbit_run", show_run, "capability_denied");
     drop(client);
 
     let rows = audit_rows(&workspace, &["--tool", "orbit.task.show"]);
-    let statuses = rows
-        .as_array()
-        .expect("audit row array")
+    let statuses = array_of(&json!({ "rows": rows }), "rows")
         .iter()
-        .map(|row| row["status"].as_str().expect("audit status"))
+        .map(|row| row["status"].as_str().expect("audit status").to_string())
         .collect::<Vec<_>>();
-    assert_eq!(
-        statuses
-            .iter()
-            .filter(|status| **status == "success")
-            .count(),
-        2,
-        "each answered read is audited once: {rows}"
-    );
+    let successes = statuses
+        .iter()
+        .filter(|status| *status == "success")
+        .count();
+    assert_eq!(successes, 2, "each answered read is audited once: {rows}");
     assert_eq!(statuses.len(), 3, "the refused read is audited too: {rows}");
     assert!(!rows.to_string().contains(SECRET), "audit leaked run input");
 
     // Reproduce the public-resume reporting gap on the same public MCP/CLI
     // boundary. The host fixture's failed source retains its actual commit;
     // public resume admission copies that checkpoint without rewriting it.
-    use orbit_types::workflow::{JobRunState, JobRunStep, JobTargetType};
     let mut client = workspace.serve();
-    client.call_tool_ok(
-        "orbit_task_update",
-        json!({"id":task_id, "plan":"Read deterministic delivery checkpoints.", "model":"codex"}),
-    );
-    client.call_tool_ok(
-        "orbit_task_update",
-        json!({"id":task_id, "status":"backlog", "model":"codex"}),
-    );
+    let plan = "Read deterministic delivery checkpoints.";
+    client.update_task(&task_id, json!({ "plan": plan, "model": "codex" }));
+    client.update_task(&task_id, json!({ "status": "backlog", "model": "codex" }));
     drop(client);
+    let store = runtime.sqlite_store().unwrap();
     let mut source = runtime.show_job_run_observed(RUN_ID).unwrap();
     source.state = JobRunState::Failed;
-    runtime
-        .sqlite_store()
-        .unwrap()
+    store
         .write(|tx| tx.job_run().put(&workspace_id, &source, None))
         .unwrap();
     let landing_index = shipped_step_index("task_pr_pipeline", "complete_pr");
@@ -2330,9 +2218,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         .remove("complete_pr");
     runtime.write_run_state(RUN_ID, &state).unwrap();
     let record = |run_id: &str, index: u32, id: &str, at| {
-        runtime
-            .sqlite_store()
-            .unwrap()
+        store
             .write(|tx| {
                 tx.job_run().put_step(
                     &workspace_id,
@@ -2366,13 +2252,9 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     let submitted = runtime
         .submit_resume_run(RUN_ID, Some("fixture"), None)
         .unwrap();
+    let resumed_ids = std::slice::from_ref(&submitted.run_id);
     runtime
-        .wait_pipeline_runs(
-            std::slice::from_ref(&submitted.run_id),
-            10,
-            1,
-            Some("fixture"),
-        )
+        .wait_pipeline_runs(resumed_ids, 10, 1, Some("fixture"))
         .unwrap();
     let mut resumed = runtime.show_job_run_observed(&submitted.run_id).unwrap();
     let mut inherited = runtime.read_run_state(&resumed.run_id).unwrap().unwrap();
@@ -2396,9 +2278,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     // This is the first executed step of the resumed tail, not logical step 0.
     record(&resumed.run_id, 0, "complete_pr", resumed.created_at);
     resumed.state = JobRunState::Success;
-    runtime
-        .sqlite_store()
-        .unwrap()
+    store
         .write(|tx| tx.job_run().put(&workspace_id, &resumed, None))
         .unwrap();
 
@@ -2409,30 +2289,26 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     let observed = delivery(&mut client, Some(&resumed.run_id));
     let default = delivery(&mut client, None);
     assert_eq!(default, observed);
-    assert_eq!(observed["delivery_status"], "landed", "{observed}");
-    assert_eq!(observed["commit"]["head_sha"], HEAD);
-    assert_eq!(observed["commit"]["observed_at"], json!(source.created_at));
-    assert_eq!(observed["commit"]["provenance"]["source_run_id"], RUN_ID);
-    assert_eq!(
-        observed["landing"]["provenance"]["source_run_id"],
-        resumed.run_id
+    assert_pointers(
+        &observed,
+        &[
+            ("/delivery_status", json!("landed")),
+            ("/commit/head_sha", json!(HEAD)),
+            ("/commit/observed_at", json!(source.created_at)),
+            ("/commit/provenance/source_run_id", json!(RUN_ID)),
+            ("/landing/provenance/source_run_id", json!(resumed.run_id)),
+            ("/landing/provenance/step_index", json!(landing_index)),
+            ("/landing/landed_commit", json!(LANDED)),
+        ],
     );
-    assert_eq!(
-        observed["landing"]["provenance"]["step_index"],
-        landing_index
-    );
-    assert_eq!(observed["landing"]["landed_commit"], LANDED);
     assert_eq!(runtime.read_run_state(RUN_ID).unwrap().unwrap(), state);
     assert!(
         !observed.to_string().contains(SECRET),
         "inherited observation leaked run input"
     );
     drop(client);
-    let output = workspace.tool_ok(
-        "orbit.task.show",
-        json!({"id":task_id,"field":"delivery","run_id":resumed.run_id}),
-    );
-    let cli: Value = stdout_json(&output);
+    let show = json!({"id":task_id,"field":"delivery","run_id":resumed.run_id});
+    let cli = stdout_json(&workspace.tool_ok("orbit.task.show", show));
     assert_eq!(
         cli, observed,
         "CLI and MCP report the same authenticated resume"
@@ -2556,18 +2432,18 @@ fn compact_agent_answers_have_a_serialized_budget() {
         let envelope =
             json!({"schemaVersion": 1, "status": "success", "result": result, "error": null});
         std::fs::write(&response_file, serde_json::to_vec(&envelope).unwrap()).unwrap();
-        let submitted = client.call_tool_ok(
-            "orbit_pipeline_invoke",
-            json!({"job_name": "agent_invoke_pipeline", "input": {}, "model": "codex"}),
-        );
+        let invoke = json!({"job_name": "agent_invoke_pipeline", "input": {}, "model": "codex"});
+        let submitted = client.call_tool_ok("orbit_pipeline_invoke", invoke);
         let run_id = submitted["run_id"].as_str().unwrap();
         let terminal = wait_for_run(&mut client, run_id);
         assert_eq!(terminal["state"], "success", "{terminal}");
         let mut previous = None;
         for limit in [1, 50] {
+            let view =
+                json!({"action": "show", "workspace": "ws_mcp-roundtrip", "view": "bounded"});
             let bounded = client.call_tool_ok(
                 "orbit_run",
-                json!({"action": "show", "workspace": "ws_mcp-roundtrip", "view": "bounded", "id": run_id, "limit": limit}),
+                merged(view, json!({"id": run_id, "limit": limit})),
             );
             let invocation = &bounded["run"]["agent_invocation"];
             let answer = &invocation["answer"];
@@ -2615,10 +2491,8 @@ fn compact_agent_answers_have_a_serialized_budget() {
             let full_answer = &full["agent_invocation"]["answer"];
             assert_eq!(full_answer["summary"], result["summary"]);
             for field in ["findings", "next_steps"] {
-                assert_eq!(
-                    full_answer[field],
-                    result.get(field).cloned().unwrap_or(json!([]))
-                );
+                let expected = result.get(field).cloned().unwrap_or(json!([]));
+                assert_eq!(full_answer[field], expected);
             }
             let mut extra = result.as_object().unwrap().clone();
             for field in ["summary", "findings", "next_steps"] {
@@ -2712,59 +2586,32 @@ fn fresh_workspace_init_mcp_explains_local_ship_and_allows_pr_worktree_setup() {
         std::fs::create_dir_all(&work).expect("create work");
         plant_agent_cli_stub(&McpWorkspace::stub_bin_dir(&home), "codex");
 
-        use crate::git_repo;
-        git_repo::run(&work, &["init", "--quiet", "-b", "main"]);
-        git_repo::run(&work, &["config", "user.name", "Orbit Test"]);
-        git_repo::run(
-            &work,
-            &["config", "user.email", "orbit-test@example.invalid"],
-        );
+        let git = |dir: &Path, line: &str| crate::git_repo::run(dir, &argv(line));
+        git(&work, "init --quiet -b main");
+        crate::git_repo::run(&work, &["config", "user.name", "Orbit Test"]);
+        git(&work, "config user.email orbit-test@example.invalid");
         std::fs::write(work.join("README.md"), "first commit\n").expect("write first commit");
         std::fs::write(work.join(".gitignore"), "").expect("track ignore file before init");
-        git_repo::run(&work, &["add", "README.md", ".gitignore"]);
-        git_repo::run(&work, &["commit", "--quiet", "-m", "first commit"]);
-        git_repo::run(
-            temp.path(),
-            &["init", "--quiet", "--bare", remote.to_str().unwrap()],
-        );
-        git_repo::run(
-            &work,
-            &["remote", "add", "origin", remote.to_str().unwrap()],
-        );
-        git_repo::run(&work, &["push", "--quiet", "-u", "origin", "main"]);
+        git(&work, "add README.md .gitignore");
+        crate::git_repo::run(&work, &["commit", "--quiet", "-m", "first commit"]);
+        crate::git_repo::run(temp.path(), &["init", "--quiet", "--bare", utf8(&remote)]);
+        crate::git_repo::run(&work, &["remote", "add", "origin", utf8(&remote)]);
+        git(&work, "push --quiet -u origin main");
         if mode == "pr" {
             // PR admission needs a remote on a forge host. Delivery still
             // fetches and pushes through the local `origin`; this one is
             // never contacted.
-            git_repo::run(
+            git(
                 &work,
-                &[
-                    "remote",
-                    "add",
-                    "upstream",
-                    "https://github.com/orbit-test/fresh-host.git",
-                ],
+                "remote add upstream https://github.com/orbit-test/fresh-host.git",
             );
         }
 
-        cli_ok(
-            &work,
-            &home,
-            &[
-                "init",
-                "--non-interactive",
-                "--machine-name",
-                "fresh-host",
-                "--task-prefix",
-                "FRH",
-            ],
-        );
+        let init = "init --non-interactive --machine-name fresh-host --task-prefix FRH";
+        cli_ok(&work, &home, &argv(init));
         std::fs::create_dir_all(work.join(".claude")).expect("mark Claude installed");
-        let initialized = cli_ok(
-            &work,
-            &home,
-            &["workspace", "init", "--mcp", "--ship-mode", mode],
-        );
+        let init = format!("workspace init --mcp --ship-mode {mode}");
+        let initialized = cli_ok(&work, &home, &argv(&init));
         let human_report = String::from_utf8(initialized.stdout).expect("init report is UTF-8");
         for path in [".claude/settings.json", ".gitignore", ".mcp.json"] {
             assert!(
@@ -2791,46 +2638,17 @@ fn fresh_workspace_init_mcp_explains_local_ship_and_allows_pr_worktree_setup() {
             assert!(work.join(path).is_file(), "init did not write {path}");
         }
 
-        let added = cli_ok(
-            &work,
-            &home,
-            &[
-                "task",
-                "add",
-                "--title",
-                "First task",
-                "--complexity",
-                "low",
-                "--context",
-                "file:README.md",
-                "--crew",
-                "sol",
-                "--status",
-                "backlog",
-                "--json",
-            ],
-        );
-        let task: Value = stdout_json(&added);
-        let task_id = task["id"].as_str().expect("task id");
-        let shipped = cli_ok(&work, &home, &["run", "ship", task_id, "--json"]);
-        let submission: Value = stdout_json(&shipped);
+        let mut add = argv("task add --complexity low --context file:README.md --crew sol");
+        add.extend(["--status", "backlog", "--json", "--title", "First task"]);
+        let task = stdout_json(&cli_ok(&work, &home, &add));
+        let ship = format!("run ship {} --json", id_of(&task));
+        let submission = stdout_json(&cli_ok(&work, &home, &argv(&ship)));
         let parent_run_id = submission["run_id"].as_str().expect("run id");
 
         let deadline = Instant::now() + RESPONSE_TIMEOUT;
+        let history = format!("run history -j task_{mode}_pipeline --no-reconcile --json");
         let leaf_run = loop {
-            let history = cli_ok(
-                &work,
-                &home,
-                &[
-                    "run",
-                    "history",
-                    "-j",
-                    &format!("task_{mode}_pipeline"),
-                    "--no-reconcile",
-                    "--json",
-                ],
-            );
-            let history: Value = stdout_json(&history);
+            let history = stdout_json(&cli_ok(&work, &home, &argv(&history)));
             let Some(run_id) = history["runs"][0]["run_id"].as_str() else {
                 assert!(
                     Instant::now() < deadline,
@@ -2839,12 +2657,8 @@ fn fresh_workspace_init_mcp_explains_local_ship_and_allows_pr_worktree_setup() {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             };
-            let shown = cli_ok(
-                &work,
-                &home,
-                &["run", "show", run_id, "--no-reconcile", "--json"],
-            );
-            let run: Value = stdout_json(&shown);
+            let show = format!("run show {run_id} --no-reconcile --json");
+            let run = stdout_json(&cli_ok(&work, &home, &argv(&show)));
             if matches!(
                 run["run"]["state"].as_str(),
                 Some("success" | "failed" | "timeout")
@@ -2912,18 +2726,7 @@ fn mcp_serve_lists_the_canonical_surface_outside_any_checkout() {
             "never infers one from the server process cwd",
         ],
     );
-    let description = tool_workspace_description(&listed, "orbit_task_list");
-    assert_eq!(
-        description, SHARED_WORKSPACE_DESCRIPTION,
-        "workspace selectors share one description"
-    );
-    let list_schema = find_tool(tools_array(&listed), "orbit_task_list");
-    assert!(
-        list_schema["inputSchema"]["required"]
-            .as_array()
-            .is_some_and(|required| required.iter().any(|field| field == "workspace")),
-        "an unbound session must advertise the selector as required: {list_schema}"
-    );
+    assert_selector_required(&listed, "orbit_task_list");
 
     // An explicit valid selector is the one way out, and it works.
     let scoped = client.call_tool_ok(
@@ -2945,11 +2748,7 @@ fn mcp_serve_lists_the_canonical_surface_outside_any_checkout() {
     );
     assert_eq!(count, 1, "recognized setup failure is audited once");
     assert_eq!(audited[0].as_deref(), Some("failure"));
-    assert!(
-        audited[1]
-            .as_deref()
-            .is_some_and(|id| id.starts_with("trace-"))
-    );
+    assert_prefixed(&audited[1], "trace-");
     assert_eq!(audited[2], audited[3]);
 }
 
@@ -2962,91 +2761,72 @@ fn task_artifact_get_is_global_by_default_across_tool_run_task_cli_and_mcp() {
     init_checkout(&workspace.home, &checkout_b, "checkout-b");
 
     let checkout_b_selector = utf8(&checkout_b);
-    let created = stdout_json(&tool_ok_at(
-        &checkout_b,
-        &workspace.home,
-        "orbit.task.add",
-        json!({
-            "title": "Owned by checkout B, read from checkout A",
-            "description": "The artifact payload is addressed by task ID alone",
-            "workspace": checkout_b_selector,
-            "complexity": "low",
-            "model": "codex",
-        }),
-    ));
-    let task_id = id_of(&created);
+    let in_b = |tool: &str, input: Value| {
+        let input = merged(
+            input,
+            json!({ "workspace": checkout_b_selector, "model": "codex" }),
+        );
+        stdout_json(&tool_ok_at(&checkout_b, &workspace.home, tool, input))
+    };
+    let title = "Owned by checkout B, read from checkout A";
+    let add = json!({ "title": title, "description": title, "complexity": "low" });
+    let task_id = id_of(&in_b("orbit.task.add", add));
 
-    std::fs::write(
-        checkout_b.join("qa-note.md"),
-        "globally addressable payload",
-    )
-    .expect("write the artifact source");
-    tool_ok_at(
-        &checkout_b,
-        &workspace.home,
+    let payload = "globally addressable payload";
+    std::fs::write(checkout_b.join("qa-note.md"), payload).expect("write the artifact source");
+    let put = json!({ "action": "put", "id": task_id, "source_path": "qa-note.md" });
+    in_b(
         "orbit.task.artifact",
-        json!({"action": "put",
-            "id": task_id,
-            "source_path": "qa-note.md",
-            "path": "qa/note.md",
-            "workspace": checkout_b_selector,
-            "model": "codex",
-        }),
+        merged(put, json!({ "path": "qa/note.md" })),
     );
 
     // Checkout A (`workspace.work`) does not own the task. An id-only read
     // must follow the id past cwd on every surface.
     let checkout_a_selector = utf8(&workspace.work);
-    let via_tool_run: Value = stdout_json(&workspace.tool_ok(
-        "orbit.task.artifact",
-        json!({"action": "get", "id": task_id, "path": "qa/note.md" }),
-    ));
-    assert_eq!(via_tool_run["content"], "globally addressable payload");
+    let get = json!({ "action": "get", "id": task_id, "path": "qa/note.md" });
+    let via_tool_run = stdout_json(&workspace.tool_ok("orbit.task.artifact", get.clone()));
+    assert_eq!(via_tool_run["content"], payload);
 
     let output = workspace.run_ok(&["task", "artifact", "get", &task_id, "qa/note.md"]);
+    let printed = stdout(&output);
     assert!(
-        stdout(&output).contains("globally addressable payload"),
-        "`orbit task artifact get` must print the artifact content: {}",
-        stdout(&output)
+        printed.contains(payload),
+        "`orbit task artifact get` must print it: {printed}"
     );
 
     // The MCP session announces checkout A at initialize and must still
     // follow the task id, matching ORB-12254.
-    let mut client = workspace.serve();
-    let read = client.call_tool_ok(
-        "orbit_task_artifact",
-        json!({"action": "get", "id": task_id, "path": "qa/note.md" }),
-    );
-    assert_eq!(read["content"], "globally addressable payload");
-    drop(client);
+    let read = workspace
+        .serve()
+        .call_tool_ok("orbit_task_artifact", get.clone());
+    assert_eq!(read["content"], payload);
 
     // An explicit foreign `workspace` selector stays a fail-closed filter on
     // every surface: checkout A does not own the task.
-    let foreign_input =
-        json!({"action": "get",  "id": task_id, "path": "qa/note.md", "workspace": checkout_a_selector })
-            .to_string();
+    let foreign_input = merged(get, json!({ "workspace": checkout_a_selector })).to_string();
+    let tool_run = [
+        "tool",
+        "run",
+        "orbit.task.artifact",
+        "--input",
+        &foreign_input,
+    ];
+    let flag = [
+        "--workspace",
+        checkout_a_selector,
+        "task",
+        "artifact",
+        "get",
+    ];
+    let task_cli = [&flag[..], &[&task_id, "qa/note.md"]].concat();
     for (args, why) in [
         (
-            &[
-                "tool",
-                "run",
-                "orbit.task.artifact",
-                "--input",
-                &foreign_input,
-            ] as &[&str],
-            "an explicit foreign `workspace` input must filter rather than follow the id",
+            &tool_run[..],
+            "an explicit foreign `workspace` input must filter",
         ),
         (
-            &[
-                "--workspace",
-                checkout_a_selector,
-                "task",
-                "artifact",
-                "get",
-                &task_id,
-                "qa/note.md",
-            ],
-            "an explicit foreign `--workspace` must filter rather than follow the id",
+            &task_cli[..],
+            "an explicit foreign `--workspace` must filter",
         ),
     ] {
         let missed = workspace.run(args);
@@ -3102,11 +2882,11 @@ fn task_and_delivery_refusals_use_the_calling_surface_syntax() {
     workspace.run_ok(&["task", "show", &task_id]);
     workspace.run_ok(&["task", "list"]);
 
-    let mut client = workspace.serve_with_args(&["--operator", "--role", "operator"]);
-    let listed = client.tools_list();
-    find_tool(tools_array(&listed), "orbit_task_list");
-    find_tool(tools_array(&listed), "orbit_task_show");
-    find_tool(tools_array(&listed), "orbit_run");
+    let mut client = workspace.serve_with_args(&argv("--operator --role operator"));
+    let names = client.advertised();
+    for tool in ["orbit_task_list", "orbit_task_show", "orbit_run"] {
+        assert!(names.contains(tool), "{tool} is advertised");
+    }
     let missing_run = client.assert_tool_error(
         "orbit_run",
         json!({"action": "show", "id": task_id}),
@@ -3120,9 +2900,10 @@ fn task_and_delivery_refusals_use_the_calling_surface_syntax() {
         &missing_run,
         &["orbit_run {\"action\":\"list\"}", &delivery_remedy],
     );
-    assert!(!message_contains(&missing_run, "ask an operator"));
-    assert!(!message_contains(&missing_run, "orbit run "));
-    assert!(!message_contains(&missing_run, "orbit.task."));
+    assert_message_lacks(
+        &missing_run,
+        &["ask an operator", "orbit run ", "orbit.task."],
+    );
     client.call_tool_ok("orbit_run", json!({"action": "list"}));
 
     // [ORB-25809] A run-shaped nonexistent ID gives the list remedy without
@@ -3139,14 +2920,14 @@ fn task_and_delivery_refusals_use_the_calling_surface_syntax() {
         "not_found",
     );
     assert_message_parts(&missing_run_id, &["orbit_run {\"action\":\"list\"}"]);
-    assert!(!message_contains(&missing_run_id, "ask an operator"));
-    assert!(!message_contains(&missing_run_id, "orbit_task_show"));
-    assert!(!message_contains(&missing_run_id, "task show"));
+    assert_message_lacks(
+        &missing_run_id,
+        &["ask an operator", "orbit_task_show", "task show"],
+    );
     let missing =
         client.assert_tool_error("orbit_task_show", json!({"id": "TST-99999"}), "not_found");
     assert_message_parts(&missing, &["orbit_task_list"]);
-    assert!(!message_contains(&missing, "orbit task "));
-    assert!(!message_contains(&missing, "orbit.task."));
+    assert_message_lacks(&missing, &["orbit task ", "orbit.task."]);
     client.call_tool_ok("orbit_task_list", json!({}));
 
     let no_delivery = client.assert_tool_error(
@@ -3156,22 +2937,21 @@ fn task_and_delivery_refusals_use_the_calling_surface_syntax() {
     );
     let remedy = format!("orbit_task_show {}", json!({"id": task_id}));
     assert_message_parts(&no_delivery, &[&remedy]);
-    assert!(!message_contains(&no_delivery, "orbit task "));
-    assert!(!message_contains(&no_delivery, "orbit.task."));
+    assert_message_lacks(&no_delivery, &["orbit task ", "orbit.task."]);
     client.call_tool_ok("orbit_task_show", json!({"id": task_id}));
 
-    let mut reader = workspace.serve_with_args(&["--operator", "--role", "reader"]);
-    let reader_listed = reader.tools_list();
-    find_tool(tools_array(&reader_listed), "orbit_run");
-    find_tool(tools_array(&reader_listed), "orbit_task_show");
+    let mut reader = workspace.serve_with_args(&argv("--operator --role reader"));
+    let names = reader.advertised();
+    for tool in ["orbit_run", "orbit_task_show"] {
+        assert!(names.contains(tool), "reader: {tool} is advertised");
+    }
     let reader_missing_run = reader.assert_tool_error(
         "orbit_run",
         json!({"action": "show", "id": "jrun-bogus"}),
         "not_found",
     );
     assert_message_parts(&reader_missing_run, &["orbit_run {\"action\":\"list\"}"]);
-    assert!(!message_contains(&reader_missing_run, "ask an operator"));
-    assert!(!message_contains(&reader_missing_run, "orbit_task_show"));
+    assert_message_lacks(&reader_missing_run, &["ask an operator", "orbit_task_show"]);
     reader.call_tool_ok("orbit_run", json!({"action": "list"}));
 }
 
@@ -3279,14 +3059,9 @@ fn every_workspace_scoped_tool_behavior_matches_its_advertised_selector_requirem
     // Use the operator surface to keep checking every canonical tool's
     // selector contract, including tools omitted from agent listings and
     // every opt-in toolset.
-    let child = McpWorkspace::orbit_command(&scratch, &workspace.home)
-        .args(["mcp", "serve", "--operator", "--toolset", "all"])
-        .spawn_piped();
-    let mut client = McpClient::initialized(
-        child,
-        McpClient::initialize_params("selector-wording-audit", None),
-    )
-    .0;
+    let mut command = McpWorkspace::orbit_command(&scratch, &workspace.home);
+    command.args(argv("mcp serve --operator --toolset all"));
+    let mut client = handshake(&mut command, "selector-wording-audit", None);
     let listed = client.tools_list();
     let advertised = tools_array(&listed);
 
@@ -3312,9 +3087,7 @@ fn every_workspace_scoped_tool_behavior_matches_its_advertised_selector_requirem
                      --toolset all must expose every audited definition: {advertised_name}"
                 )
             });
-        let requires_selector = advertised_tool["inputSchema"]["required"]
-            .as_array()
-            .is_some_and(|required| required.contains(&json!("workspace")));
+        let requires_selector = requires_selector(advertised_tool);
 
         let result = client.call_tool(&advertised_name, json!({}));
         let structured = result.get("structuredContent");
@@ -3387,18 +3160,8 @@ fn uninitialized_unbound_mcp_launch_gives_setup_guidance_without_operator_author
         "the first routing tool must be available from a clean launch: {listed}"
     );
     let tools = tools_array(&listed);
-    let task_list = find_tool(tools, "orbit_task_list");
-    assert!(
-        task_list["inputSchema"]["required"]
-            .as_array()
-            .is_some_and(|required| required.contains(&json!("workspace")))
-    );
-    let task_show = find_tool(tools, "orbit_task_show");
-    assert!(
-        !task_show["inputSchema"]["required"]
-            .as_array()
-            .is_some_and(|required| required.contains(&json!("workspace")))
-    );
+    assert!(requires_selector(find_tool(tools, "orbit_task_list")));
+    assert!(!requires_selector(find_tool(tools, "orbit_task_show")));
 
     let unscoped = client.call_tool_err("orbit_task_list", json!({}));
     assert_message_parts(
@@ -3438,16 +3201,8 @@ fn ssh_marked_mcp_server_audits_caller_and_server_identity_separately() {
         "server-local workspace discovery returned no workspaces: {workspaces}"
     );
 
-    let created = client.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "workspace": "ws_mcp-roundtrip",
-            "title": "Remote server round trip",
-            "description": "Created through the server-local runtime",
-            "complexity": "low",
-            "model": "codex"
-        }),
-    );
+    let selected = json!({ "workspace": "ws_mcp-roundtrip", "model": "codex" });
+    let created = client.add_task_with("Remote server round trip", selected);
     assert_eq!(created["title"], "Remote server round trip");
     let wire_payload = serde_json::to_string(&(listed, created)).expect("serialize wire payload");
     assert!(!wire_payload.contains(workspace.work.to_string_lossy().as_ref()));
@@ -3464,17 +3219,13 @@ fn ssh_marked_mcp_server_audits_caller_and_server_identity_separately() {
     assert_eq!(count, 1, "one audit row per accepted call");
     assert_eq!(audit[0].as_deref(), Some("ws_mcp-roundtrip"));
     assert_eq!(audit[1].as_deref(), Some("hm_caller"));
-    assert!(audit[2].as_deref().is_some_and(|id| id.starts_with("hm_")));
+    assert_prefixed(&audit[2], "hm_");
     assert_ne!(
         audit[1], audit[2],
         "caller and server process stay distinct"
     );
     assert_eq!(audit[3].as_deref(), Some("ssh-mcp"));
-    assert!(
-        audit[4]
-            .as_deref()
-            .is_some_and(|id| id.starts_with("trace-"))
-    );
+    assert_prefixed(&audit[4], "trace-");
     assert_eq!(audit[5].as_deref(), Some("192.0.2.8"));
 
     let (ws_count, workspace_audit) = audit_tuple(
@@ -3489,18 +3240,10 @@ fn ssh_marked_mcp_server_audits_caller_and_server_identity_separately() {
     );
     assert_eq!(workspace_audit[0], None, "global call has no workspace id");
     assert_eq!(workspace_audit[1].as_deref(), Some("hm_caller"));
-    assert!(
-        workspace_audit[2]
-            .as_deref()
-            .is_some_and(|id| id.starts_with("hm_"))
-    );
+    assert_prefixed(&workspace_audit[2], "hm_");
     assert!(workspace_audit[3].as_deref().is_some());
     assert_eq!(workspace_audit[4].as_deref(), Some("ssh-mcp"));
-    assert!(
-        workspace_audit[5]
-            .as_deref()
-            .is_some_and(|id| id.starts_with("trace-"))
-    );
+    assert_prefixed(&workspace_audit[5], "trace-");
     assert_eq!(workspace_audit[6].as_deref(), Some("192.0.2.8"));
 }
 
@@ -3548,11 +3291,7 @@ fn mcp_listen_round_trips_over_a_loopback_socket_and_audits_the_peer_ip() {
         Some("127.0.0.1"),
         "the accepted peer's IP is persisted through the audit context"
     );
-    assert!(
-        audit[3]
-            .as_deref()
-            .is_some_and(|id| id.starts_with("trace-"))
-    );
+    assert_prefixed(&audit[3], "trace-");
 }
 
 /// `orbit mcp listen --workspace <selector>` binds the sessions it accepts the
@@ -3576,207 +3315,126 @@ fn mcp_serve_round_trips_records_against_a_temp_workspace() {
     // Task create → show → list. No explicit `workspace` argument anywhere:
     // the ambient session workspace announced via initialize `_meta` must be
     // applied.
-    let created = client.call_tool_ok(
-        "orbit_task_add",
+    let relation = json!({ "type": "related_to", "target": "DK-00042" });
+    let description = "Created over the MCP stdio transport";
+    let created = client.add_task_with(
+        "MCP round-trip task",
         json!({
-            "title": "MCP round-trip task",
-            "description": "Created over the MCP stdio transport",
-            "complexity": "medium",
-            "type": "chore",
-            "tags": ["mcp-roundtrip"],
-            "crew": "sol",
-            "orchestrator": "sol",
-            "relations": [{"type": "related_to", "target": "DK-00042"}],
+            "description": description, "complexity": "medium", "type": "chore",
+            "tags": ["mcp-roundtrip"], "crew": "sol", "orchestrator": "sol",
+            "relations": [relation],
         }),
     );
     let task_id = id_of(&created);
     assert_eq!(created["title"], "MCP round-trip task");
     assert_eq!(created["status"], "proposed");
-    client.call_tool_ok(
-        "orbit_task_update",
-        json!({"id": task_id, "job_run_id": "jrun-mcp-projection"}),
-    );
+    client.update_task(&task_id, json!({ "job_run_id": "jrun-mcp-projection" }));
 
     let shown = client.show_task(&task_id);
-    assert_eq!(shown["id"], json!(task_id));
-    assert_eq!(shown["title"], "MCP round-trip task");
-    assert_eq!(shown["description"], "Created over the MCP stdio transport");
-    assert_eq!(shown["tags"], json!(["mcp-roundtrip"]));
-    assert_eq!(shown["crew"], "sol");
-    assert_eq!(shown["orchestrator"], "sol");
-    assert_eq!(shown["job_run_id"], "jrun-mcp-projection");
+    assert_pointers(
+        &shown,
+        &[
+            ("/id", json!(task_id)),
+            ("/title", json!("MCP round-trip task")),
+            ("/description", json!(description)),
+            ("/tags", json!(["mcp-roundtrip"])),
+            ("/crew", json!("sol")),
+            ("/orchestrator", json!("sol")),
+            ("/job_run_id", json!("jrun-mcp-projection")),
+        ],
+    );
     let identity = shown["workspace"].clone();
     assert!(identity["id"].is_string() && identity["name"].is_string());
-    assert_eq!(
-        client.call_tool_ok(
-            "orbit_task_show",
-            json!({"id": task_id, "fields": ["workspace"]})
-        ),
-        json!({"workspace": identity})
+    let workspace_field = json!({ "fields": ["workspace"] });
+    let shown_workspace = client.call_tool_ok(
+        "orbit_task_show",
+        merged(json!({ "id": task_id }), workspace_field.clone()),
     );
-    let updated = client.call_tool_ok(
-        "orbit_task_update",
-        json!({"id": task_id, "priority": "medium", "fields": ["workspace"]}),
-    );
-    assert_eq!(updated["workspace"], identity);
-    let added_workspace = client.call_tool_ok(
-        "orbit_task_add",
-        json!({"title": "Workspace projection", "description": "Projection regression", "complexity": "low", "fields": ["workspace"]}),
-    );
+    assert_eq!(shown_workspace, json!({ "workspace": identity }));
+    let medium = merged(json!({ "priority": "medium" }), workspace_field.clone());
+    assert_eq!(client.update_task(&task_id, medium)["workspace"], identity);
+    let added_workspace = client.add_task_with("Workspace projection", workspace_field);
     assert_eq!(added_workspace["workspace"], identity);
+
+    let verified = merged(relation, json!({ "verification": "not verifiable here" }));
+    let mixed = ["status", "relations", "external_refs", "job_run_id"];
+    let expected_projection = json!({
+        "status": "proposed", "relations": [verified], "external_refs": [],
+        "job_run_id": "jrun-mcp-projection",
+    });
     for (input, expected) in [
         (
-            json!({ "id": task_id, "fields": ["crew", "orchestrator"] }),
-            json!({"crew": "sol", "orchestrator": "sol"}),
+            json!({ "fields": ["crew", "orchestrator"] }),
+            json!({ "crew": "sol", "orchestrator": "sol" }),
         ),
         (
-            json!({ "id": task_id, "fields": ["status"] }),
+            json!({ "fields": ["status"] }),
             json!({ "status": "proposed" }),
         ),
         (
-            json!({ "id": task_id, "fields": ["artifacts"] }),
+            json!({ "fields": ["artifacts"] }),
             json!({ "artifacts": [] }),
         ),
+        (json!({ "fields": mixed }), expected_projection.clone()),
         (
-            json!({
-                "id": task_id,
-                "fields": ["status", "relations", "external_refs", "job_run_id"],
-            }),
-            json!({
-                "status": "proposed",
-                "relations": [{
-                    "type": "related_to",
-                    "target": "DK-00042",
-                    "verification": "not verifiable here",
-                }],
-                "external_refs": [],
-                "job_run_id": "jrun-mcp-projection",
-            }),
-        ),
-        (
-            json!({ "id": task_id, "field": "relations" }),
-            json!({
-                "items": [{
-                    "type": "related_to",
-                    "target": "DK-00042",
-                    "verification": "not verifiable here",
-                }],
-            }),
+            json!({ "field": "relations" }),
+            json!({ "items": [verified] }),
         ),
     ] {
-        assert_eq!(
-            client.call_tool_ok("orbit_task_show", input.clone()),
-            expected,
-            "{input}"
-        );
+        let input = merged(json!({ "id": task_id }), input);
+        let shown = client.call_tool_ok("orbit_task_show", input.clone());
+        assert_eq!(shown, expected, "{input}");
     }
 
     // Write projections follow the same rule: a one-element `fields`
     // array stays keyed, while the `field` alias answers bare (carried
     // on the MCP wire as `{"value": ...}`).
+    let status = json!({ "priority": "medium", "fields": ["status"] });
     assert_eq!(
-        client.call_tool_ok(
-            "orbit_task_update",
-            json!({"id": task_id, "priority": "medium", "fields": ["status"]}),
-        ),
+        client.update_task(&task_id, status),
         json!({"status": "proposed", "redactions_applied": false, "redactions": []})
     );
-    let added = client.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "MCP projection write task",
-            "description": "Created to check write projection shapes",
-            "complexity": "low",
-            "fields": ["status"],
-        }),
-    );
+    let added = client.add_task_with("MCP projection write", json!({ "fields": ["status"] }));
     assert_eq!(added["status"], json!("proposed"), "{added}");
     assert!(
         added["warnings"].is_array(),
         "a one-field `fields` write projection is an object and carries warnings: {added}"
     );
-    assert_eq!(
-        client.call_tool_ok(
-            "orbit_task_add",
-            json!({
-                "title": "MCP bare-alias write task",
-                "description": "Created to check the field alias shape",
-                "complexity": "low",
-                "field": "status",
-            }),
-        ),
-        json!({"value": "proposed"})
-    );
+    let bare = client.add_task_with("MCP bare-alias write", json!({ "field": "status" }));
+    assert_eq!(bare, json!({ "value": "proposed" }));
 
     let output = workspace.run_ok(&["task", "show", &task_id]);
     let stdout = stdout(&output);
     assert!(stdout.contains("Execution Crew: sol"), "{stdout}");
     assert!(stdout.contains("Orchestrator: sol"), "{stdout}");
 
-    let expected_projection = json!({
-        "status": "proposed",
-        "relations": [{
-            "type": "related_to",
-            "target": "DK-00042",
-            "verification": "not verifiable here",
-        }],
-        "external_refs": [],
-        "job_run_id": "jrun-mcp-projection",
-    });
-    let status_input = format!(r#"{{"id":"{task_id}","fields":["status"]}}"#);
-    let mixed_input = format!(
-        r#"{{"id":"{task_id}","fields":["status","relations","external_refs","job_run_id"]}}"#
-    );
-    for (args, expected) in [
+    // Compact JSON holds no spaces, so each CLI argv is written as one line.
+    let show = |fields: &str| format!("task show {task_id} --json --fields {fields}");
+    let tool_show = |fields: Value| {
+        let input = json!({ "id": task_id, "fields": fields });
+        format!("tool run orbit.task.show --input {input}")
+    };
+    for (line, expected) in [
+        (show("orchestrator"), json!("sol")),
+        (show("status"), json!("proposed")),
         (
-            &[
-                "task",
-                "show",
-                &task_id,
-                "--json",
-                "--fields",
-                "orchestrator",
-            ] as &[&str],
-            json!("sol"),
+            tool_show(json!(["status"])),
+            json!({ "status": "proposed" }),
         ),
-        (
-            &["task", "show", &task_id, "--json", "--fields", "status"],
-            json!("proposed"),
-        ),
-        (
-            &["tool", "run", "orbit.task.show", "--input", &status_input],
-            json!({"status": "proposed"}),
-        ),
-        (
-            &[
-                "task",
-                "show",
-                &task_id,
-                "--json",
-                "--fields",
-                "status,relations,external_refs,job_run_id",
-            ],
-            expected_projection.clone(),
-        ),
-        (
-            &["tool", "run", "orbit.task.show", "--input", &mixed_input],
-            expected_projection,
-        ),
+        (show(&mixed.join(",")), expected_projection.clone()),
+        (tool_show(json!(mixed)), expected_projection),
     ] {
-        assert_eq!(stdout_json(&workspace.run_ok(args)), expected, "{args:?}");
+        assert_eq!(
+            stdout_json(&workspace.run_ok(&argv(&line))),
+            expected,
+            "{line}"
+        );
     }
 
     let listed = client.call_tool_ok("orbit_task_list", json!({}));
-    let items = array_of(&listed, "tasks");
-    assert!(
-        items.iter().any(|task| task["id"] == json!(task_id)),
-        "created task missing from list: {items:?}"
-    );
-    let listed_by_stable_id = client.call_tool_ok(
-        "orbit_task_list",
-        json!({ "workspace": "ws_mcp-roundtrip" }),
-    );
-    assert!(listed_by_stable_id["tasks"].as_array().is_some());
+    assert_record_field(&listed, "tasks", "id", json!(task_id));
+    let by_stable_id = json!({ "workspace": "ws_mcp-roundtrip" });
+    assert!(client.call_tool_ok("orbit_task_list", by_stable_id)["tasks"].is_array());
 
     // V1 exposes one complete surface. Domain validation and mutation still run
     // on the authoritative server-side runtime.
@@ -3881,25 +3539,21 @@ fn mcp_task_list_fields_projects_each_task_to_an_object_of_just_those_fields() {
     // The default is the compact row `orbit tool run orbit.task.list` returns:
     // no long-text fields, and the same keys on both surfaces.
     let compact = client.call_tool_ok("orbit_task_list", json!({}));
-    for field in [
-        "description",
-        "plan",
-        "execution_summary",
-        "acceptance_criteria",
-    ] {
+    for field in argv("description plan execution_summary acceptance_criteria") {
         assert!(
             compact["tasks"][0].get(field).is_none(),
             "an unprojected list must omit `{field}`: {compact}"
         );
     }
     let cli = stdout_json(&workspace.tool_ok("orbit.task.list", json!({})));
+    let keys = |listed: &Value| {
+        listed["tasks"][0]
+            .as_object()
+            .map(|row| row.keys().cloned().collect::<Vec<_>>())
+    };
     assert_eq!(
-        compact["tasks"][0]
-            .as_object()
-            .map(|row| row.keys().collect::<Vec<_>>()),
-        cli["tasks"][0]
-            .as_object()
-            .map(|row| row.keys().collect::<Vec<_>>()),
+        keys(&compact),
+        keys(&cli),
         "MCP and CLI default rows must match: {compact} vs {cli}"
     );
     // Long-text fields stay available on request.
@@ -3953,102 +3607,66 @@ fn mcp_task_list_fields_projects_each_task_to_an_object_of_just_those_fields() {
 
 fn cli_tool_run_task_list_honors_json_input_fields() {
     let (workspace, mut client) = McpWorkspace::served();
+    let criteria = json!(["First criterion", "Second criterion"]);
     let created = stdout_json(&workspace.tool_ok(
         "orbit.task.add",
         json!({
-            "title": "CLI projection probe",
-            "description": "Keep this description",
-            "acceptance_criteria": ["First criterion", "Second criterion"],
-            "complexity": "low",
-            "model": "codex",
+            "title": "CLI projection probe", "description": "Keep this description",
+            "acceptance_criteria": criteria, "complexity": "low", "model": "codex",
         }),
     ));
     let task_id = id_of(&created);
+    let probe = |listed: &Value| {
+        array_of(listed, "tasks")
+            .iter()
+            .find(|task| task["id"] == json!(task_id))
+            .unwrap_or_else(|| panic!("the projection must keep the probe task: {listed}"))
+            .clone()
+    };
+    let cli_list = |input: Value| stdout_json(&workspace.tool_ok("orbit.task.list", input));
 
     // A JSON-input `fields` projection must survive CLI shaping without
     // `--full`, matching the MCP surface [ORB-18485].
-    let listed = stdout_json(&workspace.tool_ok(
-        "orbit.task.list",
-        json!({ "fields": ["id", "description", "acceptance_criteria"] }),
-    ));
-    let row = array_of(&listed, "tasks")
-        .iter()
-        .find(|task| task["id"] == json!(task_id))
-        .unwrap_or_else(|| panic!("JSON-input projection must keep the probe task: {listed}"))
-        .clone();
+    let fields = json!({ "fields": ["id", "description", "acceptance_criteria"] });
+    let row = probe(&cli_list(fields.clone()));
     assert_eq!(row["description"], json!("Keep this description"), "{row}");
+    assert_eq!(row["acceptance_criteria"], criteria, "{row}");
+    let expected = probe(&client.call_tool_ok("orbit_task_list", fields));
+    assert_eq!(row, expected, "CLI and MCP projections must match");
+
+    // (case, rows, per-row predicate): the comma-separated string form is the
+    // same projection intent, the default stays compact, and explicit CLI
+    // controls keep their semantics.
+    let flags = |flag: &str| {
+        let line = format!("tool run orbit.task.list --input {{}} {flag}");
+        stdout_json(&workspace.run_ok(&argv(&line)))
+    };
+    let has = |task: &Value, field: &str| task.get(field).is_some();
+    type Check<'a> = &'a dyn Fn(&Value) -> bool;
+    let cases: [(&str, Value, Check); 3] = [
+        (
+            "string fields",
+            cli_list(json!({ "fields": "id, description" })),
+            &|task| has(task, "description"),
+        ),
+        ("default", cli_list(json!({})), &|task| {
+            !has(task, "description") && !has(task, "acceptance_criteria")
+        }),
+        ("--fields", flags("--fields id,description"), &|task| {
+            has(task, "id") && !has(task, "acceptance_criteria")
+        }),
+    ];
+    for (case, listed, check) in cases {
+        assert!(
+            array_of(&listed, "tasks").iter().all(check),
+            "{case}: {listed}"
+        );
+    }
+    let full = flags("--full");
     assert_eq!(
-        row["acceptance_criteria"],
-        json!(["First criterion", "Second criterion"]),
-        "{row}"
-    );
-
-    let requested = client.call_tool_ok(
-        "orbit_task_list",
-        json!({ "fields": ["id", "description", "acceptance_criteria"] }),
-    );
-    let expected = requested["tasks"]
-        .as_array()
-        .expect("MCP tasks array")
-        .iter()
-        .find(|task| task["id"] == json!(task_id))
-        .expect("MCP projection keeps the probe task")
-        .clone();
-    assert_eq!(
-        row, expected,
-        "CLI and MCP projections must match: {row} vs {expected}"
-    );
-
-    // The comma-separated string form is the same projection intent.
-    let aliased =
-        stdout_json(&workspace.tool_ok("orbit.task.list", json!({ "fields": "id, description" })));
-    assert!(
-        array_of(&aliased, "tasks")
-            .iter()
-            .all(|task| task.get("description").is_some()),
-        "a string `fields` form must also survive CLI shaping: {aliased}"
-    );
-
-    // The default stays compact: no long-text fields without a projection.
-    let compact: Value = stdout_json(&workspace.tool_ok("orbit.task.list", json!({})));
-    assert!(
-        array_of(&compact, "tasks")
-            .iter()
-            .all(|task| task.get("description").is_none()
-                && task.get("acceptance_criteria").is_none()),
-        "the default CLI row stays compact: {compact}"
-    );
-
-    // Explicit CLI controls keep their semantics.
-    let filtered: Value = stdout_json(&workspace.run_ok(&[
-        "tool",
-        "run",
-        "orbit.task.list",
-        "--input",
-        "{}",
-        "--fields",
-        "id,description",
-    ]));
-    assert!(
-        array_of(&filtered, "tasks")
-            .iter()
-            .all(|task| task.get("id").is_some() && task.get("acceptance_criteria").is_none()),
-        "CLI --fields still projects the envelope rows: {filtered}"
-    );
-    let full: Value = stdout_json(&workspace.run_ok(&[
-        "tool",
-        "run",
-        "orbit.task.list",
-        "--input",
-        "{}",
-        "--full",
-    ]));
-    assert!(
-        array_of(&full, "tasks")
-            .iter()
-            .any(|task| task["id"] == json!(task_id)
-                && task["description"] == "Keep this description"),
-        "--full still returns the unfiltered rows: {full}"
+        probe(&full)["description"],
+        "Keep this description",
+        "--full: {full}"
     );
 }
 
@@ -4088,25 +3706,26 @@ fn mcp_calls_are_audited_once_including_unknown_raw_names() {
     let workspace = McpWorkspace::init();
     let mut client = workspace.serve_with_args(&["--toolset", "dispatch"]);
 
+    let codex = |input: Value| merged(input, json!({ "model": "codex" }));
     client.call_tool_ok(
         "orbit_search",
-        json!({ "query": "mcp-audit-marker", "model": "codex" }),
+        codex(json!({ "query": "mcp-audit-marker" })),
     );
-    client.assert_tool_error(
-        "orbit_task_add",
-        json!({ "description": "missing title", "model": "codex" }),
-        "invalid_input",
-    );
-    client.assert_tool_error(
-        "orbit_removed_tool",
-        json!({ "model": "codex" }),
-        "tool_not_found",
-    );
-    client.assert_tool_error(
-        "orbit_workflow",
-        json!({"action": "ship", "task_ids": ["ORB-00001"], "model": "codex" }),
-        "capability_denied",
-    );
+    for (tool, input, code) in [
+        (
+            "orbit_task_add",
+            json!({ "description": "missing title" }),
+            "invalid_input",
+        ),
+        ("orbit_removed_tool", json!({}), "tool_not_found"),
+        (
+            "orbit_workflow",
+            json!({"action": "ship", "task_ids": ["ORB-00001"]}),
+            "capability_denied",
+        ),
+    ] {
+        client.assert_tool_error(tool, codex(input), code);
+    }
     drop(client);
 
     let only_row = |tool_name: &str| {
@@ -4148,18 +3767,18 @@ fn mcp_calls_are_audited_once_including_unknown_raw_names() {
     // rows, or unknown-tool denials disappear from the host-global log.
     let rows = audit_rows(&workspace, &["--limit", "500"]);
     let rows = rows.as_array().expect("unscoped audit row array");
-    assert!(
-        rows.iter().any(|row| {
-            row["tool_name"] == "orbit_removed_tool" && row["workspace_id"].is_null()
-        }),
-        "unscoped audit list keeps the unattributed global-seam row: {rows:?}"
-    );
-    assert!(
-        rows.iter().any(|row| {
-            row["tool_name"] == "orbit.search" && row["workspace_id"].as_str().is_some()
-        }),
-        "unscoped audit list keeps workspace-attributed rows: {rows:?}"
-    );
+    for (tool, attributed) in [("orbit_removed_tool", false), ("orbit.search", true)] {
+        let kept = rows.iter().any(|row| {
+            let id = &row["workspace_id"];
+            row["tool_name"] == tool
+                && if attributed {
+                    id.is_string()
+                } else {
+                    id.is_null()
+                }
+        });
+        assert!(kept, "unscoped audit list keeps the {tool} row: {rows:?}");
+    }
 }
 
 /// ORB-10448 / F2026-07-099: unbound worktree clients must see the selector
@@ -4188,9 +3807,7 @@ fn worktree_backed_activity_routes_task_and_search_by_advertised_workspace_argum
 
     // Every workspace-scoped tool must advertise the selector it requires.
     let listed = client.tools_list();
-    let unadvertised = listed["result"]["tools"]
-        .as_array()
-        .expect("tools array")
+    let unadvertised = tools_array(&listed)
         .iter()
         .filter(|tool| tool["name"] != "orbit_workspace_list")
         .filter(|tool| tool["inputSchema"]["properties"]["workspace"].is_null())
@@ -4215,18 +3832,12 @@ fn worktree_backed_activity_routes_task_and_search_by_advertised_workspace_argum
         assert_eq!(shown["title"], "Worktree routing regression");
     }
 
-    let updated = client.call_tool_ok(
-        "orbit_task_update",
-        json!({
-            "id": task_id,
-            "execution_summary": "Routed from a linked worktree",
-            "workspace": selector,
-            "model": "codex",
-        }),
-    );
-    assert_eq!(
-        updated["execution_summary"],
-        "Routed from a linked worktree"
+    let summary = "Routed from a linked worktree";
+    assert_summary_update(
+        &mut client,
+        &task_id,
+        summary,
+        json!({ "workspace": selector }),
     );
 
     let found = client.call_tool_ok(
@@ -4238,22 +3849,10 @@ fn worktree_backed_activity_routes_task_and_search_by_advertised_workspace_argum
 
     // The `orbit tool run` fallback stays functional from the worktree, and it
     // observes the write MCP just made — both surfaces address one partition.
-    let output = cli_ok(
-        &worktree,
-        &workspace.home,
-        &[
-            "tool",
-            "run",
-            "orbit.task.show",
-            "--input",
-            &format!(r#"{{"id":"{task_id}"}}"#),
-            "--fields",
-            "id,execution_summary",
-        ],
+    assert_eq!(
+        cli_task_execution_summary(&workspace, &worktree, &task_id),
+        summary
     );
-    let shown: Value = stdout_json(&output);
-    assert_eq!(shown["id"], json!(task_id));
-    assert_eq!(shown["execution_summary"], "Routed from a linked worktree");
 }
 
 /// ORB-10967: generated MCP argv must bind the workspace when clients cannot
@@ -4262,13 +3861,7 @@ fn managed_mcp_config_updates_a_task_without_a_workspace_argument() {
     let workspace = McpWorkspace::init();
     let task_id = author_task(&workspace, "Managed executor routing");
     let args = generate_managed_mcp_config(&workspace);
-    let expected_args = [
-        "mcp",
-        "serve",
-        "--operator",
-        "--workspace",
-        "ws_mcp-roundtrip",
-    ];
+    let expected_args = argv("mcp serve --operator --workspace ws_mcp-roundtrip");
     assert_eq!(
         args, expected_args,
         "bootstrap must generate a bound operator launch"
@@ -4282,51 +3875,28 @@ fn managed_mcp_config_updates_a_task_without_a_workspace_argument() {
     // Launch outside any checkout, without initialize metadata or payload
     // selectors: only the generated argv can supply workspace authority.
     let mut client = spawn_generated_server(&workspace, &workspace.home, &args);
-    let runs = client.call_tool_ok("orbit_run", json!({"action": "list"}));
-    assert_eq!(
-        runs["items"],
-        json!([]),
-        "generated operator authority must reach a governed tool"
-    );
+    // Generated operator authority must reach a governed tool.
+    assert_run_list_empty(&mut client);
 
     // The advertised schema must tell this session the truth: it is bound, so
     // the selector is optional here.
     assert_selector_optional(&mut client, "orbit_task_update");
 
-    let updated = client.call_tool_ok(
-        "orbit_task_update",
-        json!({
-            "id": task_id,
-            "execution_summary": "Routed by the session's launch binding",
-            "model": "codex",
-        }),
-    );
-    assert_eq!(
-        updated["execution_summary"], "Routed by the session's launch binding",
-        "a managed session must update a task without naming a workspace"
-    );
+    // A managed session must update a task without naming a workspace.
+    let launch = "Routed by the session's launch binding";
+    assert_summary_update(&mut client, &task_id, launch, json!({}));
 
     // An explicit selector for the bound workspace is accepted. Naming a
     // workspace that does not exist fails closed rather than falling back to
     // the binding.
-    let explicit = client.call_tool_ok(
-        "orbit_task_update",
-        json!({
-            "id": task_id,
-            "execution_summary": "Routed by an explicit selector",
-            "workspace": utf8(&workspace.work),
-            "model": "codex",
-        }),
+    let explicit = json!({ "workspace": utf8(&workspace.work) });
+    assert_summary_update(
+        &mut client,
+        &task_id,
+        "Routed by an explicit selector",
+        explicit,
     );
-    assert_eq!(
-        explicit["execution_summary"],
-        "Routed by an explicit selector"
-    );
-    let rejected = client.call_tool_err(
-        "orbit_task_update",
-        json!({ "id": task_id, "workspace": "ws_not_registered", "model": "codex" }),
-    );
-    assert_message_parts(&rejected, &["ws_not_registered"]);
+    assert_unregistered_selector_refused(&mut client, &task_id);
     drop(client);
 
     // The checkout-local CLI surface observes the same partition MCP wrote to.
@@ -4387,15 +3957,9 @@ fn federated_mcp_serve_requires_the_machine_qualified_list_selector() {
 }
 
 fn federated_client(workspace: &McpWorkspace) -> McpClient {
-    let child = workspace
-        .cmd()
-        .args(["mcp", "serve", "--mode", "federated"])
-        .spawn_piped();
-    let (client, _) = McpClient::initialized(
-        child,
-        McpClient::initialize_params("federated-roundtrip", None),
-    );
-    client
+    let mut command = workspace.cmd();
+    command.args(argv("mcp serve --mode federated"));
+    handshake(&mut command, "federated-roundtrip", None)
 }
 
 /// A model-free call must use the owner session's write actor, just like tasks.
@@ -4417,17 +3981,11 @@ fn federated_friction_add_and_update_use_session_provenance() {
         "workspace": selector, "action": "add", "body": "Federated friction reproduction",
         "during_task": task["id"]
     });
-    let response = client.call_tool("orbit_friction", input.clone());
+    let record = &client.call_tool_ok("orbit_friction", input.clone());
     let _ = writeln!(
         std::io::stderr(),
-        "task request: {task_input}; response: {task}"
+        "task {task_input}: {task}; friction {input}"
     );
-    let _ = writeln!(
-        std::io::stderr(),
-        "friction request: {input}; response: {response}"
-    );
-    assert_eq!(response["isError"], false, "{response}");
-    let record = &response["structuredContent"];
     assert_eq!(record["model"], task["created_by"]);
     assert!(
         record["model"]
@@ -4445,17 +4003,8 @@ fn federated_friction_add_and_update_use_session_provenance() {
     assert_eq!(updated["status"], "triaged");
     assert_eq!(updated["body"], "Federated update succeeded");
     drop(client);
-    let stored: Value = serde_json::from_slice(
-        &workspace
-            .run_ok(&[
-                "friction",
-                "show",
-                updated["id"].as_str().unwrap(),
-                "--json",
-            ])
-            .stdout,
-    )
-    .unwrap();
+    let show = format!("friction show {} --json", id_of(&updated));
+    let stored = stdout_json(&workspace.run_ok(&argv(&show)));
     assert_eq!(stored["body"], updated["body"]);
     assert_eq!(stored["model"], task["created_by"]);
 }
@@ -4531,6 +4080,18 @@ fn machine_identity(home: &Path) -> (String, String) {
         machine["id"].as_str().expect("machine.id").to_string(),
         machine["name"].as_str().expect("machine.name").to_string(),
     )
+}
+
+/// Register host `hm_remote` behind an SSH target the stub refuses; returns
+/// the stub's invocation log.
+fn register_unreachable_remote_host(workspace: &McpWorkspace) -> PathBuf {
+    std::fs::write(
+        workspace.home.join(".orbit/hosts.toml"),
+        "schema_version = 1\n\n[[hosts]]\nname = \"remote\"\nmachine_id = \"hm_remote\"\n\
+         ssh = \"orbit-missing-host\"\ntask_prefix = \"RM\"\n",
+    )
+    .expect("write host file");
+    workspace.ssh_log()
 }
 
 fn plant_ssh_stub(bin: &Path, log: &Path) {
@@ -4630,14 +4191,7 @@ fn direct_and_federated_local_calls_record_equivalent_audit_contexts() {
 /// host` writes, and refuses to choose while the legacy file also exists.
 fn federated_mcp_serve_reads_the_host_file_and_refuses_both_host_files() {
     let workspace = McpWorkspace::init();
-    let orbit_root = workspace.home.join(".orbit");
-    std::fs::write(
-        orbit_root.join("hosts.toml"),
-        "schema_version = 1\n\n[[hosts]]\nname = \"remote\"\nmachine_id = \"hm_remote\"\n\
-         ssh = \"orbit-missing-host\"\ntask_prefix = \"RM\"\n",
-    )
-    .expect("write host file");
-    let ssh_log = workspace.ssh_log();
+    let ssh_log = register_unreachable_remote_host(&workspace);
 
     let mut client = federated_client(&workspace);
     let listed = client.call_tool_ok("orbit_workspace_list", json!({}));
@@ -4653,7 +4207,7 @@ fn federated_mcp_serve_reads_the_host_file_and_refuses_both_host_files() {
     drop(client);
 
     std::fs::write(
-        orbit_root.join("mcp-destinations.toml"),
+        workspace.home.join(".orbit/mcp-destinations.toml"),
         "[[destinations]]\nssh = \"orbit-missing-host\"\nmachine_id = \"hm_remote\"\n",
     )
     .expect("write legacy destinations");
@@ -4673,57 +4227,32 @@ fn federated_mcp_serve_reads_the_host_file_and_refuses_both_host_files() {
 /// host never enters that fan-out, and the unreachable holder stays visible.
 fn routed_remote_attention_reports_the_unreachable_holder_not_the_reader() {
     let workspace = McpWorkspace::init();
-    let orbit_root = workspace.home.join(".orbit");
-    std::fs::write(
-        orbit_root.join("hosts.toml"),
-        "schema_version = 1\n\n[[hosts]]\nname = \"remote\"\nmachine_id = \"hm_remote\"\n\
-         ssh = \"orbit-missing-host\"\ntask_prefix = \"RM\"\n",
-    )
-    .expect("write host file");
-    // The SSH stub is planted on PATH by `ssh_log`, so it must exist before the run.
-    let ssh_log = workspace.ssh_log();
-    let output = workspace.run(&[
-        "--workspace",
-        "hm_remote/ws_remote",
-        "tool",
-        "run",
-        "orbit.attention",
-        "--input",
-        "{}",
-    ]);
+    // The SSH stub is planted on PATH with the host file, before the run.
+    let ssh_log = register_unreachable_remote_host(&workspace);
+    let output = workspace.run(&argv(
+        "--workspace hm_remote/ws_remote tool run orbit.attention --input {}",
+    ));
     assert!(
         std::fs::read_to_string(&ssh_log).is_ok_and(|log| log.contains("orbit-missing-host")),
         "the routed call must dial the remote holder: {}",
         stderr(&output)
     );
     let response = stdout_json(&output);
-    let hosts = response["hosts"].as_array().expect("hosts");
+    let hosts = array_of(&response, "hosts");
     assert_eq!(
         hosts.len(),
         1,
         "the fan-out holds only the remote: {response}"
     );
     assert_eq!(hosts[0]["machine_id"], "hm_remote", "{response}");
-    assert_eq!(
-        hosts[0]["reachability"], "unreachable_destination",
-        "{response}"
-    );
+    let unreachable = "unreachable_destination";
+    assert_eq!(hosts[0]["reachability"], unreachable, "{response}");
+    // The unreachable holder is degraded and listed as a host_unhealthy item.
+    assert_record_field(&response, "degraded", "code", json!(unreachable));
     assert!(
-        response["degraded"]
-            .as_array()
-            .expect("degraded")
-            .iter()
-            .any(|entry| entry["code"] == "unreachable_destination"),
-        "the unreachable holder is degraded: {response}"
-    );
-    assert!(
-        response["items"]
-            .as_array()
-            .expect("items")
-            .iter()
-            .any(|item| {
-                item["host"]["machine_id"] == "hm_remote" && item["kind"] == "host_unhealthy"
-            }),
+        array_of(&response, "items").iter().any(|item| {
+            item["host"]["machine_id"] == "hm_remote" && item["kind"] == "host_unhealthy"
+        }),
         "the unreachable holder is a host_unhealthy item: {response}"
     );
 }
@@ -4751,37 +4280,21 @@ fn managed_mcp_config_routes_a_linked_worktree_by_its_logical_workspace_id() {
     let args = generate_agent_mcp_config(&workspace);
     assert_eq!(
         args,
-        vec![
-            "mcp".to_string(),
-            "serve".to_string(),
-            "--workspace".to_string(),
-            "ws_legacy-logical".to_string(),
-        ],
+        argv("mcp serve --workspace ws_legacy-logical"),
         "the generated config must bind the logical registry ID, not the checkout identity"
     );
 
     let worktree = add_linked_worktree(&workspace.work);
     let mut client = spawn_generated_server(&workspace, &worktree, &args);
-
-    let updated = client.call_tool_ok(
-        "orbit_task_update",
-        json!({
-            "id": task_id,
-            "execution_summary": "Routed from a linked worktree",
-            "model": "codex",
-        }),
-    );
-    assert_eq!(
-        updated["execution_summary"],
-        "Routed from a linked worktree"
-    );
+    let summary = "Routed from a linked worktree";
+    assert_summary_update(&mut client, &task_id, summary, json!({}));
     drop(client);
 
     // The `orbit tool run` fallback from the worktree observes the same write:
     // both surfaces address one partition.
     assert_eq!(
         cli_task_execution_summary(&workspace, &worktree, &task_id),
-        "Routed from a linked worktree"
+        summary
     );
 }
 
@@ -4796,19 +4309,8 @@ fn managed_mcp_env_binding_updates_without_a_workspace_argument() {
     let mut client = spawn_unbound_worktree_server(&workspace, &worktree, Some("ws_mcp-roundtrip"));
 
     assert_selector_optional(&mut client, "orbit_task_update");
-
-    let updated = client.call_tool_ok(
-        "orbit_task_update",
-        json!({
-            "id": task_id,
-            "execution_summary": "Routed by the managed envelope",
-            "model": "codex",
-        }),
-    );
-    assert_eq!(
-        updated["execution_summary"],
-        "Routed by the managed envelope"
-    );
+    let summary = "Routed by the managed envelope";
+    assert_summary_update(&mut client, &task_id, summary, json!({}));
 
     let friction = client.call_tool_ok(
         "orbit_friction",
@@ -4819,12 +4321,9 @@ fn managed_mcp_env_binding_updates_without_a_workspace_argument() {
         "friction add must persist through the envelope binding: {friction}"
     );
 
+    // The read path must use the same canonical workspace.
     let listed_tasks = client.call_tool_ok("orbit_task_list", json!({ "limit": 10 }));
-    let ids = task_ids_from_list(&listed_tasks);
-    assert!(
-        ids.contains(&task_id),
-        "read path must use the same canonical workspace: {listed_tasks}"
-    );
+    assert_record_field(&listed_tasks, "tasks", "id", json!(task_id));
     for tool in ["orbit.task.update", "orbit.friction.add", "orbit.task.list"] {
         assert_eq!(
             latest_tool_audit_workspace(&workspace, tool).as_deref(),
@@ -4833,16 +4332,12 @@ fn managed_mcp_env_binding_updates_without_a_workspace_argument() {
         );
     }
 
-    let rejected = client.call_tool_err(
-        "orbit_task_update",
-        json!({ "id": task_id, "workspace": "ws_not_registered", "model": "codex" }),
-    );
-    assert_message_parts(&rejected, &["ws_not_registered"]);
+    assert_unregistered_selector_refused(&mut client, &task_id);
     drop(client);
 
     assert_eq!(
         cli_task_execution_summary(&workspace, &workspace.work, &task_id),
-        "Routed by the managed envelope"
+        summary
     );
     assert_no_shadow_task_store(&worktree);
 }
@@ -4869,38 +4364,30 @@ fn managed_codex_mcp_env_enforces_activity_tools_and_agent_actor_kind() {
         ],
     );
 
-    let added = client.call_tool_ok(
-        "orbit_task_add",
-        json!({"title": "Managed MCP creator", "description": "Managed attribution", "complexity": "low", "model": "claude-opus-5-5"}),
+    // The session crew, not a tool-input model, attributes MCP and CLI writes.
+    let opus = json!({ "model": "claude-opus-5-5" });
+    let mcp_added = client.add_task_with("Managed MCP creator", opus.clone());
+    let input = merged(
+        json!({ "title": "Managed tool creator", "complexity": "low" }),
+        opus,
     );
-    assert_eq!(added["created_by"], "codex");
-    assert_eq!(added["created_by_model"], "gpt-6-sol");
+    let input = merged(input, json!({ "description": "Managed attribution" })).to_string();
+    let cli_added = stdout_json(&orbit_ok(
+        workspace
+            .cmd()
+            .env("ORBIT_MANAGED_RUN_CONTEXT", "1")
+            .env("ORBIT_AGENT_NAME", "codex")
+            .env("ORBIT_AGENT_MODEL", "gpt-6-sol")
+            .args(["tool", "run", "orbit.task.add", "--input", &input]),
+    ));
+    for added in [mcp_added, cli_added] {
+        assert_eq!(added["created_by"], "codex", "{added}");
+        assert_eq!(added["created_by_model"], "gpt-6-sol", "{added}");
+    }
 
-    let input = json!({"title": "Managed tool creator", "description": "Managed attribution", "complexity": "low", "model": "claude-opus-5-5"}).to_string();
-    let output = workspace
-        .cmd()
-        .env("ORBIT_MANAGED_RUN_CONTEXT", "1")
-        .env("ORBIT_AGENT_NAME", "codex")
-        .env("ORBIT_AGENT_MODEL", "gpt-6-sol")
-        .args(["tool", "run", "orbit.task.add", "--input", &input])
-        .output()
-        .expect("run managed tool");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let added: Value = serde_json::from_slice(&output.stdout).expect("task JSON");
-    assert_eq!(added["created_by"], "codex");
-    assert_eq!(added["created_by_model"], "gpt-6-sol");
-
-    let shown = client.show_task(&task_id);
-    assert_eq!(shown["id"], task_id);
-    let updated = client.call_tool_ok(
-        "orbit_task_update",
-        json!({ "id": task_id, "comment": "Allowed managed Codex write", "model": "codex", }),
-    );
-    assert_eq!(updated["id"], task_id);
+    assert_eq!(client.show_task(&task_id)["id"], task_id);
+    let comment = json!({ "comment": "Allowed managed Codex write", "model": "codex" });
+    assert_eq!(client.update_task(&task_id, comment)["id"], task_id);
 
     let denied = client.assert_tool_error(
         "orbit_search",
@@ -4910,8 +4397,8 @@ fn managed_codex_mcp_env_enforces_activity_tools_and_agent_actor_kind() {
     assert_message_parts(&denied, &["not in the activity allowlist"]);
     drop(client);
 
-    let connection = workspace.store();
-    let actor_kind: String = connection
+    let actor_kind: String = workspace
+        .store()
         .query_row(
             "SELECT actor_kind FROM audit_events WHERE tool_name = 'orbit.task.update'
              ORDER BY rowid DESC LIMIT 1",
@@ -4926,20 +4413,14 @@ fn managed_codex_mcp_env_enforces_activity_tools_and_agent_actor_kind() {
 /// a launch binding.
 fn unmanaged_orbit_workspace_env_does_not_bind_mcp() {
     let workspace = McpWorkspace::init();
-    let child = workspace
-        .cmd()
+    let mut command = workspace.cmd();
+    command
         .env("ORBIT_WORKSPACE", "ws_mcp-roundtrip")
         .env("ORBIT_SESSION_ID", "inherited-inspection-id")
-        .args(["mcp", "serve"])
-        .spawn_piped();
-    let (mut client, _) =
-        McpClient::initialized(child, McpClient::initialize_params("unmanaged-env", None));
+        .args(["mcp", "serve"]);
+    let mut client = handshake(&mut command, "unmanaged-env", None);
     let unscoped = client.call_tool_err("orbit_task_list", json!({}));
-    assert!(
-        unscoped["message"]
-            .as_str()
-            .is_some_and(|message| { message.contains("requires an explicit workspace selector") })
-    );
+    assert_message_parts(&unscoped, &["requires an explicit workspace selector"]);
 }
 
 /// A source-inspection provider has an Orbit invocation identity but no job
@@ -4947,49 +4428,27 @@ fn unmanaged_orbit_workspace_env_does_not_bind_mcp() {
 fn managed_source_inspection_mcp_search_uses_the_dispatching_workspace() {
     let workspace = McpWorkspace::init();
     let task_id = author_task(&workspace, "Inspection binding search fixture");
-    let child = workspace
-        .cmd()
+    let mut command = workspace.cmd();
+    command
         .env("ORBIT_MANAGED_RUN_CONTEXT", "1")
         .env_remove("ORBIT_RUN_ID")
         .env("ORBIT_SESSION_ID", "inspection-invocation")
         .env("ORBIT_WORKSPACE", "ws_mcp-roundtrip")
         .env("PATH", McpWorkspace::stub_bin_dir(&workspace.home))
-        .args(["mcp", "serve"])
-        .spawn_piped();
-    let (mut client, _) = McpClient::initialized(
-        child,
-        McpClient::initialize_params("inspection-provider", None),
-    );
+        .args(["mcp", "serve"]);
+    let mut client = handshake(&mut command, "inspection-provider", None);
 
-    let listed = client.tools_list();
-    assert_eq!(
-        tool_workspace_description(&listed, "orbit_search"),
-        SHARED_WORKSPACE_DESCRIPTION
-    );
-    let search_schema = find_tool(tools_array(&listed), "orbit_search");
-    assert!(
-        search_schema["inputSchema"]["required"]
-            .as_array()
-            .is_none_or(|required| !required.iter().any(|field| field == "workspace")),
-        "the inspection session must advertise workspace as optional: {search_schema}"
-    );
-    let found = client.call_tool_ok(
-        "orbit_search",
-        json!({ "query": "Inspection binding search fixture", "model": "codex", }),
-    );
+    // The inspection session must advertise workspace as optional.
+    assert_selector_optional(&mut client, "orbit_search");
+    let query = json!({ "query": "Inspection binding search fixture", "model": "codex" });
+    let found = client.call_tool_ok("orbit_search", query.clone());
     assert!(found.to_string().contains(&task_id), "{found}");
     assert_eq!(
         latest_tool_audit_workspace(&workspace, "orbit.search").as_deref(),
         Some("ws_mcp-roundtrip")
     );
-    let conflicting = client.call_tool_err(
-        "orbit_search",
-        json!({
-            "workspace": "ws_not_registered",
-            "query": "Inspection binding search fixture",
-            "model": "codex",
-        }),
-    );
+    let conflicting = merged(query, json!({ "workspace": "ws_not_registered" }));
+    let conflicting = client.call_tool_err("orbit_search", conflicting);
     assert_message_parts(&conflicting, &["ws_not_registered"]);
 }
 
@@ -5045,32 +4504,33 @@ fn read_generated_claude_args(workspace: &McpWorkspace) -> Vec<String> {
 /// Spawn the generated argv from `cwd` and complete the handshake a real
 /// managed client performs: `clientInfo` only, no `_meta.orbit.workspace`.
 fn spawn_generated_server(workspace: &McpWorkspace, cwd: &Path, args: &[String]) -> McpClient {
-    let child = McpWorkspace::orbit_command(cwd, &workspace.home)
-        .args(args)
-        .spawn_piped();
-    let (client, _) = McpClient::initialized(
-        child,
-        McpClient::initialize_params("managed-executor", None),
+    let mut command = McpWorkspace::orbit_command(cwd, &workspace.home);
+    handshake(command.args(args), "managed-executor", None)
+}
+
+/// Write `summary` with `extra` inputs over MCP and assert it is returned.
+#[track_caller]
+fn assert_summary_update(client: &mut McpClient, task_id: &str, summary: &str, extra: Value) {
+    let input = merged(
+        json!({ "execution_summary": summary, "model": "codex" }),
+        extra,
     );
-    client
+    let updated = client.update_task(task_id, input);
+    assert_eq!(updated["execution_summary"], summary, "{updated}");
+}
+
+/// A bound session refuses an update naming a workspace that is not registered.
+fn assert_unregistered_selector_refused(client: &mut McpClient, task_id: &str) {
+    let input = json!({ "id": task_id, "workspace": "ws_not_registered", "model": "codex" });
+    let rejected = client.call_tool_err("orbit_task_update", input);
+    assert_message_parts(&rejected, &["ws_not_registered"]);
 }
 
 /// Read one task's execution summary back through the CLI surface at `cwd`.
 fn cli_task_execution_summary(workspace: &McpWorkspace, cwd: &Path, task_id: &str) -> String {
-    let output = cli_ok(
-        cwd,
-        &workspace.home,
-        &[
-            "tool",
-            "run",
-            "orbit.task.show",
-            "--input",
-            &format!(r#"{{"id":"{task_id}"}}"#),
-            "--fields",
-            "id,execution_summary",
-        ],
-    );
-    let shown: Value = stdout_json(&output);
+    let input = json!({ "id": task_id });
+    let line = format!("tool run orbit.task.show --input {input} --fields id,execution_summary");
+    let shown = stdout_json(&cli_ok(cwd, &workspace.home, &argv(&line)));
     assert_eq!(shown["id"], json!(task_id));
     shown["execution_summary"]
         .as_str()
@@ -5093,12 +4553,7 @@ fn spawn_unbound_worktree_server(
             .env("ORBIT_RUN_ID", "jrun-managed-mcp")
             .env("ORBIT_WORKSPACE", selector);
     }
-    let child = command.args(["mcp", "serve"]).spawn_piped();
-    let (client, _) = McpClient::initialized(
-        child,
-        McpClient::initialize_params("managed-executor", None),
-    );
-    client
+    handshake(command.args(["mcp", "serve"]), "managed-executor", None)
 }
 
 fn write_shadow_worktree_identity(worktree: &Path) {
@@ -5132,31 +4587,10 @@ fn latest_tool_audit_workspace(workspace: &McpWorkspace, tool_name: &str) -> Opt
         .flatten()
 }
 
-fn task_ids_from_list(value: &Value) -> Vec<String> {
-    let items = value
-        .as_array()
-        .cloned()
-        .or_else(|| value.get("items").and_then(Value::as_array).cloned())
-        .or_else(|| value.get("tasks").and_then(Value::as_array).cloned())
-        .unwrap_or_default();
-    items
-        .iter()
-        .filter_map(|task| {
-            task.get("id")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-        })
-        .collect()
-}
-
 /// The advertised `workspace` selector documentation for one listed tool.
 fn tool_workspace_description(listed: &Value, tool_name: &str) -> String {
-    listed["result"]["tools"]
-        .as_array()
-        .expect("tools array")
-        .iter()
-        .find(|tool| tool["name"] == json!(tool_name))
-        .expect("tool listed")["inputSchema"]["properties"]["workspace"]["description"]
+    let properties = &find_tool(tools_array(listed), tool_name)["inputSchema"]["properties"];
+    properties["workspace"]["description"]
         .as_str()
         .expect("selector carries routing guidance")
         .to_string()
@@ -5184,65 +4618,47 @@ fn task_show_is_global_by_default_across_tool_run_and_mcp() {
 
     for cwd in [&worktree, &elsewhere, &scratch] {
         let mut command = McpWorkspace::orbit_command(cwd, &workspace.home);
-        command.env("RUST_LOG", TASK_SHOW_STDERR_LOG_FILTER).args([
-            "tool",
-            "run",
-            "orbit.task.show",
-            "--input",
-            show_input.as_str(),
-        ]);
+        let show = argv("tool run orbit.task.show --input");
+        command
+            .env("RUST_LOG", TASK_SHOW_STDERR_LOG_FILTER)
+            .args(show)
+            .arg(&show_input);
         let output = orbit_ok(&mut command);
         let stderr = stderr(&output);
-        assert!(output.status.success());
         assert!(
             !stderr.contains("ws_orbit-5c61b3"),
             "tool run must not promote the runtime identity into a selector from {}: {stderr}",
             cwd.display()
         );
-        let shown: Value = stdout_json(&output);
-        assert_eq!(shown["id"], json!(task_id));
-        assert_eq!(shown["workspace"]["id"], "ws_legacy-logical");
-        assert_eq!(shown["workspace"]["name"], "orbit-5c61b3");
+        assert_owned_by_legacy_logical(&stdout_json(&output), &task_id);
     }
 
-    for (selector, why) in [
-        (
-            "no-such-workspace",
-            "an invalid explicit selector must be named",
-        ),
-        (
-            "ws_orbit-5c61b3",
-            "an explicit runtime identity remains fail-closed",
-        ),
-    ] {
-        let refused = cli(
-            &scratch,
-            &workspace.home,
-            &[
-                "tool",
-                "run",
-                "orbit.task.show",
-                "--input",
-                &json!({ "id": task_id, "workspace": selector, "model": "codex" }).to_string(),
-            ],
-        );
+    let invalid = (
+        "no-such-workspace",
+        "an invalid explicit selector must be named",
+    );
+    let runtime_id = (
+        "ws_orbit-5c61b3",
+        "an explicit runtime identity remains fail-closed",
+    );
+    for (selector, why) in [invalid, runtime_id] {
+        let input = json!({ "id": task_id, "workspace": selector, "model": "codex" });
+        let line = format!("tool run orbit.task.show --input {input}");
+        let refused = cli(&scratch, &workspace.home, &argv(&line));
         assert!(!refused.status.success(), "{why}");
         let refused_stderr = stderr(&refused);
         assert!(refused_stderr.contains(selector), "{why}: {refused_stderr}");
     }
 
-    let mut client = serve_mcp_from(
-        &worktree,
-        &workspace.home,
-        McpClient::initialize_params("managed-executor", Some("ws_orbit-5c61b3")),
-    );
-    let listed = client.tools_list();
-    let task_show = listed["result"]["tools"]
-        .as_array()
-        .expect("tools array")
-        .iter()
-        .find(|tool| tool["name"] == "orbit_task_show")
-        .expect("orbit_task_show advertised");
+    let serve = |cwd: &Path, name: &str, bound: Option<&str>| {
+        serve_mcp_from(
+            cwd,
+            &workspace.home,
+            McpClient::initialize_params(name, bound),
+        )
+    };
+    let mut client = serve(&worktree, "managed-executor", Some("ws_orbit-5c61b3"));
+    let task_show = client.listed_tool("orbit_task_show");
     let description = task_show["description"].as_str().expect("description");
     assert!(
         description.contains("globally unique"),
@@ -5260,52 +4676,42 @@ fn task_show_is_global_by_default_across_tool_run_and_mcp() {
         "session-default copy would make clients inject ambient identity: {workspace_help}"
     );
 
-    let shown = client.show_task(&task_id);
-    assert_eq!(shown["id"], json!(task_id));
-    assert_eq!(shown["workspace"]["id"], "ws_legacy-logical");
-    assert_eq!(shown["workspace"]["name"], "orbit-5c61b3");
+    assert_owned_by_legacy_logical(&client.show_task(&task_id), &task_id);
 
     let listed_err = client.call_tool_err("orbit_task_list", json!({}));
     assert_message_parts(&listed_err, &["ws_orbit-5c61b3"]);
     drop(client);
 
-    let mut client = serve_mcp_from(
-        &scratch,
-        &workspace.home,
-        McpClient::initialize_params("no-initialize-workspace", None),
-    );
+    let mut client = serve(&scratch, "no-initialize-workspace", None);
     let shown = client.show_task(&task_id);
     assert_eq!(shown["id"], json!(task_id));
     let unscoped = client.call_tool_err("orbit_task_list", json!({}));
-    assert_message_parts(
-        &unscoped,
-        &[
-            "requires an explicit workspace selector",
-            "orbit_workspace_list",
-            "orbit workspace init",
-        ],
-    );
+    let guidance = [
+        "requires an explicit workspace selector",
+        "orbit_workspace_list",
+    ];
+    assert_message_parts(&unscoped, &guidance);
+    assert_message_parts(&unscoped, &["orbit workspace init"]);
     drop(client);
 
-    let mut client = serve_mcp_from(
-        &scratch,
-        &workspace.home,
-        McpClient::initialize_params("other-session", Some(utf8(&elsewhere))),
-    );
+    let mut client = serve(&scratch, "other-session", Some(utf8(&elsewhere)));
     let shown = client.show_task(&task_id);
-    assert_eq!(
-        shown["id"],
-        json!(task_id),
-        "id-only show must ignore a session bound to another workspace: {shown}"
-    );
-    let missed = client.call_tool_err(
-        "orbit_task_show",
-        json!({ "id": task_id, "workspace": utf8(&elsewhere) }),
-    );
+    let why = "id-only show must ignore a session bound to another workspace";
+    assert_eq!(shown["id"], json!(task_id), "{why}: {shown}");
+    let foreign = json!({ "id": task_id, "workspace": utf8(&elsewhere) });
+    let missed = client.call_tool_err("orbit_task_show", foreign);
     assert!(
         message_contains(&missed, &task_id),
         "an explicit foreign workspace must filter: {missed}"
     );
+}
+
+/// The task this scenario authored, reported under its diverged registry ID.
+#[track_caller]
+fn assert_owned_by_legacy_logical(shown: &Value, task_id: &str) {
+    assert_eq!(shown["id"], json!(task_id), "{shown}");
+    assert_eq!(shown["workspace"]["id"], "ws_legacy-logical", "{shown}");
+    assert_eq!(shown["workspace"]["name"], "orbit-5c61b3", "{shown}");
 }
 
 /// ORB-10968: foreign host-local crews stay readable verbatim over CLI and
@@ -5321,18 +4727,14 @@ fn task_read_surfaces_tolerate_a_crew_this_host_does_not_define() {
         format!("{baseline}\n[crews.remote-only]\nprovider = \"codex\"\nmodel = \"gpt-6-sol\"\n"),
     )
     .expect("define the authoring host's crew");
+    let title = "Authored against a crew only the other host defines";
     let add_input = json!({
-        "title": "Authored against a crew only the other host defines",
-        "description": "Read back from a host whose [crews.*] table lacks it",
-        "workspace": utf8(&workspace.work),
-        "complexity": "low",
-        "crew": "remote-only",
-        "model": "codex",
-    })
-    .to_string();
-    let created: Value =
-        stdout_json(&workspace.run_ok(&["tool", "run", "orbit.task.add", "--input", &add_input]));
-    let task_id = id_of(&created);
+        "title": title, "description": title, "workspace": utf8(&workspace.work),
+        "complexity": "low", "crew": "remote-only", "model": "codex",
+    });
+    let task_id = id_of(&stdout_json(
+        &workspace.tool_ok("orbit.task.add", add_input),
+    ));
 
     // Serve it from a host that never had that crew.
     std::fs::write(&config_path, &baseline).expect("drop the crew from this host");
@@ -5343,19 +4745,15 @@ fn task_read_surfaces_tolerate_a_crew_this_host_does_not_define() {
     let scratch = workspace.scratch("scratch");
     // `--full` because tool-run projects a minimal task shape by default, and
     // the crew fields are what this asserts.
-    let output = cli_ok(
-        &scratch,
-        &workspace.home,
-        &[
-            "tool",
-            "run",
-            "orbit.task.show",
-            "--full",
-            "--input",
-            &show_input,
-        ],
-    );
-    assert_unresolved_crew_projection(&stdout_json(&output));
+    let show = [
+        "tool",
+        "run",
+        "orbit.task.show",
+        "--full",
+        "--input",
+        &show_input,
+    ];
+    assert_unresolved_crew_projection(&stdout_json(&cli_ok(&scratch, &workspace.home, &show)));
 
     // (2) A local MCP session bound to the workspace.
     let mut client = workspace.serve();
@@ -5375,8 +4773,10 @@ fn task_read_surfaces_tolerate_a_crew_this_host_does_not_define() {
 
     // Execution still fails closed: starting the task needs a crew this host
     // can actually dispatch to.
-    let start_input = format!(r#"{{"id":"{}","status":"in_progress"}}"#, task_id);
-    let started = workspace.run(&["tool", "run", "orbit.task.update", "--input", &start_input]);
+    let start_input = json!({ "id": task_id, "status": "in_progress" });
+    let started = workspace.run(&argv(&format!(
+        "tool run orbit.task.update --input {start_input}"
+    )));
     assert!(
         !started.status.success(),
         "start must not tolerate the crew"
@@ -5443,7 +4843,9 @@ fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
     // Materialize every optional cache/import/index before the mount changes.
     // The assertions below still prove that opening and reading those stores
     // does not require a new sidecar, access-time, or audit write.
-    workspace.run_ok(&["tool", "run", "orbit.search", "--input", &json!({ "query": "read-only managed fixture", "workspace": workspace.work, "model": "codex" }) .to_string(),]);
+    let search = json!({ "query": "read-only managed fixture", "model": "codex" });
+    let scoped_search = merged(search.clone(), json!({ "workspace": workspace.work }));
+    workspace.tool_ok("orbit.search", scoped_search.clone());
 
     // Leave a committed registry write behind in the WAL, the state the mount
     // has to read through (ORB-12090). The holder pins the snapshot taken
@@ -5481,41 +4883,23 @@ fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
             "orbit.task.list",
             json!({ "workspace": workspace.work, "model": "codex" }),
         ),
-        (
-            "orbit.search",
-            json!({
-                "query": "read-only managed fixture",
-                "workspace": workspace.work,
-                "model": "codex"
-            }),
-        ),
+        ("orbit.search", scoped_search),
     ] {
-        orbit_ok(ro().args([
-            "tool",
-            "run",
-            name,
-            "--root",
-            utf8(&canonical_root),
-            "--input",
-            &input.to_string(),
-        ]));
+        orbit_ok(ro().args(rooted_tool_run(name, &canonical_root, input)));
     }
 
     // `TaskUpdateParams` has no workspace selector, so `--root canonical_root`
     // is the only routing this mutation gets: it always lands in the unbound
     // canonical partition (`UNBOUND_DATA_DIR_PARTITION_ID`), not the checkout's
     // bound workspace. The denial below must therefore name that partition.
+    let unpersisted = json!({ "id": task_id, "execution_summary": "must not persist" });
+    let unpersisted = merged(unpersisted, json!({ "model": "codex" }));
     let mutation = ro()
-        .args([
-            "tool",
-            "run",
+        .args(rooted_tool_run(
             "orbit.task.update",
-            "--root",
-            utf8(&canonical_root),
-            "--input",
-            &json!({ "id": task_id, "execution_summary": "must not persist", "model": "codex" })
-                .to_string(),
-        ])
+            &canonical_root,
+            unpersisted.clone(),
+        ))
         .output()
         .expect("attempt task mutation through the read-only mount");
     assert_readonly_mutation_failed("CLI", &canonical_root, &mutation);
@@ -5537,19 +4921,13 @@ fn readonly_state_mount_keeps_cli_and_mcp_reads_observational() {
     let listed = client.call_tool_ok("orbit_task_list", json!({}));
     assert_record_field(&listed, "tasks", "id", json!(wal_only_task_id));
     assert_eq!(
-        client.call_tool_ok(
-            "orbit_search",
-            json!({ "query": "read-only managed fixture", "model": "codex" })
-        )["mode"],
+        client.call_tool_ok("orbit_search", search)["mode"],
         "lexical"
     );
     // Unlike the CLI mutation, this one lands in the session's workspace. Its
     // partition exists, so the runtime opens it observationally and the
     // storage itself refuses the write.
-    let mutation = client.call_tool_err(
-        "orbit_task_update",
-        json!({ "id": task_id, "execution_summary": "must not persist", "model": "codex" }),
-    );
+    let mutation = client.call_tool_err("orbit_task_update", unpersisted);
     assert_readonly_diagnostic(
         "MCP",
         &canonical_root,
@@ -5586,16 +4964,18 @@ fn absent_unwritable_partition_keeps_cli_tool_reads_observational() -> bool {
         return false;
     };
     let before = snapshot_fixture_state(&[&partitions]);
-    let read = workspace.run(&[
-        "tool",
-        "run",
-        "orbit.task.list",
-        "--root",
-        utf8(&canonical_root),
-        "--input",
-        &json!({ "model": "codex" }).to_string(),
-    ]);
-    let mutation = workspace.run(&["tool", "run", "orbit.task.add", "--root", utf8(&canonical_root), "--input", &json!({ "title": "Must not persist", "description": "An observational fallback cannot authorize writes", "complexity": "low", "model": "codex", }) .to_string(),]);
+    let rooted = |tool: &str, input: Value| {
+        let args = rooted_tool_run(tool, &canonical_root, input);
+        workspace
+            .cmd()
+            .args(args)
+            .output()
+            .expect("run fixture orbit CLI")
+    };
+    let read = rooted("orbit.task.list", json!({ "model": "codex" }));
+    let title = "Must not persist";
+    let add = json!({ "title": title, "description": title, "complexity": "low" });
+    let mutation = rooted("orbit.task.add", merged(add, json!({ "model": "codex" })));
     let after = snapshot_fixture_state(&[&partitions]);
     std::fs::set_permissions(&partitions, original).expect("restore partition permissions");
 
@@ -5647,14 +5027,7 @@ fn readonly_orbit_command_scrubs_inherited_managed_run_authority() {
     let _ambient_authority = test_env::scoped([
         ("ORBIT_MANAGED_RUN_CONTEXT", Some("1")),
         ("ORBIT_RUN_ID", Some("jrun-orb-12097-regression")),
-        (
-            "ORBIT_REGISTRY_ROOT",
-            Some(
-                sentinel_registry_root
-                    .to_str()
-                    .expect("utf8 sentinel registry root"),
-            ),
-        ),
+        ("ORBIT_REGISTRY_ROOT", Some(utf8(&sentinel_registry_root))),
     ]);
 
     let mutation = readonly_orbit_command(
@@ -5663,16 +5036,11 @@ fn readonly_orbit_command_scrubs_inherited_managed_run_authority() {
         &canonical_root,
         &workspace_state_root,
     )
-    .args([
-        "tool",
-        "run",
+    .args(rooted_tool_run(
         "orbit.task.update",
-        "--root",
-        utf8(&canonical_root),
-        "--input",
-        &json!({ "id": task_id, "execution_summary": "must not persist", "model": "codex" })
-            .to_string(),
-    ])
+        &canonical_root,
+        json!({ "id": task_id, "execution_summary": "must not persist", "model": "codex" }),
+    ))
     .output()
     .expect("attempt task mutation with ambient managed-run authority present");
 
@@ -5692,11 +5060,7 @@ fn read_only_registry_files_keep_uncheckpointed_wal_reads_observational() -> boo
     use std::os::unix::fs::PermissionsExt;
 
     let workspace = McpWorkspace::init();
-    let registry = workspace
-        .home
-        .join(".orbit")
-        .join("tasks")
-        .join("index.sqlite");
+    let registry = workspace.home.join(".orbit/tasks/index.sqlite");
     add_task_cli(
         &workspace,
         "Warmed before the registry files turn read-only",
@@ -5733,11 +5097,8 @@ fn read_only_registry_files_keep_uncheckpointed_wal_reads_observational() -> boo
         .map(|file| std::fs::read(file).expect("snapshot registry file"))
         .collect();
 
-    let shown = workspace.tool_ok(
-        "orbit.task.show",
-        json!({ "id": wal_only_task_id, "model": "codex" }),
-    );
-    let shown: Value = stdout_json(&shown);
+    let show = json!({ "id": wal_only_task_id, "model": "codex" });
+    let shown = stdout_json(&workspace.tool_ok("orbit.task.show", show));
     assert_eq!(shown["id"], json!(wal_only_task_id));
 
     let after: Vec<Vec<u8>> = registry_files
@@ -5786,24 +5147,13 @@ fn absent_global_semantic_index_keeps_read_only_cli_reads_observational() -> boo
         return false;
     };
 
-    let listed = orbit_ok(
-        McpWorkspace::orbit_command(&worktree, &workspace.home)
-            .env("ORBIT_ROOT", &canonical_root)
-            .args(["tool", "list", "--json"]),
-    );
-    let shown = orbit_ok(
-        McpWorkspace::orbit_command(&worktree, &workspace.home)
-            .env("ORBIT_ROOT", &canonical_root)
-            .args([
-                "tool",
-                "run",
-                "orbit.task.show",
-                "--root",
-                utf8(&canonical_root),
-                "--input",
-                &json!({ "id": task_id, "model": "codex" }).to_string(),
-            ]),
-    );
+    let from_worktree = |args: Vec<String>| {
+        let mut command = McpWorkspace::orbit_command(&worktree, &workspace.home);
+        orbit_ok(command.env("ORBIT_ROOT", &canonical_root).args(args))
+    };
+    let listed = from_worktree(vec!["tool".into(), "list".into(), "--json".into()]);
+    let show = json!({ "id": task_id, "model": "codex" });
+    let shown = from_worktree(rooted_tool_run("orbit.task.show", &canonical_root, show));
     std::fs::set_permissions(&state_dir, original).expect("restore state permissions");
 
     let listed: Value = stdout_json(&listed);
@@ -5820,6 +5170,17 @@ fn absent_global_semantic_index_keeps_read_only_cli_reads_observational() -> boo
         "an unavailable index must not be created by a read"
     );
     true
+}
+
+/// `tool run <tool> --root <root> --input <input>`, the argv every read-only
+/// fixture uses to address the canonical data root explicitly.
+#[cfg(unix)]
+fn rooted_tool_run(tool: &str, root: &Path, input: Value) -> Vec<String> {
+    let root = utf8(root).to_string();
+    let input = input.to_string();
+    ["tool", "run", tool, "--root", &root, "--input", &input]
+        .map(str::to_string)
+        .to_vec()
 }
 
 /// Called only after a snapshot holder is open; retain the main-file negative
@@ -5931,30 +5292,21 @@ fn readonly_orbit_command(
     test_env::clear_inherited_authority(|name| {
         command.env_remove(name);
     });
-    command
-        .args(["--die-with-parent", "--bind", "/", "/"])
-        .arg("--ro-bind")
-        .arg(canonical_root)
-        .arg(canonical_root)
-        .arg("--ro-bind")
-        .arg(workspace_state_root)
-        .arg(workspace_state_root)
-        .arg("--chdir")
-        .arg(worktree)
-        .arg("--setenv")
-        .arg("HOME")
-        .arg(home)
-        .arg("--setenv")
-        .arg("USERPROFILE")
-        .arg(home)
-        .arg("--setenv")
-        .arg("PATH")
-        .arg(stub_first_path(&McpWorkspace::stub_bin_dir(home)))
-        .arg("--setenv")
-        .arg("ORBIT_ROOT")
-        .arg(canonical_root)
-        .arg("--")
-        .arg(env!("CARGO_BIN_EXE_orbit"));
+    command.args(["--die-with-parent", "--bind", "/", "/"]);
+    for root in [canonical_root, workspace_state_root] {
+        command.arg("--ro-bind").arg(root).arg(root);
+    }
+    command.arg("--chdir").arg(worktree);
+    let path = stub_first_path(&McpWorkspace::stub_bin_dir(home));
+    let vars = [
+        ("HOME", home.as_os_str()),
+        ("USERPROFILE", home.as_os_str()),
+    ];
+    let vars = vars.into_iter().chain([("PATH", path.as_os_str())]);
+    for (name, value) in vars.chain([("ORBIT_ROOT", canonical_root.as_os_str())]) {
+        command.arg("--setenv").arg(name).arg(value);
+    }
+    command.arg("--").arg(env!("CARGO_BIN_EXE_orbit"));
     command
 }
 
@@ -6098,16 +5450,7 @@ fn workspace_tool_calls_reuse_one_runtime_until_the_registry_changes() {
         client.call_tool_ok("orbit_task_list", json!({}))["tasks"],
         json!([])
     );
-    let created = client.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "runtime reuse",
-            "description": "a write and the reads around it share one runtime",
-            "complexity": "low",
-            "model": "codex",
-        }),
-    );
-    let task_id = id_of(&created);
+    let task_id = client.add_task("runtime reuse", "a write and its reads share one runtime");
     client.show_task(&task_id);
     assert_runtime_opens(
         &log,
@@ -6141,16 +5484,8 @@ fn workspace_tool_calls_observe_a_config_toml_edit_made_during_the_session() {
     let log = workspace._temp.path().join("serve-runtime-opens.log");
     let mut client = workspace.serve_logging_runtime_opens(&log);
 
-    let created = client.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "config.toml edits reach a live session",
-            "description": "the crew projection follows the configuration on disk",
-            "complexity": "low",
-            "crew": "sol",
-        }),
-    );
-    let task_id = id_of(&created);
+    let title = "config.toml edits reach a live session";
+    let task_id = id_of(&client.add_task_with(title, json!({ "crew": "sol" })));
     let shown = client.show_task(&task_id);
     assert_eq!(shown["resolved_crew"], json!("sol"));
     let seeded_model = shown["crew_model"]
@@ -6162,11 +5497,8 @@ fn workspace_tool_calls_observe_a_config_toml_edit_made_during_the_session() {
     // Workspace layer: `<checkout>/.orbit/config.toml` did not exist when the
     // runtime was built. Its appearance overrides one crew field.
     let workspace_config = workspace.work.join(".orbit").join("config.toml");
-    std::fs::write(
-        &workspace_config,
-        "[crews.sol]\nmodel = \"gpt-session-override\"\n",
-    )
-    .expect("write the workspace config layer");
+    let layer = "[crews.sol]\nmodel = \"gpt-session-override\"\n";
+    std::fs::write(&workspace_config, layer).expect("write the workspace config layer");
     assert_ne!(seeded_model, "gpt-session-override");
     let shown = client.show_task(&task_id);
     assert_eq!(
@@ -6178,7 +5510,7 @@ fn workspace_tool_calls_observe_a_config_toml_edit_made_during_the_session() {
     assert_runtime_opens(
         &log,
         2,
-        "the workspace config edit must invalidate the cached runtime",
+        "the workspace config edit must invalidate the runtime",
     );
 
     // Global layer: a crew defined in `~/.orbit/config.toml` after the rebuild.
@@ -6193,17 +5525,14 @@ fn workspace_tool_calls_observe_a_config_toml_edit_made_during_the_session() {
         ),
     )
     .expect("define a crew in the global config layer");
-    client.call_tool_ok(
-        "orbit_task_update",
-        json!({ "id": task_id, "crew": "late-arrival" }),
-    );
+    client.update_task(&task_id, json!({ "crew": "late-arrival" }));
     let shown = client.show_task(&task_id);
     assert_eq!(shown["resolved_crew"], json!("late-arrival"));
     assert_eq!(shown["crew_model"], json!("gpt-late-arrival"));
     assert_runtime_opens(
         &log,
         3,
-        "the global config edit must invalidate the cached runtime",
+        "the global config edit must invalidate the runtime",
     );
 
     // With both layers at rest the rebuilt runtime is reused again.
@@ -6255,9 +5584,10 @@ fn mcp_apps_presentation_reads_explicit_tasks_without_authority_or_workspace_fal
     );
     let empty = client.call_tool_ok("orbit_ui", json!({"action": "open"}));
     assert!(empty["task"].is_null());
+    let inspect = |fields: Value| merged(json!({ "action": "inspect" }), fields);
     let panel = client.call_tool_ok(
         "orbit_ui",
-        json!({"action": "inspect", "workspace": selector, "id": task_id }),
+        inspect(json!({"workspace":selector,"id":task_id})),
     );
     assert_eq!(panel["schema_version"], 1);
     assert_eq!(panel["workspace"], selector);
@@ -6273,40 +5603,26 @@ fn mcp_apps_presentation_reads_explicit_tasks_without_authority_or_workspace_fal
         json!({"workspace":selector,"id":task_id,"actor":"human"}),
         json!({"workspace":selector,"id":task_id,"status":"done"}),
     ] {
-        let mut arguments = arguments;
-        arguments["action"] = json!("inspect");
-        assert_eq!(
-            client.call_tool_err("orbit_ui", arguments)["code"],
-            "invalid_input"
-        );
+        let refused = client.call_tool_err("orbit_ui", inspect(arguments));
+        assert_eq!(refused["code"], "invalid_input", "{refused}");
     }
-    let wrong = client.call_tool_err(
-        "orbit_ui",
-        json!({"action": "inspect", "workspace":"missing-workspace", "id":task_id}),
-    );
-    assert!(wrong["code"].is_string());
+    let wrong = inspect(json!({"workspace":"missing-workspace", "id":task_id}));
+    assert!(client.call_tool_err("orbit_ui", wrong)["code"].is_string());
     let elsewhere = workspace.home.join("another-workspace");
     init_checkout(&workspace.home, &elsewhere, "another-workspace");
     client.call_tool_err(
         "orbit_ui",
-        json!({"action": "inspect", "workspace":elsewhere, "id":task_id}),
+        inspect(json!({"workspace":elsewhere, "id":task_id})),
     );
     client.call_tool_err(
         "orbit_ui",
-        json!({"action": "inspect", "workspace":selector, "id":"TST-999999"}),
+        inspect(json!({"workspace":selector, "id":"TST-999999"})),
     );
-    let denied_before = client.call_tool_err(
-        "orbit_workflow",
-        json!({"action": "ship", "task_ids":[task_id]}),
-    );
-    client.call_tool_ok(
-        "orbit_ui",
-        json!({"action": "open", "workspace":selector,"id":task_id}),
-    );
-    let denied_after = client.call_tool_err(
-        "orbit_workflow",
-        json!({"action": "ship", "task_ids":[task_id]}),
-    );
+    let ship = json!({"action": "ship", "task_ids":[task_id]});
+    let denied_before = client.call_tool_err("orbit_workflow", ship.clone());
+    let open = json!({"action": "open", "workspace":selector,"id":task_id});
+    client.call_tool_ok("orbit_ui", open);
+    let denied_after = client.call_tool_err("orbit_workflow", ship);
     assert_eq!(denied_before["code"], "capability_denied");
     assert_eq!(denied_after["code"], denied_before["code"]);
     let unchanged = client.show_task(&task_id);
@@ -6316,31 +5632,20 @@ fn mcp_apps_presentation_reads_explicit_tasks_without_authority_or_workspace_fal
     let mut federated = workspace.serve_with_args(&["--mode", "federated", "--toolset", "ui"]);
     let discovered = federated.call_tool_ok("orbit_workspace_list", json!({}));
     let descriptors = array_of(&discovered, "workspaces");
-    let qualified = descriptors
-        .iter()
-        .find(|row| row["repo_root"] == selector)
-        .or_else(|| {
-            descriptors
-                .iter()
-                .find(|row| row["name"] == "mcp-roundtrip")
-        })
-        .expect("local descriptor")["selector"]
-        .clone();
+    let local = |row: &&Value| row["repo_root"] == selector || row["name"] == "mcp-roundtrip";
+    let qualified = descriptors.iter().find(local).expect("local descriptor")["selector"].clone();
     assert!(
         qualified.is_string(),
         "copy a returned selector: {discovered}"
     );
     let panel = federated.call_tool_ok(
         "orbit_ui",
-        json!({"action": "inspect", "workspace":qualified,"id":task_id}),
+        inspect(json!({"workspace":qualified,"id":task_id})),
     );
     assert_eq!(panel["workspace"], qualified);
     assert_eq!(panel["task"]["id"], task_id);
-    federated.assert_tool_error(
-        "orbit_ui",
-        json!({"action": "inspect", "workspace":selector,"id":task_id}),
-        "unknown_selector",
-    );
+    let bare = inspect(json!({"workspace":selector,"id":task_id}));
+    federated.assert_tool_error("orbit_ui", bare, "unknown_selector");
     let static_resource = federated.request(
         "resources/read",
         json!({"uri":"ui://orbit/control-center/v1/index.html"}),
@@ -6426,39 +5731,29 @@ fn mcp_regression_from_classification_round_trips_and_refuses_unknown_values() {
     let (workspace, mut client) = McpWorkspace::served();
     let culprit = author_task(&workspace, "culprit delivery");
     let relations = |id: &str, client: &mut McpClient| {
-        client.call_tool_ok(
-            "orbit_task_show",
-            json!({ "id": id, "fields": ["relations"] }),
-        )["relations"]
-            .clone()
+        let input = json!({ "id": id, "fields": ["relations"] });
+        client.call_tool_ok("orbit_task_show", input)["relations"].clone()
     };
+    // A one-link `relations` input of `kind` to the culprit, with `regression`.
+    let link = |kind: &str, regression: Value| {
+        let mut link = json!({ "type": kind, "target": culprit });
+        if !regression.is_null() {
+            link["regression"] = regression;
+        }
+        json!({ "relations": [link] })
+    };
+    let rated =
+        json!({"nature": "defect_in_new", "escape": "test_not_selected", "severity": "high"});
+    let unrated = json!({"nature": "defect_in_new", "escape": "no_test"});
 
-    let classified = client.call_tool_ok(
-        "orbit_task_add",
-        json!({
-            "title": "Classified regression",
-            "description": "Filed by a review finding",
-            "complexity": "low",
-            "relations": [{
-                "type": "regression_from",
-                "target": culprit,
-                "regression": {"nature": "defect_in_new", "escape": "test_not_selected", "severity": "high"},
-            }],
-        }),
-    )["id"]
-        .as_str()
-        .expect("task id")
-        .to_string();
+    let classified = id_of(&client.add_task_with(
+        "Classified regression",
+        link("regression_from", rated.clone()),
+    ));
+    let recorded = merged(rated, json!({ "severity_source": "filer" }));
     assert_eq!(
         relations(&classified, &mut client),
-        json!([{
-            "type": "regression_from",
-            "target": culprit,
-            "regression": {
-                "nature": "defect_in_new", "escape": "test_not_selected",
-                "severity": "high", "severity_source": "filer",
-            },
-        }])
+        link("regression_from", recorded)["relations"]
     );
     let output = workspace.run_ok(&["task", "show", &classified]);
     let stdout = stdout(&output);
@@ -6471,36 +5766,13 @@ fn mcp_regression_from_classification_round_trips_and_refuses_unknown_values() {
 
     // A new classified link must rate its severity; a link the task already
     // holds may be re-sent without one and keeps its recorded rating.
-    let unrated = client.call_tool_err(
-        "orbit_task_add",
-        json!({
-            "title": "Unrated regression",
-            "description": "Filed without a severity",
-            "complexity": "low",
-            "relations": [{
-                "type": "regression_from",
-                "target": culprit,
-                "regression": {"nature": "defect_in_new", "escape": "no_test"},
-            }],
-        }),
+    let refused = client.add_task_err(
+        "Unrated regression",
+        link("regression_from", unrated.clone()),
     );
-    assert!(
-        unrated
-            .to_string()
-            .contains("`regression.severity` is required"),
-        "{unrated}"
-    );
-    client.call_tool_ok(
-        "orbit_task_update",
-        json!({
-            "id": classified,
-            "relations": [{
-                "type": "regression_from",
-                "target": culprit,
-                "regression": {"nature": "defect_in_new", "escape": "no_test"},
-            }],
-        }),
-    );
+    let text = refused.to_string();
+    assert!(text.contains("`regression.severity` is required"), "{text}");
+    client.update_task(&classified, link("regression_from", unrated));
     assert_eq!(
         relations(&classified, &mut client)[0]["regression"]["severity"],
         "high",
@@ -6510,42 +5782,28 @@ fn mcp_regression_from_classification_round_trips_and_refuses_unknown_values() {
     // Relation item fields are not repeated on the MCP schema. A stored link,
     // including its recorded severity source, still round-trips on update.
     let read_back = relations(&classified, &mut client);
-    client.call_tool_ok(
-        "orbit_task_update",
-        json!({"id": classified, "relations": read_back}),
-    );
+    client.update_task(&classified, json!({ "relations": read_back }));
 
     // An unclassified link — the shape every link stored before the payload
     // existed has — reads back without one; an explicit `unclassified`
     // payload stays distinct from that absent payload.
-    for expected in [
-        json!([{"type": "regression_from", "target": culprit}]),
-        json!([{
-            "type": "regression_from",
-            "target": culprit,
-            "regression": {
-                "nature": "unclassified", "escape": "unclassified",
-                "severity": "nit", "severity_source": "filer",
-            },
-        }]),
-    ] {
-        client.call_tool_ok(
-            "orbit_task_update",
-            json!({ "id": classified, "relations": expected }),
-        );
-        assert_eq!(relations(&classified, &mut client), expected);
+    let explicit = json!({
+        "nature": "unclassified", "escape": "unclassified",
+        "severity": "nit", "severity_source": "filer",
+    });
+    for expected in [Value::Null, explicit] {
+        let expected = link("regression_from", expected);
+        client.update_task(&classified, expected.clone());
+        assert_eq!(relations(&classified, &mut client), expected["relations"]);
     }
 
+    let flaky = link(
+        "regression_from",
+        json!({"nature": "flaky", "escape": "no_test"}),
+    );
     let unknown = client.call_tool_err(
         "orbit_task_update",
-        json!({
-            "id": classified,
-            "relations": [{
-                "type": "regression_from",
-                "target": culprit,
-                "regression": {"nature": "flaky", "escape": "no_test"},
-            }],
-        }),
+        merged(json!({ "id": classified }), flaky),
     );
     let message = unknown.to_string();
     for allowed in [
@@ -6559,25 +5817,13 @@ fn mcp_regression_from_classification_round_trips_and_refuses_unknown_values() {
             "the refusal lists `{allowed}`: {message}"
         );
     }
-    let misplaced = client.call_tool_err(
-        "orbit_task_add",
-        json!({
-            "title": "Misplaced classification",
-            "description": "Only regression_from is classified",
-            "complexity": "low",
-            "relations": [{
-                "type": "related_to",
-                "target": culprit,
-                "regression": {"nature": "incomplete", "escape": "review_missed"},
-            }],
-        }),
+    let misplaced = link(
+        "related_to",
+        json!({"nature": "incomplete", "escape": "review_missed"}),
     );
-    assert!(
-        misplaced
-            .to_string()
-            .contains("only regression_from accepts one"),
-        "{misplaced}"
-    );
+    let misplaced = client.add_task_err("Misplaced classification", misplaced);
+    let text = misplaced.to_string();
+    assert!(text.contains("only regression_from accepts one"), "{text}");
     assert_eq!(
         relations(&classified, &mut client)[0]["regression"]["nature"],
         "unclassified",
@@ -6782,8 +6028,7 @@ fn observational_read_only_stores_report_unavailable_coverage() {
 
 #[test]
 fn mcp_scheduled_range_is_inclusive_and_validates_bounds() {
-    let workspace = McpWorkspace::init();
-    let mut client = workspace.serve();
+    let (_workspace, mut client) = McpWorkspace::served();
     let mut ids = Vec::new();
     for (title, time) in [
         ("No schedule", None),
@@ -6792,51 +6037,36 @@ fn mcp_scheduled_range_is_inclusive_and_validates_bounds() {
         ("Upper", Some("2099-02-02T00:00:00Z")),
         ("After", Some("2099-02-02T00:00:01Z")),
     ] {
-        let task = client.add_task_full(title, "Scheduled range fixture.");
-        let id = id_of(&task);
+        let id = client.add_task(title, "Scheduled range fixture.");
         if let Some(time) = time {
-            client.call_tool_ok(
-                "orbit_task_update",
-                json!({"id":id,"not_before":time,"model":"codex"}),
-            );
+            client.update_task(&id, json!({ "not_before": time, "model": "codex" }));
         }
         ids.push(id);
     }
+    let (feb1, feb2) = ("2099-02-01T00:00:00Z", "2099-02-02T00:00:00Z");
     for (bounds, expected) in [
         (
-            json!({"not_before_from":"2099-02-01T00:00:00Z", "not_before_until":"2099-02-02T00:00:00Z"}),
-            vec![ids[2].clone(), ids[3].clone()],
+            json!({"not_before_from": feb1, "not_before_until": feb2}),
+            [2, 3],
         ),
-        (
-            json!({"not_before_from":"2099-02-02T00:00:00Z"}),
-            vec![ids[3].clone(), ids[4].clone()],
-        ),
-        (
-            json!({"not_before_until":"2099-02-01T00:00:00Z"}),
-            vec![ids[1].clone(), ids[2].clone()],
-        ),
+        (json!({"not_before_from": feb2}), [3, 4]),
+        (json!({"not_before_until": feb1}), [1, 2]),
     ] {
-        let result = client.call_tool_ok("orbit_task_list", bounds);
-        let rows = result["tasks"].as_array().unwrap();
-        let found: BTreeSet<_> = rows
-            .iter()
-            .map(|row| row["id"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(found, expected.into_iter().collect());
+        let result = client.call_tool_ok("orbit_task_list", bounds.clone());
+        let rows = array_of(&result, "tasks");
+        let found: BTreeSet<&str> = rows.iter().map(|row| row["id"].as_str().unwrap()).collect();
+        let expected: BTreeSet<&str> = expected.map(|index| ids[index].as_str()).into();
+        assert_eq!(found, expected, "{bounds}");
         assert!(
             rows.iter().all(|row| row["not_before"].is_string()),
             "{result}"
         );
     }
     let all = client.call_tool_ok("orbit_task_list", json!({}));
-    assert!(
-        all["tasks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row.get("not_before").is_some()),
-        "{all}"
-    );
+    let scheduled = array_of(&all, "tasks")
+        .iter()
+        .all(|row| row.get("not_before").is_some());
+    assert!(scheduled, "{all}");
     for field in ["not_before_from", "not_before_until"] {
         for raw in ["tomorrow", ""] {
             let error = client.call_tool_err("orbit_task_list", json!({field:raw}));
