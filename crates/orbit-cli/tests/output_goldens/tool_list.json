@@ -853,7 +853,7 @@
       },
       {
         "name": "state",
-        "description": "list: Only these effective states.",
+        "description": "list: States to include; open by default, all with include_closed.",
         "param_type": "string_list",
         "required": false,
         "enum": [
@@ -888,25 +888,25 @@
       },
       {
         "name": "topic",
-        "description": "list: Exact structured topic filter; raise: Structured topic/rule ID (1-64 chars `[A-Za-z0-9._:/-]`).",
+        "description": "list: Exact topic; raise: Structured topic/rule ID (1-64 chars `[A-Za-z0-9._:/-]`).",
         "param_type": "string",
         "required": false
       },
       {
         "name": "include_closed",
-        "description": "list: Include answered, superseded, and expired requests.",
+        "description": "list: Include closed requests.",
         "param_type": "boolean",
         "required": false
       },
       {
         "name": "q",
-        "description": "list: Every whitespace-separated term must appear, case-insensitively, in the question, topic, answer labels and consequences, note, request ID or task ID.",
+        "description": "list: Match all whitespace-separated terms in question, topic, answers, note, request or task ID (case-insensitive).",
         "param_type": "string",
         "required": false
       },
       {
         "name": "projection",
-        "description": "list: full (default) returns whole records; summary returns one row per request with its answer and no options, binding or note.",
+        "description": "list: Defaults to full records; summary returns one answer row without options, binding or note.",
         "param_type": "string",
         "required": false,
         "enum": [
@@ -916,7 +916,7 @@
       },
       {
         "name": "limit",
-        "description": "list: Page size, 1-200.",
+        "description": "list: Page size 1-200; default 50 for closed, else all open requests.",
         "param_type": "integer",
         "required": false
       },
