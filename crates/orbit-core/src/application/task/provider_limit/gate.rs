@@ -139,7 +139,7 @@ impl ProviderLimit {
 }
 
 /// The host's live provider limits at one admission.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct ProviderLimitGate {
     limits: Vec<ProviderLimit>,
     explicit_crews: ProviderLimitExplicitCrews,
@@ -320,6 +320,63 @@ impl OrbitRuntime {
                 LimitedDraw::Unlimited | LimitedDraw::Narrowed(..) => None,
             },
         )
+    }
+
+    /// Replay local admission as each live limit expires, preserving holds and
+    /// the explicit-crew policy. Return the first newly usable crew's evidence.
+    pub(super) fn first_local_limit_reset(
+        &self,
+        task: &Task,
+        pools: &CrewPools,
+        gate: &ProviderLimitGate,
+    ) -> Result<Option<(String, String, DateTime<Utc>)>, OrbitError> {
+        if self.provider_limit_deferral(task, pools, gate)?.is_none() {
+            return Ok(None);
+        }
+        let (candidates, source, hold, _) = self.held_crew_candidates(task, pools)?;
+        let mut resets = gate
+            .limits
+            .iter()
+            .map(|limit| limit.until)
+            .collect::<Vec<_>>();
+        resets.sort_unstable();
+        resets.dedup();
+        for until in resets {
+            let mut future = gate.clone();
+            future.limits.retain(|limit| limit.until > until);
+            let available = match self.provider_limited_candidates(
+                task,
+                pools,
+                hold.as_ref(),
+                &future,
+                &candidates,
+                &source,
+            )? {
+                LimitedDraw::Narrowed(available, ..) => available,
+                LimitedDraw::Unlimited => candidates
+                    .iter()
+                    .filter(|candidate| {
+                        candidate.weight > 0
+                            && !hold
+                                .as_ref()
+                                .is_some_and(|h| h.excludes(&candidate.crew.name))
+                    })
+                    .cloned()
+                    .collect(),
+                LimitedDraw::Wait(_) => continue,
+            };
+            if let Some((candidate, limit)) = available
+                .iter()
+                .filter_map(|candidate| {
+                    gate.limit_for(&candidate.crew)
+                        .map(|limit| (candidate, limit))
+                })
+                .find(|(_, limit)| limit.until == until)
+            {
+                return Ok(Some((candidate.crew.name.clone(), limit.describe(), until)));
+            }
+        }
+        Ok(None)
     }
 
     /// What `gate` leaves of `task`'s draw over `candidates`, which `source`

@@ -520,6 +520,125 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     );
 }
 
+/// Different model windows expose the first usable pool member while a pin
+/// continues to wait for its own reset. Both tasks have been ready for hours.
+fn distinct_pool_resets_drive_readiness_and_attention() {
+    use orbit_store::contract::TaskHistoryUpdateParams;
+    use orbit_types::task::{TaskHistoryEntry, TaskStatus};
+
+    let pair = Pair::with_configs(CODEX_POOL_CREWS, CODEX_POOL_CREWS, &[None, Some("sol")]);
+    let owner = &pair.wire.owner;
+    for task in &pair.tasks {
+        let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
+            &orbit_store::maintenance::task_registry::task_registry_path(&owner.global_root()),
+        )
+        .unwrap();
+        let backends = orbit_store::compose::workspace_coordinated_backends(
+            registry,
+            owner.workspace_id().unwrap(),
+            owner.sqlite_store().unwrap(),
+        )
+        .unwrap();
+        let mut entry =
+            TaskHistoryEntry::new(Utc::now() - Duration::hours(2), "fixture", "status_changed");
+        entry.to_status = Some(TaskStatus::Backlog);
+        backends
+            .task
+            .history
+            .update_task_history(
+                task,
+                TaskHistoryUpdateParams {
+                    actor: "fixture".into(),
+                    append_history: vec![entry],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let long = (Utc::now() + Duration::hours(3)).trunc_subsecs(6);
+    let short = (Utc::now() + Duration::minutes(30)).trunc_subsecs(6);
+    for (model, reset) in [("gpt-sol", long), ("gpt-luna", short)] {
+        let mut reading = codex_reading(95.0, reset);
+        reading.model = Some(model.into());
+        pair.follower.record_provider_limit(&reading).unwrap();
+    }
+    let drain = pair.run_drain();
+    pair.pass(&drain);
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+            .unwrap();
+    for (index, crew, reset) in [(0, "luna", short), (1, "sol", long)] {
+        let row = readiness["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == pair.tasks[index])
+            .unwrap();
+        let wait = &row["provider_limit"];
+        assert_eq!(wait["crew"], crew, "{row:#}");
+        assert_eq!(wait["provider"], "codex", "{row:#}");
+        assert_eq!(wait["host"], FOLLOWER, "{row:#}");
+        assert_eq!(
+            serde_json::from_value::<chrono::DateTime<Utc>>(wait["resets_at"].clone()).unwrap(),
+            reset
+        );
+    }
+    let operator = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let attention = owner
+        .execute_tool_command_dispatch_with_session_context(
+            "orbit.attention",
+            json!({"kind": ["provider_limit_wait"]}),
+            None,
+            None,
+            orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            operator,
+        )
+        .unwrap()
+        .value;
+    let items = attention["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{attention:#}");
+    assert!(
+        items[0].to_string().contains(&pair.tasks[1]),
+        "{attention:#}"
+    );
+}
+
+/// With no owner census row, the same first-reset rule applies to the
+/// owner's own provider observations.
+fn distinct_local_pool_resets_select_the_earliest_member() {
+    let pair = Pair::with_configs(CODEX_POOL_CREWS, CODEX_POOL_CREWS, &[None, Some("sol")]);
+    let owner = &pair.wire.owner;
+    let long = (Utc::now() + Duration::hours(3)).trunc_subsecs(6);
+    let short = (Utc::now() + Duration::minutes(30)).trunc_subsecs(6);
+    for (model, reset) in [("gpt-sol", long), ("gpt-luna", short)] {
+        let mut reading = codex_reading(95.0, reset);
+        reading.model = Some(model.into());
+        owner.record_provider_limit(&reading).unwrap();
+    }
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+            .unwrap();
+    for (index, crew, reset) in [(0, "luna", short), (1, "sol", long)] {
+        let row = readiness["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == pair.tasks[index])
+            .unwrap();
+        let wait = &row["provider_limit"];
+        assert_eq!(wait["crew"], crew, "{row:#}");
+        assert_eq!(wait["provider"], "codex", "{row:#}");
+        assert_eq!(wait["host"], OWNER, "{row:#}");
+        assert_eq!(
+            serde_json::from_value::<chrono::DateTime<Utc>>(wait["resets_at"].clone()).unwrap(),
+            reset
+        );
+    }
+}
+
 /// A crew the follower cannot run for another reason still waits as
 /// `crew_unavailable`, with no provider-limit wait on the owner.
 fn a_crew_the_follower_lacks_is_still_crew_unavailable() {
@@ -770,6 +889,8 @@ crate::scenario_table!(
     an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting,
     an_explicit_crew_failing_preflight_waits_under_the_pool_setting,
     a_pool_drawn_task_waits_when_every_pool_member_is_limited,
+    distinct_pool_resets_drive_readiness_and_attention,
+    distinct_local_pool_resets_select_the_earliest_member,
     a_crew_the_follower_lacks_is_still_crew_unavailable,
     an_owners_limit_does_not_hold_an_unlimited_executor,
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses,
