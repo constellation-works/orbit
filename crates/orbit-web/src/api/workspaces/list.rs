@@ -55,7 +55,7 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
         .iter()
         .zip(lease_enabled)
         .map(|(entry, lease_enabled)| {
-            json!({
+            let mut workspace = json!({
                 "id": entry.id,
                 "creation_binding": super::super::tasks::create::binding_token(entry),
                 "name": entry.name,
@@ -66,7 +66,11 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
                 "lease_enabled": lease_enabled,
                 "checkout_role": entry.checkout_role.map(|role| role.as_str()),
                 "owner_machine_id": entry.owner_machine_id,
-            })
+            });
+            if let Some(remote) = &entry.git_remote {
+                workspace["git_remote"] = json!(remote);
+            }
+            workspace
         })
         .collect()
 }

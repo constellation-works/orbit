@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: Orbit Web host forward — another registered host's dashboard API through this one"
-last_validated: 2026-11-23
+last_validated: 2026-11-29
 tags: [remote-access, host-registry]
 ---
 
@@ -29,7 +29,7 @@ Each step runs before the next, and every refusal happens before any SSH process
 
 1. The router's origin guard (Host and Origin, as for every `/api` route).
 2. An unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`) without the operator session: 403 `authorization_denied` naming the governed dashboard operation `host.forward`. Nothing is sent.
-3. Paths that are never forwarded: 400 `invalid_input`. These are an empty path, a `.` or `..` segment, a further `on/<host>/…` hop, and `hosts…` (host-file management stays on the serving host). The check reads the percent-decoded path, so an encoded spelling is refused too.
+3. Paths that are never forwarded: 400 `invalid_input`. These are an empty path, a `.` or `..` segment, a further `on/<host>/…` hop, and `hosts…` (host-file management stays on the serving host). The check reads the percent-decoded path, so an encoded spelling is refused too. One exception changes what a forward can write, not this check: a forwarded `POST workspaces`, the replica registration ([host onboarding](../../host-onboarding/2_design.md#5-the-owners-host-entry)), may add one host entry on the target for the workspace's owner, kept only when its probe answers as that owner. It never renames or removes an entry.
 4. Host resolution: an unregistered host is 404 `unknown_host`. A host file that fails to load is reported with its own code.
 
 ## Forwarding
@@ -103,5 +103,7 @@ Every host field comes from the identity read that opened the tunnel; this route
 ## Authority
 
 The forward carries the serving dashboard's authority to every registered host its SSH identity can reach. An operator session on the serving dashboard can act as operator on each of those hosts, because a host spawned for it is started with `--operator`. A dashboard already running on the remote keeps its own capability. Without the operator session, only safe methods are forwarded. The remote's own authorization still applies to every request ([4_decisions.md](../4_decisions.md#forward-dashboard-requests-to-registered-hosts)).
+
+A forwarded replica registration passes two gates: `host.forward` here before any SSH process starts, and `workspace.register` on the target's own session, which holds the operator capability only when the forward spawned it for an operator session. The target writes the registration's `dashboard.operations` row, naming the caller this dashboard forwarded in `x-orbit-web-caller`.
 
 `hosts.toml` is unchanged: schema version 1, no new fields.

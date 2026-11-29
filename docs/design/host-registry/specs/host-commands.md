@@ -1,15 +1,15 @@
 ---
 type: design
 summary: "Spec: operator-registered remote hosts — the host file, orbit host add/list/show/rename/remove, dashboard Observe › Fleet, live identity probe, retired destinations file recovery"
-last_validated: 2026-11-27
+last_validated: 2026-11-29
 title: Spec — Host commands
 owner: opus
 status: Draft
 feature: host-registry
 tags: [host-registry, federated-mcp, distributed-drain, spec]
 related_features: [host-registry, federated-mcp, distributed-drain]
-related_artifacts: [ORB-14448, ORB-14449, ORB-14451, ORB-14447, ORB-14261, ORB-12725]
-last_updated: 2026-11-27
+related_artifacts: [ORB-14448, ORB-14449, ORB-14451, ORB-14447, ORB-14261, ORB-12725, ORB-30351]
+last_updated: 2026-11-29
 ---
 
 # Spec: Host commands
@@ -258,7 +258,8 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
 - A body with a missing, mistyped or unknown field is `invalid_input`.
 - A `host_in_use` refusal also carries `dependents`, shaped as in `orbit host show`, so the
   view can list them beside its force confirmation.
-- The list adds three fields to the CLI shape: `host_edit` (below); `generation`, the
+- The list adds four fields to the CLI shape: `host_edit` (below); `workspace_register`, the
+  session's verdict for the replica registration below, in the same shape; `generation`, the
   host-file snapshot it was read from; and `load_error` (`{code, message}` or null), set when
   a newer file failed to load (see Freshness).
 - Mutating routes pass the existing origin guard (`api/origin.rs`) like every other dashboard
@@ -289,6 +290,44 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
   `--`. No route accepts a command or extra ssh options.
 - Probes run off the async runtime, each within the federated probe budget, so one
   unreachable host never stalls other panels.
+
+### Replica registration and the owner's host entry
+
+`POST /api/workspaces` registers a checkout on the serving host as a replica
+([host onboarding §4](../../host-onboarding/2_design.md#4-the-register-action)). It runs the
+operation `orbit workspace init --role replica` runs, as the governed dashboard operation
+`workspace.register` (operator only, 403 before the body is read).
+
+| Field | Meaning |
+|---|---|
+| `root` | The checkout: absolute, or `~/…` under this host's home directory |
+| `owner` | The owner's `machine_id` |
+| `workspace` | `{id, name, base_branch, ship_mode, git_remote}` as the owner records them |
+| `owner_ssh` | Optional SSH target for a host entry for the owner |
+| `dry_run` | Validate and report; write nothing |
+| `role` | Optional; anything but `replica` is `role_not_replica` |
+
+- There is no `force`, and none of init's extras: an unknown field is `invalid_input`.
+- Every check runs before any write, and each refusal leaves the registry and the host file
+  untouched: `root_missing`, `not_git_work_tree` (not the top of a work tree),
+  `origin_missing`, `origin_mismatch` and `owner_is_local` answer 422; `path_registered` (the
+  path is registered with other values) and `workspace_registered` (the workspace is
+  registered here at another path) answer 409; `invalid_input` and `role_not_replica` 400.
+- The answer names the `outcome` (`would_register`, `registered`, 201, or
+  `already_registered` for a request identical to the existing registration, which writes
+  nothing), the absolute `root`, `gitignore_entry_added`, `host_entry` (`present`, `added`,
+  `would_add` or `missing`) and `writes`, the list of what is or would be written.
+- **The host-entry exception.** This is the one dashboard route besides Settings › Hosts that
+  can change the host file, and only by adding. With `owner_ssh` and no entry for `owner`, it
+  runs `orbit host add` with a probe that refuses any answer other than `owner`
+  (`host_identity_mismatch`, 409): the entry is added only for the owner, and a refused probe
+  adds no entry and registers nothing. It never renames or removes an entry. Without
+  `owner_ssh` the registration still succeeds, and the replica readiness report's
+  `owner-host` row fails with `orbit host add <ssh-target>`.
+- Each request that reaches the operation writes one `dashboard.operations` row (target type
+  `workspace.register`) to the global store, a dry run and a refusal included. The row names
+  the forwarded caller, the workspace, the checkout path, the owner and `host_entry_added`; a
+  session refused before its body is read writes a `denied` row naming the caller.
 
 ### View
 
@@ -404,5 +443,6 @@ implementation in [ORB-14448] and [ORB-14451] (dashboard).
 - [ORB-14448] implemented the host file and orbit host operations.
 - [ORB-14449] implemented task-prefix routing and --host selection.
 - [ORB-14451] implemented dashboard Observe › Fleet through shared registry operations.
+- [ORB-30351] added the replica registration route and its owner host-entry exception.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

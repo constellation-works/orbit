@@ -69,15 +69,22 @@ pub fn doctor_hosts_row(
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
     let mut acknowledged = Vec::new();
-    for owner in &pulls_from {
+    for pulled in &pulls_from {
         if !targets
             .iter()
-            .any(|target| target.machine_id.as_str() == owner)
+            .any(|target| target.machine_id.as_str() == pulled)
         {
-            warnings.push(format!(
-                "{owner} owns a replica checkout here but has no host entry, so pull drains \
+            let message = format!(
+                "{pulled} owns a replica checkout here but has no host entry, so pull drains \
                  cannot reach it"
-            ));
+            );
+            // Judged for one selected owner (the replica readiness report),
+            // a missing entry stops that replica pulling.
+            if owner.is_some() {
+                failures.push(message);
+            } else {
+                warnings.push(message);
+            }
         }
     }
     let rows = in_parallel(&targets, |target| probe.doctor_row(target, &local.id));

@@ -17,6 +17,8 @@ mod preset;
 
 mod product_profile;
 
+mod register;
+
 mod replica_report;
 
 mod registry;
@@ -67,7 +69,8 @@ pub use crate::composition::{
 };
 pub use crate::unit::workspace_auto::FleetReadinessFacts;
 pub use gitignore::{
-    ensure_orbit_gitignore_entry, manages_checkout_local_orbit_files, orbit_gitignore_path,
+    ensure_orbit_gitignore_entry, manages_checkout_local_orbit_files, orbit_gitignore_entry_needed,
+    orbit_gitignore_path,
 };
 pub use live_run::workspace_live_run_ids;
 pub use orbit_runtime::{
@@ -77,6 +80,11 @@ pub use orbit_runtime::{
 };
 pub use preset::WorkspacePreset;
 pub(crate) use product_profile::ProductProfile;
+pub use register::{
+    CheckoutRegistration, DashboardRegistration, RegisterRefusal, RegisterReplicaError,
+    RegisteredCheckout, RegisteredReplica, ReplicaRegistration, ReplicaWorkspace,
+    record_register_denied, register_checkout, register_replica,
+};
 pub use replica_report::{
     READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness, refuse_non_replica,
 };

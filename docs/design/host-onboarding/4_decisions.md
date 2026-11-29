@@ -16,7 +16,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Decisions
 
-Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". The membership view and the readiness report are built; later steps remain.
+Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". The membership view, the readiness report and the register action are built; the pull start remains.
 
 ## The full flow, view first
 
@@ -41,7 +41,7 @@ The probe still runs (`crates/orbit-cmd/src/hosts/remote.rs:32-36`), but drops a
 
 ## The target host registers itself, through the host forward
 
-**Recorded:** 2026-11 · [ORB-30319] · approved with the design, not built
+**Recorded:** 2026-11 · [ORB-30319] · approved with the design; built [ORB-30351]
 
 **Context.** The request described registering the replica over SSH. Orbit has three ways to reach another host: the federated MCP route, the routed `orbit.command.exec` executor, and the dashboard's host forward. None of them registers a checkout.
 
@@ -56,7 +56,7 @@ Sending `orbit workspace init` as an SSH command was the first alternative. It w
 
 ## The register action may add the owner's host entry
 
-**Recorded:** 2026-11 · [ORB-30319] · approved by Daniel on 2026-11-29 ("Approve both"), not built
+**Recorded:** 2026-11 · [ORB-30319] · approved by Daniel on 2026-11-29 ("Approve both"); built [ORB-30351]
 
 **Context.** A replica needs its own host entry for the owner before it can pull. The host forward refuses every `hosts…` path, so host-file management stays on the serving host. A forwarded write that edits another host's host file changes where that host can reach.
 
@@ -71,7 +71,7 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 
 ## One registration operation for the command and the dashboard
 
-**Recorded:** 2026-11 · [ORB-30319] · approved with the design, not built
+**Recorded:** 2026-11 · [ORB-30319] · approved with the design; built [ORB-30351]
 
 **Context.** The registration logic lives in the command-line crate and opens no runtime, so the dashboard cannot call it. The host commands had the same shape and were moved into shared operations that both surfaces call.
 
@@ -112,5 +112,6 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 
 - [ORB-30319] — Designed host onboarding from the dashboard.
 - [ORB-30349] — Recorded the offline-host clarification while building the membership view.
+- [ORB-30351] — Built the register action and the owner host-entry exception.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

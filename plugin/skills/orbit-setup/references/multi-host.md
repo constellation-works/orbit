@@ -65,6 +65,14 @@ the report with a `workspace_error` that tells you to run `orbit workspace
 init`. Register a replica with
 `orbit workspace init --role replica --owner <owner-machine-id>`.
 
+From the dashboard, Observe › Fleet's membership table registers the same
+replica without a terminal on that host: a `not registered` cell opens a form
+that checks the checkout path, shows what will be written, registers on
+confirmation and then shows the readiness report. It needs the operator
+session (`orbit web serve --operator`), an existing checkout whose `origin`
+matches the owner's remote, and, to add the host entry for the owner, that
+host's SSH target for it.
+
 `workspace role` validates or reasserts an existing role; it is not a takeover
 or role-conversion command. A replica must not originate owner-only task
 mutations or publish/restore the owner's live task set; route those to the

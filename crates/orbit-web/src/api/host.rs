@@ -2,7 +2,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::extract::{FromRequest, Path as UrlPath, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_common::governance::authorization::DASHBOARD_HOST_EDIT;
+use orbit_common::governance::authorization::{DASHBOARD_HOST_EDIT, DASHBOARD_WORKSPACE_REGISTER};
 use orbit_common::{HostRegistryCode, OrbitError};
 use orbit_core::app::DashboardOrigin;
 use orbit_core::app::host::{self, DashboardHostEdit};
@@ -146,6 +146,10 @@ pub(super) async fn list_hosts(
             object.insert(
                 "host_edit".into(),
                 action_capability(&DASHBOARD_HOST_EDIT, state.operator_session()),
+            );
+            object.insert(
+                "workspace_register".into(),
+                action_capability(&DASHBOARD_WORKSPACE_REGISTER, state.operator_session()),
             );
         }
         Ok(Json(body).into_response())
@@ -317,7 +321,7 @@ fn failure(code: &str, message: String, extra: Option<(&str, Value)>) -> Respons
 /// closed request type. A missing, mistyped or unknown field is the CLI's
 /// `invalid_input`, not the framework's bare 422; any other rejection (bad
 /// syntax, wrong content type, oversized body) keeps the framework's answer.
-fn parse_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Box<Response>> {
+pub(super) fn parse_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, Box<Response>> {
     match body {
         Ok(Json(body)) => Ok(body),
         Err(rejection @ JsonRejection::JsonDataError(_)) => Err(Box::new(failure(

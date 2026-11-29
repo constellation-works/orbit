@@ -1,6 +1,8 @@
 //! The `dashboard.operations` row of a governed dashboard write.
 
-use orbit_common::governance::authorization::{CallerProvenance, GovernedOperation};
+use orbit_common::governance::authorization::{
+    AuthorizationDenial, CallerProvenance, GovernedOperation,
+};
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{Env, OrbitError};
 use orbit_store::AuditEventInsertParams;
@@ -150,18 +152,63 @@ impl GlobalDashboardAudit {
         target: Option<String>,
         failure: Option<String>,
     ) {
-        let DashboardAudit {
-            session,
-            spec,
-            started,
-        } = self.0;
-        let caller = session.capabilities();
-        let status = if failure.is_some() {
+        let arguments = self.0.spec.arguments.clone();
+        self.finish_with(
+            global_root,
+            env,
+            DashboardRow {
+                failure,
+                target,
+                arguments,
+            },
+        );
+    }
+
+    /// Write the row of an admitted write as `recorded` says it ended, with
+    /// the arguments its outcome settled.
+    pub(crate) fn finish_with(self, global_root: &Path, env: &Env, recorded: DashboardRow) {
+        let caller = self.0.session.capabilities();
+        let status = if recorded.failure.is_some() {
             AuditEventStatus::Failure
         } else {
             AuditEventStatus::Success
         };
-        let arguments = spec.arguments.clone();
+        let (provenance, grants) = (caller.provenance(), caller.grants().clone());
+        self.write(global_root, env, (status, provenance, grants, recorded));
+    }
+
+    /// Write the row of a session the operation refused before it read the
+    /// request.
+    pub(crate) fn deny(self, global_root: &Path, env: &Env, denial: &AuthorizationDenial) {
+        let arguments = self.0.spec.arguments.clone();
+        self.write(
+            global_root,
+            env,
+            (
+                AuditEventStatus::Denied,
+                denial.provenance,
+                BTreeSet::new(),
+                DashboardRow {
+                    failure: Some(denial.to_string()),
+                    target: None,
+                    arguments,
+                },
+            ),
+        );
+    }
+
+    fn write(
+        self,
+        global_root: &Path,
+        env: &Env,
+        outcome: (
+            AuditEventStatus,
+            CallerProvenance,
+            BTreeSet<McpCapability>,
+            DashboardRow,
+        ),
+    ) {
+        let DashboardAudit { spec, started, .. } = self.0;
         let workspace = spec
             .origin
             .workspace
@@ -170,16 +217,7 @@ impl GlobalDashboardAudit {
         let row = insert_params(
             spec,
             started,
-            (
-                status,
-                caller.provenance(),
-                caller.grants().clone(),
-                DashboardRow {
-                    failure,
-                    target,
-                    arguments,
-                },
-            ),
+            outcome,
             workspace,
             global_root.display().to_string(),
         );

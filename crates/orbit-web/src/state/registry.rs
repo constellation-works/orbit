@@ -161,6 +161,9 @@ impl RegistrySource {
                     active,
                     checkout_role: checkout.role,
                     owner_machine_id: workspace.owner_machine_id.clone(),
+                    git_remote: workspace.git_remote.clone().filter(|remote| {
+                        orbit_types::workspace::validate_source_remote_credentials(remote).is_ok()
+                    }),
                 }
             })
             .collect();

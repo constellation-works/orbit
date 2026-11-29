@@ -66,7 +66,11 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         .route("/tasks/all", get(workspaces::list_all_tasks))
         .route("/tasks/search", get(task_search::search_dashboard_tasks))
         .route("/job-runs/all", get(workspaces::list_all_job_runs))
-        .route("/workspaces", get(workspaces::list_workspaces))
+        // Host onboarding [ORB-30351]: register a replica checkout here.
+        .route(
+            "/workspaces",
+            get(workspaces::list_workspaces).post(workspaces::register_workspace),
+        )
         .route(
             "/workspaces/{id}/replica-readiness",
             get(workspaces::replica_readiness),

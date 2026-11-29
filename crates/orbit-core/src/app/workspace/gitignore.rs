@@ -50,6 +50,18 @@ pub fn ensure_orbit_gitignore_entry(
     write_orbit_gitignore_entry(&gitignore_path)
 }
 
+/// Whether [`ensure_orbit_gitignore_entry`] would rewrite the checkout's
+/// `.gitignore`, read without writing anything.
+pub fn orbit_gitignore_entry_needed(
+    workspace_root: &Path,
+    orbit_dir: &Path,
+) -> Result<bool, OrbitError> {
+    let Some(gitignore_path) = orbit_gitignore_path(workspace_root, orbit_dir) else {
+        return Ok(false);
+    };
+    Ok(!gitignore_is_current(&read_gitignore(&gitignore_path)?))
+}
+
 /// The `.gitignore` that carries the managed `.orbit/` block, if any.
 ///
 /// A checkout-local Orbit data directory is ignored at its repository root.
@@ -107,19 +119,26 @@ fn orbit_gitignore_block() -> String {
     block
 }
 
-fn write_orbit_gitignore_entry(gitignore_path: &Path) -> Result<(), OrbitError> {
-    let content = match std::fs::read_to_string(gitignore_path) {
-        Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(error) => return Err(OrbitError::Io(error.to_string())),
-    };
+fn read_gitignore(gitignore_path: &Path) -> Result<String, OrbitError> {
+    match std::fs::read_to_string(gitignore_path) {
+        Ok(content) => Ok(content),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(OrbitError::Io(error.to_string())),
+    }
+}
 
-    // Idempotent no-op: the full managed block is already present and neither a
-    // non-canonical legacy line nor a retired line from an older block lingers.
-    if gitignore_has_managed_block(&content)
-        && !gitignore_has_legacy_orbit_line(&content)
-        && !gitignore_has_retired_block_line(&content)
-    {
+/// The full managed block is present and neither a non-canonical legacy line
+/// nor a retired line from an older block lingers.
+fn gitignore_is_current(content: &str) -> bool {
+    gitignore_has_managed_block(content)
+        && !gitignore_has_legacy_orbit_line(content)
+        && !gitignore_has_retired_block_line(content)
+}
+
+fn write_orbit_gitignore_entry(gitignore_path: &Path) -> Result<(), OrbitError> {
+    let content = read_gitignore(gitignore_path)?;
+    // Idempotent no-op.
+    if gitignore_is_current(&content) {
         return Ok(());
     }
 
