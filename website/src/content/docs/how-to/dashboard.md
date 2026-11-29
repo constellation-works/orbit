@@ -1017,6 +1017,13 @@ drain. To start one on an existing replica, expand its **replica** cell and use
 the same button below its readiness report. On a row with an ownership conflict,
 expanding the replica cell still shows its readiness report, but Fleet withholds
 the pull command and **Start pulling (1h)** until you resolve the owner claim.
+If the report cannot be read, Fleet shows the reason and keeps the pull command
+and **Start pulling (1h)** only when that says nothing about the workspace: a
+host that does not serve the report, or a read that failed or timed out. When
+the target refuses the workspace instead (`not_replica_checkout`, an unknown
+workspace or `workspace_unavailable`, such as a checkout that was removed or
+went inactive since the table loaded), Fleet shows the refusal and withholds
+both, because the target would refuse the start the same way.
 Starting a pull requires an [operator session](#authorization). On success, the
 report shows the run state and selector, with the run ID linked to that run as
 the receipt. The receipt also lists each `Warning:` and `Note:` line the start

@@ -400,3 +400,63 @@ fn replica_readiness_names_a_missing_store_and_creates_nothing() {
         },
     );
 }
+
+/// A target that no longer serves the workspace refuses with a typed code:
+/// `unknown_workspace` for an ID it does not register, `workspace_unavailable`
+/// for a replica whose checkout path is gone. Fleet reads those codes to
+/// withhold the pull command and Start, and a 404 without one stays a route
+/// this build does not serve.
+#[test]
+fn replica_readiness_types_an_unknown_and_an_inactive_workspace() {
+    isolated(
+        "replica_report::replica_readiness_types_an_unknown_and_an_inactive_workspace",
+        || {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let global = tmp.path().join("global");
+            std::fs::create_dir_all(&global).unwrap();
+            std::fs::write(
+                global.join("config.toml"),
+                "[machine]\nid = \"hm_0000000000000001\"\nname = \"readiness-host\"\ntask_prefix = \"RDY\"\n",
+            )
+            .unwrap();
+            let gone = tmp.path().join("gone");
+            let mut registry = WorkspaceRegistry::default();
+            registry
+                .workspaces
+                .push(workspace("gone", Some(OWNER_MACHINE)));
+            let mut replica =
+                WorkspaceCheckout::owner("ws_gone".to_string(), gone.clone(), gone.join(".orbit"));
+            replica.role = Some(WorkspaceCheckoutRole::Replica);
+            replica.owner_machine_id = Some(OWNER_MACHINE.to_string());
+            registry.checkouts.push(replica);
+            orbit_registry::workspace_registry::save_registry_to(
+                &registry,
+                &global.join("workspaces.json"),
+            )
+            .expect("save registry");
+            let server = spawn_server(
+                tmp.path(),
+                false,
+                false,
+                false,
+                &tmp.path().join("process.log"),
+                None,
+                &[],
+            );
+
+            for (id, status, code) in [
+                ("ws_missing", StatusCode::NOT_FOUND, "unknown_workspace"),
+                ("ws_gone", StatusCode::BAD_REQUEST, "workspace_unavailable"),
+            ] {
+                let refused = server.get(&format!("/api/workspaces/{id}/replica-readiness"));
+                assert_eq!(refused.status(), status, "{id}");
+                let body: serde_json::Value = refused.json().unwrap();
+                assert_eq!(body["code"], code, "{id}: {body}");
+                assert!(
+                    body["error"].as_str().is_some_and(|text| !text.is_empty()),
+                    "{body}"
+                );
+            }
+        },
+    );
+}
