@@ -101,8 +101,9 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
 }
 
 fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
-    runtime
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
             task_ids: &[task.to_string()],
@@ -112,8 +113,9 @@ fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
             claim_token: None,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .expect_err("a fixture without job assets never submits a run")
+        },
+    )
+    .expect_err("a fixture without job assets never submits a run")
 }
 
 /// On a Linux host an `os:macos` task is withheld by discovery, the drain's

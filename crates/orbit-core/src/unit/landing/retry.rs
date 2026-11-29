@@ -163,7 +163,8 @@ pub(super) fn reserve_landing_retry(
     // another request cannot turn this request into a later attempt.
     #[cfg(feature = "test-support")]
     retry_reservation_hook::notify();
-    let result = rt.submit_automation_pipeline_run(
+    let result = crate::app::run::submit_automation_pipeline_run(
+        rt,
         LANDING_JOB,
         serde_json::json!({"handoff_id": request.handoff_id, "task_id": claim.claim.task_id}),
         &format!("landing:{}:{}", request.handoff_id, receipt.attempt),

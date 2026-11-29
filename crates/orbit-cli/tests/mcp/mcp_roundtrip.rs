@@ -2253,8 +2253,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         .submit_resume_run(RUN_ID, Some("fixture"), None)
         .unwrap();
     let resumed_ids = std::slice::from_ref(&submitted.run_id);
-    runtime
-        .wait_pipeline_runs(resumed_ids, 10, 1, Some("fixture"))
+    orbit_core::app::run::wait_pipeline_runs(&runtime, resumed_ids, 10, 1, Some("fixture"))
         .unwrap();
     let mut resumed = runtime.show_job_run_observed(&submitted.run_id).unwrap();
     let mut inherited = runtime.read_run_state(&resumed.run_id).unwrap().unwrap();

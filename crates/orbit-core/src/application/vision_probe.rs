@@ -30,8 +30,8 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::executor::declared_image_input;
-use super::job::pipeline::PipelineWaitStatus;
 use crate::OrbitRuntime;
+use crate::app::run::PipelineWaitStatus;
 
 /// The catalog job one probe run submits.
 const PROBE_JOB: &str = "image_input_probe_pipeline";
@@ -193,7 +193,8 @@ impl OrbitRuntime {
                         "crew": crew.name,
                         "image_input": { "images": [] },
                     });
-                    let invoke = self.submit_pipeline_run(PROBE_JOB, input, None, None)?;
+                    let invoke =
+                        crate::app::run::submit_pipeline_run(self, PROBE_JOB, input, None, None)?;
                     row.run_id = Some(invoke.run_id.clone());
                     launched.insert(invoke.run_id, rows.len());
                 }
@@ -203,7 +204,8 @@ impl OrbitRuntime {
 
         if !launched.is_empty() {
             let run_ids: Vec<String> = launched.keys().cloned().collect();
-            let waited = self.wait_pipeline_runs(&run_ids, timeout_seconds, 2, None)?;
+            let waited =
+                crate::app::run::wait_pipeline_runs(self, &run_ids, timeout_seconds, 2, None)?;
             let checks = self.canary_checks(Some(started_at))?;
             for entry in waited.results {
                 let Some(&index) = launched.get(&entry.run_id) else {

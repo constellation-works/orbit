@@ -27,7 +27,7 @@
 pub(crate) mod lifecycle;
 mod record;
 
-pub(in crate::application::job) use record::NO_EXIT_OBSERVED;
+pub(crate) use record::NO_EXIT_OBSERVED;
 pub(crate) use record::{
     ScopeEvidence, SignalSender, WORKER_CLAIM_AUDIT, WORKER_EXIT_AUDIT, WorkerExit,
     reconciled_worker_exit_clause, recorded_host_manager_stop, recorded_worker_exit,

@@ -987,7 +987,7 @@ pub(super) fn execute_replay_worker() {
                 .unwrap();
         // The read-only lookup: NotFound from any other workspace's store.
         if runtime.show_job_run_observed(&run_id).is_ok() {
-            runtime.execute_pipeline_run_worker(&run_id).unwrap();
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run_id).unwrap();
             return;
         }
     }

@@ -62,7 +62,7 @@ pub(super) fn diagnose_workspace_catalog_copies(
         ),
         ArtifactKind::Job => (
             &runtime.paths().jobs_dir,
-            crate::application::job::DEFAULT_JOB_FILES,
+            crate::app::run::DEFAULT_JOB_FILES,
         ),
         _ => return Vec::new(),
     };

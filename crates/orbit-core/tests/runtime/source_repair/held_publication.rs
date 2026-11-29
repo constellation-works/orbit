@@ -212,8 +212,7 @@ fn execute_pending_repair_worker(f: &Fixture, run_id: &str) {
                 .put(&f.runtime.workspace_id().unwrap(), &run, None)
         })
         .unwrap();
-    f.runtime
-        .execute_pipeline_run_worker(run_id)
+    orbit_core::app::run::execute_pipeline_run_worker(&f.runtime, run_id)
         .expect("repair worker should execute worktree, candidate_resume and agent_implement");
 }
 

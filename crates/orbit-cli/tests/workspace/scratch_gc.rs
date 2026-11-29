@@ -231,17 +231,17 @@ impl Fixture {
             })
             .map(orbit_core::composition::Opening::into_runtime)
             .expect("registered scratch GC runtime");
-        let waited = runtime
-            .wait_pipeline_runs(
-                &[run["run_id"]
-                    .as_str()
-                    .expect("submitted GC run")
-                    .to_string()],
-                30,
-                1,
-                None,
-            )
-            .expect("wait for the actual submitted scratch GC job");
+        let waited = orbit_core::app::run::wait_pipeline_runs(
+            &runtime,
+            &[run["run_id"]
+                .as_str()
+                .expect("submitted GC run")
+                .to_string()],
+            30,
+            1,
+            None,
+        )
+        .expect("wait for the actual submitted scratch GC job");
         let entry = waited
             .results
             .into_iter()
@@ -249,7 +249,7 @@ impl Fixture {
             .expect("scratch GC wait entry");
         assert_eq!(
             entry.status,
-            orbit_core::application::job::PipelineWaitStatus::Success,
+            orbit_core::app::run::PipelineWaitStatus::Success,
             "scratch GC job failed: {entry:?}"
         );
         entry.pipeline.expect("scratch GC pipeline")["reap"].clone()

@@ -113,10 +113,11 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
     add_auto_task(&runtime, "full-qa-sweep");
     let tasks_before = runtime.list_tasks().unwrap().len();
 
-    let entry = runtime.show_job_catalog_entry("release-readiness").unwrap();
+    let entry =
+        orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness").unwrap();
     assert_eq!(entry.spec.auto_task_steps().len(), 2);
     assert_eq!(
-        orbit_core::application::job::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],
+        orbit_core::app::run::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],
         3
     );
 
@@ -159,8 +160,7 @@ fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
         "now >= self.wait_started_at + duration('8h')"
     );
 
-    runtime
-        .submit_job_run("release-readiness", json!({}), None)
+    orbit_core::app::run::submit_job_run(&runtime, "release-readiness", json!({}), None)
         .expect_err("a disabled job must not be submitted");
     assert!(
         runtime
@@ -186,9 +186,11 @@ fn ill_typed_auto_task_jobs_do_not_load() {
         ),
     ] {
         assert!(
-            runtime_with_job("release-readiness", &yaml)
-                .show_job_catalog_entry("release-readiness")
-                .is_ok(),
+            orbit_core::app::run::show_job_catalog_entry(
+                &runtime_with_job("release-readiness", &yaml),
+                "release-readiness"
+            )
+            .is_ok(),
             "{case}: the specimen loads under schemaVersion 3"
         );
     }
@@ -232,15 +234,14 @@ fn ill_typed_auto_task_jobs_do_not_load() {
         ),
     ] {
         let runtime = runtime_with_job("release-readiness", &yaml);
-        runtime
-            .show_job_catalog_entry("release-readiness")
+        orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness")
             .expect_err(case);
-        let listed = runtime
-            .list_job_catalog_with_last_run(
-                true,
-                orbit_core::application::job::JobCatalogFilter::All,
-            )
-            .unwrap();
+        let listed = orbit_core::app::run::list_job_catalog_with_last_run(
+            &runtime,
+            true,
+            orbit_core::app::run::JobCatalogFilter::All,
+        )
+        .unwrap();
         assert!(
             listed
                 .iter()
@@ -269,11 +270,10 @@ fn a_schema_version_3_job_keeps_its_version_without_its_fields() {
         ),
     ] {
         let runtime = runtime_with_job("release-readiness", &yaml);
-        let entry = runtime
-            .show_job_catalog_entry("release-readiness")
+        let entry = orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness")
             .unwrap_or_else(|error| panic!("{case}: {error}"));
         assert_eq!(
-            orbit_core::application::job::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],
+            orbit_core::app::run::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],
             3,
             "{case}"
         );
@@ -283,10 +283,11 @@ fn a_schema_version_3_job_keeps_its_version_without_its_fields() {
         "release-readiness",
         &ORDINARY_V3.replace("schemaVersion: 3", "schemaVersion: 2"),
     );
-    let entry = runtime.show_job_catalog_entry("release-readiness").unwrap();
+    let entry =
+        orbit_core::app::run::show_job_catalog_entry(&runtime, "release-readiness").unwrap();
     assert!(!entry.spec.is_auto_task_job(), "the downgrade is ordinary");
     assert_eq!(
-        orbit_core::application::job::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],
+        orbit_core::app::run::job_catalog_to_json_with_last_run(&entry, None)["schema_version"],
         2
     );
 }
@@ -729,7 +730,8 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             .unwrap();
 
         let submit = || {
-            runtime.submit_pipeline_run(
+            orbit_core::app::run::submit_pipeline_run(
+                &runtime,
                 "task_auto_pipeline",
                 json!({"task_id": task_id}),
                 None,

@@ -66,11 +66,11 @@ use crate::app::auto_task::{
     DEFAULT_AUTO_TASK_FILES, REFERENCE_AUTO_TASK_FILES, render_default_auto_task,
 };
 use crate::app::routine::DEFAULT_ROUTINE_FILES;
+use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::skill::{
     DEFAULT_SKILL_FILES, dangling_client_skill_links, inject_skill_template_tokens,
     skill_link_remediation, skill_link_roots,
 };
-use crate::application::job::catalog::DEFAULT_JOB_FILES;
 use crate::application::seeding_policy::SeedingPolicyExclusions;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 use crate::unit::managed_asset::{

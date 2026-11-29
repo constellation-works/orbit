@@ -16,7 +16,7 @@ use orbit_tools::DrainOwnerTransport;
 use orbit_types::workflow::BaselineRedHold;
 use std::sync::Arc;
 
-use crate::application::job::pipeline::WorkerLaunchError;
+use crate::app::run::WorkerLaunchError;
 
 #[cfg(test)]
 mod tests;

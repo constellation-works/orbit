@@ -7,8 +7,9 @@
 #![cfg(target_os = "macos")]
 
 use orbit_common::OrbitError;
+use orbit_core::app::run::SubmissionKind;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::job::{JobRunListParams, SubmissionKind};
+use orbit_core::application::job::JobRunListParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::unit::distributed::WorkspacePullRequest;
 use orbit_types::workflow::JobRunTrigger;
@@ -24,8 +25,9 @@ const CONFIG: &str = "[crews.writer]\nmodel = \"writer-model\"\nprovider = \"cla
 const REMEDY_MARK: &str = "setup-token";
 
 fn submit(runtime: &OrbitRuntime, allowed: &[String]) -> Result<(), OrbitError> {
-    runtime
-        .submit_workspace_auto_run(orbit_core::application::job::AutoDrainRequest {
+    orbit_core::app::run::submit_workspace_auto_run(
+        runtime,
+        orbit_core::app::run::AutoDrainRequest {
             for_seconds: Some(600),
             max_active_leaf_runs: Some(1),
             completion: CompletionPolicy::Review,
@@ -39,8 +41,9 @@ fn submit(runtime: &OrbitRuntime, allowed: &[String]) -> Result<(), OrbitError> 
             auto_fix: false,
             auto_concurrency: None,
             review: None,
-        })
-        .map(|_| ())
+        },
+    )
+    .map(|_| ())
 }
 
 /// Admit a drain that must not be refused. The shipped worker cannot start in
@@ -85,8 +88,7 @@ fn drain_run_count(runtime: &OrbitRuntime) -> usize {
 }
 
 fn remedy_warnings(runtime: &OrbitRuntime) -> usize {
-    runtime
-        .submission_notices(SubmissionKind::Drain)
+    orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain)
         .warnings()
         .iter()
         .filter(|warning| warning.contains(REMEDY_MARK))

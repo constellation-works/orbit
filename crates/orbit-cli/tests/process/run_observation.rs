@@ -494,21 +494,21 @@ fn shipped_security_job_uses_the_fixed_floor_unless_run_input_overrides_it() {
         let submitted: Value = serde_json::from_slice(&result.stdout).unwrap();
         if source != "built-in" {
             let runtime = fixture.registered_runtime();
-            let waited = runtime
-                .wait_pipeline_runs(
-                    &[submitted["run_id"]
-                        .as_str()
-                        .expect("submitted sweep")
-                        .to_string()],
-                    30,
-                    1,
-                    None,
-                )
-                .expect("wait for the actual CLI-submitted security sweep");
+            let waited = orbit_core::app::run::wait_pipeline_runs(
+                &runtime,
+                &[submitted["run_id"]
+                    .as_str()
+                    .expect("submitted sweep")
+                    .to_string()],
+                30,
+                1,
+                None,
+            )
+            .expect("wait for the actual CLI-submitted security sweep");
             assert_eq!(waited.results.len(), 1);
             assert_eq!(
                 waited.results[0].status,
-                orbit_core::application::job::PipelineWaitStatus::Success
+                orbit_core::app::run::PipelineWaitStatus::Success
             );
         }
         let shown = fixture.json(&[
@@ -571,10 +571,8 @@ fn submit_fixture_run(
     runtime: &OrbitRuntime,
     job: &str,
     input: Value,
-) -> orbit_core::application::job::PipelineInvokeResult {
-    runtime
-        .submit_pipeline_run(job, input, None, Some("fixture"))
-        .unwrap()
+) -> orbit_core::app::run::PipelineInvokeResult {
+    orbit_core::app::run::submit_pipeline_run(runtime, job, input, None, Some("fixture")).unwrap()
 }
 fn task_params(
     title: String,

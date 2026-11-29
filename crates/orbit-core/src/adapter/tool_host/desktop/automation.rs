@@ -11,7 +11,7 @@ use crate::app::routine::{
     FireField, RoutineField, checkout_routine_statuses, edit_checkout_routine_trigger,
     toggle_checkout_routine,
 };
-use crate::application::job::JobCatalogFilter;
+use crate::app::run::JobCatalogFilter;
 use crate::runtime::audit::run_logs::bounded_redacted_text;
 
 /// A routine list item's status columns; `description` is bounded on render.
@@ -96,7 +96,8 @@ pub(super) fn read(
             load_errors=Some((listing.errors,listing.error_total));
             listing.rows
         }
-        "jobs"=>runtime.list_job_catalog_with_last_run(true,JobCatalogFilter::All)?.iter().map(|(j,last)|{
+        "jobs"=>crate::app::run::list_job_catalog_with_last_run(runtime,true,JobCatalogFilter::All)?
+            .iter().map(|(j,last)|{
             let runnable=j.supports_no_input_submission();
             let run_reason=match (&coordination_refusal,runnable) {
                 (Some(refusal),_)=>refusal.clone(),
@@ -261,7 +262,12 @@ pub(in crate::adapter::tool_host) fn control(
             json!({"task_id":task.id})
         }
         ("job", "run") => {
-            let r = runtime.submit_no_input_catalog_job_run(&name, Some("desktop"), trigger)?;
+            let r = crate::app::run::submit_no_input_catalog_job_run(
+                runtime,
+                &name,
+                Some("desktop"),
+                trigger,
+            )?;
             json!({"run_id":r.run_id,"state":if r.queued{"queued"}else{"submitted"}})
         }
         _ => unreachable!(),

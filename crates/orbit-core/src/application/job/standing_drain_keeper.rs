@@ -44,7 +44,7 @@ use orbit_types::workflow::{JobRunState, JobRunTrigger, WORKSPACE_AUTO_PIPELINE_
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::job::AutoDrainRequest;
+use crate::app::run::AutoDrainRequest;
 use crate::application::workflow::CompletionPolicy;
 
 /// The keeper's identity: the routine name its drains' trigger records and
@@ -173,16 +173,19 @@ impl OrbitRuntime {
         } else {
             CompletionPolicy::Review
         };
-        let submitted = self.submit_workspace_auto_run(AutoDrainRequest {
-            for_seconds: Some(settings.window_seconds),
-            max_active_leaf_runs: settings.concurrency,
-            completion,
-            actor: Some(STANDING_DRAIN_KEEPER),
-            trigger: JobRunTrigger::state_routine(STANDING_DRAIN_KEEPER, STANDING_DRAIN_KEEPER),
-            approve_proposed: settings.approve_proposed,
-            auto_fix: settings.auto_fix,
-            ..AutoDrainRequest::default()
-        });
+        let submitted = crate::app::run::submit_workspace_auto_run(
+            self,
+            AutoDrainRequest {
+                for_seconds: Some(settings.window_seconds),
+                max_active_leaf_runs: settings.concurrency,
+                completion,
+                actor: Some(STANDING_DRAIN_KEEPER),
+                trigger: JobRunTrigger::state_routine(STANDING_DRAIN_KEEPER, STANDING_DRAIN_KEEPER),
+                approve_proposed: settings.approve_proposed,
+                auto_fix: settings.auto_fix,
+                ..AutoDrainRequest::default()
+            },
+        );
         match submitted {
             Ok(invoke) => {
                 let mut arguments = keeper_flags_json(&settings);

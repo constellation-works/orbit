@@ -23,8 +23,8 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRunState, JobRunTrigger};
 use serde_json::{Value, json};
 
-use super::PipelineInvokeResult;
 use crate::OrbitRuntime;
+use crate::app::run::PipelineInvokeResult;
 use crate::application::contracts::ESCALATION_TRIAGE_JOB;
 use crate::application::task::{
     PilotWarningCandidacy, TaskAutomationPort, TaskRow, pilot_warning_candidacy,
@@ -282,7 +282,8 @@ impl OrbitRuntime {
             ));
         }
         let task_id = task.id.clone();
-        Ok(self.submit_catalog_job_run(
+        Ok(crate::app::run::submit_catalog_job_run(
+            self,
             ESCALATION_TRIAGE_JOB,
             json!({ "task_ids": [task_id], "subject": base.subject }),
             actor,

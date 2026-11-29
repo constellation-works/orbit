@@ -14,9 +14,9 @@ use std::path::PathBuf;
 use std::process::Command;
 
 /// Unit-name prefix of a worker scope, `orbit-worker-<run_id>-<nonce>.scope`.
-pub(in crate::application::job) const SCOPE_UNIT_PREFIX: &str = "orbit-worker-";
+pub(crate) const SCOPE_UNIT_PREFIX: &str = "orbit-worker-";
 /// Unit-name suffix of a worker scope.
-pub(in crate::application::job) const SCOPE_UNIT_SUFFIX: &str = ".scope";
+pub(crate) const SCOPE_UNIT_SUFFIX: &str = ".scope";
 
 /// The cgroup of one worker scope, located from a process inside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +29,7 @@ impl WorkerScopeCgroup {
     /// A scope the pipeline located from a process inside it: `directory` is
     /// the scope's cgroup directory and `unit` its worker-scope unit name.
     #[cfg(target_os = "linux")]
-    pub(in crate::application::job) fn from_located(unit: String, directory: PathBuf) -> Self {
+    pub(crate) fn from_located(unit: String, directory: PathBuf) -> Self {
         Self { unit, directory }
     }
 
@@ -141,7 +141,7 @@ pub(crate) struct ScopeCounters {
 }
 
 /// The value of `key` in a cgroup flat-keyed file (`<key> <value>` lines).
-pub(in crate::application::job) fn stat_value(content: &str, key: &str) -> Option<u64> {
+pub(crate) fn stat_value(content: &str, key: &str) -> Option<u64> {
     content
         .lines()
         .filter_map(|line| line.split_once(' '))

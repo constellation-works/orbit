@@ -449,7 +449,7 @@ pub(super) fn unbound_published_candidate_resume_holds_the_run() {
         .filter(|entry| entry.event == orbit_types::task::CANDIDATE_DISCARDED_EVENT)
         .count();
     let status_before = f.runtime.get_task(&f.task).unwrap().status;
-    let executed = f.runtime.execute_pipeline_run_worker(&incoming.run_id);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(&f.runtime, &incoming.run_id);
     let run = f.runtime.show_job_run(&incoming.run_id).unwrap();
     let step = run
         .steps

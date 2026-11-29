@@ -167,7 +167,7 @@ impl RuntimeAttention<'_> {
             .runtime
             .read_run_definition_snapshot(&run.run_id)?
             .is_some()
-            || self.runtime.load_v2_job_asset_by_name(&run.job_id).is_ok())
+            || crate::app::run::load_v2_job_asset_by_name(self.runtime, &run.job_id).is_ok())
     }
 
     // Verify a newer delivery for this task; a watch's parent predates it.

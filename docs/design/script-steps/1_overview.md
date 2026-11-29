@@ -112,7 +112,7 @@ bullet was rechecked at `d10fae79b`).
   user manager is reachable. If it is unavailable, `warn` launches the worker in the
   caller's cgroup with a warning; `off` also launches without a worker scope (with a
   warning on Linux), while `strict` refuses an unavailable scope
-  (`crates/orbit-core/src/application/job/pipeline/worker/scope.rs`, [ORB-12903]).
+  (`crates/orbit-core/src/app/run/pipeline/worker/scope.rs`, [ORB-12903]).
   `machine.worker_cpu_quota` is optional, and systemd may accept `CPUQuota=` without
   enforcing it when the CPU controller is not delegated. Under `warn` or `off`, a
   script may therefore run without worker-scope resource limits. macOS has no cgroup,

@@ -189,14 +189,14 @@
     "reason": "Contract test of assert_child_test_passed. It must observe libtest's raw zero-test success; run_child_test would hide that."
   },
   {
-    "path": "crates/orbit-core/src/application/job/pipeline/worker/tests/usage/tree.rs",
+    "path": "crates/orbit-core/src/app/run/pipeline/worker/tests/usage/tree.rs",
     "function": "spawn_child_tree",
     "call": ".spawn()",
     "ordinal": 0,
     "reason": "process_group(0) and OwnedChild; the parent polls a ready file, then kills the group including a grandchild."
   },
   {
-    "path": "crates/orbit-core/src/application/job/pipeline/worker/tests/usage/tree.rs",
+    "path": "crates/orbit-core/src/app/run/pipeline/worker/tests/usage/tree.rs",
     "function": "hold_with_grandchild",
     "call": ".spawn()",
     "ordinal": 0,

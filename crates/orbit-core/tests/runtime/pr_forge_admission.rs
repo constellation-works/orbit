@@ -102,8 +102,9 @@ fn seed(runtime: &OrbitRuntime, title: &str, tags: &[&str]) -> String {
 /// An explicit PR ship of `task`. The fixture deploys no job asset, so a
 /// task admission lets through fails next, on the missing asset.
 fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
-    runtime
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Pr,
             base_branch: Some("main"),
             task_ids: &[task.to_string()],
@@ -113,8 +114,9 @@ fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
             claim_token: None,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .expect_err("a fixture without job assets never submits a run")
+        },
+    )
+    .expect_err("a fixture without job assets never submits a run")
 }
 
 fn action(runtime: &OrbitRuntime, action: &str, input: Value) -> Value {
@@ -402,8 +404,7 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         "task_local_pipeline",
         copy.to_str().unwrap(),
     ] {
-        let error = runtime
-            .submit_job_run(job, input.clone(), Some("test"))
+        let error = orbit_core::app::run::submit_job_run(runtime, job, input.clone(), Some("test"))
             .unwrap_err();
         assert!(
             error.to_string().contains("exactly one distinct task"),
@@ -470,9 +471,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
             yaml.replace(&format!("name: {leaf}"), "name: renamed_leaf"),
         )
         .unwrap();
-        let error = runtime
-            .submit_job_run(local_copy.to_str().unwrap(), input.clone(), None)
-            .unwrap_err();
+        let error = orbit_core::app::run::submit_job_run(
+            runtime,
+            local_copy.to_str().unwrap(),
+            input.clone(),
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("exactly one distinct task"),
             "{error}"
@@ -482,9 +487,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         defaulted["spec"]["default_input"]["task_ids"] = json!(ids);
         let default_copy = fixture._root.path().join("defaulted-leaf.yaml");
         std::fs::write(&default_copy, serde_yaml::to_string(&defaulted).unwrap()).unwrap();
-        let error = runtime
-            .submit_job_run(default_copy.to_str().unwrap(), json!({}), None)
-            .unwrap_err();
+        let error = orbit_core::app::run::submit_job_run(
+            runtime,
+            default_copy.to_str().unwrap(),
+            json!({}),
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("exactly one distinct task"),
             "{error}"
@@ -503,9 +512,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         *commit = json!({"id": "commit_wrapper", "parallel": {"join": {"mode": "all"}, "branches": [commit.clone()]}});
         let inline_copy = fixture._root.path().join("inline-leaf.yaml");
         std::fs::write(&inline_copy, serde_yaml::to_string(&inline).unwrap()).unwrap();
-        let error = runtime
-            .submit_job_run(inline_copy.to_str().unwrap(), input.clone(), None)
-            .unwrap_err();
+        let error = orbit_core::app::run::submit_job_run(
+            runtime,
+            inline_copy.to_str().unwrap(),
+            input.clone(),
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("exactly one distinct task"),
             "{error}"
@@ -584,8 +597,9 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
 
     // Ship selects several tasks for separate singleton leaves; its coordinator
     // remains admissible and does not bind either task during submission.
-    let ship_error = runtime
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    let ship_error = orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Pr,
             base_branch: Some("main"),
             task_ids: &ids,
@@ -595,8 +609,9 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
             claim_token: None,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .unwrap_err();
+        },
+    )
+    .unwrap_err();
     assert!(
         ship_error.to_string().contains("spawn pipeline worker"),
         "{ship_error}"
@@ -611,9 +626,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         "schemaVersion": 2, "kind": "Job", "metadata": {"name": "array_job"},
         "spec": {"state": "enabled", "steps": [{"id": "check", "spec": {"type": "deterministic", "action": "pipeline_success_guard", "config": {}}}]}
     })).unwrap()).unwrap();
-    let unrelated_error = runtime
-        .submit_job_run(unrelated.to_str().unwrap(), input.clone(), None)
-        .unwrap_err();
+    let unrelated_error = orbit_core::app::run::submit_job_run(
+        runtime,
+        unrelated.to_str().unwrap(),
+        input.clone(),
+        None,
+    )
+    .unwrap_err();
     assert!(
         unrelated_error
             .to_string()
@@ -636,13 +655,13 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         ("task_local_pipeline", json!([ids[0], ids[0]])),
         ("task_auto_pipeline", json!(ids)),
     ] {
-        let error = runtime
-            .submit_job_run(
-                job,
-                json!({"task_ids": tasks, "mode": "pr", "completion": "review", "auto_fix": false}),
-                None,
-            )
-            .unwrap_err();
+        let error = orbit_core::app::run::submit_job_run(
+            runtime,
+            job,
+            json!({"task_ids": tasks, "mode": "pr", "completion": "review", "auto_fix": false}),
+            None,
+        )
+        .unwrap_err();
         assert!(
             error.to_string().contains("spawn pipeline worker"),
             "{job}: {error}"

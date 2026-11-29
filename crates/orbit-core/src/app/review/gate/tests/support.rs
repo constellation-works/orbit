@@ -16,9 +16,9 @@ use tempfile::TempDir;
 
 use crate::OrbitRuntime;
 use crate::app::review::gate::review_gate_admit;
+use crate::app::run::seed_default_jobs;
 use crate::application::contracts::EngineHostPort;
 use crate::application::job::ReviewAdmissionHook;
-use crate::application::job::seed_default_jobs;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::test_support::runtime_with_workspace_config;
 

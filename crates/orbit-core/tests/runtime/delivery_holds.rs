@@ -356,11 +356,13 @@ fn completion_outcome(
             },
             |_, _| {},
             || {
-                orbit_core::test_support::with_runtime_env(
-                    fx.runtime.clone(),
-                    orbit_common::Env::capture(),
+                orbit_core::app::run::execute_pipeline_run_worker(
+                    &orbit_core::test_support::with_runtime_env(
+                        fx.runtime.clone(),
+                        orbit_common::Env::capture(),
+                    ),
+                    &run.run_id,
                 )
-                .execute_pipeline_run_worker(&run.run_id)
             },
         );
     } else if case == "deadline_infrastructure" {
@@ -379,19 +381,23 @@ fn completion_outcome(
                 }
             },
             || {
-                orbit_core::test_support::with_runtime_env(
-                    fx.runtime.clone(),
-                    orbit_common::Env::capture(),
+                orbit_core::app::run::execute_pipeline_run_worker(
+                    &orbit_core::test_support::with_runtime_env(
+                        fx.runtime.clone(),
+                        orbit_common::Env::capture(),
+                    ),
+                    &run.run_id,
                 )
-                .execute_pipeline_run_worker(&run.run_id)
             },
         );
     } else {
-        let _ = orbit_core::test_support::with_runtime_env(
-            fx.runtime.clone(),
-            orbit_common::Env::capture(),
-        )
-        .execute_pipeline_run_worker(&run.run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(
+            &orbit_core::test_support::with_runtime_env(
+                fx.runtime.clone(),
+                orbit_common::Env::capture(),
+            ),
+            &run.run_id,
+        );
     }
     let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
     let expected = if refusal.is_some() {
@@ -463,10 +469,14 @@ fn completion_outcome(
         "{case}: refusal preserves the task state"
     );
     if refusal.is_some() {
-        let waited = fx
-            .runtime
-            .wait_pipeline_runs(std::slice::from_ref(&run.run_id), 1, 1, None)
-            .unwrap();
+        let waited = orbit_core::app::run::wait_pipeline_runs(
+            &fx.runtime,
+            std::slice::from_ref(&run.run_id),
+            1,
+            1,
+            None,
+        )
+        .unwrap();
         let parent = jobs.join("delivery_hold_parent.yaml");
         std::fs::write(&parent, json!({
         "schemaVersion": 2, "kind": "Job", "metadata": {"name": "delivery_hold_parent"},
@@ -547,11 +557,13 @@ fn completion_outcome(
                 },
             )
             .unwrap();
-        let executed = orbit_core::test_support::with_runtime_env(
-            fx.runtime.clone(),
-            orbit_common::Env::capture(),
-        )
-        .execute_pipeline_run_worker(&resumed.run_id);
+        let executed = orbit_core::app::run::execute_pipeline_run_worker(
+            &orbit_core::test_support::with_runtime_env(
+                fx.runtime.clone(),
+                orbit_common::Env::capture(),
+            ),
+            &resumed.run_id,
+        );
         std::fs::write(&released, "").unwrap();
         executed.unwrap();
         let after = fx.runtime.show_job_run(&resumed.run_id).unwrap();

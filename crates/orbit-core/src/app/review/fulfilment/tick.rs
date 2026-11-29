@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::review::evidence::{evidence_hold, evidence_ready, hold_is_current};
+use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use crate::application::contracts::RetryKey;
-use crate::application::job::pipeline::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use crate::application::task::SYSTEM_ACTOR_LABEL;
 use crate::application::task::{OwnerQuestionEvidence, TaskReviewPort};
 
@@ -116,8 +116,7 @@ pub fn run_review_evidence_fulfilment_tick(
     }
     // Defer rather than spend a hold's attempts on a run that would only
     // refuse for disk; the run re-checks against its own threshold.
-    let min_free_mib = rt
-        .resolved_job_spec(REVIEW_EVIDENCE_FULFILMENT_JOB)?
+    let min_free_mib = crate::app::run::resolved_job_spec(rt, REVIEW_EVIDENCE_FULFILMENT_JOB)?
         .default_input
         .as_ref()
         .and_then(min_free_mib_of)
@@ -180,7 +179,7 @@ pub fn run_review_evidence_fulfilment_tick(
                 Some(SYSTEM_ACTOR_LABEL),
             )
         };
-        match rt.submit_keyed_pipeline_run(submission) {
+        match crate::app::run::submit_keyed_pipeline_run(rt, submission) {
             Ok((result, _)) => {
                 tick.dispatched.push((task.id.to_string(), result.run_id));
                 capacity -= 1;

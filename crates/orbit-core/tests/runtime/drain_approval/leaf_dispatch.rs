@@ -62,27 +62,28 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
     owned_workers.retain_workspace(workspace._root.clone());
     let task = workspace.backlog_task("leaf-dispatch");
 
-    let drain = workspace
-        .runtime
-        .submit_pipeline_run(
-            "workspace_auto_pipeline",
-            json!({
-                "for_seconds": 3600,
-                "max_active_leaf_runs": 1,
-                "completion": "review",
-                "approve_proposed": false,
-                "poll_sleep_seconds": 1,
-                "idle_sleep_seconds": 1,
-            }),
-            None,
-            None,
-        )
-        .unwrap()
-        .run_id;
+    let drain = orbit_core::app::run::submit_pipeline_run(
+        &workspace.runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "for_seconds": 3600,
+            "max_active_leaf_runs": 1,
+            "completion": "review",
+            "approve_proposed": false,
+            "poll_sleep_seconds": 1,
+            "idle_sleep_seconds": 1,
+        }),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
     let executor = {
         let runtime = workspace.runtime.clone();
         let drain = drain.clone();
-        std::thread::spawn(move || runtime.execute_pipeline_run_worker(&drain))
+        std::thread::spawn(move || {
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+        })
     };
 
     let leaf = workspace.wait_for(&drain, "the admitted leaf", || {
@@ -167,24 +168,20 @@ fn a_leaf_finished_after_the_drain_ended_is_recorded_terminal() {
     owned_workers.retain_workspace(workspace._root.clone());
     let task = workspace.backlog_task("late-leaf-dispatch");
 
-    let drain = workspace
-        .runtime
-        .submit_pipeline_run(
-            "workspace_auto_pipeline",
-            json!({
-                "max_active_leaf_runs": 1,
-                "completion": "review",
-                "approve_proposed": false,
-            }),
-            None,
-            None,
-        )
-        .unwrap()
-        .run_id;
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&drain)
-        .unwrap();
+    let drain = orbit_core::app::run::submit_pipeline_run(
+        &workspace.runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "max_active_leaf_runs": 1,
+            "completion": "review",
+            "approve_proposed": false,
+        }),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &drain).unwrap();
     let drain_run = workspace.jobs().get_job_run(&drain).unwrap().unwrap();
     assert_eq!(
         drain_run.state,

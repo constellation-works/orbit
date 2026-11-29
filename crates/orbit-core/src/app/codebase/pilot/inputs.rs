@@ -30,7 +30,7 @@ pub(in crate::app::codebase) struct PilotInputs {
 /// Apply step ids paired with their pilot worker ids, in pipeline order.
 /// Read the job definition so renaming a worker or apply step preserves attribution.
 pub(super) fn pilot_steps(runtime: &OrbitRuntime) -> Vec<(String, String)> {
-    let job = match runtime.resolved_job_spec(TASK_PILOT_PIPELINE_JOB) {
+    let job = match crate::app::run::resolved_job_spec(runtime, TASK_PILOT_PIPELINE_JOB) {
         Ok(job) => job,
         Err(error) => {
             tracing::warn!(%error, "pilot scorecard: task-pilot definition unreadable");

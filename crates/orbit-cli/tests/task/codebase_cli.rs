@@ -1120,7 +1120,7 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
             .env(
                 "RUST_LOG",
                 "orbit_core::application::job::run::delivery=debug,\
-                 orbit_core::application::job::catalog=debug",
+                 orbit_core::app::run::catalog=debug",
             )
             .assert()
             .success()

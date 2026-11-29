@@ -150,9 +150,7 @@ fn pilot(workspace: &Workspace, task: &Task) -> String {
             &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
         )
         .unwrap();
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&run.run_id)
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &run.run_id)
         .unwrap_or_else(|error| panic!("the pilot run must finish: {error}"));
     run.run_id
 }

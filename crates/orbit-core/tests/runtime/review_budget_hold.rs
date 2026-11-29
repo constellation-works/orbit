@@ -127,7 +127,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             .to_string(),
         )
         .unwrap();
-        let executed = runtime.execute_pipeline_run_worker(run_id);
+        let executed = orbit_core::app::run::execute_pipeline_run_worker(runtime, run_id);
         let run = runtime.show_job_run(run_id).unwrap();
         assert_eq!(
             run.state,
@@ -196,9 +196,7 @@ fn exhausted_review_admission_holds_the_run_without_reserving_again() {
             let resumed = runtime
                 .submit_resume_run(run_id, Some("operator"), None)
                 .expect("review-reset then resume remains usable for a held local run");
-            runtime
-                .execute_pipeline_run_worker(&resumed.run_id)
-                .unwrap();
+            orbit_core::app::run::execute_pipeline_run_worker(runtime, &resumed.run_id).unwrap();
             let next = runtime.show_job_run(&resumed.run_id).unwrap();
             assert_eq!(next.state, JobRunState::Success, "{:?}", next.steps);
             if !preflight {

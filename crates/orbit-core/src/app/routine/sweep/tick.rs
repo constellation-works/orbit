@@ -693,7 +693,7 @@ fn run_post_scheduling_maintenance(
         skipped,
         Some("sweep.parked_runs_wake_failed"),
         |workspace, runtime| {
-            let woken = runtime.wake_parked_job_runs(now_utc)?;
+            let woken = crate::app::run::wake_parked_job_runs(runtime, now_utc)?;
             if !woken.is_empty() {
                 tracing::info!(
                     target: "orbit.core.sweep",

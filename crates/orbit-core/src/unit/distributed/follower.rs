@@ -55,8 +55,8 @@ use std::time::Instant;
 use super::pull_waiting::{OwnerAnswer, PullWaiting};
 use super::{ensure_distributed_mutation_available, probe_pull_contract};
 use crate::OrbitRuntime;
+use crate::app::run::PipelineInvokeResult;
 use crate::application::contracts::PULL_DRAIN_JOB;
-use crate::application::job::PipelineInvokeResult;
 
 /// The drain run-input key holding the owner's validation gates as its probe
 /// reported them at submission, or `null` when an older owner reported none.
@@ -390,8 +390,10 @@ pub fn submit_workspace_pull_run(
     }
     // Unknown or blank names fail here, before the probe and before any
     // run exists; canonical names are what every pass reads back.
-    let allowed_crews =
-        rt.drain_crews_runnable_here(rt.canonical_allowed_crews(request.allowed_crews)?)?;
+    let allowed_crews = crate::app::run::drain_crews_runnable_here(
+        rt,
+        crate::app::run::canonical_allowed_crews(rt, request.allowed_crews)?,
+    )?;
     // A host that would refuse every leaf claims nothing: no run exists yet.
     super::entry::preflight_git_protection(rt)?;
     let (destination, owner_gates) = resolve_pull_destination(rt, request.selector, None)?;
@@ -409,8 +411,14 @@ pub fn submit_workspace_pull_run(
     }
     let drift = gate_drift(rt, input.get(OWNER_GATES_INPUT_KEY));
     let start_trigger = trigger.kind;
-    let submitted =
-        rt.submit_pipeline_run_with_trigger(PULL_DRAIN_JOB, input, None, request.actor, trigger)?;
+    let submitted = crate::app::run::submit_pipeline_run_with_trigger(
+        rt,
+        PULL_DRAIN_JOB,
+        input,
+        None,
+        request.actor,
+        trigger,
+    )?;
     // [ORB-25965] A hand start of a pull drain lifts this replica's pause.
     rt.record_drain_start_intent(start_trigger);
     if let Some(drift) = drift {

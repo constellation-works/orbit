@@ -261,9 +261,7 @@ fn a_preparation_pass_assesses_two_crews_as_separate_partitions() {
     let workspace = workspace();
     let calls = install_provider(&workspace);
     let (haiku, sol, run_id, _) = live_preparation_claim(&workspace);
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&run_id)
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &run_id)
         .unwrap_or_else(|error| panic!("mixed preparation bundle must not be refused: {error}"));
     let run = workspace.runtime.show_job_run(&run_id).unwrap();
     assert_eq!(
@@ -401,9 +399,7 @@ fn auto_dispatch_runs_partition_mixed_crew_tasks_into_singleton_bundles() {
         )
         .unwrap();
 
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&queued.run_id)
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &queued.run_id)
         .unwrap_or_else(|error| {
             panic!("auto dispatch must partition mixed crews before its run starts: {error}")
         });
@@ -479,9 +475,7 @@ fn a_non_pilot_job_refuses_mixed_crews_under_any_unproven_claim() {
             None,
         )
         .unwrap();
-    let _ = workspace
-        .runtime
-        .execute_pipeline_run_worker(&queued.run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &queued.run_id);
     let run = workspace.runtime.show_job_run(&queued.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Failed, "{run:?}");
     assert_eq!(run.resolved_crew, None, "{run:?}");
@@ -520,10 +514,7 @@ fn a_live_claim_admits_mixed_crews_only_in_its_own_pilot_run() {
         );
     }
 
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&run_id)
-        .unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &run_id).unwrap();
     let run = workspace.runtime.show_job_run(&run_id).unwrap();
     assert_eq!(run.state, JobRunState::Success, "{run:?}");
     assert_eq!(
@@ -621,9 +612,7 @@ fn drain_pilot_repartitions_after_crew_edits_before_start() {
             )
             .unwrap();
     }
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&pilot.run_id)
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &pilot.run_id)
         .unwrap_or_else(|error| panic!("stale drain selection must replan, not fail: {error}"));
     let run = workspace.runtime.show_job_run(&pilot.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Success, "{run:?}");
@@ -675,7 +664,7 @@ fn forged_drain_promotion_refuses_mixed_crews() {
             None,
         )
         .unwrap();
-    let _ = workspace.runtime.execute_pipeline_run_worker(&pilot.run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &pilot.run_id);
     let run = workspace.runtime.show_job_run(&pilot.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Failed, "{run:?}");
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "");

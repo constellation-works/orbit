@@ -311,14 +311,13 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
     let direct = fixture._root.path().join("shifted_delivery.yaml");
     std::fs::write(&direct, job(["locks", "commit"])).unwrap();
 
-    let submitted = fixture
-        .runtime
-        .submit_job_run(
-            direct.to_str().unwrap(),
-            json!({"task_ids": [fixture.task]}),
-            Some("test"),
-        )
-        .unwrap();
+    let submitted = orbit_core::app::run::submit_job_run(
+        &fixture.runtime,
+        direct.to_str().unwrap(),
+        json!({"task_ids": [fixture.task]}),
+        Some("test"),
+    )
+    .unwrap();
     let run_id = submitted.run_id;
 
     // The commit step is the second step of the pinned definition and the

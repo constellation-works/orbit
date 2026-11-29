@@ -292,14 +292,14 @@ fn excluded_absent(output: &Value, task: &str) -> bool {
 }
 
 fn local_pipeline_error(runtime: &OrbitRuntime, task: &str) -> OrbitError {
-    runtime
-        .submit_pipeline_run(
-            "task_local_pipeline",
-            json!({"task_ids": [task]}),
-            None,
-            Some("test"),
-        )
-        .expect_err("this fixture does not complete a local delivery")
+    orbit_core::app::run::submit_pipeline_run(
+        runtime,
+        "task_local_pipeline",
+        json!({"task_ids": [task]}),
+        None,
+        Some("test"),
+    )
+    .expect_err("this fixture does not complete a local delivery")
 }
 
 /// A local workspace holds backlog work while effective `review.timing` is

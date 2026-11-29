@@ -93,7 +93,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::runtime::OrbitRuntime;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 
-pub use crate::application::job::catalog::JobDefinitionReads;
+pub use crate::app::run::JobDefinitionReads;
 
 /// Row cap for the per-run fact read backing the failure rate. Reaching it
 /// sets [`JobRunReliability::truncated`]; the cap is never applied silently.
@@ -437,7 +437,7 @@ impl OrbitRuntime {
             window.until,
         )?;
         let invocations_us = phase.lap();
-        let roles = self.job_activity_roles(definition_reads)?;
+        let roles = crate::app::run::job_activity_roles(self, definition_reads)?;
         let roles_us = phase.lap();
         // Distinct counts do not sum across activities.
         let recovery_ids = roles.recovery_only().into_iter().collect::<Vec<_>>();

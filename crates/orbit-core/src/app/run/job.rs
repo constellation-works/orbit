@@ -34,7 +34,7 @@ impl PilotRequest {
             .ok_or_else(|| {
                 OrbitError::InvalidInput(format!("unknown workflow '{TASK_PILOT_WORKFLOW}'"))
             })?;
-        let default_input = runtime.job_default_input(job_id)?;
+        let default_input = crate::app::run::job_default_input(runtime, job_id)?;
         Ok(default_input
             .as_ref()
             .and_then(|input| input.get("max_tasks"))
@@ -171,10 +171,10 @@ impl<'a> Command<'a, SubmittedJob> {
             operation,
             flow: Box::new(move |core| {
                 let runtime = core.runtime();
-                let invoke = runtime.submit_job_run(id, input, None)?;
+                let invoke = crate::app::run::submit_job_run(runtime, id, input, None)?;
                 for message in [
                     runtime.unset_env_pass_warning(),
-                    runtime.unset_crew_env_warning(),
+                    crate::app::run::unset_crew_env_warning(runtime),
                 ]
                 .into_iter()
                 .flatten()
@@ -217,7 +217,7 @@ impl<'a> Command<'a, V2JobRunResult> {
 impl<'a> Command<'a, ()> {
     pub fn pipeline_worker(id: &'a str) -> Self {
         Self::new(job_run_operation("run-pipeline-worker", id), move |core| {
-            core.runtime().execute_pipeline_run_worker(id)
+            crate::app::run::execute_pipeline_run_worker(core.runtime(), id)
         })
     }
 }
@@ -264,7 +264,7 @@ impl WorkflowDispatchResult {
 
 /// Validate a CLI wait deadline before submitting anything.
 pub fn wait_timeout(raw: Option<u64>) -> Result<u64, OrbitError> {
-    OrbitRuntime::normalize_pipeline_wait_timeout(raw)
+    crate::app::run::normalize_pipeline_wait_timeout(raw)
 }
 
 fn job_run_operation(sub: &'static str, id: &str) -> Operation {
@@ -279,10 +279,11 @@ fn wait_for_run(
     run_id: &str,
     timeout_seconds: u64,
 ) -> Result<(PipelineWaitEntry, bool), OrbitError> {
-    let wait = runtime.wait_pipeline_runs(
+    let wait = crate::app::run::wait_pipeline_runs(
+        runtime,
         &[run_id.to_string()],
         timeout_seconds,
-        OrbitRuntime::normalize_pipeline_wait_poll_interval(Some(1)),
+        crate::app::run::normalize_pipeline_wait_poll_interval(Some(1)),
         None,
     )?;
     let mut entry = wait
@@ -307,7 +308,7 @@ fn dispatch_pilot(
     let workflow_alias = TASK_PILOT_WORKFLOW;
     let workflow = find_workflow(workflow_alias)
         .ok_or_else(|| OrbitError::InvalidInput(format!("unknown workflow '{workflow_alias}'")))?;
-    let invoke = runtime.submit_pipeline_run(workflow.job_id, input, None, None)?;
+    let invoke = crate::app::run::submit_pipeline_run(runtime, workflow.job_id, input, None, None)?;
     let Some(timeout_seconds) = timeout_seconds else {
         let state = if invoke.queued { "queued" } else { "submitted" };
         return Ok(WorkflowDispatchResult {

@@ -24,8 +24,7 @@ const HOST_MANAGER_SENDER: &str = "systemd";
 pub(crate) const WORKER_CLAIM_AUDIT: &str = "pipeline.worker.claimed";
 
 /// Reconciliation's clause for a worker nobody was seen reaping.
-pub(in crate::application::job) const NO_EXIT_OBSERVED: &str =
-    "no supervisor observed or recorded its exit status";
+pub(crate) const NO_EXIT_OBSERVED: &str = "no supervisor observed or recorded its exit status";
 
 /// One reaped worker exit, as its supervisor observed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

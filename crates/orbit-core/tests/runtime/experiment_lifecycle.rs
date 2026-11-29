@@ -584,13 +584,13 @@ fn submit_experiment_capture(
     job_path: &std::path::Path,
     task_id: &str,
 ) -> serde_json::Value {
-    let submitted = runtime
-        .submit_job_run(
-            job_path.to_str().unwrap(),
-            json!({ "task_id": task_id, "crew": "sol" }),
-            Some("experiment-lifecycle-test"),
-        )
-        .unwrap();
+    let submitted = orbit_core::app::run::submit_job_run(
+        runtime,
+        job_path.to_str().unwrap(),
+        json!({ "task_id": task_id, "crew": "sol" }),
+        Some("experiment-lifecycle-test"),
+    )
+    .unwrap();
     let run = runtime.show_job_run_observed(&submitted.run_id).unwrap();
     run.input.unwrap()["experiment_capture"].clone()
 }

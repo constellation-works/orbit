@@ -1114,7 +1114,7 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         return;
     }
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
-    let executed = owner.execute_pipeline_run_worker(&tick.dispatched[0].1);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(owner, &tick.dispatched[0].1);
     std::fs::write(&released, "").unwrap();
     executed.unwrap();
 

@@ -471,7 +471,9 @@ pub(super) fn readiness_snapshot_with_detail(
             "build_budget_warnings": build_budget_warnings,
             "build_budget_error": build_budget_error,
             "max_active_leaf_runs": max_active_leaf_runs,
-            "default_max_active_leaf_runs": runtime.job_default_input(DRAIN_JOB_NAME)?.as_ref()
+            "default_max_active_leaf_runs": crate::app::run::job_default_input(
+                runtime, DRAIN_JOB_NAME,
+            )?.as_ref()
                 .and_then(|input| input.get("max_active_leaf_runs")).and_then(Value::as_u64).unwrap_or(5),
             "last_drain_max_active_leaf_runs": active_drain.as_ref().map(|drain| u64::from(drain.effective_max_active_leaf_runs()))
                 .or_else(|| recent_drain.as_ref().map(|run| {

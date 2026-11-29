@@ -1,4 +1,4 @@
-use crate::application::job::pipeline::run_definition_snapshot_path;
+use crate::app::run::run_definition_snapshot_path;
 
 use crate::OrbitRuntime;
 
@@ -68,7 +68,7 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
     use orbit_types::workflow::{JobRunState, JobRunTrigger, PipelineState};
     use serde_json::json;
 
-    use crate::application::job::pipeline::{ChildPipelineAdmission, ChildSubmission};
+    use crate::app::run::{ChildPipelineAdmission, ChildSubmission};
     use crate::application::job::tests::job::SubmissionAuditFault;
 
     for entry in ["catalog", "direct", "automation", "child", "resume"] {
@@ -77,15 +77,21 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
             let runtime = &fixture.runtime;
             let mut parent_run_id = None;
             let result = fixture.capture(|| match entry {
-                "catalog" => {
-                    runtime.submit_pipeline_run("audit_fixture", json!({}), None, Some("operator"))
-                }
-                "direct" => runtime.submit_job_run(
+                "catalog" => crate::app::run::submit_pipeline_run(
+                    runtime,
+                    "audit_fixture",
+                    json!({}),
+                    None,
+                    Some("operator"),
+                ),
+                "direct" => crate::app::run::submit_job_run(
+                    runtime,
                     fixture.job_path.to_str().unwrap(),
                     json!({}),
                     Some("operator"),
                 ),
-                "automation" => runtime.submit_automation_pipeline_run(
+                "automation" => crate::app::run::submit_automation_pipeline_run(
+                    runtime,
                     "audit_fixture",
                     json!({}),
                     "audit-retry",
@@ -115,23 +121,23 @@ fn audit_failure_preserves_admitted_runs_and_submission_errors() {
                         )
                         .unwrap();
                     parent_run_id = Some(parent.run_id.clone());
-                    runtime
-                        .submit_child_pipeline_run(
-                            "audit_fixture",
-                            json!({}),
-                            None,
-                            Some("operator"),
-                            &ChildPipelineAdmission {
-                                parent_run_id: parent.run_id,
-                                parent_step_id: Some("dispatch".to_string()),
-                                action: "invoke_and_wait".to_string(),
-                                blocking: true,
-                            },
-                        )
-                        .map(|child| match child {
-                            ChildSubmission::Submitted(run) => run,
-                            other => panic!("a live parent must admit its child: {other:?}"),
-                        })
+                    crate::app::run::submit_child_pipeline_run(
+                        runtime,
+                        "audit_fixture",
+                        json!({}),
+                        None,
+                        Some("operator"),
+                        &ChildPipelineAdmission {
+                            parent_run_id: parent.run_id,
+                            parent_step_id: Some("dispatch".to_string()),
+                            action: "invoke_and_wait".to_string(),
+                            blocking: true,
+                        },
+                    )
+                    .map(|child| match child {
+                        ChildSubmission::Submitted(run) => run,
+                        other => panic!("a live parent must admit its child: {other:?}"),
+                    })
                 }
                 "resume" => {
                     let source = runtime
@@ -276,7 +282,7 @@ fn trigger_recording_preserves_a_competing_checkpoint_and_drain_controls() {
     let run_id = run.run_id.clone();
     let writer = std::thread::spawn(move || {
         UNLOCK.with(|gate| *gate.borrow_mut() = Some((waiting_tx, committed_rx)));
-        worker_runtime.record_run_trigger(&run_id, &JobRunTrigger::cli())
+        crate::app::run::record_run_trigger(&worker_runtime, &run_id, &JobRunTrigger::cli())
     });
     waiting_rx
         .recv_timeout(Duration::from_secs(5))
@@ -318,14 +324,14 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
     std::fs::create_dir_all(&jobs_dir).unwrap();
     std::fs::write(jobs_dir.join("snapshot_fixture.yaml"), SNAPSHOT_YAML).unwrap();
     crate::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-    let admitted = runtime
-        .submit_automation_pipeline_run(
-            "snapshot_fixture",
-            json!({}),
-            "action",
-            JobRunTrigger::cli(),
-        )
-        .unwrap();
+    let admitted = crate::app::run::submit_automation_pipeline_run(
+        &runtime,
+        "snapshot_fixture",
+        json!({}),
+        "action",
+        JobRunTrigger::cli(),
+    )
+    .unwrap();
     assert_eq!(
         runtime
             .read_run_state(&admitted.run_id)
@@ -383,14 +389,14 @@ fn repeated_automation_admission_preserves_pending_running_and_terminal_state() 
              BEGIN SELECT RAISE(ABORT, 'repeated admission rewrote pipeline state'); END;",
             )
             .unwrap();
-        let repeated = runtime
-            .submit_automation_pipeline_run(
-                "snapshot_fixture",
-                json!({"guard": true}),
-                "repeat-action",
-                JobRunTrigger::child(),
-            )
-            .unwrap();
+        let repeated = crate::app::run::submit_automation_pipeline_run(
+            &runtime,
+            "snapshot_fixture",
+            json!({"guard": true}),
+            "repeat-action",
+            JobRunTrigger::child(),
+        )
+        .unwrap();
         assert_eq!(repeated.run_id, run.run_id);
         assert_eq!(jobs.get_job_run(&run.run_id).unwrap().unwrap().state, state);
         assert_eq!(
@@ -491,20 +497,25 @@ fn failure_after_run_insert_terminalizes_the_run_with_a_startup_diagnostic() {
     }
 
     // Seed failure on the plain detached insert.
-    let error = runtime
-        .submit_pipeline_run("snapshot_fixture", input.clone(), None, Some("operator"))
-        .expect_err("seed failure must fail the submission");
+    let error = crate::app::run::submit_pipeline_run(
+        &runtime,
+        "snapshot_fixture",
+        input.clone(),
+        None,
+        Some("operator"),
+    )
+    .expect_err("seed failure must fail the submission");
     assert_terminalized("detached", error);
 
     // Trigger-recording failure on a freshly admitted automation run.
-    let error = runtime
-        .submit_automation_pipeline_run(
-            "snapshot_fixture",
-            input.clone(),
-            "fail-action",
-            JobRunTrigger::cli(),
-        )
-        .expect_err("trigger recording failure must fail the submission");
+    let error = crate::app::run::submit_automation_pipeline_run(
+        &runtime,
+        "snapshot_fixture",
+        input.clone(),
+        "fail-action",
+        JobRunTrigger::cli(),
+    )
+    .expect_err("trigger recording failure must fail the submission");
     assert_terminalized("automation", error);
 
     // The foreground path inserts and seeds in this process, with no worker.
@@ -569,7 +580,8 @@ fn a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew() {
         .expect("add task")
         .id;
     let keyed = |runtime: &OrbitRuntime| {
-        runtime.submit_automation_pipeline_run(
+        crate::app::run::submit_automation_pipeline_run(
+            runtime,
             "task_local_pipeline",
             json!({ "task_id": task }),
             "delivery-key",

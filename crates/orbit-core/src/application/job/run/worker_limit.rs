@@ -357,8 +357,7 @@ impl OrbitRuntime {
         {
             return Ok(submitted);
         }
-        Ok(self
-            .resolved_job_spec(&run.job_id)?
+        Ok(crate::app::run::resolved_job_spec(self, &run.job_id)?
             .default_input
             .as_ref()
             .and_then(|input| input.get("max_active_leaf_runs"))

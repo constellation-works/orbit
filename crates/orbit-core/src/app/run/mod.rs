@@ -5,6 +5,8 @@ mod auto;
 
 mod catalog;
 
+mod catalog_command;
+
 mod dashboard;
 
 mod dashboard_drain;
@@ -39,6 +41,10 @@ mod metrics;
 
 mod pipeline;
 
+mod pipeline_action;
+
+mod pipeline_command;
+
 mod read;
 
 mod script;
@@ -51,11 +57,29 @@ mod task_labels;
 
 mod workflow;
 
-use super::exec::{self, App, DashboardRow, Operation};
-use crate::{Core, OrbitError};
 use std::marker::PhantomData;
 
-pub use catalog::{JobCatalog, JobRunsPage};
+use super::exec::{self, App, DashboardRow, Operation};
+use crate::{Core, OrbitError};
+use catalog::{catalog_reference_layers, resolve_ci_sweep_input};
+use pipeline::{
+    auto_drain_submission_receipt, normalize_pipeline_wait_poll_interval,
+    normalize_pipeline_wait_timeout, resolve_ship_mode, ship_submission_receipt,
+    unset_crew_env_warning, worker_resource_limit_evidence,
+};
+
+pub use catalog::{
+    CatalogReferenceLayer, JobCatalogEntry, JobCatalogFilter, JobDefinitionReads,
+    job_catalog_to_json_with_last_run,
+};
+pub(crate) use catalog::{
+    DEFAULT_JOB_FILES, V2JobExecutionMembership, V2JobNameCache, is_default_job_name,
+    job_activity_roles, job_default_input, load_v2_job_asset_by_name, load_v2_job_assets,
+    load_v2_job_execution_membership, resolved_job_spec, seed_default_jobs, shipped_job_spec,
+    v2_job_by_name_cached,
+};
+pub use catalog::{list_job_catalog_with_last_run, show_job_catalog_entry};
+pub use catalog_command::{JobCatalog, JobRunsPage};
 pub(crate) use drain::prepare_input;
 pub(crate) use failure::failure_root_line;
 pub use history::{
@@ -74,10 +98,43 @@ pub use metrics::{
     Rate, RatioSummary, RecoveryReliability, ReliabilityWindow, RuntimeReliability, TaskTokenSpend,
     TaskTokenTotals, TokenInputSummary,
 };
+#[cfg(all(test, unix))]
+pub(crate) use pipeline::pipeline_worker_log_test_hook;
+pub use pipeline::{
+    AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt,
+    AutoDrainSubmissionSource, PipelineInvokeResult, PipelineWaitEntry, PipelineWaitResult,
+    PipelineWaitStatus, PipelineWorkerLogSnapshot, ShipModeResolutionProfile, ShipRunRequest,
+    ShipSubmissionProfile, ShipSubmissionReceipt, SubmissionKind, SubmissionNotices,
+};
+pub(crate) use pipeline::{
+    ChildPipelineAdmission, ChildSubmission, PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD,
+    ScriptScopeLauncher, SubmittedDefinition, USER_BUS_LOCATOR_ENV_VARS, WorkerLaunchError,
+    canonical_allowed_crews, claude_crews_without_recorded_credential, configured_crew_env_sources,
+    drain_crews_runnable_here, finalize_pipeline_worker_startup_failure,
+    in_flight_ship_run_for_tasks, reserved_reconciliation_key_error,
+    reserved_trusted_host_key_error, script_containment_is_strict, script_scope_launcher,
+    spawn_claimed_leaf_worker, submit_automation_pipeline_run, submit_catalog_job_run,
+    submit_child_pipeline_run, submit_keyed_pipeline_run, submit_no_input_catalog_job_run,
+    submit_persisted_pipeline_run, submit_pipeline_run_with_trigger, unset_crew_env,
+    wake_parked_job_runs, write_run_definition_snapshot,
+};
+#[cfg(test)]
+pub(crate) use pipeline::{
+    PipelineWaitClock, configure_pipeline_worker_stdio, record_run_trigger,
+    run_definition_snapshot_path, wait_pipeline_runs_with_clock,
+};
+pub use pipeline::{
+    execute_pipeline_run_worker, read_pipeline_worker_log, submission_notices, submit_job_run,
+    submit_pipeline_run, submit_ship_run, submit_workspace_auto_run, wait_pipeline_runs,
+};
+pub(crate) use pipeline_action::{
+    context_conflict_check, gate_admission_stop, gate_starvation_step, pipeline_success_guard,
+    record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
+    wait_success_status,
+};
 pub use read::RunRead;
 pub use script::DashboardScriptGrant;
 pub use show::{RunDetail, ShownRun, WaitingTasks};
-
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::app::workspace::workspace_live_run_ids;
 pub use crate::application::change_watch::{RunStateStamp, TaskChangeStamp};
@@ -86,18 +143,15 @@ pub use crate::application::contracts::{
     SUPERVISOR_LOCAL_REVIEW_SCOPE,
 };
 pub use crate::application::job::{
-    ActivityInvocationEvidence, AutoDrainRequest, AutoDrainSubmissionProfile,
-    AutoDrainSubmissionReceipt, CatalogReferenceLayer, DrainAdmissionsStopOutcome,
-    DrainAdmissionsStopRequest, DrainWindowExtensionOutcome, DrainWindowExtensionRequest,
-    DrainWorkerLimitChangeProfile, DrainWorkerLimitOutcome, DrainWorkerLimitRequest,
-    EscalationTriageSubmitError, JobCatalogEntry, JobCatalogFilter, JobFailureStreak,
-    JobRunCancelOutcome, JobRunCancelResultProfile, JobRunHolder, JobRunListParams, JobRunOrder,
-    JobRunProjectionEvidence, JobRunProjectionProfile, PipelineInvokeResult, PipelineWaitEntry,
-    PipelineWorkerLogSnapshot, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunDisplayStep,
-    RunFailureCause, RunStepSource, ShipRunRequest, ShipSubmissionProfile, ShipSubmissionReceipt,
-    TaskAutoFixError, agent_invoke_result, display_steps_with_agent_execution_to_json,
-    fold_run_incidents, job_catalog_to_json_with_last_run, job_run_task_ids, project_job_run,
-    run_error_step, run_upgrade_paused,
+    ActivityInvocationEvidence, DrainAdmissionsStopOutcome, DrainAdmissionsStopRequest,
+    DrainWindowExtensionOutcome, DrainWindowExtensionRequest, DrainWorkerLimitChangeProfile,
+    DrainWorkerLimitOutcome, DrainWorkerLimitRequest, EscalationTriageSubmitError,
+    JobFailureStreak, JobRunCancelOutcome, JobRunCancelResultProfile, JobRunHolder,
+    JobRunListParams, JobRunOrder, JobRunProjectionEvidence, JobRunProjectionProfile,
+    ResumeSubmissionProfile, ResumeSubmissionReceipt, RunDisplayStep, RunFailureCause,
+    RunStepSource, TaskAutoFixError, agent_invoke_result,
+    display_steps_with_agent_execution_to_json, fold_run_incidents, job_run_task_ids,
+    project_job_run, run_error_step, run_upgrade_paused,
 };
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
@@ -123,6 +177,21 @@ pub use orbit_runtime::host_resource::profile::{
 pub use orbit_runtime::host_resource::{HostResourceMonitor, HostResourceStatus};
 pub use orbit_runtime::scripts::{ScriptGrantOptions, ScriptGrantState, ScriptStatus};
 pub use orbit_store::contract::LandedDiffStats;
+
+#[cfg(all(feature = "test-support", unix))]
+#[doc(hidden)]
+pub use pipeline::with_pipeline_worker_log_open_hook;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pipeline::worker_command_override::{
+    RUN_ID_PLACEHOLDER, install_process_wide as install_substitute_pipeline_worker,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pipeline::{
+    WorkerReapPhase, install_worker_reap_hook, pipeline_worker_observer_completed,
+    pipeline_workers_spawned,
+};
 
 /// A run operation whose result has type `T`.
 pub struct Command<'a, T> {
@@ -213,5 +282,5 @@ pub fn exec<'a, T: 'a>(core: &Core, command: Command<'a, T>) -> Result<Outcome<T
 /// worker. Call once from its `main` before it can submit any runs. Tests in
 /// other crates must install the `test-support` worker override instead.
 pub fn mark_process_as_pipeline_worker_binary() {
-    crate::application::job::pipeline::mark_process_as_pipeline_worker_binary();
+    pipeline::mark_process_as_pipeline_worker_binary();
 }

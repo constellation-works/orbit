@@ -205,9 +205,9 @@ as follows:
    (`crates/orbit-core/src/app/run/job.rs:61-89`). `dispatch_pilot` then submits the run
    (`job.rs:300-320`).
 2. Submission persists the run and calls `spawn_pipeline_worker` in the same process
-   (`crates/orbit-core/src/application/job/pipeline/admission.rs:430-435`).
+   (`crates/orbit-core/src/app/run/pipeline/admission.rs:427-431`).
 3. `spawn_process` registers the child with the authority store
-   (`crates/orbit-core/src/application/job/pipeline/worker/supervisor.rs:315-317`).
+   (`crates/orbit-core/src/app/run/pipeline/worker/supervisor.rs:315-317`).
    `RuntimeKernel::register_worker_process` binds the child's PID to the nested process's worker
    invocation (`crates/orbit-runtime/src/run/worker_coordination.rs:72-78`). The nested `orbit`
    is a worker because its binding resolves through a live ancestor

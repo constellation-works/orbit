@@ -983,8 +983,9 @@ fn as_operator(runtime: &OrbitRuntime, tool: &str, input: Value) -> Value {
 /// Submit a discovery-mode ship run. This fixture deploys no job asset, so a
 /// submission that passes the claim gate fails next on the missing asset.
 fn ship(runtime: &OrbitRuntime, claim_token: Option<&str>) -> OrbitError {
-    runtime
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
             task_ids: &[],
@@ -994,8 +995,9 @@ fn ship(runtime: &OrbitRuntime, claim_token: Option<&str>) -> OrbitError {
             claim_token,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .expect_err("a fixture without job assets never submits a run")
+        },
+    )
+    .expect_err("a fixture without job assets never submits a run")
 }
 
 /// While an operator holds the claim, dispatch is refused to everyone else
@@ -1659,8 +1661,9 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
         explicit.resource_throttle.is_some(),
         "explicit selection carries the throttle warning"
     );
-    let explicit_submission = runtime
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    let explicit_submission = orbit_core::app::run::submit_ship_run(
+        &runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
             task_ids: std::slice::from_ref(&queued.id),
@@ -1670,8 +1673,9 @@ fn fresh_runtime_discovery_recovers_host_pressure_without_a_drain() {
             claim_token: None,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .expect_err("the fixture has no delivery job asset");
+        },
+    )
+    .expect_err("the fixture has no delivery job asset");
     assert!(matches!(explicit_submission, OrbitError::NotFound { .. }));
 
     // Hysteresis survives a fresh open but recovery is immediate below resume.

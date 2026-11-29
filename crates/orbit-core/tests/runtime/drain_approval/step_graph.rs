@@ -173,28 +173,29 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     let proposed = workspace.task("proposed", &[], &["file:README.md"], TaskComplexity::Low);
     let eligible = workspace.backlog_task("eligible");
 
-    let drain = workspace
-        .runtime
-        .submit_pipeline_run(
-            "workspace_auto_pipeline",
-            json!({
-                "for_seconds": 3600,
-                "max_active_leaf_runs": 1,
-                "completion": "review",
-                "approve_proposed": true,
-                "auto_concurrency": "enforce",
-                "poll_sleep_seconds": 0,
-                "idle_sleep_seconds": 600,
-            }),
-            None,
-            None,
-        )
-        .unwrap()
-        .run_id;
+    let drain = orbit_core::app::run::submit_pipeline_run(
+        &workspace.runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "for_seconds": 3600,
+            "max_active_leaf_runs": 1,
+            "completion": "review",
+            "approve_proposed": true,
+            "auto_concurrency": "enforce",
+            "poll_sleep_seconds": 0,
+            "idle_sleep_seconds": 600,
+        }),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
     let executor = {
         let runtime = workspace.runtime.clone();
         let drain = drain.clone();
-        std::thread::spawn(move || runtime.execute_pipeline_run_worker(&drain))
+        std::thread::spawn(move || {
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+        })
     };
 
     // The first pass starts the pilot, and admission does not wait for it.

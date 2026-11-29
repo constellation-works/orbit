@@ -144,10 +144,11 @@ pub(super) fn run_review_pipeline(fixture: &Fixture) {
         .to_string(),
     )
     .unwrap();
-    fixture
-        .runtime
-        .execute_pipeline_run_worker(fixture.input["job_run_id"].as_str().unwrap())
-        .unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(
+        &fixture.runtime,
+        fixture.input["job_run_id"].as_str().unwrap(),
+    )
+    .unwrap();
 }
 
 /// [ORB-15094] The manifest advertises the deadline the reviewer process is
@@ -666,13 +667,17 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
                 .any(|candidate| candidate.run_id == hold.run_id),
             "held delivery runs must appear in terminal-only history"
         );
-        let wait = fixture
-            .runtime
-            .wait_pipeline_runs(std::slice::from_ref(&hold.run_id), 1, 1, None)
-            .unwrap();
+        let wait = orbit_core::app::run::wait_pipeline_runs(
+            &fixture.runtime,
+            std::slice::from_ref(&hold.run_id),
+            1,
+            1,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             wait.results[0].status,
-            orbit_core::application::job::PipelineWaitStatus::Held
+            orbit_core::app::run::PipelineWaitStatus::Held
         );
         assert!(wait.results[0].error.is_none());
         let reliability = fixture
@@ -722,10 +727,7 @@ fn named_external_checks_hold_until_every_matching_result_and_log_arrives() {
                 .event,
             "review_awaiting_evidence"
         );
-        fixture
-            .runtime
-            .execute_pipeline_run_worker(&hold.run_id)
-            .unwrap();
+        orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, &hold.run_id).unwrap();
         assert_eq!(
             fixture.runtime.show_job_run(&hold.run_id).unwrap().state,
             JobRunState::Held

@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use orbit_core::app::routine::{pause_routine, resume_routine};
-use orbit_core::application::job::SubmissionKind;
+use orbit_core::app::run::SubmissionKind;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::ExecutionLocation;
 use serde_json::{Value, json};
@@ -35,11 +35,11 @@ fn write_pilot(repo: &Path, owner: &str, enabled: bool) {
 /// The drain-start warning, after asserting that the pass, run show and
 /// readiness of the live drain all carry the same one, or none.
 fn observed(runtime: &OrbitRuntime, drain: &str) -> Option<String> {
-    let start = runtime
-        .submission_notices(SubmissionKind::Drain)
-        .task_pilot_warning;
+    let start =
+        orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain).task_pilot_warning;
     if let Some(warning) = &start {
-        let lines = runtime.submission_notices(SubmissionKind::Drain).warnings();
+        let lines =
+            orbit_core::app::run::submission_notices(runtime, SubmissionKind::Drain).warnings();
         assert_eq!(
             lines.iter().filter(|line| *line == warning).count(),
             1,
@@ -83,8 +83,7 @@ fn a_drain_warns_until_a_task_pilot_is_enabled_on_this_machine() {
     names_workspace_and_machine(&missing);
     assert!(missing.contains("orbit workspace sync"), "{missing}");
     assert_eq!(
-        runtime
-            .submission_notices(SubmissionKind::PullDrain)
+        orbit_core::app::run::submission_notices(&runtime, SubmissionKind::PullDrain)
             .task_pilot_warning,
         None
     );

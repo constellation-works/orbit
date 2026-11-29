@@ -1,6 +1,6 @@
 use super::read::{resolve_run, resolve_step_filter};
 use super::{Command, Operation, RunRead};
-use crate::application::job::PipelineWorkerLogSnapshot;
+use crate::app::run::PipelineWorkerLogSnapshot;
 use crate::runtime::audit::run::{RunAuditEvent, RunCliInvocationRecord};
 use crate::runtime::audit::run_events::RunEventsSelection;
 use crate::{JobRun, OrbitError, OrbitRuntime};
@@ -86,7 +86,7 @@ impl LogFollower {
     }
 
     pub fn worker_log(&self) -> Result<Option<PipelineWorkerLogSnapshot>, OrbitError> {
-        self.runtime.read_pipeline_worker_log(&self.run_id)
+        crate::app::run::read_pipeline_worker_log(&self.runtime, &self.run_id)
     }
 }
 
@@ -106,7 +106,7 @@ impl<'a> Command<'a, LogSnapshot> {
                     &HashSet::new(),
                 )?;
                 let worker = if records.is_empty() {
-                    rt.read_pipeline_worker_log(&run.run_id)?
+                    crate::app::run::read_pipeline_worker_log(rt, &run.run_id)?
                 } else {
                     None
                 };

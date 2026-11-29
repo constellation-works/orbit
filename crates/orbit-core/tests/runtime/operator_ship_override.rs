@@ -85,20 +85,23 @@ fn excluded_reason(output: &Value, task: &str) -> Value {
 fn ship(runtime: &OrbitRuntime, task: &str, operator_override: bool) -> Result<(), OrbitError> {
     // The fixture's worker cannot start, so an admitted submission persists
     // its run and then reports the failed spawn.
-    match runtime.submit_ship_run(orbit_core::application::job::ShipRunRequest {
-        mode: ShipMode::Local,
-        base_branch: Some("main"),
-        task_ids: &[task.to_string()],
-        completion: CompletionPolicy::Review,
-        allowed_crews: &[],
-        actor: Some(OPERATOR),
-        claim_token: None,
-        trigger: JobRunTrigger::cli(),
-        strict_containment: false,
-        review: None,
-        operator_override,
-        ignore_dependency_delivery: false,
-    }) {
+    match orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
+            mode: ShipMode::Local,
+            base_branch: Some("main"),
+            task_ids: &[task.to_string()],
+            completion: CompletionPolicy::Review,
+            allowed_crews: &[],
+            actor: Some(OPERATOR),
+            claim_token: None,
+            trigger: JobRunTrigger::cli(),
+            strict_containment: false,
+            review: None,
+            operator_override,
+            ignore_dependency_delivery: false,
+        },
+    ) {
         Ok(_) | Err(OrbitError::Execution(_)) => Ok(()),
         Err(other) => Err(other),
     }

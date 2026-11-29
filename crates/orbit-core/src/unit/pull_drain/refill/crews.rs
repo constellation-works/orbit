@@ -57,7 +57,7 @@ pub(crate) fn crew_window(
 /// declared probe may recover later.
 fn crew_preflight(runtime: &OrbitRuntime) -> PullCrewPreflight {
     let registry = runtime.configured_crew_registry_projection();
-    let unset_env = runtime.unset_crew_env();
+    let unset_env = crate::app::run::unset_crew_env(runtime);
     let mut runnable = Vec::new();
     let mut excluded = Vec::new();
     for crew in &registry.crews {

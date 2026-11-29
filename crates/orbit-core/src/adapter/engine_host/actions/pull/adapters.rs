@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::OrbitRuntime;
-use crate::application::job::pipeline::WorkerLaunchError;
+use crate::app::run::WorkerLaunchError;
 use crate::unit::pull_drain::{
     PullLauncher, PullPeer, PullTransportPort, leaf_attribution, recorded_base_no_longer_red,
 };
@@ -308,7 +308,7 @@ impl PullLauncher for LeafPullLauncher<'_> {
             .claimed_run()
             .map(str::to_owned)
             .ok_or_else(|| refused("bound runtime lost its worker invocation"))?;
-        bound.spawn_claimed_leaf_worker(&run_id)
+        crate::app::run::spawn_claimed_leaf_worker(&bound, &run_id)
     }
 
     /// Cancel a released admission's queued leaf through the ordinary run

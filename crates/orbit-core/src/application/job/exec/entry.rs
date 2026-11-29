@@ -1,13 +1,13 @@
 use super::V2RunFinalizationOptions;
 use crate::OrbitRuntime;
+use crate::app::run::{PipelineInvokeResult, PipelineSubmission};
 use crate::application::SYSTEM_AUDIT_IDENTITY;
 use crate::application::contracts::EngineHostPort;
-use crate::application::job::pipeline::{PipelineInvokeResult, PipelineSubmission};
 use crate::application::job::resume::ResumePlan;
 use crate::application::job::{
     JobAutoConcurrencyPort, JobAutomationPort, JobDrainPort, ReviewAdmissionHook,
 };
-use crate::application::job::{delivery, log_best_effort, pipeline, resume};
+use crate::application::job::{delivery, log_best_effort, resume};
 use crate::unit::crew_pool;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_engine::activity_job::load_job_asset;
@@ -91,7 +91,7 @@ impl OrbitRuntime {
             false,
             &mut crew_pool::random_crew_ticket,
         )?;
-        let (job_path, _) = self.load_v2_job_asset_by_name(&source.job_id)?;
+        let (job_path, _) = crate::app::run::load_v2_job_asset_by_name(self, &source.job_id)?;
         self.run_job_v2_from_yaml_with_retry_source(
             &job_path,
             input,
@@ -112,11 +112,14 @@ impl OrbitRuntime {
         trigger: JobRunTrigger,
     ) -> Result<PipelineInvokeResult, OrbitError> {
         let (source, input) = self.admit_job_run_replay(source_run_id, claim_token)?;
-        self.submit_persisted_pipeline_run(PipelineSubmission {
-            replay_source_run_id: Some(&source.run_id),
-            trigger,
-            ..PipelineSubmission::catalog(&source.job_id, input, actor)
-        })
+        crate::app::run::submit_persisted_pipeline_run(
+            self,
+            PipelineSubmission {
+                replay_source_run_id: Some(&source.run_id),
+                trigger,
+                ..PipelineSubmission::catalog(&source.job_id, input, actor)
+            },
+        )
     }
 
     fn admit_job_run_replay(
@@ -177,10 +180,12 @@ impl OrbitRuntime {
             ));
         }
         if run_input_declares_trusted_host(&input) {
-            return Err(pipeline::reserved_trusted_host_key_error(&job_name));
+            return Err(crate::app::run::reserved_trusted_host_key_error(&job_name));
         }
         if orbit_types::workflow::run_input_declares_review_reconciliation(&input) {
-            return Err(pipeline::reserved_reconciliation_key_error(&job_name));
+            return Err(crate::app::run::reserved_reconciliation_key_error(
+                &job_name,
+            ));
         }
         let mut input = input;
         self.validate_pilot_string_task_ids_input(&job_name, &spec, &input)?;
@@ -220,7 +225,8 @@ impl OrbitRuntime {
                 log_best_effort(
                     "finalize startup failure",
                     &run.run_id,
-                    self.finalize_pipeline_worker_startup_failure(
+                    crate::app::run::finalize_pipeline_worker_startup_failure(
+                        self,
                         &run,
                         &error.to_string(),
                         None,
@@ -337,7 +343,7 @@ impl OrbitRuntime {
 
         // Preserve the exact executing definition for consumers of checkpointed
         // script evidence, including foreground runs without submission snapshots.
-        self.write_run_definition_snapshot(&run_id, &yaml)?;
+        crate::app::run::write_run_definition_snapshot(self, &run_id, &yaml)?;
 
         let audit_root = self.paths().audit_dir.clone();
         let workspace_path = self.paths().repo_root.clone();

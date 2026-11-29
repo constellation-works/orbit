@@ -121,7 +121,10 @@ fn run_drain_pilots(
             for child in children {
                 if child.job_name == PILOT_JOB && !ran.contains(&child.child_run_id) {
                     ran.push(child.child_run_id.clone());
-                    let _ = runtime.execute_pipeline_run_worker(&child.child_run_id);
+                    let _ = orbit_core::app::run::execute_pipeline_run_worker(
+                        &runtime,
+                        &child.child_run_id,
+                    );
                 }
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -172,7 +175,9 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
     let explicit_worker = {
         let runtime = workspace.runtime.clone();
         let explicit = explicit.clone();
-        std::thread::spawn(move || runtime.execute_pipeline_run_worker(&explicit))
+        std::thread::spawn(move || {
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &explicit)
+        })
     };
     workspace.wait_for(
         &explicit,
@@ -181,30 +186,31 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
     );
 
     // An approve-proposed drain starts while that pilot is assessing.
-    let drain = workspace
-        .runtime
-        .submit_pipeline_run(
-            "workspace_auto_pipeline",
-            json!({
-                "for_seconds": 3600,
-                "max_active_leaf_runs": 1,
-                "completion": "review",
-                "approve_proposed": true,
-                "auto_concurrency": "enforce",
-                "poll_sleep_seconds": 0,
-                "idle_sleep_seconds": 1,
-            }),
-            None,
-            None,
-        )
-        .unwrap()
-        .run_id;
+    let drain = orbit_core::app::run::submit_pipeline_run(
+        &workspace.runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "for_seconds": 3600,
+            "max_active_leaf_runs": 1,
+            "completion": "review",
+            "approve_proposed": true,
+            "auto_concurrency": "enforce",
+            "poll_sleep_seconds": 0,
+            "idle_sleep_seconds": 1,
+        }),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
     let stop = Arc::new(AtomicBool::new(false));
     let drain_pilots = run_drain_pilots(workspace.runtime.clone(), drain.clone(), stop.clone());
     let executor = {
         let runtime = workspace.runtime.clone();
         let drain = drain.clone();
-        std::thread::spawn(move || runtime.execute_pipeline_run_worker(&drain))
+        std::thread::spawn(move || {
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+        })
     };
     let first_pass = workspace.wait_for(&drain, "a drain pass over the piloted task", || {
         workspace

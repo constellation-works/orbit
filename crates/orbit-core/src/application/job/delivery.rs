@@ -23,8 +23,8 @@ use orbit_types::workflow::{
 };
 use orbit_types::workspace::{git_remote_network_host, redact_git_remote};
 
-use super::catalog::{DEFAULT_JOB_FILES, is_default_job_name, shipped_job_spec};
 use crate::OrbitRuntime;
+use crate::app::run::{DEFAULT_JOB_FILES, is_default_job_name, shipped_job_spec};
 use crate::runtime::stored::locks::parse_task_ids;
 
 /// The job a gate dispatches for one bundle.
@@ -87,7 +87,10 @@ impl OrbitRuntime {
         let route = self.resolve_delivery_route(tasks, mode)?;
         if tasks.len() > 1
             && (route.opens_pull_request()
-                || has_single_task_delivery(&self.resolved_job_spec(&route.job_name)?))
+                || has_single_task_delivery(&crate::app::run::resolved_job_spec(
+                    self,
+                    &route.job_name,
+                )?))
         {
             require_single_delivery_task(
                 tasks
@@ -180,7 +183,7 @@ impl OrbitRuntime {
                 ids.insert((*name).to_string());
             }
         }
-        for (name, _, spec) in self.load_v2_job_assets()?.iter() {
+        for (name, _, spec) in crate::app::run::load_v2_job_assets(self)?.iter() {
             if !is_default_job_name(name) && spec.holds_task_delivery() {
                 ids.insert(name.to_string());
             }
@@ -256,9 +259,9 @@ impl OrbitRuntime {
     /// contributing it, if any.
     fn selected_delivery_spec(&self, job: &str) -> Result<(JobV2, Option<String>), OrbitError> {
         if is_default_job_name(job) {
-            return Ok((self.resolved_job_spec(job)?, None));
+            return Ok((crate::app::run::resolved_job_spec(self, job)?, None));
         }
-        let (path, spec) = self.load_v2_job_asset_by_name(job)?;
+        let (path, spec) = crate::app::run::load_v2_job_asset_by_name(self, job)?;
         let plugin = self
             .plugin_load()
             .active_job_owner(&path)

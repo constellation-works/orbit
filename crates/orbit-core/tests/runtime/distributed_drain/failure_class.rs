@@ -2702,8 +2702,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         .trim()
         .to_string();
 
-    let err = bound_stale
-        .execute_pipeline_run_worker(&leaf_stale)
+    let err = orbit_core::app::run::execute_pipeline_run_worker(&bound_stale, &leaf_stale)
         .expect_err("stale branch refuses setup");
     assert!(
         matches!(
@@ -2831,8 +2830,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
     )
     .expect("seed matching branch at base v2");
     assert_eq!(valid_seeded["base_sha"], base_v2);
-    bound_valid
-        .execute_pipeline_run_worker(&leaf_valid)
+    orbit_core::app::run::execute_pipeline_run_worker(&bound_valid, &leaf_valid)
         .expect("matching branch proceeds through worker setup");
     assert_eq!(pair.run_state(&leaf_valid), JobRunState::Success);
     let valid_state = pair.follower.read_run_state(&leaf_valid).unwrap().unwrap();
@@ -2856,8 +2854,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         &leaf_fail,
         Arc::new(super::claimed_review::ToOwner(pair.wire.owner.clone())),
     );
-    let _ = bound_fail
-        .execute_pipeline_run_worker(&leaf_fail)
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&bound_fail, &leaf_fail)
         .expect_err("missing base ref fails setup");
     assert_eq!(pair.run_state(&leaf_fail), JobRunState::Failed);
     settle_only(&pair, &drain);

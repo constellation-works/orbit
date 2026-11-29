@@ -16,8 +16,8 @@ use super::checkpoint::{
 };
 use super::parsing::{observe_commit, observe_landing, parse_commit_output, summarize};
 use crate::OrbitRuntime;
+use crate::app::run::V2JobNameCache;
 use crate::application::job::JobAutomationPort;
-use crate::application::job::catalog::V2JobNameCache;
 
 pub(super) const COMMIT_ACTIVITY: &str = "git_commit";
 pub(super) const PR_LANDING_ACTIVITY: &str = "pr_complete";
@@ -261,7 +261,11 @@ impl OrbitRuntime {
     ) -> Result<Option<JobV2>, OrbitError> {
         match self.read_run_definition_snapshot(run_id)? {
             Some((job, _)) => Ok(Some(job)),
-            None => Ok(self.v2_job_by_name_cached(&definitions.jobs, job_id)),
+            None => Ok(crate::app::run::v2_job_by_name_cached(
+                self,
+                &definitions.jobs,
+                job_id,
+            )),
         }
     }
 

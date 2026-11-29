@@ -9,7 +9,7 @@ feature: auto-concurrency
 doc_role: design
 summary: Proposed mechanism for predictive admission — per-task CPU and memory sampling from Linux worker scopes and the macOS process tree, resource profiles per workspace, work class and complexity, a host-wide load forecast with admission reservations, gap-fit admission under the existing throttle, and a shadow-first rollout.
 tags: [auto-concurrency, drain, capacity, admission]
-paths: ["crates/orbit-core/src/application/job/pipeline/worker/scope.rs", "crates/orbit-core/src/application/job/pipeline/worker/usage/sampler.rs", "crates/orbit-core/src/application/job/pipeline/worker/delivery_class.rs", "crates/orbit-core/src/unit/admission/auto_admission.rs", "crates/orbit-core/src/unit/admission/gap_fit.rs", "crates/orbit-core/src/unit/workspace_auto/classify/**", "crates/orbit-core/src/unit/workspace_auto/limiter.rs", "crates/orbit-core/src/unit/pull_drain/refill/**", "crates/orbit-runtime/src/host/resource/**", "crates/orbit-store/src/repository/admission_load.rs", "crates/orbit-config/src/registry/settings/machine.rs", "crates/orbit-core/src/unit/distributed/work_fit.rs", "crates/orbit-store/src/contract/task/coordination/admission.rs"]
+paths: ["crates/orbit-core/src/app/run/pipeline/worker/scope.rs", "crates/orbit-core/src/app/run/pipeline/worker/usage/sampler.rs", "crates/orbit-core/src/app/run/pipeline/worker/class_capture.rs", "crates/orbit-core/src/unit/admission/auto_admission.rs", "crates/orbit-core/src/unit/admission/gap_fit.rs", "crates/orbit-core/src/unit/workspace_auto/classify/**", "crates/orbit-core/src/unit/workspace_auto/limiter.rs", "crates/orbit-core/src/unit/pull_drain/refill/**", "crates/orbit-runtime/src/host/resource/**", "crates/orbit-store/src/repository/admission_load.rs", "crates/orbit-config/src/registry/settings/machine.rs", "crates/orbit-core/src/unit/distributed/work_fit.rs", "crates/orbit-store/src/contract/task/coordination/admission.rs"]
 related_features: [auto-concurrency, distributed-drain]
 related_artifacts: [ORB-15757, ORB-15774]
 ---
@@ -95,7 +95,7 @@ being consulted, and stops 300 s after the last consult.
 
 **Per-task resource accounting.** On Linux, each detached worker runs in its
 own systemd user scope, `orbit-worker-<run_id>-<nonce>.scope`
-(`application/job/pipeline/worker/scope.rs`). `machine.worker_containment`
+(`app/run/pipeline/worker/scope.rs`). `machine.worker_containment`
 defaults to `warn`. Orbit reads the scope's `memory.events` and `pids.events`
 to tell a limit breach from other failures. A worker locates its own scope
 (`WorkerScopeCgroup::of_current_process`) and records its CPU and memory per
@@ -126,9 +126,9 @@ CPU and memory history, kept by count as well as age (§2).
 A worker samples **its own** scope, so attribution is exact and no central
 sampler is needed.
 
-Implemented in `application/job/pipeline/worker/usage/sampler.rs` (minute
+Implemented in `app/run/pipeline/worker/usage/sampler.rs` (minute
 aggregator) and `worker/usage/tree.rs` (macOS process tree), with the work
-class in `worker/delivery_class.rs`, the host reads in
+class in `worker/class_capture.rs`, the host reads in
 `runtime/host/resource/usage.rs`, and the macOS walk in
 `orbit-common/src/process/ancestry.rs`.
 
@@ -1315,7 +1315,7 @@ relabels stored minutes.
 
 To measure how much of a delivery-shaped workload the worker's tree
 captures, run `scripts/build-budget.py -- cargo test -p orbit-core --lib
-application::job::pipeline::worker::tests::usage::tree::native_tree_attributes_a_build_like_workload
+app::run::pipeline::worker::tests::usage::tree::native_tree_attributes_a_build_like_workload
 -- --ignored --exact --nocapture` on macOS. It prints one JSON line with the
 workload's own CPU by component, what the session tree and parent links
 alone recorded, and host-wide non-idle CPU over the same window, and it

@@ -402,10 +402,15 @@ fn released_workers_exiting_around_the_kill_deadline_are_not_forced_kills() {
                 let _ = permit_reap.recv_timeout(Duration::from_secs(30));
             }
         });
-        let run = runtime
-            .submit_pipeline_run("delayed_reap", serde_json::json!({}), None, None)
-            .unwrap()
-            .run_id;
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &runtime,
+            "delayed_reap",
+            serde_json::json!({}),
+            None,
+            None,
+        )
+        .unwrap()
+        .run_id;
         assert_eq!(
             at_observer.recv_timeout(Duration::from_secs(30)).unwrap(),
             run
@@ -512,10 +517,15 @@ fn a_held_pre_handshake_worker_keeps_its_workspace_through_an_assertion_unwind()
         let root = root;
         let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
         owned.retain_workspace(root.clone());
-        let run = runtime
-            .submit_pipeline_run("held_identity", serde_json::json!({}), None, None)
-            .unwrap()
-            .run_id;
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &runtime,
+            "held_identity",
+            serde_json::json!({}),
+            None,
+            None,
+        )
+        .unwrap()
+        .run_id;
         // The substitute connects to the gate only after its control socket,
         // and it writes no identity until the gate permits it.
         let mut accepted = None;
@@ -610,10 +620,15 @@ fn an_unwritable_release_marker_still_settles_and_keeps_the_workspace() {
 
     let mut owned = install_owned_workers_with_identity_gate(&marker, repo.clone(), &gate_addr);
     owned.retain_workspace(root.clone());
-    let run = runtime
-        .submit_pipeline_run("held_marker", serde_json::json!({}), None, None)
-        .unwrap()
-        .run_id;
+    let run = orbit_core::app::run::submit_pipeline_run(
+        &runtime,
+        "held_marker",
+        serde_json::json!({}),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
     let mut held = None;
     until("the substitute reached its identity gate", || {
         gate.accept().map(|(stream, _)| held = Some(stream)).is_ok()
@@ -738,11 +753,15 @@ fn a_fixture_owned_root_survives_an_unwind_with_a_held_worker() {
         let mut owned =
             install_owned_workers_with_identity_gate(&marker, fixture.repo.clone(), &gate_addr);
         owned.retain_workspace(fixture.root.clone());
-        let run = fixture
-            .runtime
-            .submit_pipeline_run("held_fixture_root", serde_json::json!({}), None, None)
-            .unwrap()
-            .run_id;
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &fixture.runtime,
+            "held_fixture_root",
+            serde_json::json!({}),
+            None,
+            None,
+        )
+        .unwrap()
+        .run_id;
         let mut accepted = None;
         until("the substitute reached its identity gate", || {
             gate.accept()
@@ -797,11 +816,15 @@ fn ordinary_teardown_releases_a_fixture_owned_root() {
     let marker = root_path.join("release-workers");
     let mut owned = install_owned_workers(&marker, fixture.repo.clone());
     owned.retain_workspace(fixture.root.clone());
-    let run = fixture
-        .runtime
-        .submit_pipeline_run("ordinary_fixture_root", serde_json::json!({}), None, None)
-        .unwrap()
-        .run_id;
+    let run = orbit_core::app::run::submit_pipeline_run(
+        &fixture.runtime,
+        "ordinary_fixture_root",
+        serde_json::json!({}),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
     until("the substitute identified itself", || {
         !owned.workers.lock().unwrap().is_empty()
     });

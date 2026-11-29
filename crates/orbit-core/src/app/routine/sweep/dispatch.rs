@@ -98,18 +98,18 @@ impl RoutineDispatch for RuntimeDispatch<'_> {
         // verify its own resolved workspace matches this one — instead of the
         // run silently trusting whatever the worker's cwd/env resolved to.
         let mut input = json!({});
-        input[crate::application::job::pipeline::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
+        input[crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
             json!(source_orbit_dir.to_string_lossy());
         let routine = actor.strip_prefix("routine/").unwrap_or(actor);
-        runtime
-            .submit_pipeline_run_with_trigger(
-                job_name,
-                input,
-                None,
-                Some(actor),
-                orbit_types::workflow::JobRunTrigger::routine(routine, slot),
-            )
-            .map(|invoke| invoke.run_id)
+        crate::app::run::submit_pipeline_run_with_trigger(
+            runtime,
+            job_name,
+            input,
+            None,
+            Some(actor),
+            orbit_types::workflow::JobRunTrigger::routine(routine, slot),
+        )
+        .map(|invoke| invoke.run_id)
     }
 
     fn run_state(&self, source_orbit_dir: &Path, run_id: &str) -> Option<JobRunState> {

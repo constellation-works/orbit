@@ -4,9 +4,7 @@ use serde_json::{Value, json};
 
 use super::ResumePlan;
 use crate::OrbitRuntime;
-use crate::application::job::pipeline::{
-    PipelineInvokeResult, PipelineSubmission, SubmittedDefinition,
-};
+use crate::app::run::{PipelineInvokeResult, PipelineSubmission, SubmittedDefinition};
 
 impl OrbitRuntime {
     /// [ORB-10470] Submit a resume of a terminal run as a detached run.
@@ -21,7 +19,7 @@ impl OrbitRuntime {
     ///
     /// [ORB-10709] Resuming creates another managed run, so it is a governed
     /// workflow operation and takes the same workspace-claim gate as
-    /// [`Self::submit_ship_run`] — checked here, on the shared path, rather than
+    /// [`crate::app::run::submit_ship_run`] — checked here, on the shared path, rather than
     /// in the adapters.
     ///
     /// At most one run per retry lineage is live. Every run in a lineage reuses
@@ -88,18 +86,24 @@ impl OrbitRuntime {
         let pinned = plan.pinned_definition.clone();
         let input = plan.input.clone();
         match &pinned {
-            Some(pinned) => self.submit_persisted_pipeline_run(PipelineSubmission {
-                definition: SubmittedDefinition::Snapshot {
-                    spec: &pinned.spec,
-                    yaml: &pinned.yaml,
+            Some(pinned) => crate::app::run::submit_persisted_pipeline_run(
+                self,
+                PipelineSubmission {
+                    definition: SubmittedDefinition::Snapshot {
+                        spec: &pinned.spec,
+                        yaml: &pinned.yaml,
+                    },
+                    resume: Some(plan),
+                    ..PipelineSubmission::catalog(&job_id, input, actor)
                 },
-                resume: Some(plan),
-                ..PipelineSubmission::catalog(&job_id, input, actor)
-            }),
-            None => self.submit_persisted_pipeline_run(PipelineSubmission {
-                resume: Some(plan),
-                ..PipelineSubmission::catalog(&job_id, input, actor)
-            }),
+            ),
+            None => crate::app::run::submit_persisted_pipeline_run(
+                self,
+                PipelineSubmission {
+                    resume: Some(plan),
+                    ..PipelineSubmission::catalog(&job_id, input, actor)
+                },
+            ),
         }
     }
 }

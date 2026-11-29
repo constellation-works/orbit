@@ -889,12 +889,12 @@ impl OwnerLocal {
             );
             std::thread::park_timeout(Duration::from_millis(10));
         }
-        let observed = runtime
-            .wait_pipeline_runs(&[run.to_string()], 30, 1, None)
-            .unwrap();
+        let observed =
+            orbit_core::app::run::wait_pipeline_runs(runtime, &[run.to_string()], 30, 1, None)
+                .unwrap();
         assert_eq!(
             observed.results[0].status,
-            orbit_core::application::job::PipelineWaitStatus::from(terminal),
+            orbit_core::app::run::PipelineWaitStatus::from(terminal),
             "{observed:?}"
         );
         assert_eq!(

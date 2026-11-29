@@ -387,9 +387,9 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
             "{terminal}"
         );
     }
-    let held_ship = workspace
-        .runtime
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    let held_ship = orbit_core::app::run::submit_ship_run(
+        &workspace.runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: orbit_types::workflow::ShipMode::Local,
             base_branch: Some("main"),
             task_ids: std::slice::from_ref(&task.id),
@@ -402,8 +402,9 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
             review: None,
             operator_override: true,
             ignore_dependency_delivery: false,
-        })
-        .expect_err("named ship must report the active pilot hold");
+        },
+    )
+    .expect_err("named ship must report the active pilot hold");
     assert!(held_ship.to_string().contains(&task.id), "{held_ship}");
     assert!(held_ship.to_string().contains("task-pilot"), "{held_ship}");
     for input in [json!({}), json!({"task_ids": [task.id]})] {
@@ -486,7 +487,7 @@ fn pilot_overlap_gate_worker() {
     let run = std::env::var("ORBIT_TEST_PILOT_RUN").unwrap();
     let runtime = runtime_at(Path::new(&global), Path::new(&workspace));
     install_pilot_overlap_worker(&runtime);
-    runtime.execute_pipeline_run_worker(&run).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
 }
 
 fn install_pilot_overlap_worker(runtime: &OrbitRuntime) {
@@ -551,16 +552,17 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
     std::fs::write(resources.join("jobs/task_gate_pipeline.yaml"), "schemaVersion: 2\nkind: Job\nmetadata:\n  name: task_gate_pipeline\nspec:\n  state: enabled\n  steps: []\n").unwrap();
     install_pilot_overlap_worker(&workspace.runtime);
     let request = |ids: &[String]| {
-        workspace
-            .runtime
-            .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+        orbit_core::app::run::submit_ship_run(
+            &workspace.runtime,
+            orbit_core::app::run::ShipRunRequest {
                 mode: orbit_types::workflow::ShipMode::Local,
                 base_branch: Some("main"),
                 task_ids: ids,
                 operator_override: true,
                 ..Default::default()
-            })
-            .unwrap()
+            },
+        )
+        .unwrap()
     };
     let mixed = request(&[held.id.clone(), eligible.id.clone()]);
     workspace

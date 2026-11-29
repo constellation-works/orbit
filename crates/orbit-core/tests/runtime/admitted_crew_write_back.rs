@@ -117,10 +117,13 @@ fn delivery_job_in_state(fx: &Fixture, state: &str) -> std::path::PathBuf {
 
 /// Admit `task` through a real submission; returns the run's input.
 fn submit(fx: &Fixture, job: &std::path::Path, input: Value) -> Value {
-    let submitted = fx
-        .runtime
-        .submit_job_run(job.to_str().unwrap(), input, Some("admitted-crew-test"))
-        .unwrap();
+    let submitted = orbit_core::app::run::submit_job_run(
+        &fx.runtime,
+        job.to_str().unwrap(),
+        input,
+        Some("admitted-crew-test"),
+    )
+    .unwrap();
     fx.runtime
         .show_job_run_observed(&submitted.run_id)
         .unwrap()
@@ -451,14 +454,13 @@ fn a_disabled_delivery_leaves_the_task_crew_and_history_unchanged() {
     let crew_before = crew_of(&fx, &task);
     let assigned_before = crew_assigned_entries(&fx, &task);
 
-    let error = fx
-        .runtime
-        .submit_job_run(
-            job.to_str().unwrap(),
-            json!({ "task_id": task, "crew": "luna" }),
-            Some("admitted-crew-test"),
-        )
-        .unwrap_err();
+    let error = orbit_core::app::run::submit_job_run(
+        &fx.runtime,
+        job.to_str().unwrap(),
+        json!({ "task_id": task, "crew": "luna" }),
+        Some("admitted-crew-test"),
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("is disabled"), "{error}");
 
     assert_eq!(crew_of(&fx, &task), crew_before);
@@ -783,14 +785,13 @@ fn submit_and_cancel_before_the_worker_settles(
         reached.send(()).unwrap();
         resume.recv_timeout(HOLD_DEADLINE).unwrap();
     });
-    let submitted = fx
-        .runtime
-        .submit_job_run(
-            job.to_str().unwrap(),
-            json!({ "task_id": task }),
-            Some("admitted-crew-test"),
-        )
-        .unwrap();
+    let submitted = orbit_core::app::run::submit_job_run(
+        &fx.runtime,
+        job.to_str().unwrap(),
+        json!({ "task_id": task }),
+        Some("admitted-crew-test"),
+    )
+    .unwrap();
     at_observer.recv_timeout(HOLD_DEADLINE).unwrap();
     let cancelled = fx.runtime.cancel_job_run(&submitted.run_id).unwrap();
     assert_eq!(
@@ -850,14 +851,13 @@ fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
     let fx = fixture(RERATE_CREWS);
     let job = delivery_job(&fx);
     let task = fx.tagged_task(&[], None).id;
-    let submitted = fx
-        .runtime
-        .submit_job_run(
-            job.to_str().unwrap(),
-            json!({ "task_id": task }),
-            Some("admitted-crew-test"),
-        )
-        .unwrap();
+    let submitted = orbit_core::app::run::submit_job_run(
+        &fx.runtime,
+        job.to_str().unwrap(),
+        json!({ "task_id": task }),
+        Some("admitted-crew-test"),
+    )
+    .unwrap();
     let deadline = std::time::Instant::now() + HOLD_DEADLINE;
     while !fx
         .runtime

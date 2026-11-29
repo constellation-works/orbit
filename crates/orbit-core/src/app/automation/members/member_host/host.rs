@@ -190,15 +190,15 @@ impl MemberHost for Host<'_> {
             "promotion_authorized": false,
             "automation_origin": origin,
         });
-        self.runtime
-            .submit_automation_pipeline_run(
-                self.trigger.job_name(),
-                input,
-                &attempt.action_key,
-                JobRunTrigger::state_routine(self.routine, &attempt.consumer),
-            )
-            .map(|run| run.run_id)
-            .map_err(Into::into)
+        crate::app::run::submit_automation_pipeline_run(
+            self.runtime,
+            self.trigger.job_name(),
+            input,
+            &attempt.action_key,
+            JobRunTrigger::state_routine(self.routine, &attempt.consumer),
+        )
+        .map(|run| run.run_id)
+        .map_err(Into::into)
     }
 
     fn accepted_assessment(&self, member: &StateMember) -> Result<Option<bool>, AutomationError> {
