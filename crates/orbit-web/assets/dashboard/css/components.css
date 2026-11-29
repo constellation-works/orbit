@@ -857,6 +857,7 @@ table.scoreboard-table td.agent.clickable:hover { color: var(--accent); }
 }
 .pinned-hint-trigger:hover > .info-hint-text,
 .pinned-hint-trigger:focus > .info-hint-text,
+.pinned-hint-trigger:focus-within > .info-hint-text,
 .info-hint:hover > .info-hint-text,
 .info-hint:focus > .info-hint-text {
   left: var(--hint-left, 0);
@@ -894,6 +895,14 @@ table.scoreboard-table td.agent.clickable:hover { color: var(--accent); }
 .info-hint-pinned:focus > .info-hint-text {
   position: fixed; left: var(--hint-tip-left, 12px); right: auto; top: var(--hint-tip-top, 0);
   width: max-content; max-width: var(--hint-tip-width, 280px); z-index: 30;
+}
+
+.info-hint-pinned.fleet-notice-hint:focus-within > .info-hint-text {
+  position: fixed; left: var(--hint-tip-left, 12px); right: auto; top: var(--hint-tip-top, 0);
+  width: max-content; max-width: var(--hint-tip-width, 280px); z-index: 30;
+}
+.info-hint-pinned.fleet-notice-hint:is(:hover, :focus-within) > .info-hint-text {
+  box-sizing: border-box; max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain;
 }
 
 /* One strip for lifecycle, run stages and claim delivery; view classes never
