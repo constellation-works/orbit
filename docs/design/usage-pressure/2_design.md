@@ -99,8 +99,9 @@ spend**, from the same provider-limit observations that gating reads.
 3. **Other pool draws share the seam.** Ordinary complexity/purpose activity pools and review
    crew pools still call `weighted_draw`. They remove candidates covered by a provider limit
    when another eligible candidate remains, then apply the same multiplier through one helper.
-   The final-recovery activity and escalation-triage purpose/inspection fallback draws also
-   call the shared draw, but do not narrow candidates by provider threshold. In those draws, a
+   The escalation-triage purpose/inspection fallback draws also call the shared draw, but do
+   not narrow candidates by provider threshold. The final-recovery activity narrows like other
+   purpose draws [ORB-30369]. In the fallback draws, a
    non-exhausted reading above the threshold keeps its pressure-weighted tickets; only a live
    exhausted reading can reduce its tickets to zero when another drawable candidate has
    quota. No active draw site computes pressure on its own. The original shared-seam rollout also covered
