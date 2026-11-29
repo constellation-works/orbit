@@ -21,6 +21,8 @@ SHA pins and error assertions remain exercised. Real Git/provider subprocess
 budgets and cleanup continue to use real clocks. The held-slot fixtures retain
 real locks and admission heartbeats, then advance the existing supervision clock
 after the wrapper signals that its queue interval earned the capped credit.
+The shared checkout, substitute forge, delivery host, and child harness live in
+[`pr_landing_fixture/`](pr_landing_fixture/).
 
 ## Retired nextest entries and surviving rows
 
@@ -638,6 +640,11 @@ These families reuse one bounded child and pristine Git seed; each named row sti
 - `a_failed_review_revalidation_rejects_and_preserves_both_commits`
 - `a_red_base_during_pr_revalidation_holds_the_task`
 
+### `pr_landing::review_revalidation_widening`
+
+- `review_revalidation_widens_selectors_for_a_reviewer_change_outside_task_ownership`
+- `review_revalidation_preserves_quoted_reviewer_filenames`
+
 ### `pr_landing::review_repair_leases`
 
 - `a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease`
@@ -671,6 +678,7 @@ These families reuse one bounded child and pristine Git seed; each named row sti
 - `a_network_flake_is_rerun_before_the_candidate_is_judged`
 - `remote_base_transport_retries_preserve_access_refusals`
 - `claimed_handoff_fetch_timeout_uses_only_a_related_cached_base`
+- `claimed_handoff_missing_remote_ref_never_uses_the_cached_base`
 
 ### `pr_landing::linux_deferral_contracts`
 
