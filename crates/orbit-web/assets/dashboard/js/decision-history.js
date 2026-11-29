@@ -306,7 +306,8 @@ async function readDetail(id) {
 }
 
 // Read the request `id` and paint it. A reply for a request no longer selected
-// (or a workspace since left) is dropped.
+// (or a workspace since left) is dropped and returns null, so a caller never
+// acts on another workspace's data.
 async function loadDetail(id) {
   const seq = ++view.detailSeq;
   const revision = getWorkspaceRevision();
@@ -315,7 +316,7 @@ async function loadDetail(id) {
     paintDetail();
   }
   const detail = await readDetail(id);
-  if (seq !== view.detailSeq || revision !== getWorkspaceRevision()) return detail;
+  if (seq !== view.detailSeq || revision !== getWorkspaceRevision()) return null;
   view.detail = detail;
   paintDetail();
   return detail;
@@ -774,8 +775,10 @@ export async function fetchAndRenderDecisions() {
   if (linked) {
     view.activeId = linked;
     linkedDetail = await loadDetail(linked);
-    if (view.pendingId !== linked) return;
-    if (linkedDetail && linkedDetail.status === "ready") widenFiltersTo(linkedDetail.request);
+    // Null: the reply was superseded or belongs to a workspace since left. The
+    // newer load owns the filters and the list read.
+    if (!linkedDetail || view.pendingId !== linked) return;
+    if (linkedDetail.status === "ready") widenFiltersTo(linkedDetail.request);
   }
   const scope = `${getWorkspaceRevision()}:${view.state}:${view.kind}:${view.q}`;
   // A tick must not replace pages the operator already loaded with the first
