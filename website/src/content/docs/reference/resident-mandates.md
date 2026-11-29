@@ -194,10 +194,16 @@ once-per-cycle limit covers this route too.
 A task in `review` whose failed or held delivery run left a published pull
 request conflicting with its base can also be repaired, with the same
 `resume_delivery` call, the failed or held run ID and a diagnosis. Orbit admits
-it only when every condition below holds, and a refusal writes nothing.
+it only when every condition below holds. A refused admission writes nothing to
+the delivery task or its pull request. The resident broker still records the
+call in the assignment's history, a started entry before the task service runs
+and a closing entry after it, whatever the outcome. That entry uses up the
+cycle's one recovery attempt, so the same cycle cannot retry a refused call.
 
-- The review policy holds the pull request before it lands: `review.timing` is
-  `before_pr` or `before_landing`. Without either, the call is refused.
+- The review in effect holds the pull request before it lands. Either
+  `review.timing` is `before_pr` or `before_landing`, or the task carries
+  `security-state-review`, which adds review before landing even when
+  `review.timing` is `off`. Without either, the call is refused.
 - The task is not tagged `security` or `security-review`.
 - The pull request is still the one Orbit published: open, not merged, with
   automatic merge off, on the same head and base branches.
@@ -207,9 +213,11 @@ it only when every condition below holds, and a refusal writes nothing.
   conflict is refused, because waiting or an ordinary resume still owns it.
 
 Every other review-state stop stays with the operator. The recovery leaf
-resolves the conflict on the current base, and its result goes through fresh
-validation and review, so the task hands off at review. Landing is still a
-separate step.
+resolves the conflict on the current base and submits it through the normal
+pull-request pipeline with review as its completion target, so the task hands
+off at review. Fresh validation and review run where their gates apply, and the
+light-delivery exemptions above apply here too. Handing off at review is not
+landing: `land` remains a separate step.
 
 A cycle can attempt recovery once. A task can reserve one resident recovery
 in 24 hours, with up to 120 minutes for the leaf's agent activities. An open
