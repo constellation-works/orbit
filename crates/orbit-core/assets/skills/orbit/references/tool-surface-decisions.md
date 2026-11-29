@@ -44,9 +44,11 @@ retryable refusal: retry the same submission unchanged; it consumes nothing.
 **Digest.** `orbit_decision_digest` takes one `channel`. For every proposed task
 without an open `proposed_approval` request, and every review task without an
 open `review_approval` request, it raises one open request per (task, gate,
-binding), with answers `approve` and `reject` and `raised_by` `digest`. A plugin
-the channel is not bound to is refused `channel_not_registered`; an unregistered
-or revoked channel is refused with `channel_not_registered` or `channel_revoked`.
+binding), with answers `approve` and `reject` and `raised_by` `digest`. A proposed
+or review task with an open plugin request is skipped: the digest raises no
+approval request for it. A plugin the channel is not bound to is refused
+`channel_not_registered`; an unregistered or revoked channel is refused with
+`channel_not_registered` or `channel_revoked`.
 
 - `proposed_approval` binds to the task's description and acceptance criteria
   plus its proposed status.
