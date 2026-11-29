@@ -16,7 +16,7 @@ mod operation;
 pub use admit::dashboard_authorize;
 pub(crate) use admit::require;
 pub(in crate::app) use audit::{AuditGuard, StreamAudit};
-pub(crate) use audit::{DashboardRow, SessionAudit};
+pub(crate) use audit::{DashboardRow, GlobalDashboardAudit, SessionAudit};
 pub(crate) use caller::Caller;
 pub use caller::Session;
 pub use operation::DashboardOrigin;

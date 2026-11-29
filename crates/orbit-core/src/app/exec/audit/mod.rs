@@ -17,7 +17,7 @@ mod invocation;
 use orbit_store::AuditEventInsertParams;
 use orbit_types::telemetry::AuditEventStatus;
 
-pub(crate) use dashboard::DashboardRow;
+pub(crate) use dashboard::{DashboardRow, GlobalDashboardAudit};
 pub(in crate::app) use invocation::{AuditGuard, StreamAudit};
 
 use self::dashboard::DashboardAudit;

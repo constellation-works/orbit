@@ -4,11 +4,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::DASHBOARD_HOST_EDIT;
 use orbit_common::{HostRegistryCode, OrbitError};
-use orbit_core::app::host;
+use orbit_core::app::DashboardOrigin;
+use orbit_core::app::host::{self, DashboardHostEdit};
 use orbit_registry::hosts::validated_host_root;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::ffi::OsStr;
+use std::path::Path;
 
 use super::blocking;
 use super::routines::{action_capability, authorization_denied, authorized_caller};
@@ -170,21 +173,53 @@ pub(super) async fn show_host(
     .await
 }
 
+/// Run one admitted host edit and leave its `dashboard.operations` row, for
+/// the session this server answers on.
+fn audited_edit(
+    state: &DashboardState,
+    root: &Path,
+    edit: DashboardHostEdit<'_>,
+) -> Result<host::HostChange, OrbitError> {
+    let origin = DashboardOrigin {
+        host: state
+            .env()
+            .hostname()
+            .and_then(OsStr::to_str)
+            .map(str::to_string),
+        session: Some(state.web_session_id().to_string()),
+        ..Default::default()
+    };
+    host::dashboard_edit(
+        orbit_cmd::hosts::ports(),
+        root,
+        state.env(),
+        state.session(),
+        origin,
+        edit,
+    )
+}
+
 /// `POST /api/hosts`: `orbit host add`. The ssh target is validated before
 /// any process starts and then only ever passed after `--`.
 pub(super) async fn add_host(
     State(state): State<DashboardState>,
     AuthorizedHostJson(body): AuthorizedHostJson<HostAddBody>,
 ) -> Response {
-    let root = state.global_root().to_path_buf();
     host_blocking("host add", move || {
-        let root = validated_host_root(&root)?;
+        let root = validated_host_root(state.global_root())?;
         let name = body
             .name
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty());
-        let change = host::add_host(orbit_cmd::hosts::ports(), &root, &body.ssh, name)?;
+        let change = audited_edit(
+            &state,
+            &root,
+            DashboardHostEdit::Add {
+                ssh: &body.ssh,
+                name,
+            },
+        )?;
         Ok((StatusCode::CREATED, Json(to_json(&change)?)).into_response())
     })
     .await
@@ -196,10 +231,16 @@ pub(super) async fn rename_host(
     UrlPath(host): UrlPath<String>,
     AuthorizedHostJson(body): AuthorizedHostJson<HostRenameBody>,
 ) -> Response {
-    let root = state.global_root().to_path_buf();
     host_blocking("host rename", move || {
-        let root = validated_host_root(&root)?;
-        let change = host::rename_host(&root, &host, &body.name)?;
+        let root = validated_host_root(state.global_root())?;
+        let change = audited_edit(
+            &state,
+            &root,
+            DashboardHostEdit::Rename {
+                host: &host,
+                name: &body.name,
+            },
+        )?;
         Ok(Json(to_json(&change)?).into_response())
     })
     .await
@@ -216,10 +257,13 @@ pub(super) async fn remove_host(
     if let Err(denial) = authorized_caller(&DASHBOARD_HOST_EDIT, state.operator_session()) {
         return authorization_denied(denial);
     }
-    let root = state.global_root().to_path_buf();
     host_blocking("host remove", move || {
-        let root = validated_host_root(&root)?;
-        match host::remove_host(orbit_cmd::hosts::ports(), &root, &host, query.force) {
+        let root = validated_host_root(state.global_root())?;
+        let edit = DashboardHostEdit::Remove {
+            host: &host,
+            force: query.force,
+        };
+        match audited_edit(&state, &root, edit) {
             Ok(change) => Ok(Json(to_json(&change)?).into_response()),
             Err(error) if error.host_registry_code() == Some(HostRegistryCode::HostInUse) => {
                 let dependents =
