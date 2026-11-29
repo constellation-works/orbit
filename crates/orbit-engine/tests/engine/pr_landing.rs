@@ -2506,6 +2506,22 @@ fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_err
         );
         assert!(message.contains("Base verdict:"), "{route}: {message}");
     }
+    // A primary make error beside progress output stays in the tail.
+    let make_error = "make: *** No rule to make target 'missing-input'.  Stop.";
+    let command = format!(
+        "test ! -e src/feature.txt || {{ echo 'checking prerequisites' >&2; \
+         echo \"{make_error}\" >&2; exit 2; }}"
+    );
+    host.require_commands(&[&command]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert!(
+            message.contains(&format!(
+                "the output ends `checking prerequisites` / `{make_error}`"
+            )),
+            "{route}: the make error stays in the tail: {message}"
+        );
+    }
     // Output made only of phase records keeps a non-empty tail.
     let command = "test ! -e src/feature.txt || { \
                    echo 'ci-guardrails-phase: style wall_seconds=1 exit=2' >&2; exit 2; }";

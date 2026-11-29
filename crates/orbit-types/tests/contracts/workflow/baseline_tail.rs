@@ -20,6 +20,23 @@ fn the_tail_skips_trailing_guard_phase_records_and_make_errors() {
 }
 
 #[test]
+fn the_tail_keeps_a_primary_make_error_beside_progress_output() {
+    let error = "make: *** No rule to make target 'missing-input'.  Stop.";
+    assert_eq!(
+        tail(&format!("checking prerequisites\n{error}\n")),
+        vec!["checking prerequisites".to_string(), error.to_string()]
+    );
+    let output = format!(
+        "checking prerequisites\n{error}\n\
+         make: *** [Makefile:9: ci-guards] Error 2\n"
+    );
+    assert_eq!(
+        tail(&output),
+        vec!["checking prerequisites".to_string(), error.to_string()]
+    );
+}
+
+#[test]
 fn output_made_only_of_bookkeeping_keeps_its_unfiltered_tail() {
     let output = "ci-guardrails-phase: style wall_seconds=1 exit=1\n\
                   make: *** [Makefile:9: ci-guards] Error 1\n";
