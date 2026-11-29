@@ -26,6 +26,13 @@ struct CodeScanningHistory {
     diverged_sha: String,
 }
 
+/// A grouped task filed before its identity was typed and one filed after.
+#[derive(Clone, Copy, Debug)]
+enum GroupShape {
+    DescriptionOnly,
+    TypedDecision,
+}
+
 fn fixture() -> (tempfile::TempDir, OrbitRuntime) {
     let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let global_root = root.path().join("home/.orbit");
@@ -2356,6 +2363,166 @@ fn unmatched_branch_or_missing_and_contradictory_evidence_remain_eligible() {
     assert_eq!(replay["filed_count"], 1, "{replay}");
 }
 
+/// File `snapshot` as one group in a scratch workspace and copy that task
+/// into `runtime` in `shape`: the same rendered fields, with or without the
+/// typed creation decision.
+fn group_task_in_shape(runtime: &OrbitRuntime, snapshot: Value, shape: GroupShape) -> String {
+    let (_scratch_root, scratch) = fixture();
+    let filed = file(&scratch, snapshot, None);
+    assert_eq!(filed["filed_count"], 1, "{filed}");
+    let id = filed["filed"][0]["task_id"].as_str().unwrap();
+    let task = scratch.get_task(id).unwrap();
+    let created = scratch
+        .get_task_history(id)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.event == "created")
+        .unwrap();
+    let Some(TaskDecision::CodeScanningGroup(group)) = &created.decision else {
+        panic!(
+            "a group task must carry its typed identity, got {:?}",
+            created.decision
+        );
+    };
+    assert_eq!(
+        group.alerts.len(),
+        task.tags
+            .iter()
+            .filter(|tag| tag.starts_with("code-scanning:"))
+            .count()
+    );
+    let creation_decision = match shape {
+        GroupShape::DescriptionOnly => None,
+        GroupShape::TypedDecision => created.decision.clone(),
+    };
+    runtime
+        .add_task(TaskAddParams {
+            title: task.title,
+            description: task.description,
+            acceptance_criteria: task.acceptance_criteria,
+            tags: task.tags,
+            complexity: TaskComplexity::Unassessed,
+            status: Some(TaskStatus::Backlog),
+            system_created: true,
+            creation_decision,
+            ..Default::default()
+        })
+        .unwrap()
+        .id
+}
+
+/// A group task records repository, ref, cause and alerts as a typed creation
+/// decision, renders the same description as before, and both that shape and
+/// the older description-only shape give the same rejected-owner suppression
+/// and post-fix-scan deferral.
+fn grouped_code_scanning_identity_reads_typed_decision_or_legacy_description() {
+    let rule = "rust/cleartext-logging";
+    let (_root, runtime) = fixture();
+    let filed = file(
+        &runtime,
+        code_alerts_snapshot(vec![
+            code_alert(484, rule, "crates/a/src/lib.rs", 12),
+            code_alert(485, rule, "crates/b/src/lib.rs", 12),
+        ]),
+        None,
+    );
+    let id = filed["filed"][0]["task_id"].as_str().unwrap();
+    let history = runtime.get_task_history(id).unwrap();
+    let created = history
+        .iter()
+        .find(|entry| entry.event == "created")
+        .unwrap();
+    let Some(TaskDecision::CodeScanningGroup(group)) = &created.decision else {
+        panic!(
+            "group task must carry typed identity, got {:?}",
+            created.decision
+        );
+    };
+    assert_eq!(group.repository, "acme/orbit");
+    assert_eq!(group.git_ref, "refs/heads/main");
+    assert!(!group.cause_key.is_empty());
+    assert!(
+        runtime
+            .get_task(id)
+            .unwrap()
+            .tags
+            .contains(&format!("code-scanning-group:{}", group.cause_key)),
+        "the decision names the cause its group tag carries"
+    );
+    let numbers: Vec<u64> = group.alerts.iter().map(|alert| alert.number).collect();
+    assert_eq!(numbers, vec![484, 485]);
+    assert_eq!(group.alerts[1].path, "crates/b/src/lib.rs");
+    assert_eq!(group.alerts[1].start_line, Some(12));
+    let description = runtime.get_task(id).unwrap().description;
+    for rendered in [
+        "## Shared cause\n\n- Repository: `acme/orbit`\n- Rule: `rust/cleartext-logging` (Cleartext logging)\n- Highest open security severity: `high`\n- Tool: `CodeQL` (version `2`, guid `codeql`)\n- Ref: `refs/heads/main`\n- Message: Logs sensitive data\n",
+        "\n## Per-alert evidence ledger\n\n- **Alert `#484`** — location `crates/a/src/lib.rs` line 12; security severity `high`; analyzed commit `fixture`; created `unknown`; updated `unknown`; alert URL: unknown\n- **Alert `#485`** — location `crates/b/src/lib.rs` line 12;",
+    ] {
+        assert!(
+            description.contains(rendered),
+            "rendered description changed:\n{description}"
+        );
+    }
+
+    for shape in [GroupShape::DescriptionOnly, GroupShape::TypedDecision] {
+        // Rejected-owner suppression binds each alert to its own location.
+        let (_root, runtime) = fixture();
+        let original = code_alerts_snapshot(vec![
+            code_alert(484, rule, "crates/a/src/lib.rs", 12),
+            code_alert(485, rule, "crates/b/src/lib.rs", 12),
+        ]);
+        let owner = group_task_in_shape(&runtime, original.clone(), shape);
+        runtime
+            .reject_task(&owner, "false positive".to_string(), None)
+            .unwrap();
+        let suppressed = file(&runtime, original, None);
+        assert_eq!(suppressed["filed_count"], 0, "{shape:?}: {suppressed}");
+        assert_rejected_owner(&suppressed, 484, &owner);
+        assert_rejected_owner(&suppressed, 485, &owner);
+        let moved = code_alerts_snapshot(vec![
+            code_alert(484, rule, "crates/b/src/lib.rs", 12),
+            code_alert(485, rule, "crates/b/src/lib.rs", 12),
+        ]);
+        let refiled = file(&runtime, moved, None);
+        assert_eq!(refiled["filed_count"], 1, "{shape:?}: {refiled}");
+        assert_eq!(refiled["filed"][0]["alert_numbers"], json!([484]));
+        assert_rejected_owner(&refiled, 485, &owner);
+
+        // Post-fix-scan deferral reads the same repository, ref and alerts.
+        let (root, runtime) = fixture();
+        let history = init_code_scanning_git_history(root.path());
+        let repo_name = "constellation-works/orbit";
+        let git_ref = "refs/heads/agent-main";
+        let alerts = vec![
+            code_alert_at(507, rule, "crates/a.rs", 417, git_ref, &history.pre_fix_sha),
+            code_alert_at(508, rule, "crates/a.rs", 434, git_ref, &history.pre_fix_sha),
+        ];
+        let owner = group_task_in_shape(
+            &runtime,
+            orbit_code_snapshot(repo_name, alerts.clone()),
+            shape,
+        );
+        settle_task_external_merge(
+            &runtime,
+            &owner,
+            11408,
+            "agent-main",
+            &history.landed_shas[0],
+            "Per-alert disposition:\n- Alert `#507`: `fixed`.\n- Alert `#508`: `fixed`.",
+        );
+        let replay = file(&runtime, orbit_code_snapshot(repo_name, alerts), None);
+        assert_eq!(replay["filed_count"], 0, "{shape:?}: {replay}");
+        let awaiting = replay["awaiting_post_fix_scan"].as_array().unwrap();
+        assert_eq!(awaiting.len(), 2, "{shape:?}: {replay}");
+        for (entry, number) in awaiting.iter().zip([507, 508]) {
+            assert_eq!(entry["alert_number"], number);
+            assert_eq!(entry["covering_task_id"], owner.as_str());
+            assert_eq!(entry["repository"], repo_name);
+            assert_eq!(entry["ref"], git_ref);
+        }
+    }
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     consolidation_retires_every_duplicate_alert_owner_once_scenarios,
@@ -2366,6 +2533,7 @@ crate::scenario_table!(
     rejected_code_scanning_owner_suppresses_refiling_until_the_alert_changes,
     rejected_owner_distinguishes_punctuation_only_path_and_rule_changes,
     rejected_grouped_owner_refills_alert_moved_onto_a_sibling_location,
+    grouped_code_scanning_identity_reads_typed_decision_or_legacy_description,
     rejection_naming_a_covering_task_does_not_suppress_code_scanning_refiling,
     rejected_source_uses_supersedes_before_legacy_consolidation_comments,
     typed_code_scanning_evidence_consolidates_despite_edited_prose,

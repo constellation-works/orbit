@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    CiFailureIdentity, CodeScanningAlertEvidence, DesktopMutationReceipt, PilotAdmissionVerdict,
-    PublicationSettlingObservation, RecordedCrewAssignment, RecordedFinalRecovery,
+    CiFailureIdentity, CodeScanningAlertEvidence, CodeScanningGroupEvidence,
+    DesktopMutationReceipt, PilotAdmissionVerdict, PublicationSettlingObservation,
+    RecordedCrewAssignment, RecordedFinalRecovery,
 };
 use crate::task::{ContextFilesWidening, RegressionRiskMarks, TagsChanged};
 use crate::workflow::{
@@ -147,6 +148,9 @@ pub enum TaskDecision {
     /// Code scanning alert evidence a per-alert sweep task was filed from,
     /// recorded on its `created` event.
     CodeScanningAlert(CodeScanningAlertEvidence),
+    /// The identity of a grouped Code scanning task — repository, ref,
+    /// cause key and the alerts it owns — recorded on its `created` event.
+    CodeScanningGroup(CodeScanningGroupEvidence),
     /// CI failure dedupe identity, recorded on the sweep task's `created` event.
     CiFailureIdentity(CiFailureIdentity),
     /// The tag lists before and after a write that changed them, recorded
