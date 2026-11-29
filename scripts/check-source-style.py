@@ -777,10 +777,20 @@ def unsafe_boundary(lines, block):
     if first > 0 and trails_outer_doc(lines[first - 1]):
         return True
     for unit in block:
-        code = lines[unit[2]].code_text
-        if ";" in code and code.split(";", 1)[1].strip():
+        if shares_line(lines, unit) or trails_outer_doc(lines[unit[2]]):
             return True
-        if trails_outer_doc(lines[unit[2]]):
+    return False
+
+
+def shares_line(lines, unit):
+    """True when code follows the first `;` of any row of the unit: another item shares its line.
+
+    A multiline neighbour that opens on the declaration's row extends the unit
+    over its own rows, so every row counts, not only the last.
+    """
+    for line in lines[unit[1] : unit[2] + 1]:
+        code = line.code_text
+        if ";" in code and code.split(";", 1)[1].strip():
             return True
     return False
 
@@ -833,10 +843,10 @@ def mod_runs(lines):
         if is_mod_declaration(head) and (joined or not current):
             current.append(unit)
             continue
-        if len(current) > 1:
+        if len(current) > 1 or any(shares_line(lines, kept) for kept in current):
             runs.append(current)
         current = [unit] if is_mod_declaration(head) else []
-    if len(current) > 1:
+    if len(current) > 1 or any(shares_line(lines, kept) for kept in current):
         runs.append(current)
     return runs
 
