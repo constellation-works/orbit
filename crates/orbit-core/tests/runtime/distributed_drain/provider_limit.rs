@@ -612,13 +612,18 @@ fn a_shadowed_pool_offers_its_own_runnable_member_to_a_limited_follower() {
     });
     crate::host_os_executor::declare_muse_macos(&pair.follower);
     pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
-    let task = backlog_task_with_input(
-        &pair.wire.owner,
-        &pair.owner_repo,
-        "src/f0.rs",
-        None,
-        json!({"tags": ["crew-purpose:sweep_tasks"]}),
-    );
+    // Creation draws on a random ticket, and `opus` holds only the first of
+    // 1,000,001 tickets. Pin the draw inside `sol`'s span, so the task starts
+    // on the usage-limited Codex member on every run.
+    let task = orbit_core::test_support::with_crew_draw_quantile(0.5, || {
+        backlog_task_with_input(
+            &pair.wire.owner,
+            &pair.owner_repo,
+            "src/f0.rs",
+            None,
+            json!({"tags": ["crew-purpose:sweep_tasks"]}),
+        )
+    });
     pair.tasks.push(task.clone());
     let (drawn, source) = recorded_crew(&pair, &task);
     assert_eq!(drawn, "sol", "the Linux owner fell through to the low pool");
