@@ -23,8 +23,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::{
-    CheckoutRegistration, canonical_workspace_id, detect_git_remote, register_checkout,
-    reject_colliding_routine_names,
+    CheckoutRegistration, canonical_workspace_id, conflicting_checkout_identity, detect_git_remote,
+    identity_conflict_message, register_checkout, reject_colliding_routine_names,
 };
 use crate::app::exec::{DashboardOrigin, DashboardRow, GlobalDashboardAudit, Session};
 use crate::app::host::{HostRow, Ports, Probe, ProbedHost, add_host};
@@ -95,6 +95,8 @@ pub enum RegisterRefusal {
     PathRegistered,
     /// The workspace is registered here at another path.
     WorkspaceRegistered,
+    /// The checkout retains another workspace's identity.
+    IdentityConflict,
 }
 
 impl RegisterRefusal {
@@ -110,6 +112,7 @@ impl RegisterRefusal {
             Self::OwnerIsLocal => "owner_is_local",
             Self::PathRegistered => "path_registered",
             Self::WorkspaceRegistered => "workspace_registered",
+            Self::IdentityConflict => "identity_conflict",
         }
     }
 }
@@ -508,6 +511,19 @@ fn plan(
     if !already_registered {
         // The checks `register_checkout` makes inside the registry lock for a
         // new workspace, run here so a refusal precedes the host entry write.
+        let registered_shared_root = global_root == orbit_dir
+            && registry
+                .checkouts
+                .iter()
+                .any(|checkout| checkout.orbit_dir == orbit_dir);
+        if !registered_shared_root
+            && let Some(retained) = conflicting_checkout_identity(&orbit_dir, &workspace.id)?
+        {
+            return Err(RegisterReplicaError::refused(
+                R::IdentityConflict,
+                identity_conflict_message(&retained, &orbit_dir, &workspace.id),
+            ));
+        }
         validate_source_remote_credentials(&origin)
             .map_err(|error| RegisterReplicaError::refused(R::InvalidInput, error.to_string()))?;
         if let MachineIdentityState::Present(identity) = inspect_machine_identity(global_root)? {

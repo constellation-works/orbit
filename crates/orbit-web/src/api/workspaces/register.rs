@@ -152,9 +152,9 @@ pub(in crate::api) async fn register_workspace(
 fn refusal(kind: RegisterRefusal, message: String) -> Response {
     let status = match kind {
         RegisterRefusal::InvalidInput | RegisterRefusal::RoleNotReplica => StatusCode::BAD_REQUEST,
-        RegisterRefusal::PathRegistered | RegisterRefusal::WorkspaceRegistered => {
-            StatusCode::CONFLICT
-        }
+        RegisterRefusal::PathRegistered
+        | RegisterRefusal::WorkspaceRegistered
+        | RegisterRefusal::IdentityConflict => StatusCode::CONFLICT,
         RegisterRefusal::RootMissing
         | RegisterRefusal::NotGitWorkTree
         | RegisterRefusal::OriginMissing
