@@ -22,6 +22,10 @@ pub(crate) const REMOVED_CONFIG_KEYS: &[(&str, &str)] = &[(
 /// them errors; move each to its replacement before then [ORB-13992].
 pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
     (
+        "workflow.agent_corpus",
+        "corpus injection was removed; only legacy pilot corpus audits still read this key",
+    ),
+    (
         // compat-until: 2026-12-21 (3919b9564, ORB-26501)
         "crew_memory.enabled",
         "ignored: crew memory has no switch of its own; it runs only while an experiment with a memory arm is running. Remove this key",
@@ -798,7 +802,7 @@ pub fn admit_settable_config_key(key: &str) -> Result<(), OrbitError> {
 /// Fixed registry keys, live `crews.<name>.<field>` keys and
 /// `plugins.<ns>.<key>` keys owned by an installed plugin succeed. A
 /// removed key fails with its migration note. A TOML-only table
-/// (`workflow.agent_corpus`, `workflow.tag_instructions`,
+/// (`workflow.tag_instructions`,
 /// `workflow.pilot_notes`, `workflow.review_skip_tags`, `crews`) fails with a
 /// pointer to the layered `config.toml` files. Unknown registry keys fail
 /// with nearby-key suggestions when available; misspelled crew fields fail
@@ -841,8 +845,7 @@ pub fn admit_config_key(key: &str) -> Result<(), OrbitError> {
 fn toml_only_table(key: &str) -> bool {
     matches!(
         key,
-        "workflow.agent_corpus"
-            | "workflow.tag_instructions"
+        "workflow.tag_instructions"
             | "workflow.pilot_notes"
             | "workflow.review_skip_tags"
             | "crews"

@@ -9,13 +9,13 @@ doc_role: overview
 type: design
 summary: "The native project-learning subsystem is retired; leftover .orbit/learnings/ files are inert and ignored"
 tags: [project-learnings]
-related_features: [project-learnings, workspace-agent-corpus]
+related_features: [project-learnings]
 related_artifacts: [ORB-10736, ORB-12718]
 ---
 
 # Project Learnings — Overview
 
-Retired by [ORB-10736]: the native subsystem has no replacement, and durable project rules now live in reviewed docs and the [workspace agent corpus](../../workspace-agent-corpus/1_overview.md).
+Retired by [ORB-10736]: the native subsystem has no replacement, and durable project rules now live in reviewed docs and the [workspace corpus](../../../agents/corpus/INDEX.md).
 
 Project learnings were a native Orbit resource that stored scoped project rules under
 `.orbit/learnings/` and delivered them to agents automatically. [ORB-10736] removed the
@@ -28,7 +28,7 @@ why it was removed is in [4_decisions.md](./4_decisions.md).
 Automatic scope-matched delivery did not justify a separate model, store, projections,
 lifecycle API, tool surface, dashboard and curation machinery. Durable guidance now lives
 in ordinary reviewed documentation and, for agent activities, the
-[workspace agent corpus](../../workspace-agent-corpus/1_overview.md).
+[workspace corpus](../../../agents/corpus/INDEX.md).
 
 ## 2. Core Concepts
 

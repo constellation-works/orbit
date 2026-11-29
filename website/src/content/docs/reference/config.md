@@ -896,25 +896,11 @@ The text view prints a `Tag instructions:` line per dispatch that received
 any. JSON exposes `tag_instructions` with state `observed`, `none` or
 `unavailable` (no audit evidence).
 
-## Agent corpus
+## Deprecated corpus setting
 
-Use `[workflow.agent_corpus]` to send an activity workspace knowledge with its
-prompt. Map exact activity names to one repository-relative corpus index:
-
-```toml
-[workflow.agent_corpus]
-agent_implement = "agent-guidance/corpus/INDEX.md"
-final_recovery = "agent-guidance/corpus/INDEX.md"
-```
-
-Unset by default, so no activity receives a corpus. You can map at most 32
-activities, and every entry must name the same index. Absolute paths and `..`
-are refused.
-
-Orbit reads the index at the run's base revision, keeps the rows whose
-`applies_to` matches the activity, omits resolved issues, and injects at most
-8 KiB, with a note when rows are left out. A claimed run uses the rows its
-owner captured.
+Existing `[workflow.agent_corpus]` tables load with a deprecation warning.
+Orbit no longer adds corpus guidance to activity prompts. Workspace-local
+pilot audits that use the legacy mapping can still locate their issue corpus.
 
 ## Review-skip tags
 

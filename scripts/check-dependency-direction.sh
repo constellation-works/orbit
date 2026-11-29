@@ -1733,9 +1733,7 @@ fi
 # [ORB-23015]: it reads tasks and their crew source back, so task show's
 # assignment readout and the provider-limit gate's experiment-pool check go
 # only through `TaskExperimentPort`, bound in `app::port`. `app::agent` reads
-# decision rules, task history, tasks and blobs through `task::base_revision`.
-# Task reaches it only through
-# `TaskCorpusPort`, implemented on `app::agent::TaskPort` and bound in `app::port`.
+# task data for agent reporting, so task cannot call it directly.
 task_upper_modules='job|tag_instructions'
 # Same-named methods on other types are not upper inherent methods; only
 # these exact lines are allowed: store reads through `stores().jobs()` and
@@ -1756,7 +1754,7 @@ if { [[ -n "$task_upper_paths" ]] && printf '%s\n' "$task_upper_paths"; } ||
 fi
 
 if ! super_chains_into "$app_src" task 'crate::app::agent|crate::app::codebase' named-path; then
-  echo "orbit-core task must reach app::agent and app::codebase only through task::TaskCorpusPort and task::TaskCodebasePort bound in app::port"
+  echo "orbit-core task must not reach app::agent and must reach app::codebase through task::TaskCodebasePort bound in app::port"
   fail=1
 fi
 

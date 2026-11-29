@@ -48,7 +48,6 @@ Open a file only when its condition holds; each stands alone.
 | Crews, human crews (`kind = "human"`), crew selection; every `orbit` command fails to load because a crew name contains `:` (repair the file by hand) | [configuration-crews](references/configuration-crews.md) |
 | Automatic per-draw effort (`<crew>@auto` bands, `workflow.auto_effort.*`): which pools accept it, verifying a resolved effort without dispatching | [configuration-auto-effort](references/configuration-auto-effort.md) |
 | Activity wall-clock timeouts, environment passthrough, filesystem profiles, executor definitions (host OS support, auth probes, inspection tools, shared Cargo-cache grants) | [configuration-execution](references/configuration-execution.md) |
-| Activity-scoped workspace knowledge: `[workflow.agent_corpus]`, `INDEX.md`, verifying `activity.agent_corpus_applied` | [configuration-agent-corpus](references/configuration-agent-corpus.md) |
 | Landed-delivery line classes (`workflow.test_paths`, `workflow.non_code_paths`); backfilling with `migrate --backfill-diff-stats` | [configuration-diff-classification](references/configuration-diff-classification.md) |
 | Tune workspace policy from evidence, steps 1–5: base branch, required validation, footprint locks, generated files, light delivery | [workspace-tuning-policy](references/workspace-tuning-policy.md) |
 | Tune crew routing (task types, complexity and purpose pools, draw policy), review layers, analytics and regression fix layers | [workspace-tuning-crews](references/workspace-tuning-crews.md) |

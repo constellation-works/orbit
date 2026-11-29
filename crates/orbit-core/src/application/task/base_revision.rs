@@ -1,7 +1,7 @@
 //! Repository reads pinned to a commit: the revision a run's worktree was cut
 //! from, the workspace's current base revision, and file and directory reads
-//! at a commit. Tag instructions, precedent auto-answer,
-//! experiment overlays and the agent corpus share them.
+//! at a commit. Tag instructions, precedent auto-answer and experiment
+//! overlays share them.
 //!
 //! They sit in `task` so task code reads them without climbing into a higher
 //! module; the run record comes through [`TaskJobPort::stored_run_state`].
@@ -18,7 +18,7 @@ impl OrbitRuntime {
     /// The commit the run's worktree was cut from, as its `worktree` step
     /// recorded it. A run with no recorded state falls back to this checkout's
     /// `HEAD`. An unreadable record does not: substituting `HEAD` would pin
-    /// corpus, tag-instruction and experiment reads to a different revision
+    /// tag-instruction and experiment reads to a different revision
     /// with no trace of the substitution.
     pub(crate) fn run_base_revision(&self, run_id: &str) -> Result<String, String> {
         let state = match self.stored_run_state(run_id) {
@@ -48,10 +48,7 @@ impl OrbitRuntime {
 
     /// The workspace's current base revision: its base branch as last
     /// fetched from `origin`, else the local branch, else this checkout's
-    /// `HEAD`. This is the pinned integration revision corpus injection
-    /// resolves through a run's recorded base; a caller with no run (such
-    /// as precedent auto-answer) pins to the same base this way, never to
-    /// the live working tree.
+    /// `HEAD`. Precedent auto-answer reads at this integration revision.
     pub(crate) fn workspace_base_revision(&self) -> Result<String, String> {
         let root = &self.paths().repo_root;
         let branch = self.workspace_base_branch();

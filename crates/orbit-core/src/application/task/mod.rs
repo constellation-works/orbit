@@ -17,7 +17,6 @@ pub(crate) mod contention;
 mod context_repair;
 mod context_widening;
 pub(crate) mod corpus_path;
-mod corpus_port;
 mod decision;
 mod decision_channel;
 mod desktop;
@@ -113,7 +112,6 @@ pub(crate) use blocked_recovery::{
     BLOCKED_TASK_TRIAGED_EVENT, TriageCandidacy, TriageTarget, triage_candidacy,
 };
 pub use contention::LockContentionReport;
-pub(crate) use corpus_port::TaskCorpusPort;
 pub(crate) use decision::DecisionHistoryMatches;
 #[cfg(feature = "test-support")]
 pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
@@ -133,9 +131,8 @@ pub use decision_raise::AgentDecisionRaise;
 #[cfg(feature = "test-support")]
 pub use decision_raise::raise_checkpoint::with_decision_raise_checkpoint;
 pub use decision_rules::{
-    ConsolidationAnswer, CorpusDecisionDocument, CorpusDecisionRule, CorpusDigest,
-    CorpusRuleStatus, ProposedCorpusDocument, citable_decision_rules, consolidate_decision_corpus,
-    corpus_content_digest, parse_decision_rules,
+    CorpusDecisionDocument, CorpusDecisionRule, CorpusDigest, CorpusRuleStatus,
+    citable_decision_rules, corpus_content_digest, parse_decision_rules,
 };
 pub(crate) use distributed_port::TaskDistributedPort;
 pub(crate) use distributed_port::execution_claim_phase_label;

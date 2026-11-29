@@ -24,7 +24,6 @@ mod channel_register;
 mod channel_revoke;
 mod channel_rotate_key;
 mod command;
-mod consolidate;
 mod digest;
 mod list;
 mod raise;

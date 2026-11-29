@@ -10,22 +10,18 @@ doc_role: design
 type: design
 summary: Derive issue priority from reviewed occurrence days and encode it in the order of schema-1 index rows.
 tags: [corpus-issue-recency]
-related_features: [workspace-agent-corpus]
 ---
 
 # Corpus Issue Recency — Design
 
-This design specifies how the corpus generator would rank issues by their
-latest recorded occurrence and how dispatch would consume that order. It builds
-on [the existing reviewed batch and outbox](../workspace-agent-corpus/2_design.md#4-deterministic-writes-and-reviewed-batches).
+This historical proposal describes a recency order for generated indexes and
+for the former activity dispatch reader.
 
 ## 1. Occurrence Source and Publication
 
-The source is the issue's reviewed `## Occurrences` section. Today
-`crates/orbit-core/src/app/agent/corpus_outbox.rs::recovery_corpus_appends`
-puts the UTC timestamp in the outbox entry's `date` field.
-`scripts/agent-corpus.py::materialize` writes that entry as fenced JSON with
-a stable identity marker. Reviewed imports also use Markdown tables with a
+The source is the issue's reviewed `## Occurrences` section. Historical
+imports may contain fenced JSON with a stable identity marker and a UTC
+timestamp in `date`. Reviewed imports also use Markdown tables with a
 `Date (UTC)` column, as in
 [the published-candidate issue](../../agents/corpus/issues/0006-candidate-adoption-refused.md#occurrences).
 Both representations contribute dates so an issue's historical rank carries
@@ -72,16 +68,14 @@ ties. Numbering and slugs retain their existing meaning, even if a backfilled
 issue has an early `first_seen` and a high number.
 
 The machine row prefix, exact JSON keys and schema marker
-`<!-- agent-corpus-schema: 1 -->` stay as defined by
-`crates/orbit-types/src/workflow/agent_corpus.rs::AgentCorpusRow`.
-The generator adds a separate line, `<!-- agent-corpus-issue-order: last-seen -->`.
-`crates/orbit-core/src/app/agent/corpus_outbox.rs::read_agent_corpus_rows`
-already ignores lines outside its row prefix after checking the schema marker.
+`<!-- agent-corpus-schema: 1 -->` would stay as emitted by the existing generator.
+The generator would add a separate line, `<!-- agent-corpus-issue-order: last-seen -->`.
+The former reader ignored lines outside its row prefix after checking the schema marker.
 See [the decision](./4_decisions.md#recency-in-schema-1-row-order).
 
 | Reader and pinned index | Dispatch behavior |
 | --- | --- |
-| Updated reader, index with the exact order marker | `read_agent_corpus_at` preserves generated row order and describes the issue order as latest recorded occurrence first. |
+| Updated reader, index with the exact order marker | The proposed reader preserves generated row order and describes the issue order as latest recorded occurrence first. |
 | Updated reader, index without the order marker | The reader uses the existing numbering check and descending-number sort for numbered issues. Unnumbered issues keep index order. |
 | Older reader with numbering support, index with the order marker | The reader ignores the marker, decodes every row and sorts numbered issues by descending number. Unnumbered issues follow the generated order. |
 | Older schema-1 reader that consumes rows as written, index with the order marker | The reader ignores the marker and follows the generated order. |
@@ -93,9 +87,7 @@ against an older pinned index. Regenerating with the old script removes the
 order marker and restores the old row order. Index freshness checks use the
 generator from the same checkout.
 
-Claim admission already uses this reader in
-`crates/orbit-core/src/application/tag_instructions.rs` and captures the
-selected rows and text. A claimed worker consumes that capture as recorded,
+The former claim admission captured the selected rows and text. A claimed worker consumes that capture as recorded,
 so the owner's reader determines the order. The captured row and receipt
 shapes stay compatible.
 
@@ -105,8 +97,7 @@ Dispatch keeps exact activity matching, excludes resolved issues and expands
 decisions to current rules using the existing reader. It processes eligible
 rows in order, with each decision document's current rule lines treated as
 one unit. It counts UTF-8 bytes for the introduction and whole rendered rows,
-and reserves space for the existing truncation notice within
-`crates/orbit-types/src/workflow/agent_corpus.rs::MAX_AGENT_CORPUS_BYTES`.
+and reserves space for the truncation notice within that budget.
 At the first eligible row that would exceed the budget, it omits that row
 and the entire remaining suffix, even if a later row would fit, and appends
 the notice. The rendered text and auditing use the same selected prefix.
@@ -123,8 +114,7 @@ can contain every issue.
 Extend the generator checks in `scripts/test-agent-corpus.py` to cover JSON
 and table dates, backdated replay, fallbacks and tie breaks. Assert that the
 visible table order stays stable and schema-1 row keys are identical. Exercise
-the marked and unmarked index through the dispatch fixture in
-`crates/orbit-core/tests/runtime/decision_precedent/numbered_document.rs`.
+the marked and unmarked index through the proposed reader.
 Use a fixture that exceeds the cap to show a low-numbered recurrence displaces
 a higher-numbered older issue. Include a first overflowing row followed by a
 smaller row to check the suffix rule, and verify that the previous reader can

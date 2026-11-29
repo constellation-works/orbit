@@ -7,7 +7,7 @@ owner: claude
 status: Draft
 feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
-related_features: [human-decision-channel, user-interface, orbit-search, workspace-agent-corpus]
+related_features: [human-decision-channel, user-interface, orbit-search]
 related_artifacts: [ORB-30021, ORB-30028, ORB-30029, ORB-30030]
 last_updated: 2026-11-29
 ---
@@ -78,8 +78,7 @@ Measured on ws_orbit on 2026-11-28, before ORB-30028, from `orbit.decision` acti
   whole record, and `limit` and `offset` on any listing with a closed state, so that listing
   is bounded (§2). §4 proposes the `decision` kind for `orbit.search`.
 - The reviewed decision corpus does not fill the gap. `docs/agents/corpus/decisions/0002-orbit-requests.md`
-  has held no entry since it was seeded on 2026-11-01
-  ([workspace-agent-corpus §4](../../workspace-agent-corpus/2_design.md#4-deterministic-writes-and-reviewed-batches)).
+  held no entry at the baseline.
 
 ## 1. What "decision" means here
 
@@ -90,8 +89,7 @@ resolution. Three neighbours share the word and are not shown:
 - A design decision is a titled entry in a feature's `4_decisions.md`. Its store, dashboard
   view and search index were retired by [ORB-10726].
 - A curated decision rule lives in the reviewed corpus and is the only thing that may be
-  cited as precedent or answer a request
-  ([workspace-agent-corpus §5](../../workspace-agent-corpus/2_design.md#5-curated-decision-rules)).
+  cited as precedent or answer a request. See [the decision channel design](../2_design.md).
 - A direction the operator gives in a chat session is not a request and is recorded
   outside Orbit.
 
@@ -261,9 +259,8 @@ question.
 
 - The view, the read route and the search kind are read-only. None of them can answer,
   reverse or re-open a request.
-- An earlier answer is evidence. It is not a rule, it is never injected into an activity,
-  and it never answers a request. Those remain the corpus rule path's alone
-  ([workspace-agent-corpus §6](../../workspace-agent-corpus/2_design.md#6-authority-and-library-boundary)).
+- An earlier answer serves as evidence. Automatic answers require a current corpus rule
+  explicitly approved by the operator.
 - The surfaces read task history. They do not read or write the corpus, and they write no
   history entry.
 

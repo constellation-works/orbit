@@ -297,7 +297,6 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             | DecisionVerb::Answer
             | DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
-            | DecisionVerb::Consolidate
             | DecisionVerb::Submit
             | DecisionVerb::Digest
             | DecisionVerb::ChannelRegister

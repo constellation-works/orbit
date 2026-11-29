@@ -619,10 +619,6 @@ pub(crate) const DEFAULT_SKILL_FILES: &[(&str, &str)] = &[
         include_str!("../../../assets/skills/orbit-setup/references/browser-checks.md"),
     ),
     (
-        "orbit-setup/references/configuration-agent-corpus.md",
-        include_str!("../../../assets/skills/orbit-setup/references/configuration-agent-corpus.md"),
-    ),
-    (
         "orbit-setup/references/configuration-auto-effort.md",
         include_str!("../../../assets/skills/orbit-setup/references/configuration-auto-effort.md"),
     ),

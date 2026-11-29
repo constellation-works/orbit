@@ -5,30 +5,25 @@ created_date: 2026-11-29
 updated_date: 2026-11-29
 last_validated: 2026-11-29
 status: Draft
-stage: designing
-next: Review the recency design before authorizing an implementation task.
+stage: parked
+next: The proposed dispatch consumer was removed.
 feature: corpus-issue-recency
 doc_role: overview
 type: design
-summary: Give recurring corpus issues priority within the dispatch budget while keeping older readers compatible.
+summary: Historical proposal to rank corpus issues by their latest reviewed occurrence.
 tags: [corpus-issue-recency]
-related_features: [workspace-agent-corpus]
 ---
 
 # Corpus Issue Recency — Overview
 
-An issue documented months ago can recur today and still fall below the 8 KiB
-dispatch cutoff. This design gives recent occurrences priority while preserving
-the numbered filenames and keeping the generated index readable by older Orbit
-binaries.
+The activity dispatch consumer was removed. This proposal remains as a record
+of the suggested recency order for generated indexes.
 
 ## 1. Motivation
 
 [ORB-30379] introduced corpus numbering. A number records when a document
-entered the corpus. Dispatch currently treats higher issue numbers as newer,
-so a recurrence leaves the issue's rank unchanged. The
-[Workspace Agent Corpus design](../workspace-agent-corpus/2_design.md#8-concerns-and-honest-limitations)
-records the gap.
+entered the corpus. The former dispatch reader treated higher issue numbers as newer,
+so a recurrence left the issue's rank unchanged.
 
 ## 2. Core Concepts
 

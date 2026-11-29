@@ -114,17 +114,6 @@ macro_rules! __orbit_test_host_dispatch {
                 None
             }
 
-            fn agent_corpus_for_activity(
-                &self,
-                _run_id: &str,
-                _activity_name: &str,
-            ) -> Result<
-                Option<fixture::orbit_types::workflow::AgentCorpusInjection>,
-                $crate::DispatchError,
-            > {
-                Ok(None)
-            }
-
             fn notices_for_agent_input(
                 &self,
                 _run_id: &str,

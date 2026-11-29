@@ -332,8 +332,7 @@ pub enum V2AuditEventKind {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         omitted_requirement_notes: Vec<String>,
     },
-    /// Generated workspace corpus rows delivered to one provider invocation.
-    /// The digest and pinned source identify the text; content stays out of audit.
+    /// Historical corpus injection receipt, retained to read existing audit logs.
     AgentCorpusApplied {
         step_id: String,
         activity_name: String,

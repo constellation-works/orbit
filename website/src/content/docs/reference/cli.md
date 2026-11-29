@@ -252,7 +252,6 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 | `orbit decision raise --task <id> --question <text> --options <json>` | [Raise a multiple-choice decision](/how-to/decision-channels/#decisions-an-agent-raises-on-a-human-task) on a human-crew task. |
 | `orbit decision reverse <id>` | Re-open a request that a precedent or a model answer settled. Operator only. |
 | `orbit decision rule-auto <rule> <on\|off>` | Turn auto on or off for one corpus rule. |
-| `orbit decision consolidate [--since <YYYY-MM-DD>]` | Propose corpus rule edits from human answers. Writes nothing. |
 | `orbit decision submit <id> <answer> --channel <channel> --token <token>` | Submit a human's answer through a registered decision channel. |
 | `orbit decision digest --channel <channel>` | Raise any missing approval requests for a channel and show its decision digest. |
 | `orbit decision channel register <channel> --human <human> --plugin <plugin>` \| `list` \| `revoke\|rotate-key <channel>` | Register, list, revoke and rotate this host's decision channels. |

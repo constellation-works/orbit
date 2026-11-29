@@ -427,9 +427,8 @@ pub(crate) fn prepare(
             );
         }
         if corpus_mapping::template_depends_on_corpus(&task.description, &task.tags) {
-            snapshot[AGENT_CORPUS_MAPPING] = corpus_mapping::effective_mapping(
-                runtime.tag_instruction_settings().agent_corpus(),
-            );
+            snapshot[AGENT_CORPUS_MAPPING] =
+                corpus_mapping::effective_mapping(runtime.legacy_pilot_corpus_mapping());
         }
         let creation = runtime
             .context_creation_state(&task)

@@ -21,8 +21,6 @@ mod candidate;
 
 mod ci_failure;
 
-mod corpus_outbox;
-
 mod crew_name;
 
 mod effort;
@@ -56,11 +54,16 @@ use serde_json::Value;
 
 use super::exec::{self, App, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::Core;
 use crate::application::vision_probe::VisionProbeReport;
+#[cfg(not(feature = "test-support"))]
+use attribution::Owner;
+#[cfg(not(feature = "test-support"))]
+use fact::Problem;
+use query::WindowBounds;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
+pub use super::tool_call::Input;
 pub use api::{
     agent_attribution, agent_by_type_scorecard, agent_detail_with_effort, agent_scorecard,
     agent_size_curves,
@@ -69,21 +72,15 @@ pub use ci_failure::CiFailureQuery;
 pub use effort_backfill::{ClaimedEffortBackfill, DispatchEffortBackfill};
 pub use fact::AgentFacts;
 pub use rank::{RankQuery, RankSeasons, agent_rank};
-
 // Crate-internal re-exports for sibling apps, units and adapters.
 #[cfg(not(feature = "test-support"))]
 pub(crate) use api::agent_scan;
-#[cfg(not(feature = "test-support"))]
-use attribution::Owner;
-pub(crate) use corpus_outbox::{TaskPort, agent_corpus_for_activity, read_agent_corpus_at};
 pub(crate) use effort::leaf_reported_effort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use effort_backfill::backfill_claimed_leaf_effort;
 pub(crate) use effort_backfill::backfill_dispatch_effort;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use fact::ExecutionMode;
-#[cfg(not(feature = "test-support"))]
-use fact::Problem;
 pub(crate) use fact::{review_gate_verdicts, task_execution_modes};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use hand::task_handled_by;
@@ -91,7 +88,6 @@ pub(crate) use hand::task_recorded_crews;
 pub(crate) use memory_evidence::{
     EvidenceSection, ModelEvidence, implementer_units_by_model, model_evidence,
 };
-use query::WindowBounds;
 
 // Integration-fixture re-exports behind the dev-only `test-support` feature.
 #[cfg(feature = "test-support")]

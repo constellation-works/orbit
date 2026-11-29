@@ -133,7 +133,6 @@ source scan, enforces the runtime direction.
 | Task-owned ports to job, review, distributed, sweep_filing and workspace_auto | `crates/orbit-core/src/application/task/*_port.rs`, implemented in each module's `task_port.rs` | [ORB-17936] |
 | Task-owned notice closure on done | `crates/orbit-core/src/application/task/notice_port.rs` (`TaskNoticePort`), implemented in `app/notice/close.rs` and bound in `app/port.rs` | [ORB-23017] |
 | Task-owned checkpoint cost projection | `crates/orbit-core/src/application/task/evolution_port.rs` (`TaskEvolutionPort`), implemented in `app/evolution/ledger.rs` and bound in `app/port.rs` | [ORB-23018] |
-| Task-owned corpus appends and digest | `crates/orbit-core/src/application/task/corpus_port.rs` (`TaskCorpusPort`), implemented in `agent_corpus.rs` | [ORB-23421] |
 | Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/application/task/{base_revision,executor_host_os}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `job/crew_pools/host_os_wait.rs` | [ORB-22289], [ORB-28395] |
 | Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` at the crate root and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
 | Job review-admission hook | `crates/orbit-core/src/application/job/review_hook.rs` | [ORB-17924] |
@@ -348,22 +347,11 @@ moved the backlog forecast out of `task` to its own place in the order:
   revision checks, owner fencing and closure timing stay in `notice`, and
   `close_notice`, `run_notice_closure_tick` and the other public notice
   APIs are unchanged [ORB-23017].
-- **Corpus appends and digest.** `agent_corpus` sits outside the order, above
-  `task`: it reads decision rules, task history and tasks back, and reads
-  blobs through `task::base_revision`. Task's decision-answer append,
-  precedent digest and final-recovery appends go only through
-  `task::TaskCorpusPort` (`task_corpus_append_for_decision`,
-  `task_corpus_digest_at_revision`, `task_corpus_appends_for_recovery`),
-  which `agent_corpus` implements on `OrbitRuntime` in `agent_corpus.rs` by
-  forwarding to its inherent methods. The decision append stays inside the
-  same task-history update and the recovery appends stay before the recovery
-  mutation. The guard's `task` upper-module list includes `agent_corpus`
-  [ORB-23421].
 - **Guard.** `scripts/check-dependency-direction.sh`, run by
   `make ci-guards`, fails when `task` names `automation`, when `task` names
   `job`, `review`, `distributed`, `pull_drain`, `admission`, `sweep_filing`,
   `workspace_auto`, `backlog_forecast`, `experiment`, `search`, `notice`,
-  `evolution` or `agent_corpus` by path, grouped tree or `super::` chain,
+  `evolution` or `app::agent` by path, grouped tree or `super::` chain,
   when `job` names `distributed`, `pull_drain`, `admission`, `automation`,
   `review`, `sweep_filing`, `workspace_auto` or `experiment` the same ways, and when either calls an
   inherent `OrbitRuntime` method one of those modules defines on any
@@ -503,8 +491,8 @@ reads commit-pinned repository files through its own `task::base_revision`
 list names `tag_instructions`; its single-file module's inherent names are
 derived like a directory module's. `tag_instructions` re-exports `commit_at`
 and `read_blob_at` as a compatibility shim for experiment overlays;
-re-pointing them and retiring the shim is a follow-up. The agent corpus
-reads blobs through `task::base_revision` directly [ORB-23421].
+re-pointing them and retiring the shim is a follow-up. Precedent auto-answer
+reads blobs through `task::base_revision` directly.
 `experiment` sits above this module: its overlays read `LazyRevision`,
 `TagInstructionFailure` and `read_blob_at`, and call `claim_base_revision`.
 Selection reaches live overlays only through
@@ -595,17 +583,6 @@ deduplication and persisted occurrences stay unchanged, as does the
 `reconcile_evolution_checkpoint` replay path for interrupted ingestion. The
 guard refuses `application/task` paths referencing `app::evolution`.
 
-`agent_corpus` (the workspace agent corpus) sits outside the order but above
-`task` [ORB-23421]. It reads decision rules, task history and tasks back, and
-reads blobs through `task::base_revision` instead of the `tag_instructions`
-shim. Task's decision-answer append, precedent digest and final-recovery
-appends go only through `task::TaskCorpusPort`, which `agent_corpus`
-implements on `OrbitRuntime` in `agent_corpus.rs` by forwarding to its
-inherent methods, whose names stay for their other callers. The guard's
-`task` upper-module list names `agent_corpus`, so a path, grouped tree,
-`super::` chain or call to a corpus-defined inherent method from `task` is
-refused.
-
 The remaining back-edges among the unordered modules (`resident`,
 `experiment`, `codebase`) and the rest of the application still keep the
 core strongly connected component and await a later audit. [ORB-22708] cut
@@ -647,7 +624,7 @@ the lower modules’ direct edges into `landing`.
 - [ORB-23018] — cut task's post-commit checkpoint cost projection through `task::TaskEvolutionPort`, implemented by `evolution`, and added `evolution` to the guarded `task` upper modules without changing ingestion or replay.
 - [ORB-23019] — cut tag instructions' overlay query through `tag_instructions::TagInstructionExperimentPort`, implemented by `experiment`, and guarded the single-file module's paths and inherent calls into `experiment` while leaving the helper reads legal.
 - [ORB-23334] — cut automation's catalog, history, dedupe and mint reads into `auto_tasks` through `automation::AutomationAutoTaskPort`, implemented by `auto_tasks`, and guarded automation paths and inherent calls into `auto_tasks`.
-- [ORB-23421] — cut task's corpus back-edge through `task::TaskCorpusPort`, implemented by `agent_corpus`, re-pointed its blob reads at `task::base_revision`, and added `agent_corpus` to the guarded `task` upper modules.
+- [ORB-23421] — moved pinned repository reads into `task::base_revision`.
 - [ORB-24042] — gave the delivery-leaf job ids one owner in `orbit-types`.
 - [ORB-24781] — moved the job-run audit writer, worker-exit evidence reads and run-definition reads from `job/pipeline` into `job/run`, so `run` sits below `pipeline`, and guarded the direction.
 - [ORB-24832] — made the `job/run` dependency guard run a grouped `use` tree to its semicolon, so a nested group ahead of `pipeline` cannot hide the import.

@@ -411,9 +411,6 @@ pub(super) fn decision_fields(
             runtime.set_decision_rule_auto(&rule, auto, &operator())?;
             Ok(Outcome::Answer(json!({ "rule": rule, "auto": auto })))
         }
-        DecisionVerb::Consolidate => runtime
-            .consolidate_decision_precedent(fields.get("since").and_then(Value::as_str))
-            .map(Outcome::Answer),
         DecisionVerb::ChannelList => runtime.list_decision_channels().map(Outcome::Channels),
         DecisionVerb::ChannelRegister
         | DecisionVerb::ChannelRevoke

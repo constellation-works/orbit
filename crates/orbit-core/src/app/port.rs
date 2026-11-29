@@ -5,18 +5,18 @@
 //! under its port name and asserts at compile time that it satisfies the trait.
 
 use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
+use crate::app::codebase;
 use crate::app::resident::ResidentRoutineStatusPort;
 use crate::app::review::{
     ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
 };
-use crate::app::{agent, codebase};
 use crate::application::job::{
     JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
     JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::application::tag_instructions::TagInstructionExperimentPort;
 use crate::application::task::{
-    TaskAutomationPort, TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort,
+    TaskAutomationPort, TaskCodebasePort, TaskDistributedPort, TaskEvolutionPort,
     TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
     TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
@@ -138,8 +138,6 @@ const _: () = {
 };
 
 // Compile-time proof that each bound implementor satisfies its port trait.
-const _: for<'a> fn(&'a TaskCorpus<'a>) -> &'a dyn TaskCorpusPort = |port| port;
-
 const _: for<'a> fn(&'a TaskCodebase<'a>) -> &'a dyn TaskCodebasePort = |port| port;
 
 const _: for<'a> fn(&'a ReviewCandidateSize<'a>) -> &'a dyn ReviewCandidateSizePort = |port| port;
@@ -155,9 +153,6 @@ impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {
         landing::dispatch_recorded_authority(self.0);
     }
 }
-
-/// Binds `task`'s [`TaskCorpusPort`] to `app::agent`'s implementation.
-pub(crate) type TaskCorpus<'a> = agent::TaskPort<'a>;
 
 /// Binds `task`'s [`TaskCodebasePort`] to `app::codebase`'s implementation.
 pub(crate) type TaskCodebase<'a> = codebase::TaskPort<'a>;

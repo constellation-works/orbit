@@ -633,11 +633,8 @@ class RelativeImportTests(unittest.TestCase):
             "../app/notice/authority.rs": "use crate::application::task::TaskRecords;\n",
         }, rejected=False)
 
-    def test_task_reaches_agent_corpus_only_through_its_port(self):
-        # [ORB-23421] Task must reach the agent corpus (now in `app::agent`)
-        # only through `TaskCorpusPort` bound in `app::port`: the corpus reads
-        # decision rules, task history and tasks back, so a direct path into
-        # `app::agent` would close a cycle.
+    def test_task_cannot_reach_app_agent(self):
+        # The app reads from task, so a direct path back would close a cycle.
         for rows in (
             [("task/decision/answering.rs", "use crate::app::agent::Probe;\n")],
             [("task/probe.rs", "use crate::app::{\n    agent::Probe,\n};\n")],
@@ -645,16 +642,6 @@ class RelativeImportTests(unittest.TestCase):
              ("task/decision/probe.rs", "use super::super::super::super::app::{agent::Probe};\n")],
         ):
             self.check_rows(rows, rejected=True)
-        self.check_files({
-            "task/corpus_port.rs":
-                "pub(crate) trait TaskCorpusPort {\n"
-                "    fn task_corpus_append_for_decision(&self);\n}\n",
-            "task/decision/answering.rs":
-                "use crate::application::task::TaskCorpusPort;\n"
-                "impl OrbitRuntime {\n    pub(crate) fn drive_task(&self) {\n"
-                "        crate::app::port::TaskCorpus { rt: self }.task_corpus_append_for_decision();\n"
-                "    }\n}\n",
-        }, rejected=False)
 
     def test_lower_modules_cannot_reach_workspace_auto(self):
         lowers = ("contracts", "task", "job", "../app/automation", "../app/review", "../unit/distributed",

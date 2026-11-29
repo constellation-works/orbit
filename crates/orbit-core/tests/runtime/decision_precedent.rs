@@ -1,5 +1,4 @@
-//! Curated decision rules: consolidation proposes markdown and writes nothing,
-//! and only an operator-approved current auto rule answers a matching request.
+//! Only an operator-approved current rule can answer a matching request.
 
 mod numbered_document;
 
@@ -7,8 +6,7 @@ use std::path::PathBuf;
 
 use orbit_common::OrbitError;
 use orbit_core::application::task::{
-    ConsolidationAnswer, CorpusDecisionDocument, CorpusDigest, CorpusRuleStatus, TaskAddParams,
-    citable_decision_rules, consolidate_decision_corpus, corpus_content_digest,
+    CorpusDigest, TaskAddParams, citable_decision_rules, corpus_content_digest,
     parse_decision_rules,
 };
 use orbit_core::runtime::OrbitRuntime;
@@ -183,413 +181,21 @@ fn digest_of(name: &str, digest: &str) -> CorpusDigest {
     }
 }
 
-fn document(markdown: &str) -> CorpusDecisionDocument {
-    CorpusDecisionDocument {
-        path: "decisions/pricing.md".into(),
-        markdown: markdown.into(),
-    }
-}
-
-fn answer(task: &str, option: &str, date: &str) -> ConsolidationAnswer {
-    ConsolidationAnswer {
-        task_id: task.into(),
-        topic: "pricing/sign-off".into(),
-        question: "Which price do we ship?".into(),
-        answer_id: option.into(),
-        note: Some("Ship the chosen price.".into()),
-        answered_on: date.into(),
-    }
-}
-
-fn resulting_rules(
-    original: &str,
-    proposals: &[orbit_core::application::task::ProposedCorpusDocument],
-) -> Vec<orbit_core::application::task::CorpusDecisionRule> {
-    let markdown = proposals
-        .iter()
-        .find(|proposal| proposal.path == "decisions/pricing.md")
-        .map(|proposal| proposal.markdown.as_str())
-        .unwrap_or(original);
-    parse_decision_rules(markdown)
-}
-
 #[test]
-fn consolidation_supersedes_contradictions_and_marks_stale_rules() {
+fn precedent_requires_a_current_unexpired_rule_and_matching_digests() {
     let digest = corpus_content_digest(b"pub fn price() {}\n");
-    let current = rule_doc("1", "current", FUTURE, true, &digest);
-    let before = current.clone();
-    let documents = [document(&current)];
-
-    let contradicted = consolidate_decision_corpus(
-        &documents,
-        &[answer("T-2", "2", "2026-10-01")],
-        &[digest_of("src/lib.rs", &digest)],
-        TODAY,
-    );
-    assert_eq!(
-        documents[0].markdown, before,
-        "consolidation must not edit the input"
-    );
-    let rules = resulting_rules(&current, &contradicted);
-    let kept = rules.iter().find(|rule| rule.id == "sign-off").unwrap();
-    assert_eq!(kept.status, CorpusRuleStatus::Current);
-    assert_eq!(kept.answer, "2");
-    assert!(!kept.auto);
-    assert!(kept.auto_set_by.is_none());
-    assert!(kept.citations.iter().any(|citation| citation.task == "T-2"));
-    let superseded = rules
-        .iter()
-        .find(|rule| rule.status == CorpusRuleStatus::Superseded)
-        .unwrap();
-    assert!(superseded.id.starts_with("sign-off--superseded-"));
-    assert!(!superseded.auto);
-    assert!(superseded.auto_set_by.is_none());
-
-    let agreed = consolidate_decision_corpus(
-        &documents,
-        &[answer("T-3", "1", "2026-10-02")],
-        &[digest_of("src/lib.rs", &digest)],
-        TODAY,
-    );
-    let agreed_rules = resulting_rules(&current, &agreed);
-    let agreed_rule = agreed_rules
-        .iter()
-        .find(|rule| rule.id == "sign-off")
-        .unwrap();
-    assert_eq!(agreed_rule.status, CorpusRuleStatus::Current);
-    assert!(agreed_rule.auto);
-    assert_eq!(agreed_rule.auto_set_by.as_deref(), Some("operator"));
-    assert!(
-        agreed_rule
-            .citations
-            .iter()
-            .any(|citation| citation.task == "T-3")
-    );
-
-    let drifted = consolidate_decision_corpus(
-        &documents,
-        &[],
-        &[digest_of("src/lib.rs", "different")],
-        TODAY,
-    );
-    let drifted_rules = resulting_rules(&current, &drifted);
-    assert_eq!(
-        drifted_rules
-            .iter()
-            .find(|rule| rule.id == "sign-off")
-            .unwrap()
-            .status,
-        CorpusRuleStatus::Stale
-    );
-
-    let expired = rule_doc("1", "current", "2020-01-01", true, &digest);
-    let aged = consolidate_decision_corpus(
-        &[document(&expired)],
-        &[],
-        &[digest_of("src/lib.rs", &digest)],
-        TODAY,
-    );
-    let aged_rules = resulting_rules(&expired, &aged);
-    assert_eq!(
-        aged_rules
-            .iter()
-            .find(|rule| rule.id == "sign-off")
-            .unwrap()
-            .status,
-        CorpusRuleStatus::Stale
-    );
-
-    let already = rule_doc("1", "superseded", "2020-01-01", false, &digest);
-    let stayed = consolidate_decision_corpus(
-        &[document(&already)],
-        &[answer("T-4", "2", "2026-10-03")],
-        &[digest_of("src/lib.rs", &digest)],
-        TODAY,
-    );
-    let stayed_rules = resulting_rules(&already, &stayed);
-    assert!(
-        stayed_rules
-            .iter()
-            .all(|rule| rule.id != "sign-off" || rule.status == CorpusRuleStatus::Superseded)
-    );
-    assert!(
-        stayed_rules
-            .iter()
-            .all(|rule| rule.status == CorpusRuleStatus::Superseded)
-    );
-
-    let fresh = consolidate_decision_corpus(&[], &[answer("T-5", "1", "2026-10-04")], &[], TODAY);
-    let created = fresh
-        .iter()
-        .find(|proposal| proposal.path == "decisions/pricing.md")
-        .unwrap();
-    let created_rules = parse_decision_rules(&created.markdown);
-    assert_eq!(created_rules.len(), 1);
-    assert_eq!(created_rules[0].status, CorpusRuleStatus::Current);
-    assert!(!created_rules[0].auto);
-    assert!(created_rules[0].auto_set_by.is_none());
-    assert!(created.markdown.contains("## Scope"));
-    assert!(created.markdown.contains("## Entries"));
-
-    let citable = citable_decision_rules(&current, TODAY, &[digest_of("src/lib.rs", &digest)]);
-    assert_eq!(citable.len(), 1);
-    assert!(citable_decision_rules(&current, TODAY, &[digest_of("src/lib.rs", "nope")]).is_empty());
-    assert!(
-        citable_decision_rules(&expired, TODAY, &[digest_of("src/lib.rs", &digest)]).is_empty()
-    );
-    assert!(
-        citable_decision_rules(
-            &rule_doc("1", "stale", FUTURE, true, &digest),
-            TODAY,
-            &[digest_of("src/lib.rs", &digest)]
-        )
-        .is_empty()
-    );
-    assert!(
-        citable_decision_rules(
-            &rule_doc("1", "superseded", FUTURE, true, &digest),
-            TODAY,
-            &[digest_of("src/lib.rs", &digest)]
-        )
-        .is_empty()
-    );
-}
-
-#[test]
-fn replayed_answers_do_not_refresh_authority_but_fresh_ones_do() {
-    let old = corpus_content_digest(b"old\n");
-    let new = corpus_content_digest(b"new\n");
-    let mut doc = rule_doc("1", "current", FUTURE, true, &old);
-    doc = doc
-        .replace("task: \"T-1\"", "task: \"TEST-1\"")
-        .replace("2026-01-01", "2026-10-01");
-    let documents = [document(&doc)];
-    let digests = [digest_of("src/lib.rs", &new)];
-    let today = "2026-11-01";
-
-    // The default history replay includes the already cited answer.
-    let replay = consolidate_decision_corpus(
-        &documents,
-        &[answer("TEST-1", "1", "2026-10-01")],
-        &digests,
-        today,
-    );
-    let rules = resulting_rules(&doc, &replay);
-    assert_eq!(rules.len(), 1);
-    assert_eq!(rules[0].status, CorpusRuleStatus::Stale);
-    assert_eq!(rules[0].citations.len(), 1);
-    assert_eq!(rules[0].depends_on[0].digest, old);
-    assert!(citable_decision_rules(&replay[0].markdown, today, &digests).is_empty());
-
-    // A fresh human confirmation does refresh it.
-    let fresh = consolidate_decision_corpus(
-        &documents,
-        &[
-            answer("TEST-1", "1", "2026-10-01"),
-            answer("TEST-9", "1", "2026-10-31"),
-        ],
-        &digests,
-        today,
-    );
-    let rules = resulting_rules(&doc, &fresh);
-    assert_eq!(rules[0].status, CorpusRuleStatus::Current);
-    assert_eq!(rules[0].citations.len(), 2);
-    assert_eq!(rules[0].depends_on[0].digest, new);
-    assert!(rules[0].auto);
-    assert_eq!(
-        citable_decision_rules(&fresh[0].markdown, today, &digests).len(),
-        1
-    );
-
-    // Replaying an older answer after a later one superseded it changes nothing.
-    let contradicted = consolidate_decision_corpus(
-        &documents,
-        &[answer("TEST-2", "2", "2026-10-05")],
-        &[digest_of("src/lib.rs", &old)],
-        today,
-    );
-    let after = contradicted[0].markdown.clone();
-    let again = consolidate_decision_corpus(
-        &[document(&after)],
-        &[
-            answer("TEST-1", "1", "2026-10-01"),
-            answer("TEST-2", "2", "2026-10-05"),
-        ],
-        &[digest_of("src/lib.rs", &old)],
-        today,
-    );
-    assert!(again.is_empty(), "idempotent replay proposes nothing");
-}
-
-#[test]
-fn partial_history_replay_preserves_a_newer_curated_answer_and_authority() {
-    let old = corpus_content_digest(b"old\n");
-    let current = corpus_content_digest(b"current\n");
-    let cited_t2 = |review_by: &str| {
-        rule_doc("2", "current", review_by, true, &old)
-            .replace("task: \"T-1\"", "task: \"T-2\"")
-            .replace("date: \"2026-01-01\"", "date: \"2026-10-05\"")
-    };
-    let history = [
-        answer("T-1", "1", "2026-10-01"),
-        answer("T-2", "2", "2026-10-05"),
-    ];
-
-    let healthy = cited_t2(FUTURE);
-    let healthy_docs = [document(&healthy)];
-    let unchanged = consolidate_decision_corpus(
-        &healthy_docs,
-        &history,
-        &[digest_of("src/lib.rs", &old)],
-        TODAY,
-    );
-    let healthy_rules = resulting_rules(&healthy, &unchanged);
-    let rule = healthy_rules
-        .iter()
-        .find(|rule| rule.id == "sign-off")
-        .unwrap();
-    assert_eq!(rule.answer, "2");
-    assert_eq!(rule.status, CorpusRuleStatus::Current);
-    assert_eq!(rule.review_by, FUTURE);
-    assert_eq!(rule.depends_on[0].digest, old);
-    assert!(rule.auto);
-    assert_eq!(rule.auto_set_by.as_deref(), Some("operator"));
-    assert!(rule.citations.iter().any(|citation| {
-        citation.task == "T-2" && citation.date == "2026-10-05" && citation.option == "2"
-    }));
-    assert!(unchanged.is_empty(), "replaying partial history is a no-op");
-
-    let current_without_t2 = cited_t2(FUTURE)
-        .replace("task: \"T-2\"", "task: \"T-0\"")
-        .replace("date: \"2026-10-05\"", "date: \"2026-09-30\"");
-    let superseded_t2 = cited_t2(FUTURE)
-        .split_once("## Rules\n\n")
-        .unwrap()
-        .1
-        .replace(
-            "id: \"sign-off\"",
-            "id: \"sign-off--superseded-2026-10-05\"",
-        )
-        .replace("status: \"current\"", "status: \"superseded\"")
-        .replace("auto: true\nauto_set_by: \"operator\"", "auto: false");
-    let with_superseded_t2 = format!("{current_without_t2}{superseded_t2}");
-    let replay_with_superseded_t2 = consolidate_decision_corpus(
-        &[document(&with_superseded_t2)],
-        &history,
-        &[digest_of("src/lib.rs", &old)],
-        TODAY,
-    );
-    assert!(
-        replay_with_superseded_t2.is_empty(),
-        "a later citation in superseded history protects the current choice"
-    );
-    let rules = resulting_rules(&with_superseded_t2, &replay_with_superseded_t2);
-    assert_eq!(
-        rules
-            .iter()
-            .find(|rule| rule.id == "sign-off")
-            .unwrap()
-            .answer,
-        "2"
-    );
-    let superseded = rules
-        .iter()
-        .find(|rule| rule.status == CorpusRuleStatus::Superseded)
-        .unwrap();
-    assert!(superseded.id.starts_with("sign-off--superseded-"));
-    assert!(superseded.citations.iter().any(|citation| {
-        citation.task == "T-2" && citation.date == "2026-10-05" && citation.option == "2"
-    }));
-
-    for (label, review_by, digests) in [
-        ("drifted", FUTURE, vec![digest_of("src/lib.rs", &current)]),
-        ("expired", "2020-01-01", vec![digest_of("src/lib.rs", &old)]),
-    ] {
-        let source = cited_t2(review_by);
-        let proposals =
-            consolidate_decision_corpus(&[document(&source)], &history, &digests, TODAY);
-        assert_eq!(proposals.len(), 1, "the {label} rule remains stale");
-        let rules = resulting_rules(&source, &proposals);
-        let rule = rules.iter().find(|rule| rule.id == "sign-off").unwrap();
-        assert_eq!(rule.answer, "2", "the {label} rule keeps its choice");
-        assert_eq!(rule.status, CorpusRuleStatus::Stale);
-        assert_eq!(
-            rule.review_by, review_by,
-            "the {label} review date is unchanged"
-        );
-        assert_eq!(
-            rule.depends_on[0].digest, old,
-            "the {label} digest is unchanged"
-        );
-        assert!(rule.auto, "the {label} operator setting is preserved");
-        assert_eq!(rule.auto_set_by.as_deref(), Some("operator"));
-        assert!(rule.citations.iter().any(|citation| {
-            citation.task == "T-2" && citation.date == "2026-10-05" && citation.option == "2"
-        }));
-        assert!(
-            citable_decision_rules(&proposals[0].markdown, TODAY, &digests).is_empty(),
-            "the {label} rule cannot be cited"
-        );
-        let replay = consolidate_decision_corpus(
-            &[document(&proposals[0].markdown)],
-            &history,
-            &digests,
-            TODAY,
-        );
-        assert!(
-            replay.is_empty(),
-            "replaying the {label} rule is idempotent"
-        );
-    }
-}
-
-#[test]
-fn a_bare_unique_rule_id_updates_its_existing_topic_file() {
-    let digest = corpus_content_digest(b"pub fn price() {}\n");
-    let doc = rule_doc("1", "current", FUTURE, false, &digest);
-    let documents = [document(&doc)];
     let digests = [digest_of("src/lib.rs", &digest)];
-    let mut bare = answer("T-2", "2", "2026-10-02");
-    bare.topic = "sign-off".into();
-
-    let proposals = consolidate_decision_corpus(&documents, &[bare.clone()], &digests, TODAY);
-    assert_eq!(proposals.len(), 1);
-    assert_eq!(proposals[0].path, "decisions/pricing.md");
-    let rules = parse_decision_rules(&proposals[0].markdown);
-    let current: Vec<_> = rules
-        .iter()
-        .filter(|rule| rule.status == CorpusRuleStatus::Current)
-        .collect();
-    assert_eq!(current.len(), 1);
-    assert_eq!(current[0].id, "sign-off");
-    assert_eq!(current[0].answer, "2");
-    assert!(
-        rules
-            .iter()
-            .any(|rule| rule.status == CorpusRuleStatus::Superseded && rule.answer == "1")
-    );
-
-    // A new bare topic still creates its own file.
-    let mut fresh = bare.clone();
-    fresh.topic = "brand-new".into();
-    let created = consolidate_decision_corpus(&documents, &[fresh], &digests, TODAY);
-    assert!(
-        created
-            .iter()
-            .any(|proposal| proposal.path == "decisions/brand-new.md")
-    );
-
-    // An id held by two files is ambiguous and keeps the `topic/topic` default.
-    let other = CorpusDecisionDocument {
-        path: "decisions/other.md".into(),
-        markdown: doc.clone(),
-    };
-    let ambiguous = consolidate_decision_corpus(&[document(&doc), other], &[bare], &digests, TODAY);
-    assert!(
-        ambiguous
-            .iter()
-            .any(|proposal| proposal.path == "decisions/sign-off.md")
-    );
+    let current = rule_doc("1", "current", FUTURE, true, &digest);
+    assert_eq!(citable_decision_rules(&current, TODAY, &digests).len(), 1);
+    assert!(citable_decision_rules(&current, TODAY, &[]).is_empty());
+    for (status, review_by) in [
+        ("current", "2026-10-30"),
+        ("stale", FUTURE),
+        ("superseded", FUTURE),
+    ] {
+        let markdown = rule_doc("1", status, review_by, true, &digest);
+        assert!(citable_decision_rules(&markdown, TODAY, &digests).is_empty());
+    }
 }
 
 fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
@@ -811,26 +417,10 @@ fn an_operator_approved_auto_rule_answers_and_can_be_reversed() {
             Some("cli".into()),
         )
         .unwrap();
-    let proposal = fx.runtime.consolidate_decision_precedent(None).unwrap();
-    assert_eq!(fx.rule_bytes(), bytes, "consolidate writes no corpus file");
-    assert!(proposal["count"].as_u64().unwrap() >= 1, "{proposal}");
-    let markdown = proposal["proposals"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["path"] == "docs/agents/corpus/decisions/pricing.md")
-        .unwrap()["markdown"]
-        .as_str()
-        .unwrap();
-    let proposed = parse_decision_rules(markdown);
-    let current = proposed.iter().find(|rule| rule.id == "sign-off").unwrap();
-    assert_eq!(current.answer, "2");
-    assert_eq!(current.status, CorpusRuleStatus::Current);
-    assert!(!current.auto, "consolidation must not set auto");
-    assert!(
-        proposed
-            .iter()
-            .any(|rule| rule.status == CorpusRuleStatus::Superseded)
+    assert_eq!(
+        fx.rule_bytes(),
+        bytes,
+        "a human answer leaves reviewed rules unchanged"
     );
 }
 
@@ -1096,19 +686,6 @@ fn rule_edits_preserve_unparsed_content_and_crlf() {
         .set_decision_rule_auto("pricing/sign-off", false, "human:operator")
         .unwrap();
     assert_eq!(String::from_utf8(fx.rule_bytes()).unwrap(), original);
-
-    let proposals = consolidate_decision_corpus(
-        &[document(&original)],
-        &[],
-        &[digest_of("src/lib.rs", &digest)],
-        TODAY,
-    );
-    assert_eq!(proposals.len(), 1);
-    assert!(proposals[0].markdown.contains("Prose café stays.\r\n\r\n```yaml\r\nid: bad\r\nstatus: typo\r\n```\r\n\r\n## Later\r\nFin.\r\n"));
-    assert_eq!(
-        parse_decision_rules(&proposals[0].markdown)[0].status,
-        CorpusRuleStatus::Stale
-    );
 }
 
 fn unclosed_final_rule_fence_stays_parseable_after_edits() {
@@ -1154,92 +731,6 @@ fn unclosed_final_rule_fence_stays_parseable_after_edits() {
     );
     assert_eq!(parse_decision_rules(&rewritten_crlf).len(), 1);
     assert!(parse_decision_rules(&rewritten_crlf)[0].auto);
-
-    // Consolidation of the stale EOF-terminated rule proposes parseable
-    // markdown with no nested fence, preserving unrelated bytes.
-    let closed_stale = rule_doc("1", "current", "2020-01-01", false, &digest);
-    let unclosed_stale = closed_stale
-        .strip_suffix("```\n")
-        .expect("rule_doc ends with a closing fence")
-        .to_string();
-    for input in [
-        unclosed_stale.clone(),
-        unclosed_stale.trim_end_matches('\n').to_string(),
-        unclosed_stale.replace('\n', "\r\n"),
-    ] {
-        assert_eq!(parse_decision_rules(&input).len(), 1);
-        let proposals = consolidate_decision_corpus(
-            &[document(&input)],
-            &[],
-            &[digest_of("src/lib.rs", &digest)],
-            TODAY,
-        );
-        assert_eq!(proposals.len(), 1, "input: {input:?}");
-        let proposed = &proposals[0].markdown;
-        let rules = parse_decision_rules(proposed);
-        assert_eq!(rules.len(), 1, "proposed: {proposed}");
-        assert_eq!(rules[0].status, CorpusRuleStatus::Stale);
-        assert_eq!(proposed.matches("```yaml").count(), 1, "{proposed}");
-        assert!(proposed.contains("# Pricing"), "{proposed}");
-    }
-
-    // A fresh EOF-terminated rule is not nested either: any proposal
-    // remains parseable to the same single rule.
-    let fresh = consolidate_decision_corpus(
-        &[document(&unclosed)],
-        &[],
-        &[digest_of("src/lib.rs", &digest)],
-        TODAY,
-    );
-    let fresh_rules = resulting_rules(&unclosed, &fresh);
-    assert_eq!(fresh_rules.len(), 1);
-    assert_eq!(fresh_rules[0].status, CorpusRuleStatus::Current);
-    if let Some(proposal) = fresh.first() {
-        assert_eq!(proposal.markdown.matches("```yaml").count(), 1);
-    }
-}
-
-fn consolidate_cursor_day_still_picks_up_answers_recorded_later_that_day() {
-    // A run saves the UTC date it runs on as the cursor. The cursor is
-    // inclusive, so an answer recorded later on that UTC day must still be
-    // proposed by the next run that reads from the cursor.
-    let fx = Fixture::new();
-    let digest = corpus_content_digest(b"pub fn price() {}\n");
-    fx.write_rules_committed(&rule_doc("1", "current", FUTURE, false, &digest));
-    let cursor = chrono::Utc::now()
-        .date_naive()
-        .format("%Y-%m-%d")
-        .to_string();
-
-    let task = fx.task("Answered on the cursor day");
-    let open = fx
-        .raise(raise_input(
-            &task,
-            "Which price do we ship?",
-            Some("pricing/sign-off"),
-        ))
-        .unwrap();
-    fx.operator()
-        .answer_decision_request_as_human(
-            open["id"].as_str().unwrap(),
-            "2",
-            Some("Ship a different price.".into()),
-            "human:operator".into(),
-            Some("cli".into()),
-        )
-        .unwrap();
-
-    let picked = fx
-        .runtime
-        .consolidate_decision_precedent(Some(&cursor))
-        .unwrap();
-    assert!(picked["count"].as_u64().unwrap() >= 1, "{picked}");
-
-    let skipped = fx
-        .runtime
-        .consolidate_decision_precedent(Some("2999-12-31"))
-        .unwrap();
-    assert_eq!(skipped["count"], 0, "{skipped}");
 }
 
 crate::scenario_table!(
@@ -1251,5 +742,4 @@ crate::scenario_table!(
     bare_rule_id_in_two_files_does_not_auto_answer,
     rule_edits_preserve_unparsed_content_and_crlf,
     unclosed_final_rule_fence_stays_parseable_after_edits,
-    consolidate_cursor_day_still_picks_up_answers_recorded_later_that_day,
 );

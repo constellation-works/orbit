@@ -12,7 +12,7 @@ doc_role: overview
 type: design
 summary: "A workspace names a question for the task pilot to answer per task; the pilot's answer is a short labelled note that Orbit keeps with the assessment and shows on the task, without acting on it"
 tags: [pilot-notes, task-pilot]
-related_features: [task-pilot, plugins, workspace-agent-corpus]
+related_features: [task-pilot, plugins]
 related_artifacts: [ORB-29567]
 ---
 
@@ -33,7 +33,6 @@ table, prompt section, audit event and `doctor` check. Slice 2 ([ORB-29588]) add
 | An adopter workspace wants the pilot to pick, for each task, the few items of a long checklist that the change can break. The checklist is the workspace's own and is served by a plugin tool | The pilot is the one run that reads every task and its files before admission. It reports through a fixed assessment, and nothing in that assessment is the workspace's to define |
 | The ways to get such an answer today are a local copy of the pilot activity, or a second model run after the pilot | The shipped activity is 1,424 lines and changes with releases, so a copy needs a re-merge at each one and a stale copy pilots by old instructions. A second run costs a model call per task and can finish after the task has started |
 | `[workflow.tag_instructions]` cannot carry the question | It has no role for the pilot, and the pilot runs before a task's tags are settled |
-| `[workflow.agent_corpus]` reaches the pilot and is the wrong carrier | Its rows are workspace knowledge under one shared 8 KiB bound, dropped when they do not fit. An instruction that asks for output cannot be the thing that is dropped |
 
 **Goal.** A workspace gets a per-task answer from the pilot run that already exists, by
 committing an instruction file and one config table. A plugin or a person reads the answer
