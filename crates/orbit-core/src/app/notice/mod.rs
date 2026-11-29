@@ -121,6 +121,8 @@ impl NoticeStatusFilter {
 /// A listing's filters.
 #[derive(Debug, Clone)]
 pub struct NoticeListFilter {
+    /// Isolate unreadable rows and report them in the listing degradation.
+    pub isolate_unreadable: bool,
     pub status: NoticeStatusFilter,
     pub include_global: bool,
     /// Read every workspace homed on this owner, not only the bound one:
@@ -143,6 +145,7 @@ pub struct NoticeListFilter {
 impl Default for NoticeListFilter {
     fn default() -> Self {
         Self {
+            isolate_unreadable: false,
             status: NoticeStatusFilter::Open,
             include_global: true,
             all_workspaces: false,
