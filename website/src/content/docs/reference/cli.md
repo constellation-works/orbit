@@ -248,7 +248,7 @@ With `decision_channel.enabled` on, work held on a human decision raises a
 
 | Command | Purpose |
 |---|---|
-| `orbit decision list` \| `show <id>` \| `answer <id> <answer>` | List open decision requests (`--all` adds answered, superseded and expired ones), show one with its allowed answers, or answer one as the operator. |
+| `orbit decision list` \| `show <id>` \| `answer <id> <answer>` | List open decision requests. `--all` adds answered, superseded and expired ones; a listing that includes a closed state is newest first and shows 50 requests per page by default. Narrow with `--state` (repeatable), `--gate`, `--task`, `--topic` or `--q` (every term must match), or pass `--projection summary` for one row per request. Page with `--limit` (1 to 200) and `--offset`; `--json` then reports `total` and `truncated`. `show` prints one request with its allowed answers, and `answer` answers one as the operator. |
 | `orbit decision raise --task <id> --question <text> --options <json>` | [Raise a multiple-choice decision](/how-to/decision-channels/#decisions-an-agent-raises-on-a-human-task) on a human-crew task. |
 | `orbit decision reverse <id>` | Re-open a request that a precedent or a model answer settled. Operator only. |
 | `orbit decision rule-auto <rule> <on\|off>` | Turn auto on or off for one corpus rule. |

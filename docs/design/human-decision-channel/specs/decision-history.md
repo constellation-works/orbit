@@ -17,12 +17,16 @@ last_updated: 2026-11-28
 Status: approved ([ORB-30021]). The read contract of §2 is built ([ORB-30028]); the
 Knowledge › Decisions view (§3) and the search kind (§4) are not.
 
-A closed decision request is readable today by its id and in the closed listing, but no
-dashboard view browses closed requests across tasks, and no surface searches or pages them.
-The dashboard would list closed requests under **Knowledge › Decisions**, `orbit.search` would
-find them with kind `decision`, and one bounded read contract would serve both. Every
-surface here is read-only: it shows what was asked and what was answered, and gives that
-answer no authority over a later request.
+Before ORB-30028, a closed decision request was readable by its id and in the closed listing,
+but no dashboard view browsed closed requests across tasks, and no surface searched or paged
+them. The bounded read contract of §2 is now built and serves the closed listing and one
+request over HTTP. The dashboard would list closed requests under **Knowledge › Decisions**,
+and `orbit.search` would find them with kind `decision`; both would read through that
+contract. Every surface here is read-only: it shows what was asked and what was answered, and
+gives that answer no authority over a later request.
+
+The counts in this spec are the 2026-11-28 baseline, measured before ORB-30028. They are
+historical, not live figures.
 
 ## Why This Exists
 
@@ -30,12 +34,12 @@ An open request is drawn as a card on its task
 (`crates/orbit-web/assets/dashboard/js/task-decision.js`), and `orbit attention` counts it.
 Once it is answered, the task card shows a block of that task's answered requests, read from
 `GET /api/decisions?task_id=<id>&include_closed=true`. The request also stays readable by
-id: `orbit.decision` action `show` (CLI `orbit decision show <id>`) returns the whole record,
-with its options, binding, effective state and resolution. The task history records it too,
+id: `orbit.decision` action `show` (CLI `orbit decision show <id>`) and `GET /api/decisions/{id}`
+return the whole record, with its options, binding, effective state and resolution. The task history records it too,
 as `decision_requested` and `decision_answered` entries
 ([2_design.md §2.3](../2_design.md#23-storage)).
 
-Measured on ws_orbit on 2026-11-28, from `orbit.decision` action `list` with
+Measured on ws_orbit on 2026-11-28, before ORB-30028, from `orbit.decision` action `list` with
 `include_closed`:
 
 | Gate | Requests | Answered |
@@ -48,22 +52,25 @@ Measured on ws_orbit on 2026-11-28, from `orbit.decision` action `list` with
 
 - The other 151 requests are superseded. None is open or expired.
 - Seven answers chose an option other than the recommended one: three agent requests and
-  four block triages. Nothing lists them.
-- That listing is 531 KB, of which block triage is 465 KB. It is larger than an MCP result
-  may be, so an agent that asks for closed requests receives a file path, not the list.
-- `orbit.search` accepts the kinds `task` and `friction`
-  (`crates/orbit-common/src/governance/search.rs`), so it has no decision kind.
-- `orbit.decision` action `list` (CLI `orbit decision list`) takes `gate`, one gate name;
-  `task_id`; an exact `topic`; and `include_closed` (CLI `--all`). Without `include_closed`
-  it lists open requests only. With it, it adds answered, superseded and expired requests
-  together, so no listing isolates answered requests. It returns each whole record, oldest
-  first, with no limit, offset or text match.
-- `GET /api/decisions`, the dashboard's route, takes `gate`, `task_id` and `include_closed`,
-  and no `topic`. No HTTP route reads one request.
-- The proposal adds what these routes lack: a text match (`q`), a `state` filter that picks
-  answered, superseded or expired requests, a `summary` projection in place of the whole
-  record, and `limit` and `offset` on any listing with a closed state, so that listing is
-  bounded (§2). §4 adds the `decision` kind to `orbit.search`.
+  four block triages. At the baseline nothing listed them.
+- At the baseline that listing was 531 KB, of which block triage was 465 KB. It was larger
+  than an MCP result may be, so an agent that asked for closed requests received a file path,
+  not the list.
+- At the baseline `orbit.search` accepted the kinds `task` and `friction`
+  (`crates/orbit-common/src/governance/search.rs`), so it had no decision kind. §4 proposes one.
+- At the baseline `orbit.decision` action `list` (CLI `orbit decision list`) took `gate`, one
+  gate name; `task_id`; an exact `topic`; and `include_closed` (CLI `--all`). Without
+  `include_closed` it listed open requests only. With it, it added answered, superseded and
+  expired requests together, so no listing isolated answered requests. It returned each whole
+  record, oldest first, with no limit, offset or text match. §2 changes these parameters.
+- At the baseline `GET /api/decisions`, the dashboard's route, took `gate`, `task_id` and
+  `include_closed`, and no `topic`, and no HTTP route read one request. Both have changed: the
+  route now also accepts `topic`, `state`, `q`, `projection`, `limit` and `offset`, and
+  `GET /api/decisions/{id}` reads one request (§2.3).
+- The read contract (§2) adds what those routes lacked: a text match (`q`), a `state` filter
+  that picks answered, superseded or expired requests, a `summary` projection in place of the
+  whole record, and `limit` and `offset` on any listing with a closed state, so that listing
+  is bounded (§2). §4 proposes the `decision` kind for `orbit.search`.
 - The reviewed decision corpus does not fill the gap. `docs/agents/corpus/decisions/orbit-requests.md`
   has held no entry since it was seeded on 2026-11-01
   ([workspace-agent-corpus §4](../../workspace-agent-corpus/2_design.md#4-deterministic-writes-and-reviewed-batches)).
@@ -112,11 +119,16 @@ Invariants:
   expiry are derived when read and write no closing time.
 - **States are effective states.** `state` filters on the state derived at read time
   ([2_design.md §2.2](../2_design.md#22-states)), never on a stored field.
-- **No bundle read for an unchanged closed task.** The history listing is served from the
-  closed-request projections the registry already keeps per bundle stamp
-  ([2_design.md §2.3](../2_design.md#23-storage)). The summary row and the searchable text
-  are part of that projection. Adding them changes the projection key, so the first listing
-  after an upgrade reads each bundle once.
+- **No bundle read for an unchanged closed task, where the proof applies.** An unscoped
+  listing (no `task_id`) is served from the closed-request projections the registry keeps
+  per bundle stamp ([2_design.md §2.3](../2_design.md#23-storage)). A task whose bundle
+  stamp and projection context still hold, whose requests are all closed and none of which
+  is a `plugin_request`, is not read again. These reads always read the bundle: a
+  task-scoped read (`task_id`); a claimed worker, whose task records the drain owner holds
+  and which has no local stamp; a task with an open record; and a task with any
+  `plugin_request` record, even a closed one. A corrupt bundle never yields a projection.
+  The summary row and the searchable text are part of the projection. Adding them changes
+  the projection key, so the first listing after an upgrade reads each bundle once.
 - **Partial results say so.** Corrupt bundles are omitted and reported in `warnings`, as
   the listing does today. `limit` applies to the readable matches.
 - **Refusals.** An unknown `state`, `gate` or `projection`, or a `limit` outside 1 to 200,
@@ -148,10 +160,10 @@ holds no text the record's own read does not return.
 
 ### 2.3 Reading one request
 
-`GET /api/decisions/{id}` is new. It serves what `orbit.decision` action `show` already
-serves on the CLI and MCP: the whole record, its effective state and its resolution. It
+`GET /api/decisions/{id}` is built ([ORB-30028]). It serves what `orbit.decision` action `show`
+already serves on the CLI and MCP: the whole record, its effective state and its resolution. It
 resolves the id through the request-owner index and falls back to discovery. An unknown id
-is `not_found`. The route is read-only and takes no operator session.
+is refused as `request_not_found`. The route is read-only and takes no operator session.
 
 ## 3. Knowledge › Decisions
 
@@ -176,8 +188,8 @@ answered on their task, and showing them here would put the same card in two pla
   operator granted.
 - *Task handling* is `block_triage`, `pilot_admission`, `proposed_approval`,
   `review_approval` and `model_answer_review`: what to do with one held task.
-- The default shows 30 requests on ws_orbit today. Task handling is where the other 63
-  answered requests are.
+- On the 2026-11-28 baseline the default showed 30 requests on ws_orbit. Task handling held
+  the other 63 answered requests.
 
 **Row.** The question as the title, the chosen answer's label, the topic when present, the
 gate's label, the task id and the answer date. A row whose `off_recommendation` is true
@@ -263,14 +275,14 @@ Each is a ws_orbit task. Slice 1 is built ([ORB-30028]).
   not show either.
 - **Nothing marks an answer as current.** A later answer that goes the other way does not
   change the earlier row. The Same topic list is the only aid, and only 26 of the 244
-  requests carry a topic.
-- **Most rows cannot say who answered.** Of the 93 answers, 57 are labelled `human`, 33
-  `operator` and 3 `human:daniel`. The view shows the label it has.
+  baseline requests carried a topic.
+- **Most rows cannot say who answered.** Of the 93 baseline answers, 57 were labelled
+  `human`, 33 `operator` and 3 `human:daniel`. The view shows the label it has.
 - **The view and the corpus can disagree.** The view shows every human answer; the corpus
   shows what a reviewed batch published, which on ws_orbit is nothing so far. This spec
   does not repair that.
-- **Block triage is hidden by default, not removed.** It is 84% of the requests and holds
-  four of the seven answers that left the recommendation.
+- **Block triage is hidden by default, not removed.** It was 84% of the baseline requests and
+  held four of the seven answers that left the recommendation.
 - **Search is a scan.** It is adequate at hundreds of requests. A workspace with tens of
   thousands needs an index, which this spec does not design.
 - **Superseded and expired requests have no closing time.** They sort by when they were
