@@ -182,10 +182,12 @@ spec:
     # judges the result. [ORB-15308] A resumed candidate the earlier claim
     # published with a pull request moves this leaf onto its branch
     # (`reused_branch`), or says why not (`branch_reuse_refused`). A
-    # candidate whose stop came at completion (`complete_pr` or later), whose
-    # pull request is still open at exactly its head and whose branch this
-    # leaf adopted, is `resumed_carried`: `implement_bundle` is skipped and
-    # the leaf commits, validates and republishes through that pull request.
+    # candidate whose stop came at completion (`complete_pr` or later) resumes
+    # as a clean `continuation` like any other: `implement_bundle` runs, and
+    # the leaf's `validate` judges the result. When this leaf adopted its
+    # branch while that pull request was still open at exactly its head,
+    # `pr_open` reuses it and the leaf republishes through that same pull
+    # request.
     - id: resume_candidate
       target: activity:candidate_resume
       default_input:
