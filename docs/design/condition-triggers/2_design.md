@@ -321,8 +321,11 @@ for a correct result.
   proposed in automation-triggers §2). A lap that can't finish says so in explain.
   Aggregates, host samples and cross-reads are computed once per pass per workspace.
 - **Expression limits.** Each expression is capped at 4 KiB of source and 200 AST
-  nodes, with no more than 2 nested comprehensions. The design requires each
-  evaluation to have a cost limit; [ORB-30462] tracks the missing runtime backstop.
+  nodes, with no more than 2 nested comprehensions. Each evaluation is priced
+  against its facts first (AST nodes, with a comprehension body charged once per
+  element of its list) and is not run over 10,000 units. It reads `unknown`, which
+  never fires; the `cel` evaluator has no budget of its own
+  ([decision](./4_decisions.md#per-evaluation-cost-limit-is-an-orbit-owned-estimate)).
   Comprehensions (`all`, `exists`, `map`, `filter`) can
   only range over bounded lists (`task.tags`, `task.dependencies`).
 - **File roots.** Each root has `max_depth` (default 2, max 8) and `max_files`
@@ -1153,8 +1156,8 @@ target: job:media_ingest_pipeline    # workspace-defined
   2 settle windows for files. Phase 6 hints shorten it but don't guarantee it.
 - **The Rust CEL checker.** Load-time checking depends on a checker the Rust crates
   lacks a type checker. Phase 1 shipped an Orbit-owned checker for the admitted
-  subset, which can have its own bugs. The designed per-evaluation cost limit is
-  not yet enforced; [ORB-30462] tracks that missing backstop.
+  subset, which can have its own bugs. Orbit's per-evaluation cost limit is the
+  backstop for what the checker misses.
 - **The task prefilter rules out some conditions.** A condition with no status or tag
   constraint is refused. That is deliberate (cost), but "any task whose crew is X"
   must name the statuses it cares about.
@@ -1276,7 +1279,7 @@ Daniel's answers, folded into the sections named:
 
 ## Task References
 
-- [ORB-30462] — Tracks the missing per-evaluation cost limit.
+- [ORB-30462] — shipped the per-evaluation cost limit, which fails closed.
 - [ORB-29992] — proposes delivering `notify` as a fleet notice through the decision channel.
 - [ORB-19990] — shipped phase 1: CEL schema, load-time checking and `orbit automation explain`.
 - [ORB-20156] — shipped phase 2: firing for task and workspace scopes, `when:` guards, chains and `clear-stall`.

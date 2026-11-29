@@ -11,8 +11,9 @@
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_automation::condition::{
-    ConditionDiagnostic, ConditionEvaluation, ConditionHost, ConditionObservation,
-    SubjectObservation, Truth, condition_epoch, evaluate_condition,
+    BoardFacts, ConditionCarrier, ConditionDiagnostic, ConditionEvaluation, ConditionEvaluator,
+    ConditionFacts, ConditionHost, ConditionObservation, SelfFacts, SubjectObservation, TaskFacts,
+    Truth, check_condition, condition_epoch, evaluate_condition,
 };
 use orbit_automation::{AutomationError, DeferredReason};
 use orbit_common::test_env;
@@ -543,6 +544,67 @@ fn holds_need_continuous_truth_and_unknown_neither_fires_nor_rearms() {
         pass(&store, &board, &instant, at(minute));
     }
     assert_eq!(board.admissions(), 0);
+}
+
+/// An evaluation over the cost limit is `unknown` through the real evaluator,
+/// so an armed subject whose facts blow the budget never fires, while the same
+/// expression over a short list fires its edge.
+#[test]
+fn an_over_budget_evaluation_never_fires_an_armed_subject() {
+    let when = "task.status == 'done' && task.tags.all(a, task.tags.exists(b, a == b))";
+    let condition: ConditionTrigger =
+        serde_json::from_value(serde_json::json!({"scope": "task", "when": when})).unwrap();
+    let checked = check_condition(&condition, ConditionCarrier::Routine).unwrap();
+    let facts = ConditionFacts {
+        now: at(0),
+        board: BoardFacts::default(),
+        tasks: BTreeMap::new(),
+        self_facts: SelfFacts::default(),
+        auto_tasks: BTreeMap::new(),
+    };
+    let task = |status: &str, tags: usize| TaskFacts {
+        id: "ORB-1".into(),
+        title: "fixture".into(),
+        status: status.into(),
+        tags: (0..tags).map(|index| format!("tag-{index}")).collect(),
+        task_type: "feature".into(),
+        priority: "medium".into(),
+        complexity: "medium".into(),
+        crew: None,
+        parent_id: None,
+        dependencies: Vec::new(),
+        created_at: at(0),
+        updated_at: at(0),
+        status_since: at(0),
+        origin: None,
+    };
+    let evaluator = ConditionEvaluator::new(&facts);
+    let observe = |status: &str, tags: usize, revision: &str| {
+        subject(
+            "ORB-1",
+            evaluator.truth(&checked.when, Some(&task(status, tags))),
+            revision,
+        )
+    };
+
+    let store = memory_store();
+    let board = Board::default();
+    let trigger = trigger_with_defaults();
+    board.set(vec![observe("in-progress", 400, "1")]);
+    pass(&store, &board, &trigger, at(0));
+    for (minute, revision) in [(1, "2"), (2, "3")] {
+        board.set(vec![observe("done", 400, revision)]);
+        assert!(matches!(
+            board.subjects.borrow()[0].when,
+            Truth::Unknown(ref reason) if reason.contains("evaluation cost")
+        ));
+        pass(&store, &board, &trigger, at(minute));
+    }
+    assert_eq!(board.admissions(), 0, "an over-budget evaluation fires");
+
+    board.set(vec![observe("done", 3, "4")]);
+    pass(&store, &board, &trigger, at(3));
+    assert_eq!(board.admissions(), 1, "the same expression within budget");
 }
 
 fn trigger_with_defaults() -> ConditionTrigger {

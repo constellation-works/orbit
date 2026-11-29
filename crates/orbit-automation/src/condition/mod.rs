@@ -7,6 +7,7 @@
 
 mod ast;
 mod check;
+mod cost;
 mod evaluate;
 mod firing;
 mod guard;
@@ -21,6 +22,7 @@ pub use check::{
     MAX_COMPREHENSION_NESTING, MAX_CONDITION_NODES, MAX_CONDITION_SOURCE_BYTES, TaskPrefilter,
     check_condition, check_guard,
 };
+pub use cost::MAX_EVALUATION_COST;
 pub use evaluate::{
     AcceptedHistoryFacts, BoardFacts, ClauseNode, ConditionEvaluator, ConditionFacts, JobWaitFacts,
     OperandValue, OriginFacts, ResultFacts, SelfFacts, StepFacts, TaskFacts, TopLevelClause, Truth,

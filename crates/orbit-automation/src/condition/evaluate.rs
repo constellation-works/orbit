@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use super::ast::{children, conjuncts, flatten, path_of};
 use super::check::CheckedExpression;
+use super::cost::{self, MAX_EVALUATION_COST};
 
 /// The definition's own accepted-result history, as `self` reads it.
 const SELF_LAST_SUCCEEDED: &str = "self.last_succeeded_at";
@@ -546,6 +547,12 @@ fn resolve(expr: &IdedExpr, context: &Context<'_, '_>, unavailable: &[(String, S
         {
             return Truth::Unknown(format!("{root} is unavailable: {why}"));
         }
+    }
+    let cost = cost::estimate(expr, context);
+    if cost > MAX_EVALUATION_COST {
+        return Truth::Unknown(format!(
+            "evaluation cost {cost} exceeds the limit of {MAX_EVALUATION_COST}"
+        ));
     }
     match Value::resolve(expr, context) {
         Ok(Value::Bool(true)) => Truth::True,
