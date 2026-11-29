@@ -31,6 +31,7 @@ SCAN_DIRECTORIES = (
     f"{CORE_APPLICATION}/job/run",
     "crates/orbit-core/src/app/auto_task",
     "crates/orbit-core/src/app/automation",
+    "crates/orbit-core/src/unit/crew_pool",
     "crates/orbit-core/src/unit/distributed",
     "crates/orbit-core/src/unit/pull_drain",
     "crates/orbit-core/src/unit/admission",

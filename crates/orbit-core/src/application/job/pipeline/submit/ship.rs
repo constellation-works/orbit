@@ -2,6 +2,7 @@ use super::super::*;
 use super::AutoDrainRequest;
 use crate::application::job::{JobAdmissionPort, JobDrainPort, ReviewAdmissionHook};
 use crate::runtime::run_input::recorded_task_ids;
+use crate::unit::crew_pool;
 
 /// [ORB-10544] Cap on the run history scanned by the in-flight ship guard.
 /// Non-terminal runs are always among the newest rows, so a bounded window is
@@ -286,8 +287,8 @@ impl OrbitRuntime {
             // run on. Check its tags and assigned crew, and the actual
             // default fallback when its automatic route has no usable pool.
             let limits = self.executor_host_os_limits()?;
-            let pools = self.auto_crew_pools_for_input(&input)?;
-            let wait = self.task_host_os_wait(&task, &pools, &limits);
+            let pools = crew_pool::auto_crew_pools_for_input(self, &input)?;
+            let wait = crew_pool::task_host_os_wait(self, &task, &pools, &limits);
             if let Some(wait) = wait {
                 return Err(OrbitError::PolicyDenied(format!(
                     "explicit ship task '{task_id}' {wait}, and this host runs {}; ship it on \
@@ -318,7 +319,8 @@ impl OrbitRuntime {
                 // [ORB-12606] Report against the crew admission will draw, not
                 // the default chain: a crew-less task whose complexity pool
                 // still has a permitted member is not excluded.
-                self.enforce_admitted_crew_allowlist(
+                crew_pool::enforce_admitted_crew_allowlist(
+                    self,
                     &task,
                     &input,
                     allowlist,
@@ -424,7 +426,7 @@ impl OrbitRuntime {
         if let Some(mode) = request.auto_concurrency {
             input["auto_concurrency"] = json!(mode);
         }
-        Self::set_auto_crew_overrides(&mut input, &request.complexity_crews);
+        crew_pool::set_auto_crew_overrides(&mut input, &request.complexity_crews);
         if request.strict_containment {
             input["__worker_containment_strict"] = json!(true);
         }

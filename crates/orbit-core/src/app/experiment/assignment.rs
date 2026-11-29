@@ -4,6 +4,7 @@
 use super::definition::{ExperimentOverlay, PopulationFilter};
 use super::record::assign_experiments;
 use crate::OrbitRuntime;
+use crate::unit::crew_pool;
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::{ExperimentAssignment, ExperimentRecord};
@@ -32,7 +33,7 @@ pub(crate) fn admit_task_experiments(
         .crew
         .as_deref()
         .is_some_and(|crew| !crew.trim().is_empty())
-        && rt.task_crew_source(task)? == Some(CrewSource::Explicit);
+        && crew_pool::task_crew_source(rt, task)? == Some(CrewSource::Explicit);
     let workspace = rt.workspace_id()?;
     rt.sqlite_store()?.write(|tx| {
         assign_experiments(

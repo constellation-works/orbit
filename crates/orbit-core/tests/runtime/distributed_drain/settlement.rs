@@ -3,6 +3,7 @@
 use super::*;
 use orbit_core::application::job::JobRunCancelOutcome;
 use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
+use orbit_core::unit::crew_pool;
 use orbit_engine::HostEnvironment;
 
 /// The session machine fences bind/settle even when the caller knows the
@@ -1120,10 +1121,7 @@ fn backfill_recovers_a_settled_claimed_leafs_crew_from_its_settlement() {
         )
         .expect("a direct claim failure stores its settlement");
     assert_eq!(pair.owner_task(&task)["crew"], "sol");
-    let report = pair
-        .wire
-        .owner
-        .backfill_admitted_task_crews()
+    let report = crew_pool::backfill_admitted_task_crews(&pair.wire.owner)
         .expect("backfill runs over settled claims");
     assert_eq!(report.changed, 1, "{report:?}");
     let after = pair.owner_task(&task);
@@ -1214,10 +1212,7 @@ fn backfill_ignores_a_settlement_older_than_a_newer_run_without_a_crew_selection
             })
             .expect("the newer run stays newer");
     }
-    let report = pair
-        .wire
-        .owner
-        .backfill_admitted_task_crews()
+    let report = crew_pool::backfill_admitted_task_crews(&pair.wire.owner)
         .expect("backfill runs over the newer run");
     assert!(
         report.tasks.iter().all(|change| change.task_id != task),

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::runtime::engine::crew::CrewAllowlist;
+use crate::unit::crew_pool;
 
 pub(crate) fn record_pool_crew_health(
     runtime: &OrbitRuntime,
@@ -20,7 +21,7 @@ pub(crate) fn record_pool_crew_health(
     exclusions: &[CrewExclusion],
 ) {
     let result = (|| {
-        let members = runtime.pool_health_crew_names(input)?;
+        let members = crew_pool::pool_health_crew_names(runtime, input)?;
         let recorded = runtime.read_run_state(run_id)?;
         if members.is_empty()
             && recorded

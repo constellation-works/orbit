@@ -15,6 +15,7 @@ use super::usage::ForecastRun;
 use super::{dependencies, model, outcomes, resource_fit, rework, usage};
 use crate::OrbitRuntime;
 use crate::unit::admission::{forecast_admission, no_drain_exclusion};
+use crate::unit::crew_pool;
 
 /// Days the arrival rate is measured over.
 pub(super) const ARRIVAL_DAYS: i64 = 7;
@@ -50,7 +51,7 @@ pub(super) struct ForecastSimulationInputs {
 
 /// Complexity tier → the crews its pool draws (weight above zero).
 fn complexity_pools(runtime: &OrbitRuntime) -> BTreeMap<String, BTreeSet<String>> {
-    let pools = match runtime.workspace_complexity_crew_pools() {
+    let pools = match crew_pool::workspace_complexity_crew_pools(runtime) {
         Ok(pools) => pools,
         Err(error) => {
             tracing::warn!(%error, "backlog forecast: crew pools unreadable");

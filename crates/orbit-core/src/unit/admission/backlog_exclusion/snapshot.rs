@@ -33,7 +33,6 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::application::job::PublishedResume;
-use crate::application::job::crew_pools::{AdmissionModelAccessPass, CapturedCrewPools};
 use crate::application::task::{AdmissionProviderPass, standing_baseline_hold_from_history};
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::{
@@ -41,6 +40,7 @@ use crate::runtime::stored::locks::{
 };
 use crate::unit::admission::claim_holder::{self, ClaimHolders};
 use crate::unit::admission::executor_order::owner_dispatch_order;
+use crate::unit::crew_pool::{self, AdmissionModelAccessPass, CapturedCrewPools};
 
 /// Observation keeps the live launcher's recorded missing-source names;
 /// without a live run, readiness judges the observing environment.
@@ -561,8 +561,7 @@ pub(super) fn backlog_snapshot_in_mode(
     // another task can hold or redraw it. The pass caches that workspace scan;
     // with no live refusal, fresh rows skip the per-row crew resolution.
     let live_muse_refusals = LazyCell::new(|| {
-        runtime
-            .pass_workspace_muse_model_refusals()
+        crew_pool::pass_workspace_muse_model_refusals(runtime)
             .is_ok_and(|refusals| !refusals.is_empty())
     });
     backlog.retain(|task| {
@@ -570,7 +569,8 @@ pub(super) fn backlog_snapshot_in_mode(
         if allowlist.is_none() && crew_unset.is_empty() && !model_access_applies {
             return true;
         }
-        let resolution = runtime.auto_task_crew_candidates(task, pools, None, allowlist);
+        let resolution =
+            crew_pool::auto_task_crew_candidates(runtime, task, pools, None, allowlist);
         if let Err(OrbitError::ProviderModelAccessHold(detail)) = &resolution {
             excluded.push(BacklogTaskExclusion {
                 id: task.id.clone(),

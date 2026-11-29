@@ -3,6 +3,7 @@ use super::{Command, Operation};
 use crate::application::job::{
     AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt, DrainAdmissionsStopResult,
 };
+use crate::unit::crew_pool;
 use crate::{
     AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, DrainEntryPoint, OrbitRuntime,
 };
@@ -157,8 +158,7 @@ fn drain_start_options(
         .into_iter()
         .map(|crew| json!({"name": crew.name, "enabled": crew.enabled}))
         .collect::<Vec<_>>();
-    let complexity_pools = runtime
-        .workspace_complexity_crew_pools()
+    let complexity_pools = crew_pool::workspace_complexity_crew_pools(runtime)
         .unwrap_or_else(|error| {
             tracing::warn!(%error, "workspace complexity pools unreadable; the composer shows none");
             Value::Null

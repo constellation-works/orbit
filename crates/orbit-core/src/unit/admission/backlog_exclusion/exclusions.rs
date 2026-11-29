@@ -9,8 +9,8 @@ use super::super::auto_admission::{DeferralReason, DeferredAdmission};
 use super::super::pass_error::PassError;
 use super::{BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::OrbitRuntime;
-use crate::application::job::crew_pools::CapturedCrewPools;
 use crate::application::task::{PilotAdmissionHold, schedule_hold_in};
+use crate::unit::crew_pool::{self, CapturedCrewPools};
 
 /// A ship's exclusion for a task the unknown-footprint rule withheld. A
 /// whole-tree conflict is a context lock on every path, named by its holder.
@@ -56,8 +56,13 @@ pub(super) fn host_os_exclusion(
     pools: &CapturedCrewPools,
     admitted_crew: Option<&str>,
 ) -> Option<BacklogTaskExclusion> {
-    let reason =
-        runtime.task_host_os_wait_with_admitted_crew(task, pools, limits, admitted_crew)?;
+    let reason = crew_pool::task_host_os_wait_with_admitted_crew(
+        runtime,
+        task,
+        pools,
+        limits,
+        admitted_crew,
+    )?;
     Some(BacklogTaskExclusion {
         id: task.id.clone(),
         reason: BacklogTaskExclusionReason::HostOsMismatch,

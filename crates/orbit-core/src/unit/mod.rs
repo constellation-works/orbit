@@ -4,6 +4,8 @@ pub(crate) mod admission;
 
 pub mod backlog_forecast;
 
+pub mod crew_pool;
+
 pub mod distributed;
 
 pub mod landing;

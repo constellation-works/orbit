@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::drains::LiveLeafRun;
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
 use crate::OrbitRuntime;
-use crate::application::job::crew_pools::CapturedCrewPools;
 use crate::application::task::provider_limit::ProviderLimitWaits;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::host_resource::ResourceAdmission;
@@ -18,6 +17,7 @@ use crate::unit::admission::{
     AdmissionHolders, AdmissionSelection, BacklogSnapshot, BacklogTaskExclusionReason,
     CPU_LIGHT_BUDGET_FULL, ClaimHolders, DeferralReason, LightBudget, ResourceGate, is_cpu_light,
 };
+use crate::unit::crew_pool::{self, CapturedCrewPools};
 use crate::unit::distributed::RESOURCE_THROTTLED;
 
 /// Readiness reasons a provider-limit wait replaces: the owner's own view
@@ -146,7 +146,9 @@ pub(super) fn project_readiness_tasks(
                 );
                 // Admission checks dependencies first, so a task that also
                 // waits for another host's OS would show only its dependency.
-                if let Some(wait) = runtime.task_host_os_wait(task, pools, host_os_limits) {
+                if let Some(wait) =
+                    crew_pool::task_host_os_wait(runtime, task, pools, host_os_limits)
+                {
                     object.insert("host_scope".to_string(), json!("local"));
                     object.insert("host_os_wait".to_string(), json!(format!(
                         "On this {} host: {wait}", runtime.host_os().map_or("unknown", |os| os.as_str())

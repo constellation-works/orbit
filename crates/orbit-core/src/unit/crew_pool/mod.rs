@@ -25,32 +25,56 @@ mod admission;
 mod auto_effort;
 #[cfg(feature = "test-support")]
 mod auto_effort_exploration;
+mod candidate;
 mod candidate_assignment;
-mod candidates;
-mod claims;
+mod claim;
 mod draw;
 #[cfg(feature = "test-support")]
 mod draw_quantile;
 mod host_os_wait;
-mod model_access;
+mod model_refusal;
+mod pool;
 mod purpose;
 #[cfg(feature = "test-support")]
 mod selection_checkpoint;
 mod task_type;
-mod types;
 mod write_back;
 
+pub(crate) use activity::{
+    complexity_pool_activity_crew, final_recovery_crew, purpose_activity_crew,
+    task_pilot_provider_withhold,
+};
 pub(crate) use admission::{
-    AdmissionTaskWrites, crew_admission_task_id, strip_auto_crew_admission,
+    AdmissionTaskWrites, admitted_task_crew_for_input, apply_admission_task_writes,
+    capture_task_crew_selection, crew_admission_task_id, enforce_admitted_crew_allowlist,
+    install_auto_crew_admission, set_auto_crew_overrides, strip_auto_crew_admission,
 };
+pub(crate) use auto_effort::{reresolve_auto_candidates, resolve_auto_effort};
+pub use candidate::workspace_complexity_crew_pools;
+pub(crate) use candidate::{
+    auto_crew_pools_for_input, auto_task_crew_candidates, complexity_pool_candidates,
+    dispatch_crew_pools, inspection_capable_default_crew, inspection_capable_pool,
+    pool_health_crew_names, unheld_claimed_leaf_crew_candidates, unheld_task_crew_candidates,
+};
+pub(crate) use candidate_assignment::{
+    creation_crew_assignment, rerate_task_crew, task_crew_source,
+};
+pub(crate) use claim::{fresh_claim_crew_task, redraw_unrunnable_pool_crew};
+pub use claim::{record_run_crew_for_job, resolve_crew_for_run_input};
 pub(crate) use draw::{
-    complexity_crews_key, complexity_of_crews_key, random_crew_ticket, seeded_crew_ticket,
+    complexity_crews_key, complexity_of_crews_key, draw_crew_pool, random_crew_ticket,
+    seeded_crew_ticket,
 };
-pub(crate) use model_access::{
+pub(crate) use host_os_wait::{task_host_os_wait, task_host_os_wait_with_admitted_crew};
+pub(crate) use model_refusal::{
     AdmissionModelAccessPass, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew,
+    pass_workspace_muse_model_refusals, workspace_muse_model_refusals,
 };
-pub(crate) use types::{CapturedCrewPools, PoolHost};
-pub use write_back::{TaskCrewBackfill, TaskCrewChange};
+pub(crate) use pool::{CapturedCrewPools, PoolHost};
+pub(crate) use purpose::{purpose_assignment_candidates, purpose_pool_candidates};
+pub(crate) use task_type::type_assignment_candidates;
+pub(crate) use write_back::write_back_claimed_leaf_crew;
+pub use write_back::{TaskCrewBackfill, backfill_admitted_task_crews};
 
 #[cfg(feature = "test-support")]
 pub use auto_effort_exploration::without_auto_effort_exploration;
@@ -60,39 +84,3 @@ pub use draw_quantile::with_crew_draw_quantile;
 pub use selection_checkpoint::with_crew_selection_checkpoint;
 #[cfg(feature = "test-support")]
 pub use write_back::with_crew_backfill_checkpoint;
-
-impl crate::OrbitRuntime {
-    /// Positive-weight complexity and type pool members, before host filters.
-    pub(crate) fn pool_health_crew_names(
-        &self,
-        input: &serde_json::Value,
-    ) -> Result<std::collections::BTreeSet<String>, orbit_common::OrbitError> {
-        let mut pools = self.auto_crew_pools_for_input(input)?;
-        // Pull coordinators do not capture local task-draw policy. Their
-        // configured pools still need health observations.
-        if pools.is_empty() {
-            pools = self.capture_auto_crew_pools(&serde_json::Value::Null)?;
-        }
-        let mut names = pools
-            .values()
-            .flat_map(|pool| &pool.crews)
-            .filter(|entry| entry.weight > 0)
-            .map(|entry| entry.name.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        let crew_settings = self.admission_crew_settings();
-        for (task_type, tier, entries) in crew_settings.type_complexity_crews.iter() {
-            let pool = orbit_config::canonical_crew_pool(
-                entries,
-                &crew_settings.crews,
-                &orbit_config::type_complexity_crews_key(task_type, tier),
-            )?;
-            names.extend(
-                pool.entries
-                    .into_iter()
-                    .filter(|entry| entry.weight > 0)
-                    .map(|entry| entry.name),
-            );
-        }
-        Ok(names)
-    }
-}

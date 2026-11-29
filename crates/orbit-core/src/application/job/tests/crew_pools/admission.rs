@@ -3,6 +3,7 @@ use serde_json::json;
 use tempfile::tempdir;
 
 use crate::OrbitRuntime;
+use crate::unit::crew_pool;
 
 /// [ORB-14697] A pool member whose provider reads at or above its usage
 /// threshold holds no ticket, and draws again once the reading's reset has
@@ -80,21 +81,21 @@ fn a_limited_pool_member_is_never_drawn_until_its_reading_resets() {
         let mut sources = Vec::new();
         for _ in 0..100 {
             let mut input = json!({ "task_ids": [task.id] });
-            let writes = runtime
-                .install_auto_crew_admission(
-                    "task_local_pipeline",
-                    &mut input,
-                    None,
-                    false,
-                    &mut || {
-                        ticket += 1;
-                        Ok(ticket)
-                    },
-                )
-                .expect("admit");
+            let writes = crew_pool::install_auto_crew_admission(
+                runtime,
+                "task_local_pipeline",
+                &mut input,
+                None,
+                false,
+                &mut || {
+                    ticket += 1;
+                    Ok(ticket)
+                },
+            )
+            .expect("admit");
             // Each admission applies its writes once its run is inserted.
             if let Some(writes) = writes {
-                runtime.apply_admission_task_writes(writes);
+                crew_pool::apply_admission_task_writes(runtime, writes);
             }
             *drawn
                 .entry(input["crew"].as_str().unwrap_or_default().to_string())
@@ -205,8 +206,7 @@ fn a_claimed_leaf_redraws_an_automatic_crew_on_the_followers_own_pressure() {
         json!({"task_ids": [TASK], "claimed_task": claimed})
     };
     let resolved = |runtime: &OrbitRuntime, source: Option<&str>| {
-        runtime
-            .resolve_crew_for_run_input(&leaf(source), BundleCrews::Unanimous)
+        crew_pool::resolve_crew_for_run_input(runtime, &leaf(source), BundleCrews::Unanimous)
             .expect("resolve the claimed leaf's crew")
             .name
     };
@@ -311,9 +311,8 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
         .expect("add task");
     write("medium_complexity_crews = [\"sol\", \"sonnet\"]");
     let launch = OrbitRuntime::from_roots(&global, &workspace).expect("build runtime");
-    let frozen = launch
-        .workspace_complexity_crew_pools()
-        .expect("capture the launch pools");
+    let frozen =
+        crew_pool::workspace_complexity_crew_pools(&launch).expect("capture the launch pools");
     let drain = |pools: serde_json::Value| {
         launch
             .stores()
@@ -329,9 +328,8 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
             .run_id
     };
     let launched = drain(frozen);
-    let mut overridden = launch
-        .workspace_complexity_crew_pools()
-        .expect("capture the launch pools");
+    let mut overridden =
+        crew_pool::workspace_complexity_crew_pools(&launch).expect("capture the launch pools");
     overridden["medium"] =
         json!({"crews": ["sonnet"], "source": "run_input.medium_complexity_crews"});
     let overriding = drain(overridden);
@@ -345,18 +343,18 @@ fn a_running_drains_admission_follows_the_current_crew_pools() {
         let mut last = json!(null);
         for _ in 0..100 {
             let mut input = json!({ "task_ids": [task.id] });
-            runtime
-                .install_auto_crew_admission(
-                    "task_local_pipeline",
-                    &mut input,
-                    Some(parent),
-                    false,
-                    &mut || {
-                        ticket += 1;
-                        Ok(ticket)
-                    },
-                )
-                .expect("admit");
+            crew_pool::install_auto_crew_admission(
+                &runtime,
+                "task_local_pipeline",
+                &mut input,
+                Some(parent),
+                false,
+                &mut || {
+                    ticket += 1;
+                    Ok(ticket)
+                },
+            )
+            .expect("admit");
             drawn.insert(input["crew"].as_str().unwrap_or_default().to_string());
             last = input;
         }
