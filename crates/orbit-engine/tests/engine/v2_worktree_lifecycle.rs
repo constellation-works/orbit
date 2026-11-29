@@ -21,10 +21,10 @@
 mod absorbed_candidate;
 #[cfg(unix)]
 mod auto_fix_conflict;
-
+#[path = "worktree_lifecycle_support/checkout.rs"]
+mod checkout;
 #[cfg(target_os = "linux")]
 mod claimed_primary_move;
-
 #[cfg(unix)]
 mod conflict_adoption;
 #[cfg(unix)]
@@ -33,8 +33,12 @@ mod dependency_delivery;
 mod dependency_delivery_dispatch;
 #[cfg(unix)]
 mod dirty_rescue;
+#[path = "worktree_lifecycle_support/gc.rs"]
+mod gc;
 #[cfg(unix)]
 mod generated_regeneration;
+#[path = "worktree_lifecycle_support/host_adapter.rs"]
+mod host_adapter;
 mod local_base_freshness;
 pub(crate) mod preparation;
 #[cfg(unix)]
@@ -42,25 +46,13 @@ mod resolution_intent;
 mod trash;
 mod unlocked_revalidation;
 
-use orbit_engine::test_support::impl_test_host;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
-
 use chrono::Utc;
 use orbit_agent::loop_engine::InMemorySink;
-use orbit_common::{NotFoundKind, OrbitError};
+use orbit_common::OrbitError;
 use orbit_engine::{
-    DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
-    FinalRecoveryApplied, RebaseRecoveryAttemptScope, ResolvedCliExecutor, RuntimeHost,
-    StepRecoveryAdmission, TaskAutomationUpdate, V2AuditWriter, V2DispatchInput,
-    WorktreeGcTaskLookup, dispatch_v2_activity, execute_deterministic_action,
+    DispatchError, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
+    RebaseRecoveryAttemptScope, RuntimeHost, V2AuditWriter, V2DispatchInput, WorktreeGcTaskLookup,
+    dispatch_v2_activity, execute_deterministic_action,
 };
 use orbit_engine::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 use orbit_store::contract::{ClaimCandidateRef, KeptClaimCandidate};
@@ -74,45 +66,69 @@ use orbit_types::workflow::{
     PipelineState,
 };
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
+
+use self::checkout::{
+    local_landing_names_only_untracked_paths_conflicting_with_the_candidate,
+    local_landing_precheck_uses_the_normalized_base_checkout,
+    local_landing_preserves_unrelated_untracked_files, local_landing_reports_the_actual_landing,
+    local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge, merge,
+    worktree_setup_names_a_templated_branch_stably_and_refuses_an_unsafe_render,
+    worktree_setup_refuses_a_checkout_with_unreadable_status_and_keeps_its_edits,
+    worktree_setup_refuses_a_stale_checkout_and_leaves_it_untouched,
+    worktree_setup_uses_the_branch_not_a_same_named_tag,
+};
+use self::gc::{
+    replica_worktree_gc_fences_unreachable_owners_by_route,
+    replica_worktree_gc_reclaims_settled_claims_and_says_why_it_keeps_the_rest,
+    worktree_gc_classifies_other_worktrees_when_a_run_id_sanitizes_empty,
+    worktree_gc_keeps_every_protected_checkout_and_reaps_settled_ones,
+    worktree_gc_rejects_non_string_target_run_id_and_deletes_nothing,
+    worktree_setup_keeps_a_branch_prefix_checkout_under_the_worktree_root,
+};
 
 /// Each family retains its own bounded child and every row's name and cfg.
 macro_rules! worktree_families {
-    ($($family:ident: [$($(#[$gate:meta])* $scenario:ident),* $(,)?]),* $(,)?) => {
+    ($(
+        $family:ident: [$($(#[$gate:meta])* $scenario:ident $(=> $body:expr)?),* $(,)?]
+    ),* $(,)?) => {
         $(
             #[test]
             fn $family() {
                 isolated(stringify!($family), || {
                     crate::git_fixture::run_scenarios(&[
-                        $($(#[$gate])* (stringify!($scenario), $scenario as fn())),*
+                        $(
+                            $(#[$gate])*
+                            (
+                                stringify!($scenario),
+                                worktree_families!(@body $scenario $(=> $body)?),
+                            ),
+                        )*
                     ]);
                 });
             }
         )*
     };
+    (@body $scenario:ident => $body:expr) => { $body };
+    (@body $scenario:ident) => { $scenario };
 }
 
 const BASE: &str = "agent-main";
 
 const RESUME_TASK: &str = "T-RESUME";
+
 const FAILED_RUN: &str = "jrun-failed";
+
 const NEXT_RUN: &str = "jrun-next";
-
-// ---------------------------------------------------------------------------
-// worktree_gc
-// ---------------------------------------------------------------------------
-
-/// One finished-or-live run whose checkout `worktree_setup` created.
-struct GcRun {
-    run_id: &'static str,
-    state: JobRunState,
-    /// Every task the run serves, with the status it holds at collection.
-    tasks: &'static [(&'static str, TaskStatus)],
-    expected_action: &'static str,
-    /// The task the report names: the blocking member, or every member
-    /// when the bundle is eligible.
-    expected_task: &'static str,
-}
 
 /// A task whose run `FAILED_RUN` committed a candidate and failed after
 /// implementation, with the failure handoff's preservation record.
@@ -124,19 +140,6 @@ struct PreservedCandidate {
 }
 
 impl PreservedCandidate {
-    fn assert_fresh(&self, setup: &Value, base: &str, case: &str) -> Value {
-        let resumed = self.resume(setup).expect("candidate_resume");
-        assert_eq!(resumed["outcome"], "fresh", "{case}: {resumed}");
-        let checkout = workspace(setup);
-        assert_eq!(head(&checkout), base, "{case}");
-        assert!(status(&checkout).is_empty(), "{case}");
-        resumed
-    }
-
-    fn feature() -> Self {
-        Self::new("feature.txt", "feature\n")
-    }
-
     fn new(file: &str, contents: &str) -> Self {
         let (fixture, host) = Fixture::hosted();
         let (_, checkout) = setup_checkout(&host, RESUME_TASK, FAILED_RUN);
@@ -154,16 +157,34 @@ impl PreservedCandidate {
         preserved
     }
 
+    fn feature() -> Self {
+        Self::new("feature.txt", "feature\n")
+    }
+
+    fn feature_on_advanced_base() -> (Self, String) {
+        let preserved = Self::feature();
+        let base = preserved.advance_base();
+        (preserved, base)
+    }
+
     /// The `feature.txt` candidate carried onto an advanced base under the
     /// required `command` and committed by the next run, with that run's
     /// setup and resume.
     fn committed(command: &str) -> (Self, Value, Value) {
-        let preserved = Self::feature();
-        preserved.advance_base();
+        let (preserved, _) = Self::feature_on_advanced_base();
         preserved.require(&[command]);
         let (setup, resumed) = preserved.resumed();
         preserved.commit(&setup);
         (preserved, setup, resumed)
+    }
+
+    fn assert_fresh(&self, setup: &Value, base: &str, case: &str) -> Value {
+        let resumed = self.resume(setup).expect("candidate_resume");
+        assert_eq!(resumed["outcome"], "fresh", "{case}: {resumed}");
+        let checkout = workspace(setup);
+        assert_eq!(head(&checkout), base, "{case}");
+        assert!(status(&checkout).is_empty(), "{case}");
+        resumed
     }
 
     /// Advance the base past the candidate's with a `base.txt` edit.
@@ -575,6 +596,10 @@ impl PreparedRebase {
     }
 }
 
+type Widening = (String, ContextWideningStep, String, Vec<String>);
+
+type PreparationHook = Box<dyn FnMut(&Value) + Send>;
+
 /// The task store, run store and provider resolution the lifecycle actions
 /// read through, kept in memory.
 #[derive(Default)]
@@ -646,9 +671,6 @@ struct LifecycleHost {
     /// other fixtures leave it unset and keep an empty task context.
     publish_task_context: bool,
 }
-
-type Widening = (String, ContextWideningStep, String, Vec<String>);
-type PreparationHook = Box<dyn FnMut(&Value) + Send>;
 
 impl LifecycleHost {
     pub(super) fn stub(&self, action: &str, reply: Result<Value, String>) {
@@ -739,59 +761,6 @@ impl LifecycleHost {
             .unwrap()
             .entry(run_id.to_string())
             .or_insert_with(|| pipeline_state(run_id));
-    }
-
-    /// The reserved attempt `output` certifies, or why the authority refuses it.
-    fn certifiable_attempt(
-        &self,
-        run_id: &str,
-        step_id: &str,
-        output: &Value,
-    ) -> Result<i64, OrbitError> {
-        bound_recovery_fields(run_id, step_id, output)?;
-        let attempt = match output.get("recovery_attempt") {
-            None => {
-                return Err(OrbitError::Execution(format!(
-                    "rebase recovery evidence for run {run_id} step `{step_id}` names no \
-                     host-reserved attempt"
-                )));
-            }
-            Some(value) => value
-                .as_i64()
-                .filter(|attempt| *attempt >= 1)
-                .ok_or_else(|| {
-                    OrbitError::Execution(
-                        "rebase recovery evidence has an invalid `recovery_attempt`".to_string(),
-                    )
-                })?,
-        };
-        let attempts = self.rebase_recovery_attempts(run_id, step_id)?;
-        let reserved = usize::try_from(attempt)
-            .ok()
-            .and_then(|attempt| attempts.get(attempt - 1))
-            .ok_or_else(|| {
-                OrbitError::PolicyDenied(format!(
-                    "rebase recovery attempt {attempt} for run {run_id} step `{step_id}` was not \
-                     reserved by this host"
-                ))
-            })?;
-        if attempt as usize != attempts.len() {
-            return Err(OrbitError::PolicyDenied(format!(
-                "rebase recovery attempt {attempt} for run {run_id} step `{step_id}` was \
-                 superseded by a later attempt"
-            )));
-        }
-        let field = |name: &str| output.get(name).and_then(Value::as_str);
-        if field("workspace_path") != Some(reserved.workspace_path.as_str())
-            || field("head_sha_before") != Some(reserved.head_sha_before.as_str())
-            || field("target_base_sha") != Some(reserved.target_base_sha.as_str())
-        {
-            return Err(OrbitError::PolicyDenied(format!(
-                "rebase recovery evidence for run {run_id} step `{step_id}` attempt {attempt} \
-                 does not describe the reserved workspace, original HEAD and pinned base"
-            )));
-        }
-        Ok(attempt)
     }
 
     fn set_pr_status(&self, status: Value) {
@@ -928,1556 +897,6 @@ impl LifecycleHost {
     }
 }
 
-impl_test_host! {
-    impl Dispatch for LifecycleHost {
-        fn resolve_executor_sandbox(
-            &self,
-            _provider: &str,
-            _fs_profile: Option<&str>,
-            _cwd: Option<&Path>,
-        ) -> Result<Option<orbit_engine::ResolvedSandbox>, DispatchError> {
-            Ok(self.sandbox.clone())
-        }
-
-        fn task_context_for_agent_input(
-            &self,
-            _run_id: &str,
-            _step_id: &str,
-            input: &Value,
-        ) -> Result<Option<Value>, DispatchError> {
-            if !self.publish_task_context {
-                return Ok(None);
-            }
-            let Some(task_id) = input.get("task_id").and_then(Value::as_str) else {
-                return Ok(None);
-            };
-            let Some(task) = self.tasks.lock().unwrap().get(task_id).cloned() else {
-                return Ok(None);
-            };
-            Ok(Some(json!({
-                "id": task.id,
-                "status": task.status.cli_name(),
-                "terminal": orbit_types::task::refuses_implementer_writes(task.status),
-                "context_files": task.context_files,
-            })))
-        }
-
-        fn run_deterministic(
-            &self,
-            action: &str,
-            _config: &Value,
-            input: &Value,
-            _tool_context: orbit_tools::ToolContext,
-        ) -> Result<Value, DispatchError> {
-            let Some(reply) = stored_record(&self.stubs, action) else {
-                return Err(DispatchError::DeterministicActionNotRegistered(
-                    action.to_string(),
-                ));
-            };
-            self.stub_calls
-                .lock()
-                .unwrap()
-                .push((action.to_string(), input.clone()));
-            reply
-        }
-
-        fn resolve_cli_executor(
-            &self,
-            provider: &str,
-        ) -> Result<ResolvedCliExecutor, DispatchError> {
-            let command = self
-                .provider
-                .as_ref()
-                .unwrap_or_else(|| panic!("no substitute CLI configured for provider {provider}"));
-            Ok(ResolvedCliExecutor {
-                command: command.to_string_lossy().into_owned(),
-                args: Vec::new(),
-                inspection_args: None,
-                image_input: None,
-            })
-        }
-    }
-}
-
-impl_test_host! {
-    impl HostEnvironment for LifecycleHost {
-        fn validation_subprocess_environment(&self) -> orbit_exec::ValidationEnvironment {
-            let mut environment = orbit_exec::ValidationEnvironment::launcher(
-                HostEnvironment::agent_subprocess_environment(self, &[]),
-            );
-            environment.build_output_env = vec!["BUILD_OUTPUT_DIR".into()];
-            environment
-        }
-
-        fn run_private_vcs_operation(
-            &self,
-            operation: &str,
-            input: Value,
-        ) -> Result<Value, OrbitError> {
-            if operation == "pr.status"
-                && let Some(status) = self.pr_status.lock().unwrap().clone()
-            {
-                return Ok(status);
-            }
-            orbit_engine::run_private_vcs_operation(
-                &orbit_common::Env::capture(),
-                operation,
-                &input,
-            )
-        }
-
-        fn required_validation_commands(&self) -> Vec<String> {
-            self.required_commands.lock().unwrap().clone()
-        }
-
-        fn validation_gates(&self) -> orbit_types::workflow::HostValidationGates {
-            orbit_types::workflow::HostValidationGates {
-                gates: orbit_types::workflow::ValidationGates {
-                    required_validation_commands: self.required_commands.lock().unwrap().clone(),
-                    baseline_commands: Vec::new(),
-                    light_delivery_paths: None,
-                    review_skip_tags: None,
-                },
-                source: self
-                    .gate_source
-                    .unwrap_or(orbit_types::workflow::ValidationGateSource::LocalConfig),
-            }
-        }
-
-        fn record_validated_tree(
-            &self,
-            tree: &orbit_engine::ValidatedTree,
-        ) -> Result<(), OrbitError> {
-            store_record(&self.validated_trees, &tree.run_id, tree.clone());
-            Ok(())
-        }
-
-        fn validated_tree(
-            &self,
-            run_id: &str,
-        ) -> Result<Option<orbit_engine::ValidatedTree>, OrbitError> {
-            Ok(stored_record(&self.validated_trees, run_id))
-        }
-
-        fn list_job_runs_for_gc(&self) -> Result<Vec<JobRun>, OrbitError> {
-            Ok(self.runs.lock().unwrap().clone())
-        }
-
-        fn lookup_task_for_worktree_gc(
-            &self,
-            _run_id: &str,
-            task_id: &str,
-        ) -> WorktreeGcTaskLookup {
-            if let Some(answer) = self.owner_answers.lock().unwrap().get(task_id) {
-                return answer.clone();
-            }
-            match RunLifecycle::get_task(self, task_id) {
-                Ok(task) => WorktreeGcTaskLookup::Found {
-                    status: task.status,
-                    pr_status: task.pr_status,
-                    status_since: Some(task.updated_at),
-                },
-                Err(_) => WorktreeGcTaskLookup::Unresolved,
-            }
-        }
-
-        fn worktree_gc_task_lookup_scope(&self, run_id: &str) -> Option<String> {
-            Some(stored_record(&self.lookup_scopes, run_id).unwrap_or_else(|| "local".to_string()))
-        }
-
-        fn settled_claim_for_worktree_gc(&self, run_id: &str) -> Option<String> {
-            stored_record(&self.settled_claims, run_id)
-        }
-    }
-}
-
-impl_test_host! {
-    impl RuntimeHostRunSettings for LifecycleHost {
-        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
-            std::sync::Arc::new(orbit_engine::RunSettings {
-                workspace_base_branch: BASE.to_string(),
-                unlocked_path_validation: self.unlocked_validation.lock().unwrap().clone(),
-                generated_paths: self.generated_paths.lock().unwrap().clone(),
-                validation_build_output_env: vec!["BUILD_OUTPUT_DIR".into()],
-                repo_root: Some(self.repo.to_string_lossy().into_owned()),
-                // Unset means the shipped default, as on a host without configuration.
-                worktree_reclaim_patterns: self.reclaim_patterns.clone().unwrap_or_else(|| {
-                    ["target", ".orbit/tmp/*-target", ".orbit/tmp/base-wt"]
-                        .map(String::from)
-                        .to_vec()
-                }),
-                pr_config: self.pr_config.lock().unwrap().clone(),
-                ..orbit_engine::RunSettings::default()
-            })
-        }
-    }
-}
-
-impl_test_host! {
-    impl RunLifecycle for LifecycleHost {
-        fn record_direct_landing_intent(
-            &self,
-            _request: &orbit_types::workflow::automation::DirectLandingRequest,
-        ) -> Result<(), OrbitError> {
-            if let Some(path) = self.landing_advance.lock().unwrap().take() {
-                commit_file(&path, "racing.txt", "later candidate\n");
-        }
-        if let Some((path, bytes)) = self.landing_write.lock().unwrap().take() {
-            fs::write(path, bytes).unwrap();
-        }
-        Ok(())
-    }
-
-    fn get_task(&self, task_id: &str) -> Result<Task, OrbitError> {
-        stored_record(&self.tasks, task_id)
-            .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))
-    }
-
-    fn list_tasks_filtered(
-        &self,
-        _status: Option<TaskStatus>,
-        _priority: Option<TaskPriority>,
-        _parent_id: Option<&str>,
-        _job_run_id: Option<&str>,
-        _external_ref: Option<&ExternalRef>,
-        _has_external_ref_system: Option<&str>,
-    ) -> Result<Vec<Task>, OrbitError> {
-        Ok(self.tasks.lock().unwrap().values().cloned().collect())
-    }
-
-    fn admit_task_for_workflow(
-        &self,
-        task_id: &str,
-        _workflow: &str,
-    ) -> Result<Task, OrbitError> {
-        self.admitted.lock().unwrap().push(task_id.to_string());
-        self.set_status(task_id, TaskStatus::InProgress);
-        RunLifecycle::get_task(self, task_id)
-    }
-
-    fn apply_task_automation_update(
-        &self,
-        task_id: &str,
-        update: TaskAutomationUpdate,
-    ) -> Result<(), OrbitError> {
-        let mut tasks = self.tasks.lock().unwrap();
-        let task = tasks
-            .get_mut(task_id)
-            .ok_or_else(|| OrbitError::not_found(NotFoundKind::Task, task_id.to_string()))?;
-        if let Some(job_run_id) = update.job_run_id {
-            task.job_run_id = Some(job_run_id);
-        }
-        if let Some(status) = update.status {
-            task.status = status;
-        }
-        drop(tasks);
-        if let Some(event) = update.status_event {
-            let entry = TaskHistoryEntry {
-                note: update.status_note,
-                ..history_entry(Utc::now(), "system", &event)
-            };
-            self.record_history(task_id, entry);
-        }
-        for entry in update.append_history {
-            self.record_history(task_id, entry);
-        }
-        Ok(())
-    }
-
-    fn get_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
-        Ok(self.history(task_id))
-    }
-
-    fn get_task_artifact(
-        &self,
-        task_id: &str,
-        path: &str,
-    ) -> Result<Option<TaskArtifact>, OrbitError> {
-        let artifact = self
-            .artifacts
-            .lock()
-            .unwrap()
-            .get(task_id)
-            .and_then(|artifacts| artifacts.iter().find(|artifact| artifact.path == path))
-            .cloned();
-        if let Some(artifact) = &artifact {
-            artifact.validate_inline_size(task_id)?;
-        }
-        Ok(artifact)
-    }
-
-    fn get_task_artifacts(&self, task_id: &str) -> Result<Vec<TaskArtifact>, OrbitError> {
-        Ok(stored_record(&self.artifacts, task_id).unwrap_or_default())
-    }
-
-    fn get_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
-        Ok(self
-            .runs
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|run| run.run_id == run_id)
-            .cloned())
-    }
-
-    fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
-        Ok(stored_record(&self.run_states, run_id))
-    }
-
-    fn worker_invocation(&self) -> Option<orbit_types::tool::WorkerInvocation> {
-        self.worker.clone()
-    }
-
-    fn register_worker_process(&self, _pid: u32) -> Result<(), OrbitError> {
-        Ok(())
-    }
-
-    fn register_worker_pid_namespace(&self, _pid: u32) -> Result<(), OrbitError> {
-        Ok(())
-    }
-
-    fn widen_task_context_files(
-        &self,
-        task_id: &str,
-        _run_id: &str,
-        step: ContextWideningStep,
-        activity: &str,
-        paths: &[String],
-    ) -> Result<Vec<String>, OrbitError> {
-        self.widenings.lock().unwrap().push((
-            task_id.to_string(),
-            step,
-            activity.to_string(),
-            paths.to_vec(),
-        ));
-        Ok(paths.iter().map(|path| format!("file:{path}")).collect())
-    }
-    }
-}
-
-impl_test_host! {
-    impl Recovery for LifecycleHost {
-        fn begin_agent_execution(
-            &self,
-            _run_id: &str,
-            _activity_id: &str,
-            _provider: &str,
-            _model: Option<&str>,
-            _identity: &orbit_types::telemetry::AgentExecutionIdentity,
-        ) -> Result<Option<i64>, OrbitError> {
-            if let Some(branch) = &self.primary_branch_at_agent_launch {
-                git(&self.repo, &["checkout", "--quiet", branch]);
-            }
-            Ok(None)
-        }
-
-        /// Reserves the next attempt for a run's step as the runtime's recovery
-        /// authority does: an incomplete scope is refused and each reservation
-        /// supersedes the earlier ones.
-        fn begin_rebase_recovery_attempt(
-            &self,
-            run_id: &str,
-            step_id: &str,
-            scope: &RebaseRecoveryAttemptScope,
-        ) -> Result<u64, DispatchError> {
-            let refuse = |error: OrbitError| {
-                DispatchError::JobExecution(format!(
-                    "reserve rebase recovery attempt (run {run_id}, step `{step_id}`): {error}"
-                ))
-            };
-            if [
-                run_id,
-                step_id,
-                &scope.workspace_path,
-                &scope.head_sha_before,
-                &scope.target_base_sha,
-            ]
-            .iter()
-            .any(|value| value.is_empty())
-            {
-                return Err(refuse(OrbitError::InvalidInput(
-                    "rebase recovery attempt needs a run, step, workspace, original HEAD and pinned base"
-                        .to_string(),
-                )));
-            }
-            let mut attempts = self.recovery_attempts.lock().unwrap();
-            attempts.push((run_id.to_string(), step_id.to_string(), scope.clone()));
-            Ok(attempts
-                .iter()
-                .filter(|(run, step, _)| run == run_id && step == step_id)
-                .count() as u64)
-        }
-
-        /// Certifies a completion as the runtime's recovery authority does, then
-        /// copies it into the run store the `git_rebase` retry reads. It refuses
-        /// a payload naming another run or step, or lacking its bindings or a
-        /// `recovery_attempt`; an attempt this host never reserved or a later
-        /// reservation superseded; evidence that does not describe the reserved
-        /// workspace, original HEAD and pinned base; and different evidence for an
-        /// attempt already certified. The copy needs the run to be Running with a
-        /// durable run state: neither is created here. As in the runtime, the
-        /// certificate is recorded before the copy is checked, so a refused copy
-        /// leaves the certificate in place for `verify_rebase_recovery`.
-        fn checkpoint_rebase_recovery(
-            &self,
-            run_id: &str,
-            step_id: &str,
-            output: &Value,
-        ) -> Result<(), DispatchError> {
-            let certify = |error: OrbitError| {
-                DispatchError::JobExecution(format!(
-                    "certify rebase recovery (run {run_id}, step `{step_id}`): {error}"
-                ))
-            };
-            let attempt = self
-                .certifiable_attempt(run_id, step_id, output)
-                .map_err(certify)?;
-            let persist = |reason: &str| {
-                DispatchError::JobExecution(format!(
-                    "persist rebase recovery checkpoint (run {run_id}, step `{step_id}`): {reason}"
-                ))
-            };
-            {
-                let mut certified = self.checkpoints.lock().unwrap();
-                let recorded = certified
-                    .iter()
-                    .find(|(run, step, payload)| {
-                        run == run_id
-                            && step == step_id
-                            && payload.get("recovery_attempt").and_then(Value::as_i64)
-                                == Some(attempt)
-                    })
-                    .map(|(_, _, payload)| payload.clone());
-                match recorded {
-                    Some(payload) if payload == *output => {}
-                    Some(_) => {
-                        return Err(certify(OrbitError::Execution(format!(
-                            "rebase recovery for run {run_id} step `{step_id}` attempt {attempt} is \
-                             already certified with different evidence; the accepted certificate is \
-                             immutable"
-                    ))));
-                }
-                None => {
-                    certified.push((run_id.to_string(), step_id.to_string(), output.clone()))
-                }
-            }
-        }
-        // Certify first, as the runtime does: the run-state copy below is
-        // refused for a run that is not Running or has no durable state, and
-        // the certificate recorded above stays in the store
-        // `verify_rebase_recovery` reads.
-        let running = self
-            .runs
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|run| run.run_id == run_id && run.state == JobRunState::Running);
-        if !running {
-            return Err(persist("rebase recovery run is no longer running"));
-        }
-        let no_run_state = || persist("rebase recovery has no durable run state");
-        if !self.run_states.lock().unwrap().contains_key(run_id) {
-            return Err(no_run_state());
-        }
-        self.run_states
-            .lock()
-            .unwrap()
-            .get_mut(run_id)
-            .ok_or_else(no_run_state)?
-            .rebase_recovery_checkpoints
-            .insert(step_id.to_string(), output.clone());
-        if let Some(hook) = self.preparation_hook.lock().unwrap().as_mut() {
-            hook(output);
-        }
-        Ok(())
-    }
-
-    fn rebase_recovery_attempts(
-        &self,
-        run_id: &str,
-        step_id: &str,
-    ) -> Result<Vec<RebaseRecoveryAttemptScope>, OrbitError> {
-        Ok(self
-            .recovery_attempts
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(run, step, _)| run == run_id && step == step_id)
-            .map(|(_, _, scope)| scope.clone())
-            .collect())
-    }
-
-    /// Only the newest certified attempt of a run's step vouches for it, and
-    /// only for the exact payload certified, as the runtime's recovery
-    /// authority does. A payload that cannot be bound, or that names no
-    /// attempt, is never vouched for.
-    fn verify_rebase_recovery(
-        &self,
-        run_id: &str,
-        step_id: &str,
-        checkpoint: &Value,
-    ) -> Result<bool, OrbitError> {
-        if bound_recovery_fields(run_id, step_id, checkpoint).is_err() {
-            return Ok(false);
-        }
-        let Some(attempt) = checkpoint.get("recovery_attempt").and_then(Value::as_i64) else {
-            return Ok(false);
-        };
-        let certified = self.checkpoints.lock().unwrap();
-        let latest = certified
-            .iter()
-            .filter(|(run, step, _)| run == run_id && step == step_id)
-            .filter_map(|(_, _, payload)| {
-                payload.get("recovery_attempt").and_then(Value::as_i64)
-            })
-            .max();
-        Ok(latest == Some(attempt)
-            && certified.iter().any(|(run, step, payload)| {
-                run == run_id && step == step_id && payload == checkpoint
-            }))
-    }
-
-    /// Conflict recovery dispatched by a job draws from a complexity pool;
-    /// with no crew registry here it keeps the activity's inline settings.
-    fn agent_crew_config_for_input(
-        &self,
-        _input: &Value,
-    ) -> Result<Option<orbit_engine::CrewConfig>, DispatchError> {
-        Ok(None)
-    }
-
-    fn final_recovery_log_tail(&self, _run_id: &str) -> Result<Option<String>, OrbitError> {
-        Ok(None)
-    }
-
-    fn admit_final_recovery(
-        &self,
-        _run_id: &str,
-        request: &FinalRecoveryAdmissionRequest,
-    ) -> Result<FinalRecoveryAdmission, OrbitError> {
-        self.final_recovery_admissions
-            .lock()
-            .unwrap()
-            .push(request.clone());
-        Ok(FinalRecoveryAdmission::Admitted)
-    }
-
-    /// Settles every decision but `escalate`, leaving the task as it is: the
-    /// runtime's applier, not this host, owns the lifecycle change.
-    fn apply_final_recovery(
-        &self,
-        _run_id: &str,
-        application: &FinalRecoveryApplication,
-    ) -> Result<FinalRecoveryApplied, OrbitError> {
-        self.final_recovery_applications
-            .lock()
-            .unwrap()
-            .push(application.clone());
-        Ok(match &application.decision {
-            FinalRecoveryDecision::Escalate { .. } => FinalRecoveryApplied::Escalated {
-                outcome: "blocked for a human".to_string(),
-            },
-            other => FinalRecoveryApplied::Settled {
-                outcome: other.kind().to_string(),
-            },
-        })
-    }
-
-    fn tool_context_for_activity(
-        &self,
-        _run_id: Option<&str>,
-        _fs_profile: Option<&str>,
-        _fs_audit: Option<Arc<dyn orbit_tools::FsAuditLogger>>,
-        _proc_allowed_programs: Option<&[String]>,
-    ) -> orbit_tools::ToolContext {
-        orbit_tools::ToolContext {
-            workspace_root: Some(self.repo.clone()),
-            ..orbit_tools::ToolContext::default()
-        }
-    }
-    }
-}
-
-impl_test_host! {
-    impl ReviewGate for LifecycleHost {
-        fn claim_execution_context(
-            &self,
-        ) -> Result<orbit_engine::ClaimExecutionContext, OrbitError> {
-            let worker = self.worker.as_ref().expect("claimed fixture");
-            Ok(orbit_engine::ClaimExecutionContext {
-                footprint: vec!["file:README.md".to_string()],
-                workspace_id: worker.owner_workspace_id.clone(),
-                task_id: worker.task_id.clone(),
-                claim_id: worker.claim_id.clone(),
-                machine_id: worker.execution.machine_id.clone(),
-                run_id: worker.bound_run_id.clone(),
-                ship_mode: "pr".to_string(),
-                base_branch: "agent-main".to_string(),
-                landing_branch: "agent-main".to_string(),
-                required_commands: self.required_commands.lock().unwrap().clone(),
-            })
-        }
-
-        fn attach_task_validation_log(
-            &self,
-            task_id: &str,
-            run_id: &str,
-            path: &str,
-            content: Vec<u8>,
-        ) -> Result<(), OrbitError> {
-            // As the runtime's host does: validate the path, refuse a run that
-            // does not own the task with a typed error, and store the bytes raw.
-            orbit_types::task::validate_relative_artifact_path(path)?;
-            if RunLifecycle::get_task(self, task_id)?.job_run_id.as_deref() != Some(run_id) {
-                return Err(OrbitError::PolicyDenied(format!(
-                    "run '{run_id}' does not own task '{task_id}'; it cannot attach validation evidence"
-                )));
-            }
-            let mut artifacts = self.artifacts.lock().unwrap();
-            let artifacts = artifacts.entry(task_id.to_string()).or_default();
-            artifacts.retain(|artifact| artifact.path != path);
-            artifacts.push(TaskArtifact {
-                path: path.to_string(),
-                content,
-                media_type: "application/json".to_string(),
-                created_by: None,
-            });
-            Ok(())
-        }
-
-        fn attach_claim_validation_log(
-            &self,
-            path: &str,
-            content: Vec<u8>,
-        ) -> Result<(), OrbitError> {
-            let worker = self
-                .worker
-                .as_ref()
-                .expect("claim routes evidence to its owner");
-            ReviewGate::attach_task_validation_log(
-                self,
-                &worker.task_id,
-                &worker.bound_run_id,
-                path,
-                content,
-            )
-        }
-
-        fn local_machine_id(&self) -> Option<String> {
-            self.machine.lock().unwrap().clone()
-        }
-
-        fn kept_claim_candidate(
-            &self,
-            _task_id: &str,
-        ) -> Result<Option<KeptClaimCandidate>, OrbitError> {
-            Ok(self.kept_claim.lock().unwrap().clone())
-        }
-
-        fn validate_step_recovery_mutation(
-            &self,
-            _run_id: &str,
-            _step_id: &str,
-            _task_ids: &[String],
-            _workspace_path: &Path,
-        ) -> Result<(), OrbitError> {
-            match self.recovery_owner_refusal.lock().unwrap().clone() {
-                Some(reason) => Err(OrbitError::Execution(reason)),
-                None => Ok(()),
-            }
-        }
-
-        fn authorize_step_recovery(
-            &self,
-            _run_id: &str,
-            _step_id: &str,
-        ) -> Result<StepRecoveryAdmission, OrbitError> {
-            Ok(match self.recovery_revocation.lock().unwrap().clone() {
-                Some(reason) => StepRecoveryAdmission::Denied { reason },
-                None => StepRecoveryAdmission::Allowed,
-            })
-        }
-    }
-}
-
-impl_test_host! {
-    impl RuntimeHostProcessEnvironment for LifecycleHost {}
-}
-
-fn worktree_gc_keeps_every_protected_checkout_and_reaps_settled_ones() {
-    let (fixture, host) = Fixture::hosted();
-    let runs = [
-        GcRun {
-            run_id: "jrun-gc-blocked",
-            state: JobRunState::Success,
-            tasks: &[("T-GC-BLOCKED", TaskStatus::Blocked)],
-            expected_action: "skipped:task_status_ineligible",
-            expected_task: "T-GC-BLOCKED",
-        },
-        GcRun {
-            run_id: "jrun-gc-review",
-            state: JobRunState::Success,
-            tasks: &[("T-GC-REVIEW", TaskStatus::Review)],
-            expected_action: "skipped:task_status_ineligible",
-            expected_task: "T-GC-REVIEW",
-        },
-        GcRun {
-            run_id: "jrun-gc-active",
-            state: JobRunState::Failed,
-            tasks: &[("T-GC-ACTIVE", TaskStatus::InProgress)],
-            expected_action: "skipped:task_status_ineligible",
-            expected_task: "T-GC-ACTIVE",
-        },
-        GcRun {
-            run_id: "jrun-gc-running",
-            state: JobRunState::Running,
-            tasks: &[("T-GC-RUNNING", TaskStatus::Done)],
-            expected_action: "skipped:run_not_terminal",
-            expected_task: "T-GC-RUNNING",
-        },
-        GcRun {
-            run_id: "jrun-gc-bundle",
-            state: JobRunState::Success,
-            tasks: &[
-                ("T-GC-BUNDLE-A", TaskStatus::Done),
-                ("T-GC-BUNDLE-B", TaskStatus::Review),
-            ],
-            expected_action: "skipped:task_status_ineligible",
-            expected_task: "T-GC-BUNDLE-B",
-        },
-        GcRun {
-            run_id: "jrun-gc-done",
-            state: JobRunState::Success,
-            tasks: &[("T-GC-DONE", TaskStatus::Done)],
-            expected_action: "removed",
-            expected_task: "T-GC-DONE",
-        },
-        GcRun {
-            run_id: "jrun-gc-settled",
-            state: JobRunState::Success,
-            tasks: &[
-                ("T-GC-SETTLED-A", TaskStatus::Done),
-                ("T-GC-SETTLED-B", TaskStatus::Archived),
-            ],
-            expected_action: "removed",
-            expected_task: "T-GC-SETTLED-A,T-GC-SETTLED-B",
-        },
-    ];
-
-    let mut checkouts = Vec::new();
-    for run in &runs {
-        let task_ids: Vec<&str> = run.tasks.iter().map(|(id, _)| *id).collect();
-        for id in &task_ids {
-            host.add_task(id, TaskStatus::Backlog);
-        }
-        let input = setup_input(&task_ids, run.run_id);
-        let setup = action(&host, "worktree_setup", &input).expect("worktree setup");
-        for (id, status) in run.tasks {
-            host.set_status(id, *status);
-        }
-        host.add_run(job_run(run.run_id, run.state, input));
-        checkouts.push(Checkout::from_setup(&setup));
-    }
-    // A checkout no run created is never Orbit's to reclaim.
-    let hand_made = fixture.root.path().join("hand-made");
-    let scratch = ["worktree", "add", "-b", "scratch", path_str(&hand_made)];
-    git(&fixture.repo, &scratch);
-
-    let result = gc(&host, json!({}));
-    for (run, checkout) in runs.iter().zip(&checkouts) {
-        let (id, report) = (run.run_id, gc_report(&result, run.run_id));
-        assert_eq!(report["action"], run.expected_action, "{id}: {report:#}");
-        assert_eq!(report["task_id"], run.expected_task, "{id}: {report:#}");
-        let path = Path::new(report["path"].as_str().expect("report path"));
-        let message = format!("{id}: gc resolves the checkout setup created");
-        assert_eq!(path, checkout.path, "{message}");
-        let reaped = run.expected_action == "removed";
-        let gone = !checkout.path.exists();
-        assert_eq!(gone, reaped, "{id}: checkout presence after gc");
-        let unregistered = !registered_worktrees(&fixture.repo).contains(&checkout.path);
-        assert_eq!(unregistered, reaped, "{id}: worktree registration after gc");
-        if !reaped {
-            let branch = branch(&checkout.path);
-            let message = format!("{id}: a retained checkout keeps its branch");
-            assert_eq!(branch, checkout.branch, "{message}");
-        }
-    }
-    assert!(hand_made.exists(), "a hand-made worktree survives gc");
-    assert!(registered_worktrees(&fixture.repo).contains(&canonical(&hand_made)));
-}
-
-/// [ORB-13920] A replica's GC: a settled claim licenses removal without any
-/// task answer; a missing owner route and an owner transport failure are told
-/// apart and each carries its reason; a directory Git does not list as a
-/// worktree is kept with its remedy.
-fn replica_worktree_gc_reclaims_settled_claims_and_says_why_it_keeps_the_rest() {
-    let (fixture, host) = Fixture::hosted();
-    let setup = |run_id: &str, task_id: &str| gc_checkout(&host, run_id, task_id, None);
-
-    // The owner would not answer about this task; its settled claim
-    // is enough.
-    let settled = setup("jrun-claim-settled", "T-CLAIM-SETTLED");
-    let settlement = "claim settled with its owner hm_owner/ws";
-    host.settle_claim("jrun-claim-settled", settlement);
-    let asked = WorktreeGcTaskLookup::OwnerUnreachable("asked anyway".into());
-    host.answer("T-CLAIM-SETTLED", asked);
-    let no_route = setup("jrun-claim-no-route", "T-CLAIM-NO-ROUTE");
-    let missing = WorktreeGcTaskLookup::NoOwnerRoute("no federated owner route".into());
-    host.answer("T-CLAIM-NO-ROUTE", missing);
-    let unreachable = setup("jrun-claim-unreachable", "T-CLAIM-UNREACHABLE");
-    let timed_out = WorktreeGcTaskLookup::OwnerUnreachable("ssh: Connection timed out".into());
-    host.answer("T-CLAIM-UNREACHABLE", timed_out);
-    let owner_error = setup("jrun-claim-owner-error", "T-CLAIM-OWNER-ERROR");
-    let busy = "hm_owner/ws: remote tool failed (execution_failed): store busy";
-    let busy = WorktreeGcTaskLookup::OwnerLookupFailed(busy.into());
-    host.answer("T-CLAIM-OWNER-ERROR", busy);
-    // A settled task's checkout that Git no longer lists but whose
-    // `.git` link still resolves, so `git worktree repair` could bring
-    // it back. (One whose link is gone is the remains of a failed
-    // removal, and GC reclaims it.)
-    let moved = gc_checkout(
-        &host,
-        "jrun-claim-moved",
-        "T-CLAIM-MOVED",
-        Some(TaskStatus::Done),
-    );
-    let remove = ["worktree", "remove", "--force", path_str(&moved.path)];
-    git(&fixture.repo, &remove);
-    fs::create_dir_all(&moved.path).unwrap();
-    fs::write(moved.path.join("notes.txt"), "left behind").unwrap();
-    let gitdir = format!("gitdir: {}\n", fixture.repo.join(".git").display());
-    fs::write(moved.path.join(".git"), gitdir).unwrap();
-
-    for (run_id, expected_action, expected_detail) in [
-        (
-            "jrun-claim-settled",
-            "removed",
-            "claim settled with its owner",
-        ),
-        (
-            "jrun-claim-no-route",
-            "skipped:no_owner_route",
-            "no federated owner route",
-        ),
-        (
-            "jrun-claim-unreachable",
-            "skipped:owner_unreachable",
-            "Connection timed out",
-        ),
-        (
-            "jrun-claim-owner-error",
-            "skipped:owner_lookup_failed",
-            "store busy",
-        ),
-        (
-            "jrun-claim-moved",
-            "skipped:not_registered_worktree",
-            "git worktree repair",
-        ),
-    ] {
-        let result = gc(&host, json!({"target_run_id": run_id}));
-        let report = &result["reports"][0];
-        assert_eq!(report["run_id"], run_id, "{result:#}");
-        assert_eq!(report["action"], expected_action, "{run_id}: {report:#}");
-        let detail = report["detail"].as_str().unwrap_or_default();
-        assert!(
-            detail.contains(expected_detail),
-            "{run_id}: the report says why: {report:#}"
-        );
-    }
-    let message = "the settled claim's checkout is removed";
-    assert!(!settled.path.exists(), "{message}");
-    let branches = git(&fixture.repo, &["branch", "--list", &settled.branch]);
-    assert!(branches.is_empty(), "and its branch");
-    for kept in [&no_route, &unreachable] {
-        assert!(registered_worktrees(&fixture.repo).contains(&kept.path));
-    }
-    assert!(owner_error.path.exists(), "an owner response error is kept");
-    assert!(moved.path.join("notes.txt").exists(), "never removed by GC");
-}
-
-/// One failed owner route must not suppress lookups to another owner in the
-/// same worktree GC sweep.
-fn replica_worktree_gc_fences_unreachable_owners_by_route() {
-    let (_fixture, host) = Fixture::hosted();
-    let left = gc_checkout(&host, "jrun-owner-a", "T-OWNER-A", None);
-    let right = gc_checkout(&host, "jrun-owner-b", "T-OWNER-B", None);
-    // The checkout GC visits first is the one whose owner is down.
-    let a = (&left, "jrun-owner-a", "T-OWNER-A");
-    let b = (&right, "jrun-owner-b", "T-OWNER-B");
-    let (first, second) = if left.path < right.path {
-        (a, b)
-    } else {
-        (b, a)
-    };
-    let (unreachable, unreachable_run, unreachable_task) = first;
-    let (reachable, reachable_run, reachable_task) = second;
-    host.set_lookup_scope(unreachable_run, "hm_down/ws-a");
-    host.set_lookup_scope(reachable_run, "hm_up/ws-b");
-    let down = WorktreeGcTaskLookup::OwnerUnreachable("ssh: timed out".into());
-    host.answer(unreachable_task, down);
-    let done = WorktreeGcTaskLookup::Found {
-        status: TaskStatus::Done,
-        pr_status: None,
-        status_since: None,
-    };
-    host.answer(reachable_task, done);
-
-    let result = gc(&host, json!({}));
-    let unreachable_report = gc_report(&result, unreachable_run);
-    let reachable_report = gc_report(&result, reachable_run);
-    assert_eq!(
-        unreachable_report["action"], "skipped:owner_unreachable",
-        "{unreachable_report:#}"
-    );
-    assert_eq!(
-        reachable_report["action"], "removed",
-        "the reachable owner's done task is still checked: {reachable_report:#}"
-    );
-    assert!(!reachable.path.exists());
-    assert!(unreachable.path.exists());
-}
-
-/// [ORB-14099] One recorded run whose `input.run_id` sanitizes to an empty
-/// string must not abort the sweep. A scoped call still classifies the run
-/// it names, and an unscoped call classifies every other worktree while the
-/// bad runs show up as failed report entries.
-fn worktree_gc_classifies_other_worktrees_when_a_run_id_sanitizes_empty() {
-    let (_fixture, host) = Fixture::hosted();
-    let in_progress = Some(TaskStatus::InProgress);
-    let kept = gc_checkout(&host, "jrun-gc-kept", "T-GC-KEPT", in_progress);
-    let done = Some(TaskStatus::Done);
-    let reaped = gc_checkout(&host, "jrun-gc-reaped", "T-GC-REAPED", done);
-    // Setup rejects these tokens. The runs are recorded anyway, which
-    // is the state that used to poison every later sweep.
-    for (run_id, task_id, token) in [
-        ("jrun-gc-dot", "T-GC-DOT", "."),
-        ("jrun-gc-marks", "T-GC-MARKS", "???"),
-    ] {
-        let mut input = setup_input(&[task_id], run_id);
-        input["run_id"] = json!(token);
-        host.add_run(job_run(run_id, JobRunState::Failed, input));
-    }
-
-    let scoped = action(
-        &host,
-        "worktree_gc",
-        &json!({"target_run_id": "jrun-gc-kept"}),
-    )
-    .expect("a malformed sibling run must not fail a scoped sweep");
-    let scoped_reports = scoped["reports"].as_array().expect("scoped reports");
-    assert_eq!(scoped_reports.len(), 1, "{scoped:#}");
-    let report = gc_report(&scoped, "jrun-gc-kept");
-    let ineligible = "skipped:task_status_ineligible";
-    assert_eq!(report["action"], ineligible, "{scoped:#}");
-    let message = "the scoped sweep retains in-progress work";
-    assert!(kept.path.exists(), "{message}");
-
-    let result = gc(&host, json!({}));
-    let report = gc_report(&result, "jrun-gc-kept");
-    assert_eq!(report["action"], ineligible, "{report:#}");
-    assert!(kept.path.exists(), "in-progress work stays");
-    let report = gc_report(&result, "jrun-gc-reaped");
-    assert_eq!(report["action"], "removed", "{report:#}");
-    let message = "a settled checkout is still reclaimed";
-    assert!(!reaped.path.exists(), "{message}");
-    for run_id in ["jrun-gc-dot", "jrun-gc-marks"] {
-        let bad = gc_report(&result, run_id);
-        let action = bad["action"].as_str().expect("action");
-        assert!(
-            action.starts_with("failed:") && action.contains("sanitizes to an empty string"),
-            "ORB-14099: a run id that cannot name a directory is a failed entry, not a sweep abort: {bad:#}"
-        );
-    }
-}
-
-/// [ORB-17621] Non-string target_run_id is rejected with InvalidInput naming
-/// target_run_id before any deletion, leaving checkouts untouched.
-fn worktree_gc_rejects_non_string_target_run_id_and_deletes_nothing() {
-    let (_fixture, host) = Fixture::hosted();
-    let done = Some(TaskStatus::Done);
-    let settled = gc_checkout(&host, "jrun-gc-num-settled", "T-GC-NUM-SETTLED", done);
-    let other = gc_checkout(&host, "jrun-gc-num-other", "T-GC-NUM-OTHER", done);
-    assert!(
-        settled.path.exists(),
-        "setup created checkout for settled run"
-    );
-    assert!(other.path.exists(), "setup created checkout for other run");
-
-    // Numeric, boolean, array, and object target_run_id values are rejected with
-    // InvalidInput naming target_run_id, and must not delete any checkout.
-    for bad_target in [
-        json!(42),
-        json!(12345),
-        json!(true),
-        json!(["jrun"]),
-        json!({"id": "jrun"}),
-    ] {
-        let err = action(&host, "worktree_gc", &json!({"target_run_id": bad_target}))
-            .expect_err("non-string target_run_id must be rejected");
-        let OrbitError::InvalidInput(message) = err else {
-            panic!("expected InvalidInput, got: {err:?}");
-        };
-        let named = message.contains("target_run_id");
-        assert!(named, "refusal must name target_run_id: {message}");
-        let message = "refused target_run_id must not delete";
-        assert!(settled.path.exists(), "{message} settled checkout");
-        assert!(other.path.exists(), "{message} other checkout");
-    }
-
-    // A string target_run_id still scopes the sweep and reaps only the targeted checkout,
-    // skipping scratch GC.
-    let result = gc(
-        &host,
-        json!({"target_run_id": "jrun-gc-num-settled", "scratch_older_than_hours": 1}),
-    );
-    let scratch = result.get("scratch");
-    assert!(scratch.is_none(), "scoped sweep must skip scratch GC");
-    let reports = result["reports"].as_array().expect("gc reports");
-    let message = "scoped sweep should only report on target run";
-    assert_eq!(reports.len(), 1, "{message}");
-    assert_eq!(reports[0]["run_id"], "jrun-gc-num-settled");
-    assert_eq!(reports[0]["action"], "removed");
-
-    assert!(!settled.path.exists(), "targeted checkout was removed");
-    assert!(other.path.exists(), "untargeted checkout remains untouched");
-}
-
-/// [ORB-14101] `branch_prefix` is a Git namespace, not a path. `..` and a
-/// leading `-` are refused before any checkout exists. A slash stays in the
-/// branch ref and becomes one directory component, including when
-/// `ORBIT_WORKTREE_ROOT` relocates the root. GC still matches that checkout.
-fn worktree_setup_keeps_a_branch_prefix_checkout_under_the_worktree_root() {
-    let (fixture, host) = Fixture::hosted();
-    let prefixed = |prefix: &str, run_id: &str, task_id: &str| {
-        host.add_task(task_id, TaskStatus::Backlog);
-        let mut input = setup_input(&[task_id], run_id);
-        input["branch_prefix"] = json!(prefix);
-        (action(&host, "worktree_setup", &input), input)
-    };
-    // `../../../tmp/esc` joined under `.orbit/state/worktrees` would
-    // land at `<repo>/tmp/esc-<run>`, outside the worktree root.
-    for (prefix, run_id, task_id) in [
-        ("../../../tmp/esc", "jrun-escape", "T-ESCAPE"),
-        ("-hidden", "jrun-dash", "T-DASH"),
-        ("///", "jrun-slashes", "T-SLASHES"),
-    ] {
-        let error = prefixed(prefix, run_id, task_id).0;
-        let error = error.expect_err("unsafe branch_prefix is refused");
-        let OrbitError::InvalidInput(message) = error else {
-            panic!("refused before checkout creation, got {error}");
-        };
-        assert!(
-            message.contains("branch_prefix") && message.contains(prefix),
-            "refusal names the prefix: {message}"
-        );
-    }
-
-    let admitted = host.admitted();
-    assert!(admitted.is_empty(), "a refused prefix admits no task");
-    let message = "ORB-14101: traversal prefix must not create <repo>/tmp";
-    assert!(!fixture.repo.join("tmp").exists(), "{message}");
-    let message = "a refused prefix creates no worktree root";
-    assert!(!fixture.repo.join(".orbit").exists(), "{message}");
-    let primary = canonical(&fixture.repo);
-    for path in registered_worktrees(&fixture.repo) {
-        let message = "ORB-14101: refused prefix registered an extra worktree";
-        assert_eq!(canonical(&path), primary, "{message}");
-    }
-
-    let configured = fixture.root.path().join("configured-worktrees");
-    let _env =
-        orbit_common::test_env::scoped([("ORBIT_WORKTREE_ROOT", Some(path_str(&configured)))]);
-    let checkout_root = configured.join(fixture.repo.file_name().expect("repo name"));
-    let run_id = "jrun-prefix-slash";
-    let (setup, input) = prefixed("team/x", run_id, "T-PREFIX");
-    let checkout = Checkout::from_setup(&setup.expect("slash prefix setup"));
-
-    let message = "checkout is one child of the configured worktree root";
-    let parent = checkout.path.parent();
-    assert_eq!(parent, Some(checkout_root.as_path()), "{message}");
-    let name = checkout.path.file_name().and_then(|name| name.to_str());
-    let message = "a slash in the prefix is a hyphen in the directory name";
-    assert_eq!(name, Some("team-x-jrun-prefix-slash"), "{message}");
-    let message = "the prefix must not create a nested team/ directory";
-    assert!(!checkout_root.join("team").exists(), "{message}");
-    let canonical_root = canonical(&checkout_root);
-    let canonical_checkout = canonical(&checkout.path);
-    let parent = canonical_checkout.parent().map(Path::to_path_buf);
-    let message = "canonical checkout stays under the configured root";
-    assert_eq!(parent, Some(canonical_root), "{message}");
-    let registered = registered_worktrees(&fixture.repo);
-    let contained = registered
-        .iter()
-        .any(|path| canonical(path) == canonical_checkout);
-    assert!(contained, "git registered the contained checkout");
-    assert!(
-        checkout.branch.starts_with("team/x/T-PREFIX-"),
-        "the branch namespace keeps the slash: {}",
-        checkout.branch
-    );
-    assert_eq!(host.admitted(), ["T-PREFIX"]);
-
-    host.set_status("T-PREFIX", TaskStatus::Done);
-    host.add_run(job_run(run_id, JobRunState::Success, input));
-    let result = gc(&host, json!({}));
-    let report = gc_report(&result, run_id);
-    assert_eq!(report["action"], "removed", "{report:#}");
-    let path = Path::new(report["path"].as_str().expect("report path"));
-    let message = "gc resolves the sanitized directory setup created";
-    assert_eq!(path, checkout.path, "{message}");
-    assert!(!checkout.path.exists(), "gc removes the contained checkout");
-    let reports = result["reports"].as_array().expect("gc reports");
-    assert!(
-        reports
-            .iter()
-            .all(|report| report["action"] != "skipped:unrecognized"),
-        "a sanitized prefix is not an unrecognized nested directory: {result:#}"
-    );
-}
-
-/// A tag sharing the base branch's name must not shadow it: local setup
-/// starts from the branch, and remote setup from the remote-tracking branch
-/// rather than a tag named `origin/<branch>`.
-fn worktree_setup_uses_the_branch_not_a_same_named_tag() {
-    let (fixture, host) = Fixture::hosted();
-    let tag_sha = commit_file(&fixture.repo, "tagged.txt", "tagged\n");
-    git(&fixture.repo, &["tag", BASE, &tag_sha]);
-    let branch_sha = commit_file(&fixture.repo, "branched.txt", "branched\n");
-    git(
-        &fixture.repo,
-        &[
-            "push",
-            "origin",
-            &format!("refs/heads/{BASE}:refs/heads/{BASE}"),
-        ],
-    );
-
-    host.add_task("T-TAG-LOCAL", TaskStatus::Backlog);
-    let setup = action(
-        &host,
-        "worktree_setup",
-        &setup_input(&["T-TAG-LOCAL"], "jrun-tag-local"),
-    )
-    .expect("local worktree setup");
-    assert_eq!(setup["base_sha"], branch_sha, "{setup}");
-    let checkout = Checkout::from_setup(&setup);
-    assert_eq!(head(&checkout.path), branch_sha);
-
-    git(&fixture.repo, &["tag", &format!("origin/{BASE}"), &tag_sha]);
-    host.add_task("T-TAG-REMOTE", TaskStatus::Backlog);
-    let mut remote_input = setup_input(&["T-TAG-REMOTE"], "jrun-tag-remote");
-    remote_input["base_sync"] = json!("remote");
-    let setup = action(&host, "worktree_setup", &remote_input).expect("remote worktree setup");
-    assert_eq!(setup["base_sha"], branch_sha, "{setup}");
-    let checkout = Checkout::from_setup(&setup);
-    assert_eq!(head(&checkout.path), branch_sha);
-}
-
-// ---------------------------------------------------------------------------
-// worktree_setup: stale-checkout refusal
-// ---------------------------------------------------------------------------
-
-fn worktree_setup_refuses_a_stale_checkout_and_leaves_it_untouched() {
-    let (fixture, host) = Fixture::hosted();
-    let (first, checkout) = setup_checkout(&host, "T-STALE", "jrun-stale");
-    let input = setup_input(&["T-STALE"], "jrun-stale");
-    let first_base = first["base_sha"].as_str().unwrap().to_string();
-
-    // Re-running setup against an unchanged base reattaches the same
-    // checkout: the refusal below is about the base, not about reuse.
-    let again = action(&host, "worktree_setup", &input).expect("reattach at same base");
-    assert_eq!(again["workspace_path"], first["workspace_path"]);
-    assert_eq!(head(&checkout.path), first_base);
-    assert_eq!(host.admitted(), ["T-STALE", "T-STALE"]);
-
-    let retained = commit_file(&checkout.path, "candidate.txt", "inspect me\n");
-    let second_base = commit_file(&fixture.repo, "base.txt", "v2\n");
-
-    let error = action(&host, "worktree_setup", &input)
-        .expect_err("a checkout behind the new base is refused");
-    assert_stale_refusal(&error, &checkout.branch, &retained, &second_base);
-    assert_eq!(host.admitted().len(), 2, "a refused setup admits no task");
-    assert_eq!(head(&checkout.path), retained);
-    assert_eq!(read(checkout.path.join("candidate.txt")), "inspect me\n");
-    assert!(status(&checkout.path).is_empty());
-
-    // With the checkout gone, the orphaned branch still holds the
-    // unexplained history and is refused the same way.
-    let remove = ["worktree", "remove", "--force", path_str(&checkout.path)];
-    git(&fixture.repo, &remove);
-    // A run keeps one branch identity across retries, even when only
-    // the orphaned branch remains. Refusal compares commit tips.
-    let error = action(&host, "worktree_setup", &input)
-        .expect_err("an orphan branch behind the new base is refused");
-    assert_stale_refusal(&error, &checkout.branch, &retained, &second_base);
-    let message = "a refused orphan attach creates no checkout";
-    assert!(!checkout.path.exists(), "{message}");
-    let tip = git(&fixture.repo, &["rev-parse", &checkout.branch]);
-    assert_eq!(tip, retained);
-    assert_eq!(host.admitted().len(), 2);
-}
-
-/// A `branch.name_template` branch keeps one name across a run's retries,
-/// even once only the orphaned branch remains, and a name the task's values
-/// make unsafe is refused before any ref is created.
-fn worktree_setup_names_a_templated_branch_stably_and_refuses_an_unsafe_render() {
-    let (fixture, host) = Fixture::hosted();
-    let template = "feature/{{task_id}}/{{hash}}";
-    host.pr_config.lock().unwrap().conventions.branch_name =
-        ConventionTemplate::parse_branch("branch.name_template", template).unwrap();
-    let (first, checkout) = setup_checkout(&host, "T-BR", "jrun-branch");
-    assert!(
-        checkout.branch.starts_with("feature/T-BR/") && checkout.branch.len() == 21,
-        "{first:#}"
-    );
-    let input = setup_input(&["T-BR"], "jrun-branch");
-    let again = action(&host, "worktree_setup", &input).expect("reattach");
-    assert_eq!(again["head_ref"], first["head_ref"]);
-
-    let remove = ["worktree", "remove", "--force", path_str(&checkout.path)];
-    git(&fixture.repo, &remove);
-    let retried = action(&host, "worktree_setup", &input).expect("retry on the orphan branch");
-    assert_eq!(retried["head_ref"], first["head_ref"]);
-
-    let (other, _) = setup_checkout(&host, "T-BR2", "jrun-branch-2");
-    assert_ne!(other["head_ref"], first["head_ref"]);
-
-    // With no `jira` ref the name would start with `-`, which Git reads as
-    // an option: setup refuses it and creates no branch.
-    let template = "{{ext.jira}}-{{task_id}}-{{hash}}";
-    host.pr_config.lock().unwrap().conventions.branch_name =
-        ConventionTemplate::parse_branch("branch.name_template", template).unwrap();
-    host.add_task("T-DASH", TaskStatus::Backlog);
-    let error = action(
-        &host,
-        "worktree_setup",
-        &setup_input(&["T-DASH"], "jrun-dash"),
-    )
-    .expect_err("a leading-dash branch is refused");
-    let message = error.to_string();
-    assert!(
-        message.contains("branch.name_template renders '-T-DASH-")
-            && message.contains("start with '-'"),
-        "{message}"
-    );
-    let branches = git(
-        &fixture.repo,
-        &["for-each-ref", "--format=%(refname:short)"],
-    );
-    assert!(!branches.contains("T-DASH"), "{branches}");
-}
-
-/// A registered checkout whose admin `HEAD` is corrupt (a crash mid-commit)
-/// cannot report its status, so setup cannot tell dirty from clean. The edits
-/// in it are unrecoverable once the checkout is force-removed.
-fn worktree_setup_refuses_a_checkout_with_unreadable_status_and_keeps_its_edits() {
-    let (_fixture, host, checkout) = Fixture::with_checkout("T-CORRUPT", "jrun-corrupt");
-    let input = setup_input(&["T-CORRUPT"], "jrun-corrupt");
-    fs::write(checkout.path.join("uncommitted.txt"), "agent edit\n").unwrap();
-    let admin_head = git_path(&checkout.path, "HEAD");
-    fs::write(&admin_head, "not a ref\n").unwrap();
-    let unreadable = crate::git_test_support::command()
-        .args(["status", "--porcelain"])
-        .current_dir(&checkout.path)
-        .output()
-        .is_ok_and(|output| !output.status.success());
-    let message = "fixture: status must be unreadable for the corrupt checkout";
-    assert!(unreadable, "{message}");
-
-    let error = action(&host, "worktree_setup", &input)
-        .expect_err("an unreadable-status checkout is refused, not removed");
-    let message = error.to_string();
-    assert!(
-        matches!(error, OrbitError::Execution(_))
-            && message.contains("retains work")
-            && message.contains("status=unreadable"),
-        "refusal carries the unreadable-status evidence: {message}"
-    );
-    assert_eq!(host.admitted().len(), 1, "a refused setup admits no task");
-    let edit = read(checkout.path.join("uncommitted.txt"));
-    let message = "the uncommitted edit survives the refused setup";
-    assert_eq!(edit, "agent edit\n", "{message}");
-    let message = "the corrupt admin state is left for inspection";
-    assert_eq!(read(&admin_head), "not a ref\n", "{message}");
-}
-
-/// `origin/main` and `main` name one local landing branch. Setup's pre-check
-/// and `merge_batch_worktree_into_base` both inspect the linked checkout that
-/// holds it, including when the primary checkout is a different dirty tree.
-fn local_landing_precheck_uses_the_normalized_base_checkout() {
-    let (fixture, host) = Fixture::hosted();
-    git(&fixture.repo, &["branch", "main"]);
-    let requested = fixture.root.path().join("landing");
-    let add = ["worktree", "add", path_str(&requested), "main"];
-    git(&fixture.repo, &add);
-    let landing = checkout_holding(&fixture.repo, "main");
-    host.add_task("T-LAND", TaskStatus::Backlog);
-    let checkouts_before = registered_worktrees(&fixture.repo);
-
-    let original = fs::read(landing.join("README.md")).unwrap();
-    fs::write(landing.join("README.md"), "uncommitted landing work\n").unwrap();
-    for (field, spelling) in [
-        ("base", "main"),
-        ("base", "origin/main"),
-        ("base_branch", "origin/main"),
-    ] {
-        let input = landing_input(field, spelling, "jrun-land-refuse");
-        let error = action(&host, "worktree_setup", &input)
-            .expect_err("a dirty landing checkout is refused before admission");
-        assert_landing_checkout_refusal(&error, &landing, spelling);
-    }
-    let admitted = host.admitted();
-    assert!(admitted.is_empty(), "a refused pre-check admits no task");
-    let checkouts = registered_worktrees(&fixture.repo);
-    let message = "a refused pre-check creates no worktree";
-    assert_eq!(checkouts, checkouts_before, "{message}");
-
-    fs::write(landing.join("README.md"), &original).unwrap();
-    fs::write(fixture.repo.join("unrelated.txt"), "primary dirt\n").unwrap();
-    let mut workspace = None;
-    for (spelling, run_id) in [
-        ("main", "jrun-land-main"),
-        ("origin/main", "jrun-land-origin"),
-    ] {
-        let input = landing_input("base", spelling, run_id);
-        let output = action(&host, "worktree_setup", &input).unwrap_or_else(|error| {
-            panic!(
-                "base spelling {spelling} must admit when only the primary checkout is dirty: {error}"
-            )
-        });
-        workspace = Some((run_id, Checkout::from_setup(&output).path));
-    }
-    let (run_id, workspace) = workspace.expect("admitted checkout");
-    let message = "setup leaves the primary checkout on its own branch";
-    assert_eq!(branch(&fixture.repo), BASE, "{message}");
-
-    fs::write(landing.join("README.md"), "uncommitted landing work\n").unwrap();
-    for spelling in ["main", "origin/main"] {
-        let error = merge(&host, run_id, spelling, &workspace)
-            .expect_err("merge refuses the same dirty landing checkout");
-        assert_landing_checkout_refusal(&error, &landing, spelling);
-    }
-
-    fs::write(landing.join("README.md"), &original).unwrap();
-    for spelling in ["main", "origin/main"] {
-        let merged = merge(&host, run_id, spelling, &workspace).unwrap_or_else(|error| {
-            panic!(
-                "base spelling {spelling} must merge into the clean linked checkout while the primary stays dirty: {error}"
-            )
-        });
-        assert_eq!(merged["base"], "main");
-    }
-    assert_eq!(branch(&landing), "main");
-    assert_eq!(branch(&fixture.repo), BASE);
-    assert_eq!(read(fixture.repo.join("unrelated.txt")), "primary dirt\n");
-}
-
-// ---------------------------------------------------------------------------
-// Local delivery: operator-owned untracked files in the landing checkout
-// ---------------------------------------------------------------------------
-
-fn local_landing_reports_the_actual_landing() {
-    for scenario in ["fast_forward", "rebase", "ancestor", "moving_ref"] {
-        let (fixture, host) = Fixture::hosted();
-        let run_id = "jrun-identity";
-        let checkout = landing_checkout(&host, BASE, run_id);
-        let candidate = commit_file(&checkout.path, "candidate.txt", "candidate\n");
-        if scenario == "rebase" {
-            commit_file(&fixture.repo, "base-advance.txt", "base\n");
-        } else if scenario == "ancestor" {
-            git(&fixture.repo, &["merge", "--ff-only", &candidate]);
-            commit_file(&fixture.repo, "base-advance.txt", "base\n");
-        } else if scenario == "moving_ref" {
-            *host.landing_advance.lock().unwrap() = Some(checkout.path.clone());
-        }
-        let before = head(&fixture.repo);
-        let output = merge(&host, run_id, BASE, &checkout.path).unwrap();
-        let actual = head(&fixture.repo);
-        assert_eq!(output["base_commit"], actual, "{scenario}");
-        assert_eq!(output["completion_held"], false, "{scenario}");
-        assert_eq!(
-            output["already_contained"],
-            scenario == "ancestor",
-            "{scenario}"
-        );
-        if scenario == "ancestor" {
-            assert_eq!(actual, before);
-            assert_eq!(output["merged"], false);
-            assert!(output.get("landed_commit").is_none());
-        } else {
-            assert_eq!(output["merged"], true);
-            assert_eq!(output["landed_commit"], actual, "{scenario}");
-            assert_ne!(actual, before);
-            if scenario == "rebase" {
-                assert_ne!(actual, candidate);
-                assert_eq!(actual, head(&checkout.path));
-            } else {
-                assert_eq!(actual, candidate);
-            }
-            if scenario == "moving_ref" {
-                assert_ne!(head(&checkout.path), actual);
-            }
-        }
-    }
-}
-
-fn local_landing_preserves_unrelated_untracked_files() {
-    for linked in [false, true] {
-        let (fixture, host) = Fixture::hosted();
-        git(&fixture.repo, &["branch", "main"]);
-        if linked {
-            let landing = fixture.root.path().join("landing");
-            let add = ["worktree", "add", path_str(&landing), "main"];
-            git(&fixture.repo, &add);
-        } else {
-            git(&fixture.repo, &["checkout", "main"]);
-        }
-        let landing = checkout_holding(&fixture.repo, "main");
-        let notes = ["on-call-goal.md", "operations/research/notes\n\".md"];
-        let bytes = b"operator notes\n\0\xff\r\n";
-        for note in notes {
-            let path = landing.join(note);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, bytes).unwrap();
-        }
-        let run_id = "jrun-untracked-notes";
-        let checkout = landing_checkout(&host, "main", run_id);
-        let feature = "operations/scripts/feature.txt";
-        commit_tracked_record(&checkout.path, feature, "candidate\n");
-        let candidate = head(&checkout.path);
-
-        merge(&host, run_id, "main", &checkout.path)
-            .expect("local delivery lands beside unrelated operator notes");
-
-        assert_eq!(head(&landing), candidate);
-        assert_eq!(fs::read(landing.join(feature)).unwrap(), b"candidate\n");
-        for note in notes {
-            let landed = fs::read(landing.join(note)).unwrap();
-            assert_eq!(landed, bytes, "operator bytes survive: {note:?}");
-        }
-        let others = ["ls-files", "--others", "--exclude-standard", "-z"];
-        let untracked = git(&landing, &others);
-        assert_eq!(untracked, format!("{}\0", notes.join("\0")));
-    }
-}
-
-fn local_landing_names_only_untracked_paths_conflicting_with_the_candidate() {
-    // Exact paths, newline/quote spelling, file/directory collisions,
-    // and a path created after the merge action's initial pre-check.
-    for (incoming, untracked, at_setup, at_intent) in [
-        ("candidate.txt", "candidate.txt", true, false),
-        ("line\n\".txt", "line\n\".txt", false, false),
-        ("folder/child.txt", "folder", false, false),
-        ("folder", "folder/child.txt", false, false),
-        ("late.txt", "late.txt", false, true),
-    ] {
-        let (fixture, host) = Fixture::hosted();
-        let operator_path = fixture.repo.join(untracked);
-        let operator_bytes = b"operator-owned\0\xff\n";
-        let write_operator = || {
-            fs::create_dir_all(operator_path.parent().unwrap()).unwrap();
-            fs::write(&operator_path, operator_bytes).unwrap();
-        };
-        fs::write(fixture.repo.join("unrelated.txt"), "keep me\n").unwrap();
-        if at_setup {
-            write_operator();
-        }
-        let run_id = "jrun-untracked-conflict";
-        // Setup cannot yet know the candidate's paths.
-        let checkout = landing_checkout(&host, BASE, run_id);
-        commit_tracked_record(&checkout.path, incoming, "candidate\n");
-        if at_intent {
-            let write = (operator_path.clone(), operator_bytes.to_vec());
-            *host.landing_write.lock().unwrap() = Some(write);
-        } else if !at_setup {
-            write_operator();
-        }
-        let before = head(&fixture.repo);
-        let candidate = head(&checkout.path);
-        let error = merge(&host, run_id, BASE, &checkout.path)
-            .expect_err("a conflicting operator path must refuse before merge");
-        let message = error.to_string();
-        assert!(
-            message.contains("untracked paths conflicting with the incoming changes"),
-            "{message}"
-        );
-        assert!(
-            message.contains(&format!("\n{untracked:?}\n")),
-            "names the exact conflicting path: {message}"
-        );
-        assert!(
-            !message.contains("unrelated.txt"),
-            "unrelated notes are absent from the refusal: {message}"
-        );
-        assert_eq!(head(&fixture.repo), before);
-        assert_eq!(head(&checkout.path), candidate);
-        assert_eq!(fs::read(&operator_path).unwrap(), operator_bytes);
-        assert_eq!(read(fixture.repo.join("unrelated.txt")), "keep me\n");
-    }
-}
-
-fn local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge() {
-    for dirty_kind in ["unstaged", "staged", "unmerged"] {
-        let (fixture, host) = Fixture::hosted();
-        let run_id = "jrun-tracked-work";
-        // Set up on a clean base.
-        let checkout = landing_checkout(&host, BASE, run_id);
-        commit_file(&checkout.path, "candidate.txt", "candidate\n");
-        if dirty_kind == "unmerged" {
-            git(&fixture.repo, &["checkout", "-b", "other"]);
-            commit_file(&fixture.repo, "README.md", "other side\n");
-            git(&fixture.repo, &["checkout", BASE]);
-            commit_file(&fixture.repo, "README.md", "base side\n");
-            let merge = crate::git_test_support::command()
-                .args(["merge", "other"])
-                .current_dir(&fixture.repo)
-                .output()
-                .unwrap();
-            let message = "fixture creates an actual merge conflict";
-            assert!(!merge.status.success(), "{message}");
-            assert!(!git(&fixture.repo, &["ls-files", "-u"]).is_empty());
-        } else {
-            fs::write(fixture.repo.join("README.md"), "operator changes\n").unwrap();
-            if dirty_kind == "staged" {
-                git(&fixture.repo, &["add", "README.md"]);
-            }
-        }
-        fs::write(fixture.repo.join("unrelated.txt"), "notes\n").unwrap();
-        let before = head(&fixture.repo);
-        let primary_status = status(&fixture.repo);
-        let contents = fs::read(fixture.repo.join("README.md")).unwrap();
-        let checkouts = registered_worktrees(&fixture.repo);
-        let refused_setup = landing_input("base", BASE, "jrun-refused-tracked");
-        for (name, input) in [
-            ("worktree_setup", refused_setup),
-            ("git_merge", merge_input(run_id, BASE, &checkout.path)),
-        ] {
-            let error = action(&host, name, &input)
-                .expect_err("tracked/unmerged work refuses local delivery");
-            let message = error.to_string();
-            let expected = if dirty_kind == "unmerged" {
-                "has unresolved merge conflicts:"
-            } else {
-                "must be clean before merge_batch_worktree_into_base"
-            };
-            assert!(
-                message.contains(expected) && message.contains("README.md"),
-                "{dirty_kind}: {message}"
-            );
-            assert!(
-                !message.contains("unrelated.txt"),
-                "only hazardous paths are named: {message}"
-            );
-            assert_eq!(head(&fixture.repo), before);
-            assert_eq!(status(&fixture.repo), primary_status);
-            assert_eq!(fs::read(fixture.repo.join("README.md")).unwrap(), contents);
-            assert_eq!(registered_worktrees(&fixture.repo), checkouts);
-            assert_eq!(host.admitted(), ["T-LAND"]);
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // candidate_resume: a requeued task resumes its preserved candidate
 // ---------------------------------------------------------------------------
@@ -2487,8 +906,7 @@ fn local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge() {
 /// the resume-to-final-gate path, excluding compilation and fixture setup.
 #[allow(clippy::print_stderr)]
 fn a_validated_candidate_is_resumed_on_the_new_base_without_implementation() {
-    let preserved = PreservedCandidate::feature();
-    let base = preserved.advance_base();
+    let (preserved, base) = PreservedCandidate::feature_on_advanced_base();
     let trace = preserved.fixture.root.path().join("gate-trace");
     let probes = [
         "test -f feature.txt",
@@ -2570,19 +988,6 @@ fn a_validated_candidate_is_resumed_on_the_new_base_without_implementation() {
     assert_eq!(validated["tested_head"], final_head);
     assert_eq!(resumed["outcome"], "resumed_carried", "{resumed}");
     assert_resume_recorded(&preserved, "resumed_carried");
-}
-
-/// A candidate an Orbit upgrade held when it refused the reviewer's `orbit`
-/// is resumed by the task's next run, as carried work: the upgrade never
-/// judged it.
-fn a_candidate_held_for_an_upgrade_refusal_is_resumed_by_the_next_run() {
-    assert_held_candidate_resumes_carried("review", "held_upgrade_pending");
-}
-
-/// A candidate held when its parent stopped waiting for the run [ORB-15643]
-/// is resumed by the task's requeued run: the cancel judged nothing.
-fn a_candidate_held_for_a_wait_timeout_is_resumed_by_the_next_run() {
-    assert_held_candidate_resumes_carried("validate", "held_child_timeout");
 }
 
 /// An owner-signoff hold resumes its implement-step candidate for the
@@ -2858,8 +1263,7 @@ fn resumed_known_red_candidates_must_complete_host_and_replay_coverage() {
 /// since that run began, forces a fresh implementation with the reason, and
 /// leaves the checkout untouched. A discard older than the run does not.
 fn a_changed_spec_or_an_operator_discard_implements_fresh() {
-    let preserved = PreservedCandidate::feature();
-    let base = preserved.advance_base();
+    let (preserved, base) = PreservedCandidate::feature_on_advanced_base();
     let setup = preserved.next_setup();
     let fresh = |case: &str, reason: &str| {
         let resumed = preserved.assert_fresh(&setup, &base, case);
@@ -2944,8 +1348,7 @@ fn an_evidence_receipt_resumes_the_held_candidate_without_the_implementer() {
 /// operator discarded it, the description changed, or the receipt is not
 /// the task's latest decision.
 fn a_held_candidate_that_is_gone_or_retired_implements_fresh_with_a_typed_reason() {
-    let preserved = PreservedCandidate::feature();
-    let base = preserved.advance_base();
+    let (preserved, base) = PreservedCandidate::feature_on_advanced_base();
     let setup = preserved.next_setup();
     let fresh = |code: &str| {
         let resumed = preserved.assert_fresh(&setup, &base, code);
@@ -2987,8 +1390,7 @@ fn a_held_candidate_that_is_gone_or_retired_implements_fresh_with_a_typed_reason
 /// written to a task history that lives on the owner. Without one, or when
 /// its changes conflict with the base, the usual outcomes apply.
 fn a_claimed_leaf_continues_the_candidate_its_owner_kept() {
-    let preserved = PreservedCandidate::feature();
-    let base = preserved.advance_base();
+    let (preserved, base) = PreservedCandidate::feature_on_advanced_base();
     // Would refuse the candidate if validation ran here.
     preserved.require(&["exit 99"]);
     preserved.host.clear_history(RESUME_TASK);
@@ -3040,8 +1442,7 @@ fn a_claimed_leaf_continues_the_candidate_its_owner_kept() {
 /// candidate kept from that leaf's claim, naming the claim and machine in the
 /// task's history. A candidate kept from some other run is not resurrected.
 fn a_local_claim_leaf_falls_back_to_the_candidate_its_claim_kept() {
-    let preserved = PreservedCandidate::feature();
-    let base = preserved.advance_base();
+    let (preserved, base) = PreservedCandidate::feature_on_advanced_base();
     preserved.host.run_states.lock().unwrap().remove(FAILED_RUN);
     *preserved.host.machine.lock().unwrap() = Some("hm_local".to_string());
     let kept = |source_run_id: &str| KeptClaimCandidate {
@@ -3115,8 +1516,7 @@ fn a_repair_claim_resumes_its_stopped_landing_candidate_for_the_implementer() {
     let message = "a claimed leaf records nothing on a task it does not own";
     assert_eq!(recorded, history, "{message}");
 
-    let clean = PreservedCandidate::feature();
-    clean.advance_base();
+    let (clean, _) = PreservedCandidate::feature_on_advanced_base();
     let setup = clean.next_setup();
     let resumed = clean.resume_claim_repair(&setup, &clean.candidate);
     let resumed = resumed.expect("candidate_resume");
@@ -4663,41 +3063,22 @@ fn setup_input(task_ids: &[&str], run_id: &str) -> Value {
 
 /// Admit `task_id` from the backlog and set up `run_id`'s checkout for it.
 fn setup_checkout(host: &LifecycleHost, task_id: &str, run_id: &str) -> (Value, Checkout) {
-    host.add_task(task_id, TaskStatus::Backlog);
-    let setup = action(host, "worktree_setup", &setup_input(&[task_id], run_id))
+    setup_checkout_for_tasks(host, &[task_id], run_id)
+}
+
+/// Admit a run's full task bundle before reading its checkout identity.
+fn setup_checkout_for_tasks(
+    host: &LifecycleHost,
+    task_ids: &[&str],
+    run_id: &str,
+) -> (Value, Checkout) {
+    for task_id in task_ids {
+        host.add_task(task_id, TaskStatus::Backlog);
+    }
+    let setup = action(host, "worktree_setup", &setup_input(task_ids, run_id))
         .unwrap_or_else(|error| panic!("worktree setup for {run_id}: {error}"));
     let checkout = Checkout::from_setup(&setup);
     (setup, checkout)
-}
-
-/// A successful run's checkout as GC finds it, its task then at `status`
-/// (still admitted when `None`).
-fn gc_checkout(
-    host: &LifecycleHost,
-    run_id: &str,
-    task_id: &str,
-    status: Option<TaskStatus>,
-) -> Checkout {
-    let (_, checkout) = setup_checkout(host, task_id, run_id);
-    if let Some(status) = status {
-        host.set_status(task_id, status);
-    }
-    let input = setup_input(&[task_id], run_id);
-    host.add_run(job_run(run_id, JobRunState::Success, input));
-    checkout
-}
-
-fn gc(host: &LifecycleHost, input: Value) -> Value {
-    action(host, "worktree_gc", &input).expect("worktree gc")
-}
-
-/// The report a `worktree_gc` result gives for `run_id`.
-fn gc_report<'a>(result: &'a Value, run_id: &str) -> &'a Value {
-    let reports = result["reports"].as_array().expect("gc reports");
-    reports
-        .iter()
-        .find(|report| report["run_id"] == run_id)
-        .unwrap_or_else(|| panic!("{run_id}: no gc report in {result:#}"))
 }
 
 fn action(host: &LifecycleHost, name: &str, input: &Value) -> Result<Value, OrbitError> {
@@ -4814,108 +3195,6 @@ fn deterministic_activity(name: &str) -> ActivityV2 {
         .spec
 }
 
-fn assert_landing_checkout_refusal(error: &OrbitError, landing: &Path, spelling: &str) {
-    let message = error.to_string();
-    assert!(
-        matches!(error, OrbitError::Execution(_)),
-        "base spelling {spelling} should refuse at the landing checkout, got {error:?}"
-    );
-    assert!(
-        message.contains("base branch checkout"),
-        "base spelling {spelling} names the landing-checkout check: {message}"
-    );
-    assert!(
-        message.contains(&landing.display().to_string()),
-        "base spelling {spelling} inspects the checkout holding main ({}): {message}",
-        landing.display()
-    );
-    assert!(
-        message.contains("README.md")
-            && message.contains("must be clean before merge_batch_worktree_into_base"),
-        "base spelling {spelling} reports that checkout's dirty path: {message}"
-    );
-    assert!(
-        !message.contains("unrelated.txt"),
-        "base spelling {spelling} leaves the unrelated primary checkout out of the refusal: {message}"
-    );
-}
-
-fn checkout_holding(repo: &Path, branch: &str) -> PathBuf {
-    let listing = git(repo, &["worktree", "list", "--porcelain"]);
-    let expected = format!("refs/heads/{branch}");
-    let mut current = None;
-    for line in listing.lines() {
-        if let Some(path) = line.strip_prefix("worktree ") {
-            current = Some(PathBuf::from(path));
-        } else if line.strip_prefix("branch ") == Some(expected.as_str()) {
-            return current.unwrap_or_else(|| panic!("worktree path missing for {branch}"));
-        }
-    }
-    panic!("no checkout holds {branch}:\n{listing}");
-}
-
-/// The dispatcher injects `run_id` beside the pipeline's `job_run_id`
-/// before `git_merge` runs. Both name this run.
-fn merge_input(run_id: &str, spelling: &str, workspace: &Path) -> Value {
-    json!({
-        "run_id": run_id,
-        "job_run_id": run_id,
-        "base": spelling,
-        "base_sync": "local",
-        "strategy": "fast_forward",
-        "workspace_path": workspace,
-    })
-}
-
-fn merge(
-    host: &LifecycleHost,
-    run_id: &str,
-    spelling: &str,
-    workspace: &Path,
-) -> Result<Value, OrbitError> {
-    action(host, "git_merge", &merge_input(run_id, spelling, workspace))
-}
-
-/// `T-LAND`'s local-landing checkout for `run_id` onto `base`.
-fn landing_checkout(host: &LifecycleHost, base: &str, run_id: &str) -> Checkout {
-    host.add_task("T-LAND", TaskStatus::Backlog);
-    let input = landing_input("base", base, run_id);
-    let setup = action(host, "worktree_setup", &input)
-        .unwrap_or_else(|error| panic!("local setup for {run_id}: {error}"));
-    Checkout::from_setup(&setup)
-}
-
-fn landing_input(field: &str, spelling: &str, run_id: &str) -> Value {
-    json!({
-        "task_ids": ["T-LAND"],
-        "run_id": run_id,
-        "base_sync": "local",
-        "dependency_delivery": "ignore",
-        "landing_mode": "local",
-        field: spelling,
-    })
-}
-
-fn assert_stale_refusal(error: &OrbitError, branch: &str, tip: &str, base: &str) {
-    let message = error.to_string();
-    assert!(
-        matches!(
-            error,
-            OrbitError::DeliveryRefused {
-                refusal: orbit_types::workflow::DeliveryRefusal::StaleBranch,
-                ..
-            }
-        ),
-        "expected a stale-branch delivery refusal, got {error:?}"
-    );
-    for fragment in ["refusing stale branch", &format!("'{branch}'"), tip, base] {
-        assert!(
-            message.contains(fragment),
-            "stale refusal must name {fragment}: {message}"
-        );
-    }
-}
-
 fn commit_file(repo: &Path, file: &str, contents: &str) -> String {
     fs::write(repo.join(file), contents).unwrap();
     git(repo, &["add", file]);
@@ -4996,37 +3275,6 @@ fn workspace(setup: &Value) -> PathBuf {
     Checkout::from_setup(setup).path
 }
 
-/// The bindings the recovery authority derives from a payload: it names the
-/// run and step it is certified under, and carries a workspace, HEAD and base.
-fn bound_recovery_fields(
-    run_id: &str,
-    step_id: &str,
-    checkpoint: &Value,
-) -> Result<(), OrbitError> {
-    let bound = |field: &str| {
-        checkpoint
-            .get(field)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                OrbitError::Execution(format!(
-                    "rebase recovery evidence is missing its `{field}` binding"
-                ))
-            })
-    };
-    let (payload_run, payload_step) = (bound("run_id")?, bound("step_id")?);
-    if payload_run != run_id || payload_step != step_id {
-        return Err(OrbitError::Execution(format!(
-            "rebase recovery evidence names run {payload_run} step `{payload_step}`, not run \
-             {run_id} step `{step_id}`"
-        )));
-    }
-    bound("workspace_path")?;
-    bound("head_sha")?;
-    bound("base_sha")?;
-    Ok(())
-}
-
 fn pipeline_state(run_id: &str) -> PipelineState {
     PipelineState::new(
         run_id.to_string(),
@@ -5091,8 +3339,11 @@ worktree_families! {
     worktree_contracts_3: [
         local_landing_still_refuses_tracked_and_unmerged_work_at_setup_and_merge,
         a_validated_candidate_is_resumed_on_the_new_base_without_implementation,
-        a_candidate_held_for_an_upgrade_refusal_is_resumed_by_the_next_run,
-        a_candidate_held_for_a_wait_timeout_is_resumed_by_the_next_run,
+        // An upgrade refusal or a parent wait timeout leaves a carried candidate.
+        a_candidate_held_for_an_upgrade_refusal_is_resumed_by_the_next_run
+            => || assert_held_candidate_resumes_carried("review", "held_upgrade_pending"),
+        a_candidate_held_for_a_wait_timeout_is_resumed_by_the_next_run
+            => || assert_held_candidate_resumes_carried("validate", "held_child_timeout"),
         a_candidate_held_for_owner_signoff_is_resumed_for_implementation_repair,
         a_conflicting_candidate_is_handed_to_the_implementer_with_its_conflict,
     ],
