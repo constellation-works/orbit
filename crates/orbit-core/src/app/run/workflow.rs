@@ -1,11 +1,14 @@
 use super::fields::{parse_optional_string_array_field, parse_string_array_field};
-use super::{Command, Operation, RunListFilter, RunListProfile};
+use super::{
+    Command, Operation, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunListFilter,
+    RunListProfile,
+};
 use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
 use crate::app::tool_fields::serialize_error;
 use crate::application::job::{
-    ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile,
-    ResumeSubmissionProfile, ResumeSubmissionReceipt, project_job_run, pull_drain_detail,
-    run_display_steps, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
+    ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run,
+    pull_drain_detail, run_display_steps, run_execution_progress_to_json,
+    trim_full_show_agent_invocation_answer,
 };
 use crate::runtime::audit::run::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
@@ -75,7 +78,7 @@ fn dispatch(
         ),
         WorkflowVerb::RunList => list(runtime, input),
         WorkflowVerb::RunResume if input.get("source_repair").is_some() => {
-            runtime.source_repair_request(session, &input)
+            crate::app::run::source_repair_request(runtime, session, &input)
         }
         WorkflowVerb::RunResume => resume(runtime, input, agent, model),
         WorkflowVerb::RunObserve => show(runtime, input, true),
@@ -314,7 +317,8 @@ fn resume(
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
     let actor = actor(runtime, agent.as_deref(), model.as_deref());
     let claim_token = optional_string(&input, "claim_token")?;
-    let invoke = runtime.submit_resume_run(&id, Some(&actor), claim_token.as_deref())?;
+    let invoke =
+        crate::app::run::submit_resume_run(runtime, &id, Some(&actor), claim_token.as_deref())?;
     Ok(ResumeSubmissionReceipt::new(&invoke, &id, ResumeSubmissionProfile::Envelope).to_json())
 }
 

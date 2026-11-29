@@ -1352,10 +1352,12 @@ fn unresolved_policy_decision_holds_the_run_and_keeps_the_candidate() {
             "human:test".into(),
         )
         .unwrap();
-    let Err(refusal) = fx
-        .runtime
-        .submit_resume_run(&stored.run_id, Some("operator"), None)
-    else {
+    let Err(refusal) = orbit_core::app::run::submit_resume_run(
+        &fx.runtime,
+        &stored.run_id,
+        Some("operator"),
+        None,
+    ) else {
         panic!("a run held by an agent blocker must not resume");
     };
     let message = match refusal {

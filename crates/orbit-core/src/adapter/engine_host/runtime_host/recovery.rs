@@ -141,7 +141,7 @@ pub(super) fn completion_policy_digest(
     run_id: &str,
     task_ids: &[String],
 ) -> Result<Option<String>, OrbitError> {
-    runtime.published_completion_policy(run_id, task_ids)
+    crate::app::run::published_completion_policy(runtime, run_id, task_ids)
 }
 
 pub(super) fn completion_observation_admission(
@@ -150,7 +150,7 @@ pub(super) fn completion_observation_admission(
     task_id: &str,
     step_id: &str,
 ) -> Result<orbit_engine::CompletionObservationAdmission, OrbitError> {
-    runtime.classify_published_completion(run_id, task_id, step_id, true)
+    crate::app::run::classify_published_completion(runtime, run_id, task_id, step_id, true)
 }
 
 pub(super) fn authenticate_completion_tail(
@@ -159,7 +159,7 @@ pub(super) fn authenticate_completion_tail(
     task_id: &str,
     step_id: &str,
 ) -> Result<bool, OrbitError> {
-    runtime.authenticate_published_completion(run_id, task_id, step_id)
+    crate::app::run::authenticate_published_completion(runtime, run_id, task_id, step_id)
 }
 
 pub(super) fn apply_final_recovery(
@@ -189,19 +189,19 @@ pub(super) fn owner_published_candidate(
     task_id: &str,
     source_run_id: Option<&str>,
 ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
-    OrbitRuntime::owner_published_candidate(runtime, task_id, source_run_id)
+    crate::app::run::owner_published_candidate(runtime, task_id, source_run_id)
 }
 
 pub(super) fn owner_publication_binding(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::SourceRepairBinding>, OrbitError> {
-    OrbitRuntime::owner_publication_binding(runtime, run_id)
+    crate::app::run::owner_publication_binding(runtime, run_id)
 }
 
 pub(super) fn validate_source_repair(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<(), OrbitError> {
-    runtime.validate_source_repair_admission(run_id)
+    crate::app::run::validate_source_repair_admission(runtime, run_id)
 }

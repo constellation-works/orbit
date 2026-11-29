@@ -392,9 +392,7 @@ fn past_the_window_the_clock_blocks_the_task_and_a_manual_resume_readmits_it() {
         history.len()
     );
 
-    let invoke = fx
-        .runtime
-        .submit_resume_run(&run, Some("operator"), None)
+    let invoke = orbit_core::app::run::submit_resume_run(&fx.runtime, &run, Some("operator"), None)
         .expect("a forge-held run is resumable");
     assert_eq!(fx.retries(&run), 1);
     assert_eq!(fx.status(&task), TaskStatus::InProgress);
@@ -759,10 +757,9 @@ fn completion_with_inconclusive_check_evidence_can_be_resumed() {
         observation["headRefOid"] = json!(head);
         std::fs::write(&status, observation.to_string()).unwrap();
         std::fs::write(&calls, "").unwrap();
-        let resumed = fx
-            .runtime
-            .submit_resume_run(&run, Some("operator"), None)
-            .expect("completion can re-observe the existing pull request");
+        let resumed =
+            orbit_core::app::run::submit_resume_run(&fx.runtime, &run, Some("operator"), None)
+                .expect("completion can re-observe the existing pull request");
         let outcome = orbit_core::app::run::execute_pipeline_run_worker(
             &orbit_core::test_support::with_runtime_env(
                 fx.runtime.clone(),

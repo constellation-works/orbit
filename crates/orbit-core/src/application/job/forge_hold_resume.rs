@@ -25,11 +25,10 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
+use crate::app::run::task_ids_from_input;
 use crate::application::contracts::EngineHostPort;
 use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
 use crate::runtime::run::task_coupling::resumed_task_run_id;
-
-use super::resume::task_ids_from_input;
 
 /// How long after a lineage's first hold the clock keeps resuming it.
 pub(crate) const FORGE_HOLD_RETRY_WINDOW: TimeDelta = TimeDelta::hours(2);
@@ -112,7 +111,7 @@ impl OrbitRuntime {
                 }
                 continue;
             }
-            match self.submit_resume_run(&run.run_id, Some(CLOCK_ACTOR), None) {
+            match crate::app::run::submit_resume_run(self, &run.run_id, Some(CLOCK_ACTOR), None) {
                 Ok(invoke) => {
                     tracing::info!(
                         target: "orbit.core.sweep",

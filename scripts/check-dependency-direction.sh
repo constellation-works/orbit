@@ -1810,9 +1810,8 @@ fi
 # installation and claimed-leaf capture validation reach it through
 # `CrewPoolExperimentPort` and `JobExperimentPort`, and the pool they read is the
 # `contracts::ExperimentCrewPool` value.
-# The job pipelines, pipeline actions and catalog moved to `app::run` as they
-# were; the job rules below follow them there.
-job_moved=(app/run/pipeline app/run/pipeline_action app/run/catalog)
+# These job flows moved to `app::run`; the job rules below follow them there.
+job_moved=(app/run/pipeline app/run/pipeline_action app/run/catalog app/run/resume app/run/pr_repair)
 for job_consumer in application/job unit/crew_pool "${job_moved[@]}"; do
   if ! inherent_calls_into "$core_src" "$job_consumer" app/review '' '' ||
     ! inherent_calls_into "$core_src" "$job_consumer" app/automation '' '' ||

@@ -208,8 +208,7 @@ impl Recovery for EngineHost<'_> {
         step_id: &str,
         hold: &orbit_common::GithubCoreQuotaHold,
     ) -> Result<bool, OrbitError> {
-        self.runtime
-            .record_completion_core_quota_hold(run_id, step_id, hold)
+        crate::app::run::record_completion_core_quota_hold(self.runtime, run_id, step_id, hold)
     }
 
     fn apply_final_recovery(

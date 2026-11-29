@@ -191,7 +191,11 @@ impl<'a> Command<'a, SubmittedJob> {
             operation: job_run_operation("resume", id),
             flow: Box::new(move |core| {
                 let rt = core.runtime();
-                SubmittedJob::finish(rt, rt.submit_resume_run(id, None, None)?, timeout)
+                SubmittedJob::finish(
+                    rt,
+                    crate::app::run::submit_resume_run(rt, id, None, None)?,
+                    timeout,
+                )
             }),
         }
     }

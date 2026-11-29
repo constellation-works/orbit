@@ -24,7 +24,7 @@ use orbit_store::contract::{
 use orbit_types::task::{DecisionRequest, Task, TaskArtifact, TaskHistoryEntry};
 use orbit_types::workflow::JobRunTrigger;
 
-use super::{Command, Operation};
+use super::{Command, Operation, TaskAutoFixError};
 use crate::app::codebase::{self, TaskRiskinessModel};
 use crate::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentProgress,
@@ -34,7 +34,7 @@ use crate::app::search::GlobalSearchResponse;
 use crate::application::change_watch::RunStateStamp;
 use crate::application::job::scripts::grant_request::ScriptGrantOverview;
 use crate::application::job::{
-    EscalationTriageSubmitError, TaskAutoFixError, TaskPilotSubmission, TaskPilotSubmitError,
+    EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError,
 };
 use crate::application::task::{DecisionListProfile, DecisionListQuery, TerminalTaskDates};
 use crate::runtime::audit::run::RunAuditStep;
@@ -255,11 +255,11 @@ dashboard_reads! {
     /// Whether a task's pull request can be auto-fixed now.
     task_pr_auto_fix_readiness(task_id: &'a str, completion_done: bool) -> Value
         = "task-pr-auto-fix-readiness",
-        |rt| rt.task_pr_auto_fix_readiness(task_id, completion_done);
+        |rt| crate::app::run::task_pr_auto_fix_readiness(rt, task_id, completion_done);
     /// Start the auto-fix of a task's pull request.
     start_task_pr_auto_fix(task_id: &'a str, completion_done: bool, actor: Option<&'a str>)
         -> Result<Value, TaskAutoFixError> = "task-pr-auto-fix",
-        |rt| Ok(rt.start_task_pr_auto_fix(task_id, completion_done, actor));
+        |rt| Ok(crate::app::run::start_task_pr_auto_fix(rt, task_id, completion_done, actor));
     /// Submit one task to the pilot.
     submit_task_pilot(task_id: &'a str, actor: Option<&'a str>, trigger: JobRunTrigger)
         -> Result<TaskPilotSubmission, TaskPilotSubmitError> = "task-pilot",

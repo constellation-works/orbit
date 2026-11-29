@@ -1028,9 +1028,13 @@ fn a_held_workspace_claim_gates_dispatch_to_its_holder() {
             "a refusal names when the claim lapses"
         );
     }
-    let resume = runtime
-        .submit_resume_run("jrun-does-not-exist", Some("test"), None)
-        .expect_err("resume is gated before run lookup");
+    let resume = orbit_core::app::run::submit_resume_run(
+        &runtime,
+        "jrun-does-not-exist",
+        Some("test"),
+        None,
+    )
+    .expect_err("resume is gated before run lookup");
     assert!(
         matches!(resume, OrbitError::WorkspaceClaimHeld(_)),
         "resume takes the same gate: {resume:?}"

@@ -137,10 +137,8 @@ fn a_lineage_that_keeps_holding_on_the_same_head_stops_at_the_ceiling() {
     let leaf = fx.delivered_leaf(310, "done", Shelf::Review, LeafEnd::Held(INCONCLUSIVE));
     fx.blocked(&leaf, "same-head", "orbit-bot", false, &[]);
     // Fix PR offers the same hand-back.
-    let readiness = fx
-        .runtime
-        .task_pr_auto_fix_readiness(&leaf.task, true)
-        .unwrap();
+    let readiness =
+        orbit_core::app::run::task_pr_auto_fix_readiness(&fx.runtime, &leaf.task, true).unwrap();
     assert_eq!(readiness["available"], true, "{readiness}");
     assert_eq!(readiness["hold_code"], INCONCLUSIVE, "{readiness}");
     let drain = fx.drain();
@@ -166,11 +164,13 @@ fn a_lineage_that_keeps_holding_on_the_same_head_stops_at_the_ceiling() {
     );
     assert!(fx.retries(&newest).is_empty(), "{pass}");
     assert_eq!(out_of_run_records(&fx, &leaf.task).len(), 3);
-    match fx
-        .runtime
-        .start_task_pr_auto_fix(&leaf.task, true, Some("dashboard"))
-    {
-        Err(orbit_core::application::job::TaskAutoFixError::Refused(refusal)) => {
+    match orbit_core::app::run::start_task_pr_auto_fix(
+        &fx.runtime,
+        &leaf.task,
+        true,
+        Some("dashboard"),
+    ) {
+        Err(orbit_core::app::run::TaskAutoFixError::Refused(refusal)) => {
             assert_eq!(refusal.reason(), INCONCLUSIVE);
         }
         other => panic!("expected the ceiling's refusal, got {other:?}"),
@@ -238,20 +238,20 @@ fn a_check_runs_absent_hold_is_handed_back_once_the_head_reports_a_check() {
         assert!(fx.retries(&leaf.run).is_empty(), "{moved}");
         assert!(out_of_run_records(&fx, &leaf.task).is_empty(), "{moved}");
     }
-    let readiness = fx
-        .runtime
-        .task_pr_auto_fix_readiness(&leaf.task, true)
-        .unwrap();
+    let readiness =
+        orbit_core::app::run::task_pr_auto_fix_readiness(&fx.runtime, &leaf.task, true).unwrap();
     assert_eq!(readiness["available"], false, "{readiness}");
     assert_eq!(
         readiness["reason"], "publication_identity_changed",
         "{readiness}"
     );
-    match fx
-        .runtime
-        .start_task_pr_auto_fix(&leaf.task, true, Some("dashboard"))
-    {
-        Err(orbit_core::application::job::TaskAutoFixError::Refused(refusal)) => {
+    match orbit_core::app::run::start_task_pr_auto_fix(
+        &fx.runtime,
+        &leaf.task,
+        true,
+        Some("dashboard"),
+    ) {
+        Err(orbit_core::app::run::TaskAutoFixError::Refused(refusal)) => {
             assert_eq!(refusal.reason(), "publication_identity_changed");
         }
         other => panic!("expected publication_identity_changed refusal, got {other:?}"),
@@ -476,20 +476,21 @@ fn a_stale_check_answer_hold_is_repaired_once_the_published_head_is_red() {
         assert!(started(&other, &leaf.task).is_none(), "{other}");
         assert!(fx.retries(&leaf.run).is_empty(), "{other}");
         assert!(out_of_run_records(&fx, &leaf.task).is_empty(), "{other}");
-        let readiness = fx
-            .runtime
-            .task_pr_auto_fix_readiness(&leaf.task, true)
-            .unwrap();
+        let readiness =
+            orbit_core::app::run::task_pr_auto_fix_readiness(&fx.runtime, &leaf.task, true)
+                .unwrap();
         assert_eq!(readiness["available"], false, "{readiness}");
         assert_eq!(
             readiness["reason"], "publication_identity_changed",
             "{readiness}"
         );
-        match fx
-            .runtime
-            .start_task_pr_auto_fix(&leaf.task, true, Some("dashboard"))
-        {
-            Err(orbit_core::application::job::TaskAutoFixError::Refused(refusal)) => {
+        match orbit_core::app::run::start_task_pr_auto_fix(
+            &fx.runtime,
+            &leaf.task,
+            true,
+            Some("dashboard"),
+        ) {
+            Err(orbit_core::app::run::TaskAutoFixError::Refused(refusal)) => {
                 assert_eq!(refusal.reason(), "publication_identity_changed");
             }
             other => panic!("expected publication_identity_changed refusal, got {other:?}"),

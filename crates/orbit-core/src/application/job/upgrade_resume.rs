@@ -373,7 +373,7 @@ impl OrbitRuntime {
                 continue;
             }
 
-            match self.submit_resume_run(&run.run_id, Some(CLOCK_ACTOR), None) {
+            match crate::app::run::submit_resume_run(self, &run.run_id, Some(CLOCK_ACTOR), None) {
                 Ok(invoke) => {
                     tracing::info!(
                         target: "orbit.core.sweep",
@@ -413,6 +413,19 @@ impl OrbitRuntime {
         }
 
         Ok(resumed)
+    }
+
+    /// A claimed follower leaf or a run bound to an execution claim.
+    pub(crate) fn is_claimed_execution(&self, run_id: &str) -> Result<bool, OrbitError> {
+        if self.stores().jobs().local_pull_for_run(run_id)?.is_some() {
+            return Ok(true);
+        }
+        Ok(self.resolve_execution_claims()?.iter().any(|claim| {
+            claim
+                .bound_run
+                .as_ref()
+                .is_some_and(|bound| bound.run_id == run_id)
+        }))
     }
 
     /// Whether an earlier tick already resumed or skipped `run_id`.
@@ -500,23 +513,10 @@ impl OrbitRuntime {
             ));
         }
 
-        if let Err(error) = self.plan_job_run_resume(&run.run_id) {
+        if let Err(error) = crate::app::run::plan_job_run_resume(self, &run.run_id) {
             return Ok(Skip::new("not_resumable", error.to_string()));
         }
         Ok(None)
-    }
-
-    /// A claimed follower leaf or a run bound to an execution claim.
-    pub(super) fn is_claimed_execution(&self, run_id: &str) -> Result<bool, OrbitError> {
-        if self.stores().jobs().local_pull_for_run(run_id)?.is_some() {
-            return Ok(true);
-        }
-        Ok(self.resolve_execution_claims()?.iter().any(|claim| {
-            claim
-                .bound_run
-                .as_ref()
-                .is_some_and(|bound| bound.run_id == run_id)
-        }))
     }
 
     /// A run of the same job created after `run`, fired by `routine` when one

@@ -45,7 +45,11 @@ mod pipeline_action;
 
 mod pipeline_command;
 
+mod pr_repair;
+
 mod read;
+
+mod resume;
 
 mod script;
 
@@ -67,6 +71,9 @@ use pipeline::{
     normalize_pipeline_wait_timeout, resolve_ship_mode, ship_submission_receipt,
     unset_crew_env_warning, worker_resource_limit_evidence,
 };
+use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
+use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
+use resume::{plan_completion_repair_resume, resume_lineage_run_ids, submit_completion_repair_run};
 
 pub use catalog::{
     CatalogReferenceLayer, JobCatalogEntry, JobCatalogFilter, JobDefinitionReads,
@@ -132,7 +139,30 @@ pub(crate) use pipeline_action::{
     record_pipeline_results_audit, reserve_locks, resolve_delivery_job, validate_bundles,
     wait_success_status,
 };
+pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
+pub(crate) use pr_repair::{
+    admit_ci_rerun, admit_handoff_base_update, admit_pr_auto_fix, admit_pr_base_update,
+    admit_pr_infrastructure, live_out_of_run_auto_fixes, repair_out_of_run_pull_requests,
+};
+pub(crate) use pr_repair::{handed_back_hold, held_refusal};
+pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub use read::RunRead;
+pub use resume::submit_resume_run;
+pub(crate) use resume::{PublishedResume, ResumePlan, task_ids_from_input};
+pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
+pub(crate) use resume::{
+    authenticate_published_completion, classify_published_completion,
+    desktop_native_publication_proof, escalated_publication_local_gate,
+    escalated_publication_requeue_record_with, failure_handoff_local_gate,
+    failure_handoff_requeue_record_with, held_forge_observation_source, owner_publication_binding,
+    owner_published_candidate, pipeline_conflict_source_repair_route, plan_job_run_resume,
+    preservation_to_append_with, published_completion_policy, published_owner_requeue_record,
+    published_owner_requeue_refusal, published_resume, read_owner_publication_binding,
+    reconcile_resume_task_ownership, record_completion_core_quota_hold, source_repair_request,
+    source_repair_retained_patch, stopped_native_settlement_proof,
+    submit_resident_delivery_recovery, unbound_publication_on_record_with,
+    validate_source_repair_admission,
+};
 pub use script::DashboardScriptGrant;
 pub use show::{RunDetail, ShownRun, WaitingTasks};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
@@ -148,8 +178,7 @@ pub use crate::application::job::{
     DrainWorkerLimitOutcome, DrainWorkerLimitRequest, EscalationTriageSubmitError,
     JobFailureStreak, JobRunCancelOutcome, JobRunCancelResultProfile, JobRunHolder,
     JobRunListParams, JobRunOrder, JobRunProjectionEvidence, JobRunProjectionProfile,
-    ResumeSubmissionProfile, ResumeSubmissionReceipt, RunDisplayStep, RunFailureCause,
-    RunStepSource, TaskAutoFixError, agent_invoke_result,
+    RunDisplayStep, RunFailureCause, RunStepSource, agent_invoke_result,
     display_steps_with_agent_execution_to_json, fold_run_incidents, job_run_task_ids,
     project_job_run, run_error_step, run_upgrade_paused,
 };

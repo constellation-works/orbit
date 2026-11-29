@@ -49,9 +49,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::OrbitRuntime;
+use crate::app::run::ResumePlan;
 use crate::application::job::exec::V2RunFinalizationOptions;
 use crate::application::job::log_best_effort;
-use crate::application::job::resume::ResumePlan;
 #[cfg(unix)]
 use crate::application::job::run::CANCELLATION_WORKER_EXIT_AUDIT;
 

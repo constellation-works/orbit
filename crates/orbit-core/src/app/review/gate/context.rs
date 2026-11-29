@@ -335,7 +335,7 @@ fn lineage_root(runtime: &OrbitRuntime, run_id: &str) -> Result<String, OrbitErr
     for _ in 0..MAX_RESUME_CHAIN {
         // A fresh admission carrying a published owner candidate spends the
         // original lineage's review budget; adoption conveys no green verdict.
-        let adopted = runtime.read_owner_publication_binding(&root, false)?;
+        let adopted = crate::app::run::read_owner_publication_binding(runtime, &root, false)?;
         let source = adopted
             .map(|binding| binding.source_run_id)
             .or(runtime

@@ -200,10 +200,8 @@ fn a_held_forge_observation_offers_the_resume_instead_of_a_requeue() {
 
     // The named route applies: the resume continues the held run on its
     // published candidate and readmits the task to its delivery.
-    let resumed = f
-        .runtime
-        .submit_resume_run(run, Some("operator"), None)
-        .unwrap();
+    let resumed =
+        orbit_core::app::run::submit_resume_run(&f.runtime, run, Some("operator"), None).unwrap();
     let resumed = f.runtime.show_job_run_observed(&resumed.run_id).unwrap();
     assert_eq!(resumed.retry_source_run_id.as_deref(), Some(run.as_str()));
     let task = f.runtime.get_task(&f.task).unwrap();

@@ -16,8 +16,6 @@ mod final_recovery;
 mod forge_hold_resume;
 mod orphan_adoption;
 mod pilot_submit;
-mod pr_repair;
-pub(crate) mod resume;
 mod review_hold;
 mod review_hook;
 pub(crate) mod run;
@@ -55,9 +53,6 @@ pub(crate) use orphan_adoption::AdoptionAuthority;
 pub use pilot_submit::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
 };
-pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
-pub(crate) use resume::PublishedResume;
-pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
 pub use review_hold::{ReviewHold, ReviewHoldKind};
 pub(crate) use review_hook::ReviewAdmissionHook;
 pub(crate) use run::CodebaseDeliveryScan;

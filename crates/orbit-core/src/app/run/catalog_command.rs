@@ -154,7 +154,12 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
             {
                 super::exec::require(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)?;
             }
-            Ok(rt.submit_resume_run(id, Some("dashboard"), claim))
+            Ok(crate::app::run::submit_resume_run(
+                rt,
+                id,
+                Some("dashboard"),
+                claim,
+            ))
         })
     }
 }

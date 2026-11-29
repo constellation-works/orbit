@@ -3,7 +3,7 @@
 //! a conflicting or red Orbit pull request whose task has no live run back to
 //! its delivery for a repair. What qualifies is
 //! `application::job::orphan_adoption`'s and
-//! `application::job::pr_repair::adoption`'s decision; this step only supplies
+//! `app::run::repair_out_of_run_pull_requests`'s decision; this step only supplies
 //! the drain's authority and its free leaf slots. Only a malformed step input
 //! or a non-contention checkpoint failure fails it; candidate store or forge
 //! errors are reported in the completed pass instead. A busy checkpoint is
@@ -114,8 +114,11 @@ fn adoption_pass(
         .get("adopted")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    let repairs = runtime
-        .repair_out_of_run_pull_requests(&authority, authority.budget.saturating_sub(adopted));
+    let repairs = crate::app::run::repair_out_of_run_pull_requests(
+        runtime,
+        &authority,
+        authority.budget.saturating_sub(adopted),
+    );
     if let Some(object) = output.as_object_mut() {
         object.insert("auto_fix".into(), repairs);
     }

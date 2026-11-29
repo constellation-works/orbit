@@ -67,15 +67,15 @@ pub(crate) enum DeliveryCompletion {
 /// published, as review and settlement compare it with the forge.
 pub(crate) struct NativePublicationIdentity {
     /// The published head branch.
-    pub(in crate::application) branch: String,
+    pub(crate) branch: String,
     /// The published head commit.
-    pub(in crate::application) head: String,
+    pub(crate) head: String,
     /// The branch the pull request targets.
-    pub(in crate::application) base_branch: String,
+    pub(crate) base_branch: String,
     /// The pull request number, as recorded.
-    pub(in crate::application) number: String,
+    pub(crate) number: String,
     /// The pull request URL, when recorded.
-    pub(in crate::application) url: Option<String>,
+    pub(crate) url: Option<String>,
 }
 
 /// The job-dispatch and crew-pool operations task code calls, implemented

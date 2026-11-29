@@ -607,11 +607,10 @@ fn a_resumed_run_inherits_its_sources_final_recovery_checkpoint() {
         .finalize_job_run(&source, JobRunState::Failed, Utc::now(), Some(1))
         .unwrap();
 
-    let resumed = fixture
-        .runtime
-        .submit_resume_run(&source, Some("operator"), None)
-        .expect("resume the failed source from its checkpoints")
-        .run_id;
+    let resumed =
+        orbit_core::app::run::submit_resume_run(&fixture.runtime, &source, Some("operator"), None)
+            .expect("resume the failed source from its checkpoints")
+            .run_id;
     assert_ne!(resumed, source, "the resume is a distinct run");
     // The engine marks a resumed run running before it reaches the
     // final-recovery hook; the substitute worker does not.

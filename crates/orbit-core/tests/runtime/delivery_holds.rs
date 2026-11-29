@@ -542,10 +542,13 @@ fn completion_outcome(
         // interrupt the resumed run this test executes in process.
         let released = fx.repo.join("resumed-worker-released");
         crate::worker_fixture::install(&released, "created");
-        let resumed = fx
-            .runtime
-            .submit_resume_run(&run.run_id, Some("operator"), None)
-            .expect("a run held on unreadable completion observations is resumable");
+        let resumed = orbit_core::app::run::submit_resume_run(
+            &fx.runtime,
+            &run.run_id,
+            Some("operator"),
+            None,
+        )
+        .expect("a run held on unreadable completion observations is resumable");
         // This one-step job binds its task to the executing run; a pipeline's
         // batch id comes from its worktree checkpoint instead.
         orbit_core::test_support::EngineHost::new(&fx.runtime)

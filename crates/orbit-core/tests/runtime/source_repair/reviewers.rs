@@ -22,9 +22,13 @@ fn reviewer_publication_preserves_the_pr(landing: bool) {
     assert_eq!(binding["head_sha"], f.head);
     assert_eq!(binding["pull_request"], "17");
     assert!(
-        f.runtime
-            .submit_resume_run(&f.source.run_id, Some("operator"), None)
-            .is_err()
+        orbit_core::app::run::submit_resume_run(
+            &f.runtime,
+            &f.source.run_id,
+            Some("operator"),
+            None
+        )
+        .is_err()
     );
     let result = f
         .runtime

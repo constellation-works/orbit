@@ -29,7 +29,7 @@ use std::path::Path;
 use super::backlog_exclusion::{
     BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason,
 };
-use crate::application::job::PublishedResume;
+use crate::app::run::PublishedResume;
 use crate::runtime::stored::locks::{
     UnlockedContextPaths, lock_context_files_for_task, lock_holder_index, task_lock_overlaps,
 };
