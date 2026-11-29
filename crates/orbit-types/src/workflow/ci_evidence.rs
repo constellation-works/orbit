@@ -4,10 +4,11 @@
 //! Collection (`collect_ci_evidence`) writes these entries and the CI-failure
 //! sweep's filing step reads them back. Enums serialize to their wire literals:
 //! most are snake_case (`repo_view`), and `CiErrorOperation::TaskAdd` is the
-//! dotted `orbit.task.add`. An unknown literal is kept verbatim through each
-//! enum's `Other` variant, so an entry written by another collector round-trips
-//! unchanged. `gap` is additive and omitted when absent. Key order is part of
-//! the persisted bytes and differs by writer, so keep each form as listed:
+//! dotted `orbit.task.add`. Unknown enum literals are kept verbatim through
+//! each enum's `Other` variant. This guarantee applies to those strings; filing
+//! normalizes the surrounding row before it writes deferred reasons.
+//! `gap` is additive and omitted when absent. Key order is part of the persisted
+//! bytes and differs by writer, so keep each form as listed:
 //!
 //! - Typed serializer ([`CiRetryableError::to_json`]): `stage`, `operation`,
 //!   `run_id`, `job_id`, `retryable`, `message`, `gap`. `run_id` and `job_id`
@@ -17,8 +18,9 @@
 //! - Filed `reasons[]`: every reason goes through the typed serializer, so it
 //!   takes that order even when the collector wrote another. The filer's
 //!   `normalize_retryable_error` (`sweep_filing/ci_failure/evidence.rs`)
-//!   rebuilds each snapshot entry first, with `run_id` and `job_id` present
-//!   (`null` when the snapshot had none).
+//!   rebuilds each snapshot entry first, with both `run_id` and `job_id`
+//!   present (`null` when missing or null). In particular, a collected
+//!   run-level row omits `job_id`, while its filed reason writes `job_id: null`.
 //! - Collected run-level rows (`collect.rs`, `refs.rs`, and `investigate.rs`
 //!   outside its per-job loop): `stage`, `operation`, `run_id`, `retryable`,
 //!   `message`, then `gap` when set. `run_id` is always present, `null` when
@@ -34,9 +36,8 @@ use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// Defines a string-backed enum whose unknown values round-trip unchanged
-/// through `Other`, so an entry written by a newer or older collector keeps
-/// its literal.
+/// Defines a string-backed enum that preserves unknown wire literals in its
+/// `Other` variant.
 macro_rules! literal_enum {
     (
         $(#[$meta:meta])*
