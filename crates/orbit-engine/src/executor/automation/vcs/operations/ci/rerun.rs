@@ -1,4 +1,9 @@
 //! Authenticate the complete set affected by a workflow-wide failed-jobs retry.
+use orbit_common::OrbitError;
+use orbit_types::workflow::{CI_UNREADABLE_LOG_CLASSIFICATION, CiRerunPlan, CiRerunRoot};
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, path::Path};
+
 use super::super::super::completion_deadline::Deadline;
 use super::super::{
     DEFAULT_TIMEOUT_MS,
@@ -6,10 +11,6 @@ use super::super::{
     prerequisite::{self, api, complete_list, unreadable},
     recovery_log,
 };
-use orbit_common::OrbitError;
-use orbit_types::workflow::{CI_UNREADABLE_LOG_CLASSIFICATION, CiRerunPlan, CiRerunRoot};
-use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path};
 
 /// A plan is evidence, not authority: the host must reserve it before sending.
 pub(in crate::executor::automation::vcs::operations) fn ci_rerun_plan(

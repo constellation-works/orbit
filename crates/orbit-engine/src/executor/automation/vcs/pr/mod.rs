@@ -32,9 +32,9 @@ mod workflow_failure;
 // flat `pr::` names compiling for concurrently merging callers. Retire them
 // once callers import `pr_answers` directly (follow-up).
 use super::pr_answers::answers;
-pub(in crate::executor::automation::vcs) use super::pr_answers::diagnostics;
 use super::pr_answers::merge_state;
 
+pub(in crate::executor::automation::vcs) use super::pr_answers::diagnostics;
 pub(in crate::executor::automation::vcs) use answers::ReviewDecision;
 pub(in crate::executor::automation::vcs) use answers::ReviewedMergeOutcome;
 pub use answers::{CheckState, PullRequestStatus, classify_rollup_context};
@@ -62,6 +62,7 @@ pub(in crate::executor::automation::vcs) use delivery::{
 };
 pub(in crate::executor::automation) use merge::git_merge;
 pub(in crate::executor::automation::vcs) use merge::resolve_permitted_merge;
+pub(in crate::executor::automation::vcs) use merge::tagged_candidate_requires_pr_review;
 pub(in crate::executor::automation) use open::pr_open;
 pub(in crate::executor::automation::vcs) use open::{
     close_earlier_task_pull_requests, open_or_reuse_unchecked,
@@ -69,5 +70,3 @@ pub(in crate::executor::automation::vcs) use open::{
 pub(in crate::executor::automation) use promote::pr_promote;
 pub(crate) use recovery::{CompletionRecoveryChecks, completion_recovery_checks};
 pub(in crate::executor::automation::vcs) use review_retry::{ReviewCiRetryStep, recover_review_ci};
-
-pub(in crate::executor::automation::vcs) use merge::tagged_candidate_requires_pr_review;

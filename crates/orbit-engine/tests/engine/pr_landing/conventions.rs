@@ -3,7 +3,6 @@
 //! artifact, the required-section gap, and the screenshot section published
 //! from the task's evidence ref.
 
-use super::*;
 use orbit_common::security::release::sha256_hex;
 use orbit_engine::RunLifecycle;
 use orbit_types::task::names_task_delivery_pull_request;
@@ -11,6 +10,8 @@ use orbit_types::workflow::{
     DeliveryConventions, MissingSectionPolicy, PR_SECTION_GAP_EVENT, PR_SECTIONS_ARTIFACT,
     PrBodyTemplateSource, ScreenshotSection, default_branch_template,
 };
+
+use super::*;
 
 const TEMPLATE_PATH: &str = ".github/PULL_REQUEST_TEMPLATE.md";
 const TEMPLATE: &str = "## Summary\n\n{{title}} ({{task_id}})\n\n## Risk\n\n<!-- describe the risk -->\n\n## Rollback\n\n<!-- how to roll back -->\n";

@@ -1,7 +1,6 @@
-use std::path::PathBuf;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
+use std::path::PathBuf;
 
 pub(super) fn required_input_string<'a>(
     input: &'a Value,

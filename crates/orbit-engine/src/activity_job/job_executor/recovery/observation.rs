@@ -7,11 +7,10 @@
 //! the run's base ref, or the environment required validation runs with.
 //! Otherwise the rerun would meet the cause that just failed it.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use orbit_types::identity::lower_hex;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::activity_job::workspace::fingerprint::git_fingerprint;

@@ -6,15 +6,13 @@
 //! JSON: every decision takes the typed value, so the provider's field names
 //! appear here and in the producer only. Unknown fields are ignored.
 
+use orbit_common::OrbitError;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use orbit_common::OrbitError;
-use serde_json::{Value, json};
-
-use crate::context::HostEnvironment;
-
 use super::super::operations;
+use crate::context::HostEnvironment;
 
 /// One pull request as `pr.status` (or, with fewer fields, `pr.view`)
 /// reports it.

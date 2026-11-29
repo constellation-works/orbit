@@ -1,10 +1,9 @@
 //! Publish a task's screenshot tree to its permanent evidence ref.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::EVIDENCE_REF_PREFIX;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::input::{required_string, valid_expected_remote_sha};
 use super::process::{execute, execute_with_transient_retry};

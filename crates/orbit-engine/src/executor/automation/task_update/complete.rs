@@ -19,12 +19,11 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
-
 use super::super::input::{input_string_field, required_job_run_id};
 use super::super::vcs::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_completion_hold,
 };
+use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
 
 /// Apply the guarded completion transition to every task named by the input.
 ///

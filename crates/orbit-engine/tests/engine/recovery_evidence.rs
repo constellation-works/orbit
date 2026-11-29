@@ -1,12 +1,9 @@
 //! Built-in step recovery receives bounded evidence through the public job
 //! executor, without asking the recovering agent to observe operator runs.
 
-use orbit_engine::test_support::impl_test_host;
-use std::path::Path;
-use std::sync::Mutex;
-
 use orbit_common::OrbitError;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_activity_asset, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, V2AuditWriter, execute_job_with_resume, resolve_job_catalog_refs_for_execution,
 };
@@ -15,6 +12,8 @@ use orbit_types::workflow::activity_job::{
 };
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::Mutex;
 
 const RUN: &str = "jrun-recovery-evidence";
 const ACTIVITIES: [&str; 2] = ["step_failure_recovery", "pr_conflict_recovery"];

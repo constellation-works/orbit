@@ -1,17 +1,15 @@
 //! Import bounded claimed implementation evidence before the commit boundary.
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::canonical_artifact_path;
 use orbit_types::workflow::handoff::{AlreadyLandedEvidence, NoDiffEvidence};
 use orbit_types::workflow::is_reserved_review_artifact;
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-use crate::context::ReviewGate;
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::input::refused;
+use crate::context::ReviewGate;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

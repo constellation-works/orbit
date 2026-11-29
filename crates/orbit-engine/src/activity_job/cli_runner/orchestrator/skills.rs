@@ -2,9 +2,8 @@
 //! original paths; only the selected skill directories are materialized.
 
 use orbit_common::env_vars;
-use std::path::{Path, PathBuf};
-
 use orbit_types::workflow::{ExperimentActivityOverlay, experiment_skill_provider_supported};
+use std::path::{Path, PathBuf};
 
 use super::super::super::dispatcher::DispatchError;
 

@@ -1,4 +1,3 @@
-use super::cli_support::{TestHost, persisted_writer, write_executable};
 use orbit_common::process::shell::quote_posix_arg;
 use orbit_common::test_env::{assert_child_test_passed, run_child_test};
 use orbit_engine::{DispatchError, execute_job_with_resume, load_activity_asset};
@@ -14,6 +13,8 @@ use std::{
     process::Command,
 };
 use tempfile::tempdir;
+
+use super::cli_support::{TestHost, persisted_writer, write_executable};
 
 const STUB_GIT_DIR_ENV: &str = "ORBIT_TEST_INSPECTION_STUB_GIT_DIR";
 const SLOW_COPY_CHILD: &str =

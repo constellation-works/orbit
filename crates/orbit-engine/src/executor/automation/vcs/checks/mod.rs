@@ -154,7 +154,6 @@ pub(in crate::executor::automation::vcs) use read_wait::{
 pub(in crate::executor::automation::vcs) use recovery::{
     CheckRecovery, CheckRecoveryStep, failed_checks, recover_failed_checks,
 };
-
 pub(in crate::executor::automation::vcs) use rerun::{
     CiRerunPlanInputs, CiRerunStep, RerunLanding, plan_ci_rerun, request_no_edit_repair_rerun,
 };

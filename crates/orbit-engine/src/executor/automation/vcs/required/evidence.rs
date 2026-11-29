@@ -2,15 +2,14 @@
 //! ends and retained through the existing trusted validation artifact boundary.
 //! These bytes never decide coverage, a command result or baseline equivalence.
 
-use std::collections::BTreeSet;
-use std::fs::File;
-use std::io::{self, Read};
-use std::path::{Component, Path};
-
 use orbit_common::OrbitError;
 use orbit_common::security::{redaction::redact_all, release::sha256_hex};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Component, Path};
 
 use crate::context::ReviewGate;
 

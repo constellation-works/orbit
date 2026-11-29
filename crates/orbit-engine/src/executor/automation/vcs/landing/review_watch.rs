@@ -22,9 +22,6 @@
 //! task that left review, or a pull request that merged or closed, ends the
 //! watch without an entry.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::DeliveryRefusal;
@@ -33,10 +30,8 @@ use orbit_types::workflow::handoff::{
     LandingChecksObservationState as ObservedState, RecordedLandingChecksObservation,
 };
 use serde_json::{Value, json};
-
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::super::super::ci::bounded_u64;
 use super::super::super::input::input_string_field;
@@ -47,6 +42,9 @@ use super::super::pr::{
 };
 use super::super::remote_probe::fixed_wait;
 use super::run::transport_failure;
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 use crate::executor::automation::vcs::checks::{
     BaseComparison, classify_watched_failures, failed_checks,
 };

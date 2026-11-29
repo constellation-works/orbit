@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{InvocationQuery, InvocationRecord};
 use orbit_tools::ToolContext;
@@ -8,6 +6,7 @@ use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::ProviderLimitObservation;
 use orbit_types::workflow::JobRun;
 use serde_json::Value;
+use std::collections::HashMap;
 
 use crate::context::hosts::{ScratchGcReport, ValidatedTree, WorktreeGcTaskLookup};
 

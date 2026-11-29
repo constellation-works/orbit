@@ -4,10 +4,6 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::automation::DirectLandingRequest;
 use serde_json::{Value, json};
 
-use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
-
 use super::super::super::input::input_string_field;
 use super::super::completion_hold::{ChangedPaths, candidate_commit_changed_paths};
 use super::super::git::{git_command_success, git_output};
@@ -20,6 +16,9 @@ use super::record::{
     complete, complete_or_hold_stale_evidence, completion_hold_stop, record, stop, stop_for_repair,
 };
 use super::run::LandingPass;
+use crate::context::{
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 /// Owner-local delivery: no origin, no pull request, and a fast-forward of the
 /// landing branch is the entire external effect.

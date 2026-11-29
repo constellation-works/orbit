@@ -1,9 +1,8 @@
 //! Bounded reader evidence for both required-validation delivery routes.
 //! Classification always reads the complete supervised streams separately.
 
-use std::ops::Range;
-
 use orbit_common::text::{ceil_char_boundary, floor_char_boundary};
+use std::ops::Range;
 
 use super::super::base::claim::normalize_output;
 

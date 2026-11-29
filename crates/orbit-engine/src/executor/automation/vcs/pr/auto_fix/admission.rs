@@ -1,15 +1,13 @@
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     DeliveryRefusal, PrAutoFixAttempt, PrAutoFixBlocker, PrAutoFixDecision,
 };
 use serde_json::Value;
-
-use crate::context::{PrAutoFixAdmission, PrAutoFixRequest, ReviewGate, RunLifecycle};
+use std::collections::BTreeSet;
 
 use super::super::super::super::input::input_string_field;
 use super::{ledger, verdict};
+use crate::context::{PrAutoFixAdmission, PrAutoFixRequest, ReviewGate, RunLifecycle};
 
 /// What an auto-fix run may do, read once per completion step.
 pub(in crate::executor::automation::vcs::pr) struct AutoFix {

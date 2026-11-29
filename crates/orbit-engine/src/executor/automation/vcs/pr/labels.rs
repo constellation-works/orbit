@@ -1,13 +1,11 @@
 //! Task metadata mirrored to forge labels after any successful PR publication.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Value, json};
-
-use crate::context::HostEnvironment;
+use std::collections::BTreeSet;
 
 use super::super::handoff::HandoffContext;
 use super::super::operations;
+use crate::context::HostEnvironment;
 
 pub(super) fn apply_task_labels<H: HostEnvironment + ?Sized>(
     host: &H,

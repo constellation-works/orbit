@@ -1,14 +1,11 @@
 //! One unchanged-head retry when the owner cannot read a required job's log.
 
-use std::{collections::BTreeSet, path::Path};
-
 use orbit_common::OrbitError;
 use orbit_types::{
     task::TaskHistoryEntry,
     workflow::{CI_UNREADABLE_LOG_CLASSIFICATION, CiRerunAdmission, CiRerunPlan, CiRerunRoot},
 };
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
+use std::{collections::BTreeSet, path::Path};
 
 use super::super::super::operations::CiCommitJobEvidence;
 use super::super::{
@@ -16,6 +13,7 @@ use super::super::{
     log::job_log,
 };
 use super::{CiRerunStep, RerunPlanRequest, authenticated_plan, send::send_reserved_rerun};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 
 pub(super) const UNREADABLE_LOG_RERUN_PENDING: &str =
     "CI retry was reserved for the unreadable failed-job log; observing without resending";

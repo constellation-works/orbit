@@ -31,20 +31,18 @@
 //! the same tools whether the worker was launched from ssh, a service unit or
 //! launchd [ORB-13987].
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_exec::spawn_owned_supervised_cancellable;
 use serde_json::{Value, json};
-
-use crate::context::dispatch_contract::{DispatchError, ResolvedShellExecutor};
-use crate::context::{Dispatch, HostEnvironment, RuntimeHostProcessEnvironment};
-use crate::sandbox_spawn::{prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::StateExecutionContext;
 use super::input::{canonicalize_existing_dir, input_string_field};
+use crate::context::dispatch_contract::{DispatchError, ResolvedShellExecutor};
+use crate::context::{Dispatch, HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::sandbox_spawn::{prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox};
 
 /// Executor definition consulted when `config.executor` is absent. Orbit ships
 /// this definition for deterministic shell steps.

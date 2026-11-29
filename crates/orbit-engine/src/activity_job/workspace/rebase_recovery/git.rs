@@ -1,11 +1,7 @@
+use orbit_types::workflow::{COMPLETE_PR_STEP_ID, COMPLETE_REVIEWED_PR_STEP_ID, SYNC_BASE_STEP_ID};
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
-
-use serde_json::Value;
-
-use crate::context::{ReviewGate, StepRecoveryAdmission};
-use crate::executor::automation::vcs::git::{BaseSyncMode, GitBytesOutcome, git_run_bytes};
-use orbit_types::workflow::{COMPLETE_PR_STEP_ID, COMPLETE_REVIEWED_PR_STEP_ID, SYNC_BASE_STEP_ID};
 
 use super::super::DispatchError;
 use super::super::fingerprint::{
@@ -13,6 +9,8 @@ use super::super::fingerprint::{
     nul_paths,
 };
 use super::super::recovery::safe_relative_path;
+use crate::context::{ReviewGate, StepRecoveryAdmission};
+use crate::executor::automation::vcs::git::{BaseSyncMode, GitBytesOutcome, git_run_bytes};
 
 /// Whether the provider left the index as it found it. The fingerprint's
 /// index identity covers only dirty paths, so a companion edit that dirties a

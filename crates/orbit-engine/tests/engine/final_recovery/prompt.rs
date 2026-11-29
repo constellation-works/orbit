@@ -1,8 +1,7 @@
 //! Exercise the rendered recovery envelope at the provider subprocess boundary.
 
-use std::os::unix::fs::PermissionsExt;
-
 use orbit_types::workflow::activity_job::{ActivityV2Spec, Provider};
+use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 

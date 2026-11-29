@@ -9,10 +9,6 @@ mod evidence_fixture;
 mod already_landed;
 mod finding_invalid;
 
-use std::collections::HashMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::execute_deterministic_action;
@@ -21,6 +17,9 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::handoff::already_landed_scope;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::tempdir;
 
 use evidence_fixture::VerifierHost;

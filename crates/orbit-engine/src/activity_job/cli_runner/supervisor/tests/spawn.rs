@@ -1,7 +1,6 @@
+use orbit_common::test_env::{SupervisorSeam, with_supervisor_seam};
 use std::path::Path;
 use std::time::Duration;
-
-use orbit_common::test_env::{SupervisorSeam, with_supervisor_seam};
 
 use super::super::super::tests::test_support::sh_args;
 #[cfg(target_os = "linux")]

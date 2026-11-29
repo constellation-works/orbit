@@ -1,10 +1,10 @@
 //! Shared fixture answers for scripts, deferral probes, activity tools and crews.
 
+use orbit_types::workflow::{DeferralProbe, NamespaceProbe};
 use serde_json::Value;
 
 use crate::context::dispatch_contract::DispatchError;
 use crate::{CrewConfig, ResolvedActivityTools, ScriptStepRequest, ScriptStepRun};
-use orbit_types::workflow::{DeferralProbe, NamespaceProbe};
 
 /// The `run_script_step` answer of a host that runs no scripts: a refusal
 /// for the unavailable sandbox that records the requested script.

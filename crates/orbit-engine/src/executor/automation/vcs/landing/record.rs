@@ -8,16 +8,15 @@ use orbit_types::workflow::handoff::{
 };
 use serde_json::{Value, json};
 
-use crate::context::{
-    HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate, RunLifecycle,
-};
-
 use super::super::completion_hold::{
     ChangedPaths, evaluate_completion_hold, record_landing_completion_hold,
 };
 use super::super::pr::diagnostics;
 use super::super::pr::{PrMergeState, PullRequestStatus};
 use super::run::LandingPass;
+use crate::context::{
+    HandoffLandingStep, HandoffLandingUpdate, HostEnvironment, ReviewGate, RunLifecycle,
+};
 
 pub(super) fn record<H: ReviewGate + ?Sized>(
     host: &H,

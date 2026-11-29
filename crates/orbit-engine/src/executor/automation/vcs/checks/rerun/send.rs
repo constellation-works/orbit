@@ -1,7 +1,5 @@
 //! Sending a reserved failed-jobs retry, and the retry history it records.
 
-use super::super::super::operations;
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     CI_CHECK_RERUN_EVENT, CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CiCheckRerunEvent,
@@ -10,6 +8,9 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 use std::path::Path;
+
+use super::super::super::operations;
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
 
 /// Send a just-reserved failed-jobs retry once and record it. `false` when
 /// the reservation or the owner's authority changed before the send.

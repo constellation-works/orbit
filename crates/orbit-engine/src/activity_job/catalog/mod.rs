@@ -20,17 +20,16 @@ mod job;
 mod layered;
 mod resolve;
 
+#[cfg(doc)]
+use orbit_types::workflow::{JobV2, JobV2StepBody, TargetRef};
+use std::path::{Path, PathBuf};
+
 pub use activity::{
     V2ActivityCatalog, load_activity_catalog_asset, validate_catalog_activity_tools,
 };
 pub use error::{CatalogError, ResolveError, catalog_error_to_orbit};
 pub use job::{V2JobCatalog, job_definition_files};
 pub use resolve::{resolve_job_target_refs, resolve_job_target_refs_with_scripts};
-
-use std::path::{Path, PathBuf};
-
-#[cfg(doc)]
-use orbit_types::workflow::{JobV2, JobV2StepBody, TargetRef};
 
 /// `activity:<name>` prefix for the `target:` field on a [`TargetRef`].
 pub const ACTIVITY_REF_PREFIX: &str = "activity:";

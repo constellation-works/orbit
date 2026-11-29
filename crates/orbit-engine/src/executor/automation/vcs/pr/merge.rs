@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{
     GITHUB_PR_EXTERNAL_REF_SYSTEM, SECURITY_STATE_REVIEW_TAG, TaskStatus,
@@ -7,10 +5,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
-
-use crate::context::{
-    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use std::path::Path;
 
 use super::super::super::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
@@ -24,6 +19,9 @@ use super::super::git::{base_sync_mode_from_input, git_command_success, git_outp
 use super::super::operations;
 use super::answers::MergeCapabilities;
 use super::attribution::ship_done_attribution;
+use crate::context::{
+    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::executor::automation::vcs) enum MergeStrategy {

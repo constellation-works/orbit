@@ -1,7 +1,8 @@
 //! A collector timeout is a temporary evidence gap, never a final classification.
 
-use super::*;
 use orbit_types::workflow::handoff::{LandingStopEvidence, LandingWaitGate};
+
+use super::*;
 
 #[test]
 fn a_timed_out_job_log_is_read_again_and_classified() {

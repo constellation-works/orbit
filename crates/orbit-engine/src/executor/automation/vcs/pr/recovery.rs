@@ -1,12 +1,10 @@
 //! Fresh required-check evidence for job-level completion recovery.
 
+use serde_json::{Value, json};
 use std::path::Path;
 
-use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
-
 use super::answers::{CheckState, read_required_checks};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::checks::{
     HeadCheckEvidence, HeadCheckRead, head_check_evidence,
 };

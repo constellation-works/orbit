@@ -3,15 +3,14 @@ use orbit_types::workflow::{
     RecoveryFault, SYNC_BASE_STEP_ID, WORKTREE_SETUP_STEP_ID,
 };
 
+use super::super::*;
+use super::{decision, input, settlement, types};
 use crate::context::{
     CompletionObservationAdmission, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest,
     FinalRecoveryApplication,
 };
 use crate::executor::automation::vcs::absorbed::{AbsorbedRefusal, verify_absorbed_candidate};
 use crate::executor::automation::vcs::git::git_output;
-
-use super::super::*;
-use super::{decision, input, settlement, types};
 
 /// How long the authenticated completion retry waits before it reads the
 /// pull request again [ORB-17140].

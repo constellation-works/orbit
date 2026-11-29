@@ -4,17 +4,15 @@
 //! refreshed head as the candidate only after verifying it carries nothing
 //! but base commits.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{PR_BASE_INHERITED_REFRESH_CAUSE, pr_base_update_reservations};
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::super::checks::verify_refreshed_head_from_base;
 use super::super::super::git::git_output;
 use super::super::answers::PullRequestStatus;
 use super::drive_phases::PollDriver;
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::pr::auto_fix::{
     AutoFix, AutoFixPull, InheritedRefresh, refresh_inherited_failure,
 };

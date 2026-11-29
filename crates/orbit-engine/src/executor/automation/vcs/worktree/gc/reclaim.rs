@@ -1,9 +1,10 @@
-use super::leftovers::worker_may_be_alive;
-use super::paths::run_worktree_paths;
-use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRun;
 use std::path::Path;
+
+use super::leftovers::worker_may_be_alive;
+use super::paths::run_worktree_paths;
+use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 
 /// Reclaim only declared output, keeping committed and unmatched work.
 pub(super) fn collect_build_output(

@@ -1,15 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{anchor_path, claim_new_path_is_safe};
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task,
 };
-
-use crate::context::RunLifecycle;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
 use super::super::git::{git_output_exact_paths, git_output_paths};
+use crate::context::RunLifecycle;
 
 /// The run-scoped scratch root (`$ORBIT_SCRATCH_DIR`). Repositories normally
 /// ignore it; it is excluded here as well so no selector can deliver scratch.

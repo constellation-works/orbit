@@ -1,6 +1,5 @@
-use std::collections::{BTreeMap, HashSet};
-
 use orbit_types::workflow::activity_job::ScriptOutputSet;
+use std::collections::{BTreeMap, HashSet};
 
 use super::*;
 

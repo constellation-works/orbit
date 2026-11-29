@@ -2,12 +2,9 @@
 //! scenarios: `RecoveryHost` stands in for Core, and `run*` executes a job
 //! through `execute_job_with_resume` while collecting audit attempts.
 
-use orbit_engine::test_support::impl_test_host;
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
-
 use orbit_agent::loop_engine::InMemorySink;
 use orbit_common::{OrbitError, RecoverableVcsConflict};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     CompletionObservationAdmission, DispatchError, FinalRecoveryAdmission,
     FinalRecoveryAdmissionRequest, FinalRecoveryApplication, FinalRecoveryApplied, JobOutcome,
@@ -16,6 +13,8 @@ use orbit_engine::{
 use orbit_types::workflow::activity_job::{JobV2, V2AuditEventKind};
 use orbit_types::workflow::{FinalRecoveryDecision, PipelineState};
 use serde_json::{Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
 use super::RUN_ID;
 

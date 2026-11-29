@@ -1,15 +1,13 @@
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::task::TaskHistoryEntry;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
+use std::collections::BTreeMap;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::git::git_output;
 use super::super::super::handoff::HandoffContext;
+use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// Borrowed fields used to admit and deduplicate either kind of evidence.
 pub(super) struct ValidationRecord<'a> {

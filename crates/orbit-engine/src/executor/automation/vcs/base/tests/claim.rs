@@ -1,5 +1,13 @@
 #[cfg(unix)]
+use orbit_common::test_env::{
+    SupervisorSeam, canonical_temp_dir, with_supervision_clock, with_supervisor_seam,
+};
+#[cfg(unix)]
+use serde_json::json;
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 #[cfg(unix)]
 use std::process::Command;
@@ -9,25 +17,14 @@ use std::time::{Duration, Instant};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 #[cfg(unix)]
-use orbit_common::test_env::{
-    SupervisorSeam, canonical_temp_dir, with_supervision_clock, with_supervisor_seam,
-};
-#[cfg(unix)]
-use serde_json::json;
-
-#[cfg(unix)]
-use crate::test_support::impl_test_host;
-
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-
-#[cfg(unix)]
 use super::super::super::baseline::{cached_base_check, known_red};
 #[cfg(unix)]
 use super::super::super::required::command::{VALIDATION_TIMEOUT_MS, run_required_command};
 use super::super::claim::failure_identities;
 #[cfg(unix)]
 use super::super::claim::{BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure};
+#[cfg(unix)]
+use crate::test_support::impl_test_host;
 
 // These comparisons exercise verdicts and caches, not host scheduling speed.
 // Allow real setup time instead of requiring a one-second base checkout.

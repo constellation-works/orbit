@@ -9,10 +9,11 @@ mod infrastructure;
 mod rate_limit;
 mod unreadable_log;
 
-use super::*;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{HostEnvironment, ReviewGate, RuntimeHostRunSettings};
 use orbit_types::workflow::{CI_RERUN_RESERVED_EVENT, CiRerunPlan, CiRerunRoot};
+
+use super::*;
 
 // Each case is refused under both the step-grouped and the raw
 // (timestamp-prefixed) log fallback, in its own fresh row. The 62 independent

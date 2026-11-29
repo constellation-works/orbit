@@ -1,10 +1,9 @@
 //! Per-run plugin broker authorization and lifetime boundary.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_tools::plugin::BrokeredCaller;
 use orbit_types::workflow::ActivityToolDenyPolicy;
+use std::path::Path;
 
 /// Environment name that tells a sandboxed agent where its run's plugin broker
 /// listens. The value locates the socket and proves nothing: the broker

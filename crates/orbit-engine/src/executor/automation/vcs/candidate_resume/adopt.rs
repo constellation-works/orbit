@@ -19,9 +19,8 @@
 //! certified, unpublished tip past the published head; that branch is always
 //! renamed aside, because `origin` does not keep its commits.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use super::super::git::{git_command_success, git_output, git_run};
 use super::Candidate;

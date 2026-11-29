@@ -1,8 +1,7 @@
 //! Staging and committing a reviewer's repairs under the reviewer's identity.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use super::super::git::git_success;
 use super::author::{orbit_committers_accepted, reviewer_author, reviewer_authors_accepted};

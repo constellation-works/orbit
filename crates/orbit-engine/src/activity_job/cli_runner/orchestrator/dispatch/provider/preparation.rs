@@ -1,13 +1,5 @@
 //! Provider envelope and sandbox preparation.
 
-use super::super::super::super::argv::{
-    apply_provider_static_arg_fixups, neutralize_inner_sandbox,
-};
-use super::super::CliDispatchContext;
-use super::super::preparation::PreparedCliDispatch;
-use crate::activity_job::cli_runner::image_input::StagedImages;
-use crate::activity_job::dispatcher::DispatchError;
-use crate::context::{Dispatch, HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 use orbit_agent::{Agent, AgentConfig};
 use orbit_types::workflow::ExecutorSandboxKind;
 use orbit_types::workflow::activity_job::AgentLoopSpec;
@@ -16,6 +8,15 @@ use orbit_types::workflow::{
     CREW_MEMORY_PRECEDENCE_SENTENCE, V2AuditEventKind, render_pilot_notes, render_tag_instructions,
 };
 use serde_json::Value;
+
+use super::super::super::super::argv::{
+    apply_provider_static_arg_fixups, neutralize_inner_sandbox,
+};
+use super::super::CliDispatchContext;
+use super::super::preparation::PreparedCliDispatch;
+use crate::activity_job::cli_runner::image_input::StagedImages;
+use crate::activity_job::dispatcher::DispatchError;
+use crate::context::{Dispatch, HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// The built-in provider CLI permission-denial guidance an activity with
 /// `provider_denial_guidance: true` receives on every dispatch.

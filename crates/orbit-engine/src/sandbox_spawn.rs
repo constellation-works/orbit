@@ -1,14 +1,6 @@
 //! Sandboxed child-process spawn and permanent/transient spawn failure classification; imports `context`, `orbit-common`, `orbit-exec`, and `orbit-types`.
 
-#[cfg(any(test, feature = "test-support"))]
-use std::cell::Cell;
-use std::path::Path;
-use std::process::{Command, Stdio};
-
-use std::sync::Arc;
-
 use orbit_common::process::OwnedChild;
-
 #[cfg(any(test, feature = "test-support"))]
 use orbit_exec::bwrap_program_for_audit;
 use orbit_exec::{
@@ -20,6 +12,11 @@ use orbit_exec::{
     sandbox_exec_unavailable_message, spawn_under_linux_bwrap, spawn_under_macos_sandbox,
 };
 use orbit_types::workflow::ExecutorSandboxKind;
+#[cfg(any(test, feature = "test-support"))]
+use std::cell::Cell;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
 
 use crate::context::dispatch_contract::ResolvedSandbox;
 

@@ -1,9 +1,8 @@
 //! A commit of the worktree's uncommitted changes that moves no ref and
 //! leaves the index and worktree as they are [ORB-15314].
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
+use std::path::{Path, PathBuf};
 
 use super::super::git::{git_output, git_output_with_env};
 use super::author::{GitAuthor, reviewer_author};

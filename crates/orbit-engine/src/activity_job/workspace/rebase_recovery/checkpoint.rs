@@ -1,7 +1,6 @@
+use serde_json::Value;
 use std::fs;
 use std::path::Path;
-
-use serde_json::Value;
 
 use super::super::fingerprint::git_stdout;
 use super::super::{DispatchError, WorktreeBoundaryGuard};

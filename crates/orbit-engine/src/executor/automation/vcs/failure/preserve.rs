@@ -1,19 +1,17 @@
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{CANDIDATE_HELD_EVENT, FailureHandoffDecision, HeldCandidate};
 use serde_json::{Value, json};
-
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use std::path::Path;
 
 use super::super::claim::carry_to_durable_ref;
 use super::super::commit::commit_failure_candidate;
 use super::super::git::git_output;
 use super::{MAX_VALIDATION_ENVIRONMENT_DIAGNOSTIC_BYTES, VALIDATION_ENVIRONMENT_EVENT};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 /// Read the branch and committed head kept by a failure handoff.
 fn candidate_head(

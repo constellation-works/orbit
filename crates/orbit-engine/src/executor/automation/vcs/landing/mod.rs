@@ -56,7 +56,7 @@ mod record;
 mod review_watch;
 mod run;
 mod wait_gate;
-pub use wait_gate::landing_wait_gate_cleared;
 
 pub(in crate::executor::automation) use review_watch::pr_checks_watch;
 pub use run::handoff_land;
+pub use wait_gate::landing_wait_gate_cleared;

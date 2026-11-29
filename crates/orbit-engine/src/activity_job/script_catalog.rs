@@ -11,17 +11,15 @@
 //! grant binds are computed here, over the manifest and entry bytes as
 //! loaded.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
-use serde_json::Value;
-use thiserror::Error;
-
 use orbit_types::resource::{ResourceKind, ResourceMetadata};
 use orbit_types::workflow::activity_job::{
     ScriptSpec, ScriptValidationError, script_interpreter_from_shebang, script_sha256_hex,
     validate_script_spec,
 };
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
 
 /// One loaded script manifest plus what grant and dispatch decisions are
 /// made from: where it came from, where its entry resolved, the effective

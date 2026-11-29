@@ -11,8 +11,6 @@
 //! `workflow.distributed_completion = "done"` evaluates them before it
 //! merges or fast-forwards anything [ORB-23365].
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::path_filter::PathFilter;
 use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
@@ -20,10 +18,10 @@ use orbit_types::workflow::{
     COMPLETION_HELD_EVENT, CompletionHold, CompletionHoldField, CompletionHoldRule,
     completion_hold_complexity_rank, current_completion_hold, normalize_instruction_tag,
 };
-
-use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
+use std::path::Path;
 
 use super::git::{git_command_success, git_output_paths};
+use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
 
 /// What a hold's `paths` rules are matched against.
 pub(crate) enum ChangedPaths {

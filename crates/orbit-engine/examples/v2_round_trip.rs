@@ -34,13 +34,12 @@
 //!     cargo run -p orbit-engine --example v2_round_trip
 
 use orbit_common::env_vars;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-
 use orbit_engine::activity_job::load_activity_asset;
 use orbit_types::resource::{ResourceEnvelope, ResourceKind, ResourceMetadata};
 use orbit_types::workflow::ActivityV2;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let mut failures: Vec<String> = Vec::new();

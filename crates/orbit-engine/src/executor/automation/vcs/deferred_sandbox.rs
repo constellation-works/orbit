@@ -21,15 +21,14 @@
 //! validation steps replay outside any agent sandbox after the required ones,
 //! each re-checked against this host's gates.
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     CONTRACT_REFUSAL_MARKER, DEFERRED_SANDBOX_ARTIFACT, DeferralLane, DeferredSandboxArtifact,
     DeferredSandboxValidation, HostValidationGates, deferral_handoff,
 };
 use serde_json::Value;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use crate::context::{Dispatch, HostEnvironment, ReviewGate, RunLifecycle};
 

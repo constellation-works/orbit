@@ -4,11 +4,6 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBlocker};
 use serde_json::{Value, json};
 
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
-
 use super::super::super::super::input::input_string_field;
 use super::super::super::freshness::{
     branch_freshness_against_ref, commit_sha, rebase_pr_branch, remote_branch_sha,
@@ -18,6 +13,10 @@ use super::super::super::push::push_batch_changes;
 use super::super::answers::PullRequestStatus;
 use super::super::auto_fix::{AutoFix, admit, stopped};
 use super::mutation::record_completion_mutation;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 pub(super) fn re_review_on_conflict(input: &Value) -> bool {
     input

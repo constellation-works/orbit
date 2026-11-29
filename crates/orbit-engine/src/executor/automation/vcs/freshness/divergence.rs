@@ -1,8 +1,9 @@
 //! Branch divergence and commit/ref lookup.
-use super::super::git::{BaseSyncMode, git_output, resolve_worktree_start_point};
-use super::super::remote_probe::{exact_remote_branch_sha, remote_ref_output};
 use orbit_common::OrbitError;
 use std::path::Path;
+
+use super::super::git::{BaseSyncMode, git_output, resolve_worktree_start_point};
+use super::super::remote_probe::{exact_remote_branch_sha, remote_ref_output};
 
 #[derive(Debug, Clone)]
 pub(in crate::executor::automation::vcs) struct BranchFreshness {

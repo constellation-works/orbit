@@ -11,9 +11,8 @@
 use orbit_common::OrbitError;
 use serde_json::json;
 
-use crate::context::RunLifecycle;
-
 use super::super::auto_fix::{AutoFix, record_base_path};
+use crate::context::RunLifecycle;
 
 /// How long one head may hold on the CI rerun planner before its failed
 /// checks go to the repair path.

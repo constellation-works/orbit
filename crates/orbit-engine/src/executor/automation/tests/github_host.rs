@@ -2,12 +2,11 @@
 //! background read at the background reserve is refused with the typed
 //! throttle the sweep already waits out, and runs nothing.
 
-use std::collections::BTreeMap;
-
 use orbit_exec::{EnvironmentMode, ExecRequest, StdinMode};
 use orbit_tools::github_quota::{
     self, FixtureGh, GithubQuotaPolicy, GithubQuotaStore, ObservedQuota, RateLimitAnswer,
 };
+use std::collections::BTreeMap;
 use tempfile::TempDir;
 
 use super::super::github_host::run_gh;

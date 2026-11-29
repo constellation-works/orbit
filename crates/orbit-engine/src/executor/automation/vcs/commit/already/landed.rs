@@ -7,9 +7,6 @@
 
 mod covering_hunk;
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::{anchor_path, overlaps};
 use orbit_types::task::Task;
@@ -18,9 +15,8 @@ use orbit_types::workflow::handoff::{
 };
 use orbit_types::workflow::{DeliveryRefusal, ValidationOutcome, ValidationRole};
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
-use crate::executor::automation::vcs::git;
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::super::super::delivery_marker::delivery_markers;
 use super::super::super::retry_lineage::{
@@ -29,6 +25,8 @@ use super::super::super::retry_lineage::{
 use super::super::checkpoint::pinned_object_id;
 use super::super::clean_tree::{Specification, Verifier};
 use super::super::no_diff;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::git;
 
 pub(in crate::executor::automation::vcs::commit) const ARTIFACT: &str = "already-landed.json";
 

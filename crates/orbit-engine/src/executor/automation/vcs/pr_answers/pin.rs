@@ -1,13 +1,14 @@
+use orbit_common::OrbitError;
+use orbit_types::workflow::DeliveryRefusal;
+use serde_json::{Value, json};
+use std::path::Path;
+
 use super::answers::PullRequestStatus;
 use crate::executor::automation::input::input_string_field;
 use crate::executor::automation::vcs::freshness::{branch_freshness_against_ref, commit_sha};
 use crate::executor::automation::vcs::git::{
     base_sync_mode_from_input, resolve_worktree_start_point,
 };
-use orbit_common::OrbitError;
-use orbit_types::workflow::DeliveryRefusal;
-use serde_json::{Value, json};
-use std::path::Path;
 
 /// The candidate identity a completion-authorized run is allowed to deliver.
 ///

@@ -1,7 +1,6 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
+use std::path::Path;
 
 use super::super::super::completion_deadline::Deadline;
 

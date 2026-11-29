@@ -1,7 +1,3 @@
-use super::{
-    Fixture, agent_loop, audit_writer, branch, commit_file, git, head, integrity_diagnostic,
-    isolated_in, read, status,
-};
 use orbit_engine::{ResolvedSandbox, execute_job_with_resume};
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::task::ExecutionLocation;
@@ -9,6 +5,11 @@ use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::{ClaimFailureClass, ExecutorSandboxKind, HeldFailure};
 use serde_json::json;
 use std::fs;
+
+use super::{
+    Fixture, agent_loop, audit_writer, branch, commit_file, git, head, integrity_diagnostic,
+    isolated_in, read, status,
+};
 
 #[test]
 fn claimed_primary_move_holds_only_when_confined_and_disjoint() {

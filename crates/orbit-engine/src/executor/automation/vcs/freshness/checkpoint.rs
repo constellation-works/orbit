@@ -1,10 +1,11 @@
 //! Host-certified rebase recovery checkpoint lookup.
-use super::super::super::input::required_input_string;
-use super::super::handoff::HandoffContext;
-use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
 use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
+
+use super::super::super::input::required_input_string;
+use super::super::handoff::HandoffContext;
+use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// Outcome of scanning a run's `rebase_recovery_checkpoints` for `head_sha`.
 pub(super) enum RecoveryCheckpointLookup {

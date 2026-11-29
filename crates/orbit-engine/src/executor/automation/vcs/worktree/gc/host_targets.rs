@@ -51,6 +51,15 @@ mod removal_fixture {
     }
 }
 
+use orbit_common::OrbitError;
+use orbit_common::fs::file_lock::{read_file_lock_holder, try_acquire_exclusive_file_lock};
+use orbit_types::workflow::JobRun;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ffi::{CStr, CString, OsStr};
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
 use super::super::super::baseline::recorded_base_runs;
 use super::super::super::build_output::{
     HOST_VALIDATION_TARGETS_DIR, host_validation_source, host_validation_target_key,
@@ -62,14 +71,6 @@ use super::paths::{attributed_task_ids, run_worktree_paths};
 use super::reclaim::reclaim_patterns;
 use super::sweep::{WorktreeGcOptions, WorktreeGcReport};
 use super::workers::{map_with_sweep_workers, sweep_scan_workers};
-use orbit_common::OrbitError;
-use orbit_common::fs::file_lock::{read_file_lock_holder, try_acquire_exclusive_file_lock};
-use orbit_types::workflow::JobRun;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::ffi::{CStr, CString, OsStr};
-use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
 
 #[cfg(feature = "test-support")]
 pub use removal_fixture::with_host_target_removal_hook;

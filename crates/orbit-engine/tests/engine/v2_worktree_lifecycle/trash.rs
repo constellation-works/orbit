@@ -1,7 +1,8 @@
 //! Full trash inventory GC through the public collector, preserving unique work.
 
-use super::*;
 use orbit_engine::{WorktreeGcOptions, collect_worktrees};
+
+use super::*;
 
 #[cfg(unix)]
 fn reaped_deleter_pid() -> u32 {

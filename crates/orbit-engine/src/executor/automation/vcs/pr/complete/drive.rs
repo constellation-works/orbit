@@ -1,14 +1,8 @@
 //! Driving a pull request to a verified merge.
 
 use orbit_common::OrbitError;
-use serde_json::Value;
-
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
-
 use orbit_types::workflow::CompletionHold;
+use serde_json::Value;
 
 use super::super::super::super::ci::bounded_u64;
 use super::super::super::super::input::input_string_field;
@@ -23,6 +17,10 @@ use super::absent_check_runs::AbsentCheckRuns;
 use super::ci_rerun_hold::CiRerunHold;
 use super::drive_phases::PollDriver;
 use super::reviewed::reviewed_head_sha;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 /// Default budget for waiting out required checks before giving up.
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;

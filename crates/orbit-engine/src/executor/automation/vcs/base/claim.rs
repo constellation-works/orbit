@@ -16,17 +16,14 @@
 //! owner's required commands ([`known_red`]): the candidate introduced none
 //! of them, so settlement lets it continue instead of holding it.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::BaselineRedFailures;
 use regex::Regex;
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use super::super::baseline::{
     BaseCommandResult, FAILING_TESTS_KEY, cached_base_check, compare_claimed_with_base_until,
@@ -34,6 +31,7 @@ use super::super::baseline::{
 };
 use super::super::git::{BaseSyncMode, resolve_worktree_start_point};
 use super::super::required::command::{VALIDATION_TIMEOUT_MS, ValidationSummary};
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// The share of a [`ReplayBudget`] reserved for the base replay: one part in
 /// this many.

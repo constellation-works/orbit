@@ -5,10 +5,9 @@
 
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, HostEnvironment, Recovery};
-use std::sync::Mutex;
-
 use orbit_types::workflow::HeldFailure;
 use serde_json::json;
+use std::sync::Mutex;
 
 use super::*;
 

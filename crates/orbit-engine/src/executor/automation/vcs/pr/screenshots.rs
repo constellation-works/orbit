@@ -7,19 +7,17 @@
 //! and its branch is deleted. The screenshot-section convention and the
 //! task's tags decide whether the section is rendered at all.
 
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{MAX_TASK_ARTIFACT_CONTENT_BYTES, Task, TaskArtifact};
 use orbit_types::workflow::{EVIDENCE_REF_PREFIX, SCREENSHOT_ARTIFACT_PREFIX};
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::super::git::git_run_bytes;
 use super::super::operations;
+use crate::context::{HostEnvironment, PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// Image width for a capture at most this many pixels wide: a phone-sized
 /// viewport renders narrower than a desktop one.

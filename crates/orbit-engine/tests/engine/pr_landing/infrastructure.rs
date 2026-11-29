@@ -4,8 +4,9 @@ mod failed_workflow;
 mod provider_fields;
 mod rate_limit;
 
-use super::*;
 use orbit_types::workflow::{PR_INFRASTRUCTURE_RESERVED_EVENT, pr_infrastructure_reservations};
+
+use super::*;
 
 const SOURCE: &str = "name: Guarded CI\non: [pull_request]\npermissions: {}\njobs:\n  state:\n    name: Read state\n    runs-on: ubuntu-latest\n    steps:\n      - name: Read PR\n        run: gh api repos/example/pulls/42\n  protected:\n    needs: state\n    name: Protected (${{ matrix.language }})\n    strategy:\n      matrix:\n        language: [rust]\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo protected\n";
 

@@ -1,4 +1,8 @@
 //! Review-watch access to the existing completion retry and read-deferral path.
+use orbit_common::OrbitError;
+use serde_json::{Value, json};
+use std::time::Duration;
+
 use super::super::checks::rerun_diagnostic::CiRerunDiagnostic;
 use super::super::remote_probe::fixed_wait;
 use super::answers::PullRequestStatus;
@@ -8,9 +12,6 @@ use super::auto_fix::{
 use crate::context::{
     HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment as ProcessEnvironment,
 };
-use orbit_common::OrbitError;
-use serde_json::{Value, json};
-use std::time::Duration;
 
 pub(in crate::executor::automation::vcs) enum ReviewCiRetryStep {
     Observe,

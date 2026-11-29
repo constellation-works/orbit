@@ -16,19 +16,17 @@
 //! of the head, after [`locate_review_repair`] proves it is that run's
 //! repair on that head.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::ReviewGateAdmissionOutput;
 use serde_json::Value;
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use std::path::{Path, PathBuf};
 
 use super::claim::push_candidate_ref;
 use super::commit::commit_worktree_detached;
 use super::commit::{is_partial_repair_message, partial_repair_message};
 use super::git::{git_command_success, git_output, git_output_raw, git_output_with_env, git_run};
 use super::operations::{CANDIDATE_REF_PREFIX, valid_candidate_ref};
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// The pipeline-state key under which the host that stopped a run records
 /// what [`preserve_interrupted_review`] kept: `run_id`, `step_id`, `attempt_id`,

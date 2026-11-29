@@ -1,15 +1,13 @@
 //! One bounded, isolated candidate replay after a comparable passing base.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{FlakyValidation, MAX_FLAKY_TESTS};
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::base::claim::failing_tests_selection;
 use super::baseline::BaselineCheck;
 use super::required::command::{RequiredCommandRun, VALIDATION_TIMEOUT_MS, run_required_command};
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// An attempted replay is retained even when it fails or cannot prove coverage.
 pub(super) struct CandidateRerun {

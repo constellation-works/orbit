@@ -1,6 +1,5 @@
-use std::path::{Path, PathBuf};
-
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 use super::DispatchError;
 

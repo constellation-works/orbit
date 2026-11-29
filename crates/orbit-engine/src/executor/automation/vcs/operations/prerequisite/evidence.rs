@@ -1,8 +1,7 @@
-use std::path::Path;
-
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass, ProviderReadThrottle};
 use orbit_types::workflow::PrInfrastructureEvidence;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::super::completion_deadline::Deadline;
 use super::super::CI_PREREQUISITE_EVIDENCE;

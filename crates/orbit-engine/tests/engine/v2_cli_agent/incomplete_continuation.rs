@@ -9,10 +9,9 @@
 
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, HostEnvironment, Recovery};
-use std::process::Command;
-
 use orbit_types::workflow::activity_job::IncompleteContinuationPolicy;
 use serde_json::json;
+use std::process::Command;
 
 use super::*;
 

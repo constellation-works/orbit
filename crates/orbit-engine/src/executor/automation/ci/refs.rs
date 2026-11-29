@@ -3,9 +3,8 @@
 
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
-use serde_json::{Value, json};
-
 use orbit_types::workflow::{CiErrorOperation, CiErrorStage};
+use serde_json::{Value, json};
 
 use super::collect::{Bounds, push_retryable_error};
 use super::optional_input_string;

@@ -10,10 +10,9 @@
 
 use orbit_engine::Dispatch;
 use orbit_engine::test_support::impl_test_host;
-use std::sync::Mutex;
-
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use serde_json::json;
+use std::sync::Mutex;
 
 use super::*;
 use crate::git_fixture;

@@ -16,11 +16,10 @@
 //!
 //! Exits non-zero if any file fails to parse.
 
+use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-
-use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 
 #[derive(Default)]
 struct Counts {

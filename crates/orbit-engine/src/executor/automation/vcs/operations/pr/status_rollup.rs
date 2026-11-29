@@ -16,11 +16,10 @@
 //! transport failure is not replaced: the caller's transient retry and hold
 //! stay in place.
 
-use std::collections::HashMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::Path;
 
 use crate::executor::automation::vcs::operations::DEFAULT_TIMEOUT_MS;
 use crate::executor::automation::vcs::operations::process::execute_with_transient_retry;

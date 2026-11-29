@@ -1,8 +1,9 @@
 #![allow(missing_docs)]
-use super::super::cleanup::remove_worktree;
-use super::support::*;
 use std::fs;
 use tempfile::tempdir;
+
+use super::super::cleanup::remove_worktree;
+use super::support::*;
 
 /// The removal itself is the last gate: gc calls `remove_worktree` without
 /// `--force`, so a worktree dirtied after the status check makes Git refuse.

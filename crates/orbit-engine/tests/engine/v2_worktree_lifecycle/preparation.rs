@@ -1,9 +1,10 @@
 //! Stale preparation recovery through shipped delivery inputs and real Git.
-use super::*;
 use orbit_engine::execute_job_with_resume;
 use orbit_engine::test_support::with_prerequisite_clock;
 use orbit_types::workflow::activity_job::{JobV2, V2AuditEventKind};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::*;
 
 fn certified_input(prepared: &PreparedRebase) -> Value {
     let mut prepare = prepared.common.clone();

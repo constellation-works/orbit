@@ -1,5 +1,6 @@
-use super::*;
 use std::collections::HashSet;
+
+use super::*;
 
 #[derive(Clone)]
 struct OutputGuards {

@@ -5,13 +5,12 @@
 
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, HostEnvironment, Recovery};
-use std::sync::Mutex;
-
 use orbit_types::workflow::activity_job::V2AuditEventKind;
 use orbit_types::workflow::{
     TagInstruction, TagInstructionRole, TagInstructionSource, render_tag_instructions,
 };
 use serde_json::json;
+use std::sync::Mutex;
 
 use super::*;
 

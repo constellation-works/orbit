@@ -9,13 +9,12 @@
 
 use orbit_types::workflow::ReviewGateAdmissionOutput;
 
-use crate::executor::automation::vcs::{
-    RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
-};
-
 use super::super::final_recovery::RunWorktree;
 use super::*;
 use crate::executor::automation::vcs::git::{git_command_success, git_output, is_ancestor};
+use crate::executor::automation::vcs::{
+    RecoveryCommit, RecoveryCommitRefusal, RecoveryCommitRequest, commit_recovery_repair,
+};
 
 /// The final-recovery file repair the host may commit: the failed step, the
 /// recovery activity, the plan's `commit` step and the checkout recovery

@@ -1,5 +1,18 @@
 //! Child environment, provenance and per-run advisory database preparation.
 
+use orbit_common::env_vars;
+/// Environment variable `scripts/cargo-deny.sh` reads for a writable
+/// advisory database root [ORB-11983].
+use orbit_common::env_vars::CARGO_DENY_DB_PATH as CARGO_DENY_DB_PATH_ENV;
+use orbit_common::process::build_budget::WAIT_DIRECTORY_ENV;
+use orbit_common::security::child_env::{
+    ACTIVITY_MCP_TOOLSETS_ENV, MCP_MANAGED_REGISTRY_ROOT_ENV, MCP_MANAGED_WORKSPACE_ENV,
+    TASK_IDENTITY_ENV_VARS,
+};
+use orbit_tools::ToolContext;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
 use super::super::super::environment::{
     activity_deadline_env, add_browser_kit_env, require_claude_worker_credential, require_crew_env,
 };
@@ -11,19 +24,6 @@ use crate::context::{
     HostEnvironment, ProvenanceEnv, ResolvedActivityTools, RunLifecycle,
     RuntimeHostProcessEnvironment, default_python_cache_prefix, provenance_env,
 };
-use orbit_common::env_vars;
-use orbit_common::process::build_budget::WAIT_DIRECTORY_ENV;
-use orbit_common::security::child_env::{
-    ACTIVITY_MCP_TOOLSETS_ENV, MCP_MANAGED_REGISTRY_ROOT_ENV, MCP_MANAGED_WORKSPACE_ENV,
-    TASK_IDENTITY_ENV_VARS,
-};
-use orbit_tools::ToolContext;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-/// Environment variable `scripts/cargo-deny.sh` reads for a writable
-/// advisory database root [ORB-11983].
-use orbit_common::env_vars::CARGO_DENY_DB_PATH as CARGO_DENY_DB_PATH_ENV;
 
 /// Scratch subdirectory holding this run's cargo-deny advisory database.
 const CARGO_DENY_ADVISORY_DB_SUBDIR: &str = "cargo-deny-advisory-db";

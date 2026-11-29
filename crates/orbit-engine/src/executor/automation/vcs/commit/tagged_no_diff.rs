@@ -9,11 +9,10 @@
 //! clean worktree, and the owner on its own copy of the task, whose tag is
 //! authoritative. Claimed tagged work must not deliver a change.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::git::git_output;
 

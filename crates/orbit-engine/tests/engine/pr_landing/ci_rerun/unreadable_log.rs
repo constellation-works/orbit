@@ -1,6 +1,7 @@
 //! One unreadable failed-job log must not void the readable jobs' class.
-use super::*;
 use orbit_types::workflow::DeliveryRefusal;
+
+use super::*;
 
 const FAILING_COMMAND: &str = "test\tTests\terror: source failure at src/stable:1:1\n";
 

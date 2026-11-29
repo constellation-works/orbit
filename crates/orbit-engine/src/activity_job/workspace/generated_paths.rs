@@ -11,16 +11,14 @@
 //! resolution. A command that fails, times out or leaves conflict markers
 //! fails the repair.
 
+use orbit_common::fs::path_glob::RelativePathGlob;
+use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process_supervised};
 use std::fs;
 use std::path::Path;
 
-use orbit_common::fs::path_glob::RelativePathGlob;
-use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process_supervised};
-
-use crate::context::{GeneratedPath, HostEnvironment, RuntimeHostProcessEnvironment};
-
 use super::rebase_recovery::git_mutation_output;
 use super::rebase_repairs::has_conflict_markers;
+use crate::context::{GeneratedPath, HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// How long one regenerate command may run.
 const REGENERATE_TIMEOUT_MS: u64 = 10 * 60 * 1000;

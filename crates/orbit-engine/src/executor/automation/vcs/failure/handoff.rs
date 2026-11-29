@@ -6,13 +6,6 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
-use crate::executor::automation::input::{
-    canonicalize_existing_dir, input_string_field, required_input_string,
-};
-
 use super::super::commit::commit_failure_candidate;
 use super::super::freshness::{commit_sha, original_base_sha};
 use super::super::git::{
@@ -42,6 +35,12 @@ use super::review_gate::preserve_review_gate_candidate;
 use super::{
     COMPLETION_STEPS, CONFLICT_BLOCKED_EVENT, FAILURE_HANDOFF_EVENT, PipelineFailure,
     REVIEW_GATE_STEPS,
+};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
+use crate::executor::automation::input::{
+    canonicalize_existing_dir, input_string_field, required_input_string,
 };
 
 /// Block on a merged pull request whose review repair was preserved.

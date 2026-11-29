@@ -17,11 +17,10 @@
 //! - A red run held for longer than the window stays current with
 //!   `held_past_window` naming the run it waited on.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_common::security::redaction::redact_all;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::investigate::{bound_diagnostic, log_belongs_to_job};
 use super::log_signature::{ErrorSignature, error_signature};

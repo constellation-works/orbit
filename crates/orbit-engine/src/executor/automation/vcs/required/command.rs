@@ -57,11 +57,6 @@
 //! of a diff-selecting command (`make ci-test-affected`) tests what the
 //! candidate run tested rather than the base's own, empty, diff.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-use std::sync::OnceLock;
-use std::time::Instant;
-
 use orbit_common::OrbitError;
 use orbit_common::text::floor_char_boundary;
 use orbit_exec::{
@@ -76,14 +71,17 @@ use orbit_types::workflow::{
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment, default_python_cache_prefix};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Instant;
 
 use super::super::base::claim::{failure_identities, normalize_output};
 use super::super::build_output::bind_host_output;
-pub(in crate::executor::automation::vcs) use super::capture::capture;
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment, default_python_cache_prefix};
 use crate::executor::automation::vcs::baseline::{diagnostic, hold_failures};
 
+pub(in crate::executor::automation::vcs) use super::capture::capture;
 /// A selection, as a candidate run's summary reported it, that the command
 /// must test instead of choosing its own.
 pub(crate) use orbit_common::env_vars::ORBIT_VALIDATION_SELECTION as VALIDATION_SELECTION_ENV;

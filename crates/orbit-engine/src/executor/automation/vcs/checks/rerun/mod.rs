@@ -15,15 +15,13 @@ mod send;
 
 mod unreadable_log;
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{CiRerunPlan, CiRerunRoot};
 use serde_json::{Value, json};
-
-use crate::context::HostEnvironment;
+use std::path::Path;
 
 use super::super::operations;
+use crate::context::HostEnvironment;
 
 pub(super) use classification::request_classification_rerun;
 pub(in crate::executor::automation::vcs) use classification::{

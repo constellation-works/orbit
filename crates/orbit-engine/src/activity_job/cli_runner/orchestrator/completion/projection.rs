@@ -1,5 +1,18 @@
 //! Completion contracts, invocation telemetry and output projection.
 
+use orbit_agent::{
+    ParsedStdout, antigravity_background_task_diagnostic, antigravity_terminal_error_diagnostic,
+    assign_recorded_tool_calls, is_missing_envelope_violation, is_success_carrying_error_violation,
+    latest_assistant_message, muse_terminal_failure_diagnostic, muse_terminal_rejects_model,
+    normalize_cli_stdout, project_cli_response, provider_invocation_diagnostic,
+    provider_long_prompt_requests,
+};
+use orbit_common::security::redaction::redact_all_json;
+use orbit_types::workflow::activity_job::Provider;
+use orbit_types::workflow::{MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess};
+use serde_json::Value;
+use std::time::Duration;
+
 use super::super::super::envelope::{
     parse_cli_invocation_trace_from, parse_cli_response_result_from,
 };
@@ -23,18 +36,6 @@ use crate::context::dispatch_contract::DECLARED_FAILURE_EVIDENCE_KEY;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
-use orbit_agent::{
-    ParsedStdout, antigravity_background_task_diagnostic, antigravity_terminal_error_diagnostic,
-    assign_recorded_tool_calls, is_missing_envelope_violation, is_success_carrying_error_violation,
-    latest_assistant_message, muse_terminal_failure_diagnostic, muse_terminal_rejects_model,
-    normalize_cli_stdout, project_cli_response, provider_invocation_diagnostic,
-    provider_long_prompt_requests,
-};
-use orbit_common::security::redaction::redact_all_json;
-use orbit_types::workflow::activity_job::Provider;
-use orbit_types::workflow::{MUSE_MODEL_ACCESS_OUTPUT_KEY, MuseModelAccess};
-use serde_json::Value;
-use std::time::Duration;
 
 /// Names this projection writes into step output.
 ///

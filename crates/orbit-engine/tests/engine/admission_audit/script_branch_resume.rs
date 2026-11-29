@@ -5,11 +5,8 @@
 //! refuses with `script_outputs_unavailable` when the stored set is gone,
 //! never re-running the script to mint a replacement.
 
-use orbit_engine::test_support::impl_test_host;
-use std::collections::BTreeMap;
-use std::sync::Mutex as StdMutex;
-
 use chrono::{Duration, Utc};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness, AutoTaskStepRequest, DispatchError,
     ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun,
@@ -24,6 +21,8 @@ use orbit_types::workflow::{
     PipelineState,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Mutex as StdMutex;
 
 use super::job_support::*;
 

@@ -10,9 +10,8 @@
 //! the window applies to it too. The failure is transient and the usual retry
 //! path runs.
 
-use std::time::{Duration, Instant};
-
 use orbit_common::process::supervisor::ProcessStopCause;
+use std::time::{Duration, Instant};
 
 /// Stop reason the supervisor records when this watch ends the run.
 pub(super) const STALL_STOP_REASON: &str = "stalled";

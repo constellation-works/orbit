@@ -1,8 +1,4 @@
-use serde::Deserialize as _;
-use thiserror::Error;
-
 use orbit_types::resource::ResourceKind;
-
 use orbit_types::workflow::JobV2;
 use orbit_types::workflow::SchemaHeader;
 use orbit_types::workflow::activity_job::job_v2::AUTO_TASK_WAIT_KEYS;
@@ -11,10 +7,11 @@ use orbit_types::workflow::activity_job::{
     ActivityV2Spec, ResponseCorrectionActivityError, TrustedHostActivityError,
     validate_response_correction_activity, validate_trusted_host_activity,
 };
-
 use orbit_types::workflow::{
     ToolAllowlistError, activity_tool_policy_deprecation, validate_activity_tool_allowlist,
 };
+use serde::Deserialize as _;
+use thiserror::Error;
 
 /// Loaded schemaVersion 2 activity asset plus its envelope metadata.
 #[derive(Debug, Clone)]

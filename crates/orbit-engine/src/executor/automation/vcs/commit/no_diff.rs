@@ -4,19 +4,17 @@
 //! with captured logs; Git state must still agree before the commit step may
 //! finish clean without inventing a commit or pointing at unrelated history.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::handoff::NoDiffEvidence;
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::already::landed::{log_matches, run_in_lineage};
 use super::checkpoint::pinned_object_id;
 use super::clean_tree::{Specification, Verifier};
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 pub(super) const ARTIFACT: &str = "no-diff.json";
 

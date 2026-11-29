@@ -1,19 +1,17 @@
-use std::sync::Arc;
-
-use orbit_types::workflow::activity_job::V2AuditEventKind;
-use orbit_types::workflow::activity_job::{ActivityV2Spec, DeterministicSpec};
-
-use crate::context::RuntimeHost;
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_tools::{
     DeterministicStepPrograms, FsAuditLogger, FsCallEvent, FsCallEventKind, ToolCaller,
 };
 use orbit_types::tool::McpCapability;
 use orbit_types::workflow::DeterministicAction;
+use orbit_types::workflow::activity_job::V2AuditEventKind;
+use orbit_types::workflow::activity_job::{ActivityV2Spec, DeterministicSpec};
 use serde_json::Value;
+use std::sync::Arc;
 
 use super::audit_writer::V2AuditWriter;
 use super::cli_runner::{CliDispatchContext, run_cli_backend_for_step, task_id_from_input};
+use crate::context::RuntimeHost;
 
 // Compatibility paths for existing callers; migrate them before retiring this shim.
 pub use crate::context::dispatch_contract::{

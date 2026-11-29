@@ -2,13 +2,12 @@
 //! dispatching Orbit build.
 
 use orbit_common::env_vars;
+use orbit_common::env_vars::ORBIT_BIN as ORBIT_BIN_ENV;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use super::spawn::SpawnError;
-
-use orbit_common::env_vars::ORBIT_BIN as ORBIT_BIN_ENV;
 
 /// Conventional `$HOME` bin directories searched when a provider launcher
 /// is not on the inherited `PATH`, and backfilled into a spawned agent's

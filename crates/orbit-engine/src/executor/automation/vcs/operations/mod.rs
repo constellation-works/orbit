@@ -19,11 +19,12 @@ mod workflow_read;
 #[cfg(test)]
 mod tests;
 
+use ci::log_answer as ci_log_answer;
+use ci::rerun as ci_rerun;
+
 pub(super) use check_annotations::{
     CiAnnotationLevel, CiCheckAnnotationsAnswer, CiCheckConclusion,
 };
-use ci::log_answer as ci_log_answer;
-use ci::rerun as ci_rerun;
 pub(super) use ci::{
     CiCommitJobEvidence, CiCommitJobIdentity, CiCommitJobsAnswer, CiJobConclusion, CiJobEvent,
     CiJobObservation, CiJobStatus,

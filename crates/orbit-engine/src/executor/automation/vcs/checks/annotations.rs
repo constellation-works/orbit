@@ -13,10 +13,9 @@
 //! workflow configuration, the runner or the network, is not a source
 //! failure, and any gap refuses rather than narrows the evidence.
 
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
-
-use serde_json::{Value, json};
 
 use super::super::git::{git_output, git_output_paths};
 use super::super::operations;

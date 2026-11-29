@@ -1,6 +1,5 @@
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
+use std::path::{Component, Path, PathBuf};
 
 const SHARED_WORKTREE_NAME_PREFIX: &str = "parallel-batch";
 

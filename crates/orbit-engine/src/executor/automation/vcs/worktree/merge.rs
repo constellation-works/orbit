@@ -1,11 +1,7 @@
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, requires_security_state_review};
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
-use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
+use std::path::{Path, PathBuf};
 
 use super::super::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
@@ -15,6 +11,8 @@ use super::super::git::{
 };
 use super::super::handoff::rebase_in_progress;
 use super::resolve_shared_worktree_path;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::{canonicalize_existing_dir, input_string_field};
 
 const DEFAULT_BASE: &str = "main";
 const MAX_REBASE_RETRY_ATTEMPTS: usize = 2;

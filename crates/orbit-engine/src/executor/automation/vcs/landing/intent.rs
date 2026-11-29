@@ -1,14 +1,9 @@
 //! Reconciling a recorded merge intent against what the provider or target ref shows.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::HandoffDelivery;
 use serde_json::{Value, json};
-
-use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
-};
+use std::path::Path;
 
 use super::super::git::{fetch_remote_base, git_command_success};
 use super::super::pr::diagnostics;
@@ -16,6 +11,9 @@ use super::super::pr::{PrMergeState, classify_pr_state, read_pr_status};
 use super::observe::{adopt_base_update, observe_candidate, pin_for, resolve_landing_ref};
 use super::record::{complete, describe, record, stop, stop_pr};
 use super::run::LandingPass;
+use crate::context::{
+    HandoffLandingStep, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
+};
 
 /// The owner's view of the landing branch, refreshed once per attempt.
 ///

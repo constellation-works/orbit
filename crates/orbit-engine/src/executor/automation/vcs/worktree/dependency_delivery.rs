@@ -16,15 +16,13 @@
 //! one are verified the same way, and the check works in a repo with no remote
 //! at all.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::{DependencyNotDelivered, Env, OrbitError};
 use orbit_types::task::{TaskStatus, archived_task_completed_before_archive};
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
-
 use crate::executor::automation::vcs::delivery_marker::commits_matching;
 use crate::executor::automation::vcs::git::{BaseSyncMode, git_output, normalize_base_branch};
 

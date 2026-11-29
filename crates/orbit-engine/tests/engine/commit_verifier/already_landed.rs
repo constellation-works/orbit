@@ -1,6 +1,5 @@
 //! Claimed clean-tree evidence crosses scratch import and commit verification.
 
-use super::*;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::automation::SourceRevision;
@@ -8,6 +7,8 @@ use orbit_types::workflow::handoff::{
     HandoffArtifactRef, HandoffCandidate, HandoffDelivery, HandoffReview, TaskHandoff,
     already_landed_scope,
 };
+
+use super::*;
 
 fn mixed_evidence(head: &str) -> (Value, Vec<(&'static str, Value)>) {
     let checks = [

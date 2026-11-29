@@ -1,9 +1,5 @@
 //! Bounded CI-repair explanations supplement, never replace, host admission.
 
-use std::collections::BTreeSet;
-use std::io::Read;
-use std::path::Path;
-
 use orbit_types::identity::lower_hex;
 use orbit_types::task::ContextWideningStep;
 use orbit_types::workflow::STEP_FAILURE_RECOVERY_ACTIVITY;
@@ -13,6 +9,9 @@ use orbit_types::workflow::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::io::Read;
+use std::path::Path;
 
 use super::*;
 use crate::executor::automation::vcs::RecoveryCommitRefusal;

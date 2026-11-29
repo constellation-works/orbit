@@ -14,8 +14,6 @@ pub(in crate::executor::automation) use command::{base_sync_mode_from_input, gh_
 pub use fetch::fetch_remote_base;
 #[cfg(test)]
 pub(crate) use fetch::fetch_remote_base_within;
-#[cfg(feature = "test-support")]
-pub use fetch::with_worktree_setup_fetch_limits;
 pub(in crate::executor::automation) use fetch::{
     normalize_base_branch, resolve_worktree_start_point, resolve_worktree_start_point_for_admission,
 };
@@ -23,6 +21,9 @@ pub(crate) use timeout::{
     GitDeadlineGuard, GitTimeoutBudget, GitTimeoutBudgetGuard, git_timeout_error,
     timeout_recovery_error,
 };
+
+#[cfg(feature = "test-support")]
+pub use fetch::with_worktree_setup_fetch_limits;
 
 /// Resolve a pull request base tip and, when requested, its fork from the head.
 pub(super) fn resolve_pr_base(

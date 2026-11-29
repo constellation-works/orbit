@@ -16,15 +16,14 @@
 
 mod canary;
 
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-
 use orbit_types::workflow::activity_job::{AgentLoopSpec, V2AuditEventKind};
 use orbit_types::workflow::{
     ExecutorImageInput, IMAGE_CANARY_RESULT_FIELD, IMAGE_NOT_SEEN_MARKER, ImageFormat,
     ImageInputMode, requested_images,
 };
 use serde_json::Value;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
 use super::super::audit_writer::V2AuditWriter;
 use super::super::dispatcher::{DispatchError, DispatchOutcome};

@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::text::floor_char_boundary;
 use orbit_store::contract::{CandidateFreshReason, KeptClaimCandidate};
@@ -10,11 +8,7 @@ use orbit_types::workflow::{
     ReviewEvidenceHold, ReviewGateHistoryNote,
 };
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
-use crate::executor::automation::input::{
-    canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
-};
+use std::path::Path;
 
 use super::super::operations::valid_candidate_ref;
 use super::adopt::{Adoption, adopt_published_branch};
@@ -22,6 +16,10 @@ use super::apply::{Applied, apply, outcome_name, output, record, resume, tail};
 use super::{
     Candidate, ClaimSource, ForeignRun, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome, Preserved,
     REVIEW_VERDICT_STEP,
+};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::{
+    canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
 
 /// How the task's latest status decision released held run `run_id`.

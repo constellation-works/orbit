@@ -1,7 +1,8 @@
 //! A published check repair can conflict with the base on completion's retry.
 
-use super::*;
 use orbit_types::workflow::{PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBlocker, PrAutoFixPush};
+
+use super::*;
 
 fn pushed(pr: &str, run: &str, from: &str, to: &str) -> TaskHistoryEntry {
     TaskHistoryEntry {

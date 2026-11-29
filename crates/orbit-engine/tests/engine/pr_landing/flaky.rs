@@ -1,7 +1,8 @@
 //! Candidate-only flake replay through both shipped validation actions.
 
-use super::*;
 use orbit_types::workflow::{FLAKY_VALIDATION_EVENT, FlakyValidation, MAX_FLAKY_TESTS};
+
+use super::*;
 
 const COMMAND: &str = "python3 test_gate.py";
 

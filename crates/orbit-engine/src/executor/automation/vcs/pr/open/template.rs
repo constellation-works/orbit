@@ -1,17 +1,15 @@
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{
     MissingSectionPolicy, PR_SECTION_GAP_EVENT, PR_SECTIONS_ARTIFACT, PrBodyTemplateSource,
     PrSectionGap, REPO_PR_TEMPLATE_LOCATIONS, SCREENSHOT_ARTIFACT_PREFIX, SCREENSHOTS_SECTION,
 };
-
-use crate::context::{PrConfig, RunLifecycle, TaskAutomationUpdate};
+use std::collections::BTreeMap;
 
 use super::super::super::git::git_output_raw;
 use super::super::super::handoff::HandoffContext;
 use super::super::body::BODY_TEMPLATE_KEY;
+use crate::context::{PrConfig, RunLifecycle, TaskAutomationUpdate};
 
 /// The text of the configured body template for a single-task delivery, as
 /// committed at `base_sha`, so a delivery cannot rewrite the template it is

@@ -1,20 +1,18 @@
 //! Local quota holds for completion mutations that never reached GitHub.
 
-use std::collections::BTreeMap;
-
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_tools::github_quota::{RESOURCE_CORE, RESOURCE_GRAPHQL, SharedReset};
 use orbit_types::workflow::{
     DeliveryRefusal, PR_COMPLETION_MUTATION_UNSENT_EVENT, PrCompletionMutationUnsent,
     pr_completion_mutation_attempts,
 };
+use std::collections::BTreeMap;
 
+use super::mutation;
 use crate::context::RunLifecycle;
 use crate::executor::automation::vcs::completion_deadline;
 use crate::executor::automation::vcs::handoff::HandoffContext;
 use crate::executor::automation::vcs::operations::process;
-
-use super::mutation;
 
 const REFUSAL: DeliveryRefusal = DeliveryRefusal::MergeQuotaUnsent;
 

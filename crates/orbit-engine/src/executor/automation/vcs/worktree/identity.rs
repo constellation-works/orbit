@@ -1,16 +1,14 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::lower_hex;
 use orbit_types::workflow::DEFAULT_BRANCH_PREFIX;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-
-use crate::executor::automation::input::{input_string_field, required_input_string};
+use std::path::Path;
 
 use super::paths::{
     reject_unsafe_branch_prefix, resolve_worktree_path_from_prefix, sanitize_worktree_component,
 };
+use crate::executor::automation::input::{input_string_field, required_input_string};
 
 /// Every top-level input key worktree identity derivation
 /// (`WorktreeIdentity::from_input`) reads, so a run inventory for worktree GC

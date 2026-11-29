@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::text::floor_char_boundary;
 use orbit_types::task::SKIP_VALIDATION_TAG;
@@ -9,9 +7,7 @@ use orbit_types::workflow::handoff::{
     HandoffReviewEvidence, TaskHandoff,
 };
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
-use crate::executor::automation::input::input_string_field;
+use std::path::Path;
 
 use super::super::git::{git_output, git_output_raw};
 use super::super::handoff::reports_failure;
@@ -19,6 +15,8 @@ use super::super::light_delivery::light_delivery_decision;
 use super::input::{refused, required_workspace};
 use super::no_diff;
 use super::observe::{observe, require_clean_candidate};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::input_string_field;
 
 /// The claimed-task artifact carrying findings the claimed worker could not
 /// file on the owner [ORB-14792].

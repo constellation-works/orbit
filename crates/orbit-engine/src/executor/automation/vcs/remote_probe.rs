@@ -39,10 +39,9 @@ mod fixed_wait_fixture {
     }
 }
 
+use orbit_common::OrbitError;
 use std::path::Path;
 use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
 
 use super::git::{
     direct_remote_target, git_failure_error, git_run, timeout_recovery_error,

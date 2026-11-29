@@ -14,12 +14,11 @@
 //! named selectors there. Owner runs instead attach a verifier report and
 //! validation logs; they have no claim-host selector replay [ORB-23194].
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::handoff::AlreadyResolved;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::super::conventions::meaningful_execution_summary;
 use super::super::super::git::git_output;

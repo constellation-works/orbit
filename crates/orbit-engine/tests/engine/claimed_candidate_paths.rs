@@ -1,12 +1,11 @@
 //! Claimed candidate path and tree-mode validation at the exported handoff boundary.
 //! ORB-14082: a tracked file's type change must not bypass symlink/gitlink refusal.
 
+use orbit_engine::validate_claim_new_paths;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
-
-use orbit_engine::validate_claim_new_paths;
 use tempfile::tempdir;
 
 /// Protected names must be refused even when Git's candidate tree was made

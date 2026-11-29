@@ -9,13 +9,12 @@
 //! The log read is the CI sweep's own (`orbit_tools::github_cli`), so landing
 //! classifies a failure from exactly the excerpt the sweep would file.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_tools::github_cli;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::super::DEFAULT_TIMEOUT_MS;
 use super::super::input::{required_string, valid_expected_remote_sha};

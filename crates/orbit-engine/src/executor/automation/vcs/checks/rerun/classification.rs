@@ -1,5 +1,9 @@
 //! The unchanged-head classification rerun and the no-edit repair rerun.
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::{CiRerunAdmission, CiRerunPlan, CiRerunRefusal, CiRerunRoot};
+use std::{collections::BTreeSet, path::Path};
+
 use super::super::super::pr_answers::PullRequestStatus;
 use super::super::{
     jobs::{answers, commit_jobs, failed_step, job_label, unsuccessful},
@@ -11,9 +15,6 @@ use super::{
     CiRerunStep, PlanMismatch, RerunPlanRequest, authenticated_plan, is_no_authenticated_plan_error,
 };
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle};
-use orbit_common::OrbitError;
-use orbit_types::workflow::{CiRerunAdmission, CiRerunPlan, CiRerunRefusal, CiRerunRoot};
-use std::{collections::BTreeSet, path::Path};
 
 /// The landing identity an unchanged-head rerun is planned for: the owner
 /// tasks, the pull status, the accepted base and its branch, and the

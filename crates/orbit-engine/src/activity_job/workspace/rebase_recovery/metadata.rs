@@ -1,8 +1,7 @@
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-use sha2::{Digest, Sha256};
 
 use super::super::DispatchError;
 use super::super::fingerprint::git_stdout;

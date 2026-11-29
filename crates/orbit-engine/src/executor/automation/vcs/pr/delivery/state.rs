@@ -1,13 +1,14 @@
+use orbit_common::{OrbitError, PrivateVcsFailureClass};
+use orbit_types::workflow::DeliveryRefusal;
+use serde_json::{Value, json};
+use std::path::Path;
+
 use super::super::answers::{CheckState, PullRequestStatus, RequiredChecks};
 use super::super::auto_fix::UNSETTLED_BLOCKED_POLLS;
 use super::super::merge_state::{BlockedCheckRefusal, blocked_checks, has_failed_pr_check};
 use super::{PrMergeState, classify_pr_state};
 use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
-use orbit_common::{OrbitError, PrivateVcsFailureClass};
-use orbit_types::workflow::DeliveryRefusal;
-use serde_json::{Value, json};
-use std::path::Path;
 
 /// Which consumer may refine a failed rollup into a bounded required-check wait.
 #[derive(Clone, Copy)]

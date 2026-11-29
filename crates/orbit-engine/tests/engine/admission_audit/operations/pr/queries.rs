@@ -1,9 +1,8 @@
+use orbit_engine::run_private_vcs_operation as run_private_operation;
+use serde_json::json;
 use std::fs;
 
-use serde_json::json;
-
 use super::test_support::{read_count, shell_quote, with_named_stub_path, write_executable};
-use orbit_engine::run_private_vcs_operation as run_private_operation;
 
 const ROLLUP_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

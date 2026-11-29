@@ -1,16 +1,8 @@
-use std::time::Duration;
-
 use orbit_tools::ToolContext;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
 use orbit_types::workflow::{ExperimentActivityOverlay, ExperimentOverlayRecord};
 use serde_json::Value;
-
-use crate::activity_job::cli_runner::image_input::{ImageInputPlan, admit_image_input};
-use crate::activity_job::cli_runner::inspection::InspectionTools;
-use crate::activity_job::dispatcher::ResolvedCliExecutor;
-use crate::activity_job::workspace::DeclaredWorktreePair;
-use crate::context::ResolvedActivityTools;
-use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
+use std::time::Duration;
 
 use super::super::super::super::dispatcher::{DispatchError, DispatchOutcome};
 use super::super::super::super::workspace::validate_declared_worktree_pair;
@@ -24,7 +16,13 @@ use super::super::prepare::{
     reject_removed_trusted_host_execution, require_conflict_recovery_target,
 };
 use super::CliDispatchContext;
+use crate::activity_job::cli_runner::image_input::{ImageInputPlan, admit_image_input};
+use crate::activity_job::cli_runner::inspection::InspectionTools;
+use crate::activity_job::dispatcher::ResolvedCliExecutor;
+use crate::activity_job::workspace::DeclaredWorktreePair;
 use crate::context::Dispatch;
+use crate::context::ResolvedActivityTools;
+use crate::executor::automation::vcs::git::{GitTimeoutBudget, GitTimeoutBudgetGuard};
 
 /// The built-in untrusted-data handling an activity with `fleet_notices: read` or
 /// `post` receives when it declares no `notice_instruction` of its own.

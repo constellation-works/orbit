@@ -1,8 +1,7 @@
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::git::git_common_dir;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 use super::fingerprint::git_output_raw;
 use super::{DeclaredWorktreePair, DispatchError, canonicalize_dir};

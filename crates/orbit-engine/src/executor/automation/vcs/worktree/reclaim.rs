@@ -1,12 +1,11 @@
 //! Declared rebuildable paths; never execute checkout-authored cleanup commands.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::path_glob::RelativePathGlob;
 use serde::Serialize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use super::super::git::git_output_paths;
 

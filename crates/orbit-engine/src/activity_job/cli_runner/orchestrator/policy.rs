@@ -2,8 +2,12 @@
 //! receives, including claimed-mode tool denial and live experiment arms'
 //! tool deltas.
 
-use crate::context::{Recovery, ResolvedActivityTools};
 use orbit_common::env_vars;
+/// Process-policy envelope stamped for the current activity and removed from
+/// anything the outer process forwarded. [ORB-13427]
+use orbit_common::env_vars::ORBIT_PROC_ALLOWED_PROGRAMS as PROC_ALLOWED_PROGRAMS_ENV;
+use orbit_common::env_vars::ORBIT_PROC_DISALLOWED_PROGRAMS as PROC_DISALLOWED_PROGRAMS_ENV;
+use orbit_common::env_vars::ORBIT_PROC_PROGRAM_POLICY as PROC_PROGRAM_POLICY_ENV;
 use orbit_common::security::child_env::{
     ACTIVITY_DEADLINE_ENV, ACTIVITY_MCP_TOOLSETS_ENV, ACTIVITY_NAME_ENV, ACTIVITY_TOOL_POLICY_ENV,
     ACTIVITY_TOOLS_DENY_ENV,
@@ -20,12 +24,7 @@ use orbit_types::workflow::{
 };
 
 use super::super::super::dispatcher::DispatchError;
-
-/// Process-policy envelope stamped for the current activity and removed from
-/// anything the outer process forwarded. [ORB-13427]
-use orbit_common::env_vars::ORBIT_PROC_ALLOWED_PROGRAMS as PROC_ALLOWED_PROGRAMS_ENV;
-use orbit_common::env_vars::ORBIT_PROC_DISALLOWED_PROGRAMS as PROC_DISALLOWED_PROGRAMS_ENV;
-use orbit_common::env_vars::ORBIT_PROC_PROGRAM_POLICY as PROC_PROGRAM_POLICY_ENV;
+use crate::context::{Recovery, ResolvedActivityTools};
 
 /// Legacy-allowlist entry a deny-mode run stamps when its disallow list covers
 /// every registered tool. It names no tool, so an MCP server that predates

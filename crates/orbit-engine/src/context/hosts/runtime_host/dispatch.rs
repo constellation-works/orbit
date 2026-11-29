@@ -10,7 +10,6 @@ use std::path::Path;
 use crate::context::dispatch_contract::{
     DispatchError, ResolvedCliExecutor, ResolvedSandbox, ResolvedShellExecutor,
 };
-
 use crate::context::hosts::{SteeringGateReading, SteeringRoundAdmission};
 
 /// Action and agent dispatch: deterministic actions, executors, script

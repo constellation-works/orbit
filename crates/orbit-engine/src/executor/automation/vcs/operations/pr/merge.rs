@@ -1,8 +1,7 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::MergeMessage;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::input::{optional_string, required_string, valid_expected_remote_sha};
 use super::super::process::{execute, run_vcs_process, succeeded};

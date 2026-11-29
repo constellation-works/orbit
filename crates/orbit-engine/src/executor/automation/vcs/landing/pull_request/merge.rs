@@ -5,10 +5,6 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
-
 use super::super::super::base::refresh::RefreshStep;
 use super::super::super::commit::squash_merge_fields;
 use super::super::super::operations;
@@ -20,6 +16,9 @@ use super::super::intent::reconcile_intent;
 use super::super::observe::observe_candidate;
 use super::super::record::{behind_base, complete, record, refuse_pr};
 use super::poll::{LandingPoll, Step};
+use crate::context::{
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
     LandingPoll<'a, H>

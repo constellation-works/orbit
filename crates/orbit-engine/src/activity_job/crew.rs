@@ -10,9 +10,8 @@ use orbit_types::identity::{CrewEnvVar, ReasoningEffort};
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
 use serde_json::Value;
 
-use crate::context::CrewConfig;
-
 use super::dispatcher::DispatchError;
+use crate::context::CrewConfig;
 use crate::context::Recovery;
 
 /// A run-scoped restriction on the crews this run may launch [ORB-11242]. The

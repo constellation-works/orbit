@@ -1,11 +1,4 @@
 //! Continue only the candidate a durable operator reservation admitted.
-use super::super::git::git_output;
-use super::super::pr_answers::read_pr_status;
-use super::adopt::{Adoption, adopt_published_branch};
-use super::apply::{Applied, apply, output, record};
-use super::retained_patch::{RetainedApplied, apply_retained_patch};
-use super::{Candidate, Outcome};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::{
@@ -14,6 +7,14 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 use std::path::Path;
+
+use super::super::git::git_output;
+use super::super::pr_answers::read_pr_status;
+use super::adopt::{Adoption, adopt_published_branch};
+use super::apply::{Applied, apply, output, record};
+use super::retained_patch::{RetainedApplied, apply_retained_patch};
+use super::{Candidate, Outcome};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// The admitted repair run and the retained edits its admission binds.
 struct RetainedTarget<'a> {

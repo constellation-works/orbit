@@ -30,18 +30,16 @@
 //! it. Settlement treats a review whose agent persisted no summary as a stamp
 //! and leaves the batch owed, so this module only explains the evidence.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{DERIVED_EXECUTION_SUMMARY_PREFIX, EXECUTION_SUMMARY_DERIVED_EVENT, Task};
 use orbit_types::workflow::automation::{COVERAGE_ARTIFACT, CoverageEvidence, DeliveryVerdict};
 use serde_json::{Value, json};
-
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
+use std::path::Path;
 
 use super::super::claim::{carries_implementer_output, implementer_summary};
 use super::super::conventions::meaningful_execution_summary;
 use super::super::git::git_output_raw;
+use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate};
 
 /// Cap on individually named files; the remainder is reported as a count.
 const MAX_LISTED_FILES: usize = 25;

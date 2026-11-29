@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskComment, TaskDecision, TaskStatus};
@@ -9,10 +7,7 @@ use orbit_types::workflow::{
     ReviewGateHistoryNote, ReviewGateRefusal,
 };
 use serde_json::{Value, json};
-
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use std::path::Path;
 
 use super::super::commit::{is_partial_repair_message, partial_repair_message};
 use super::super::freshness::remote_branch_sha;
@@ -21,6 +16,9 @@ use super::super::push::push_batch_changes_inner;
 use super::conflict::{pipeline_checkpoint_string, pipeline_step};
 use super::preserve::recorded_spec_digest;
 use super::{PipelineFailure, REVIEW_GATE_EVENT, REVIEW_VALIDATION_STEP};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 /// A fresh run resets its review ledger; bound automatic continuations across
 /// those lineages by the preserved tree instead of the rewritten commit.
