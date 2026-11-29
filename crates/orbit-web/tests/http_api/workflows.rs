@@ -1187,6 +1187,56 @@ wf_test!(auto_readiness_explains_the_tasks_it_names, {
         assert_eq!(response.status().as_u16(), 400, "{bad}");
     }
 });
+
+// Keep the dashboard's shortened no-drain detail tied to the Rust-generated
+// admission wording: otherwise an edit to either copy silently restores the
+// repeated hold clause in the task detail.
+wf_test!(
+    auto_readiness_no_drain_detail_stays_in_sync_with_dashboard,
+    {
+        let fixture = Fixture::new();
+        let file = "no-drain.rs";
+        std::fs::write(fixture.runtime.paths().repo_root.join(file), "fixture\n").unwrap();
+        let task = fixture
+            .runtime
+            .add_task(TaskAddParams {
+                title: "no-drain wording fixture".into(),
+                description: "A no-drain task with a recorded hold.".into(),
+                acceptance_criteria: vec!["The hold appears once in detail.".into()],
+                plan: "Fixture plan.".into(),
+                context_files: vec![format!("file:{file}")],
+                priority: Medium,
+                complexity: TaskComplexity::Medium,
+                status: Some(InProgress),
+                tags: vec!["no-drain".into()],
+                ..Default::default()
+            })
+            .unwrap();
+        let hold = BaselineRedHold {
+            base_ref: "origin/agent-main".into(),
+            base_sha: "1a2b3c4d5e6f".into(),
+            command: "make ci-test-affected".into(),
+            run_id: "jrun-red".into(),
+            selection: None,
+            failures: Default::default(),
+        };
+        hold_for_red_base(&fixture, &task.id, &hold);
+
+        let server = fixture.server(false);
+        let payload = ok_get(&server, &format!("{}&task={}", readiness_uri(), task.id));
+        let entry = readiness_entry(&payload, &task);
+        let detail = entry["detail"].as_str().expect("no-drain readiness detail");
+        let (_, admission) = detail
+            .split_once("): ")
+            .expect("no-drain readiness detail has a hold clause and admission instruction");
+        const DASHBOARD_TASK_READINESS: &str =
+            include_str!("../../assets/dashboard/js/task-readiness.js");
+        assert!(
+            DASHBOARD_TASK_READINESS.contains(admission),
+            "dashboard copy must match the Rust-generated no-drain instruction; server detail: {detail}"
+        );
+    }
+);
 // Readiness applies the live drain's own `--allow-crew` set: a task it excludes reads `crew_not_allowed` with its crew and the permitted set, and the tasks the drain would admit stay eligible.
 wf_test!(auto_readiness_applies_the_live_drains_crew_restriction, {
     let fixture = Fixture::new();
