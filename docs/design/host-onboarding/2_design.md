@@ -45,7 +45,7 @@ The Fleet view gains a table: one row per workspace, one column per registered h
 - **Source.** The rows of `GET /api/hosts`. The view is a second rendering of data the Fleet view already loads, so step 1 changes no stored state.
 - **A replica cell shows its readiness** when opened, from step 2 ([section 3](#3-the-replica-readiness-report)).
 - **A `not registered` cell shows the command to run on that host,** complete with the owner's registered name, id, base branch and ship mode: `orbit workspace init --role replica --name <n> --owner <id> --base-branch <b> --ship-mode <m>`, to be run in the checkout. Passing the registered name keeps the replica on the owner's logical workspace ID even when its checkout directory has a different name. The host's workspace row carries `name`, `base_branch` and `ship_mode` for it [ORB-30349]. A legacy row with no `base_branch` resolves to `main`, and a missing `ship_mode` resolves to `pr`, so a reachable older owner still provides both values. `Owner details unavailable.` appears when no single owner row supplies both values in a non-conflicting cell; conflicts suppress both the command and this message. From step 3 the cell also opens the register form.
-- **A row with two `owner` cells, or a replica naming an owner that is not in the row,** is marked as a conflict. The view reports it and offers no action.
+- **A row with two `owner` cells, or a replica naming an owner that is not in the row,** is marked as a conflict. The view reports it and offers no register action: a `not registered` cell shows neither the command nor the form. A replica cell in such a row can still show a successful readiness report, but withholds both the pull command and Start until the conflict clears.
 
 ## 3. The replica readiness report
 
@@ -113,7 +113,7 @@ The form opens from a `not registered` cell with the host and the workspace fixe
 1. `POST /api/on/<target>/workspaces` with `dry_run`, and shows what it will write.
 2. The same request without `dry_run`, on the operator's confirmation.
 3. `GET /api/on/<target>/workspaces/<id>/replica-readiness`, and shows the report.
-4. Shows `orbit run auto --pull <owner>/<workspace> --for 1h` and a Start control. Start sends `POST /api/on-id/<target-machine-id>/workflows/auto?workspace=<id>` with `pull` and a one-hour `for_duration`, as the Tasks dock does, and links the run it returns. The ID-only forward refuses a removed target rather than resolving its ID as another host's name. A refusal shows the owner's reason. Registration starts nothing, and Start is disabled with the reason for a session without the operator capability. A replica cell shows the same step under its readiness report.
+4. Shows `orbit run auto --pull <owner>/<workspace> --for 1h` and a Start control. Start sends `POST /api/on-id/<target-machine-id>/workflows/auto?workspace=<id>` with `pull` and a one-hour `for_duration`, as the Tasks dock does, and links the run it returns. The ID-only forward refuses a removed target rather than resolving its ID as another host's name. A refusal shows the owner's reason. Registration starts nothing, and Start is disabled with the reason for a session without the operator capability. A replica cell shows the same step under its readiness report, except in a Conflict row: there the step is replaced by a note to resolve the owner claim, and neither the pull command nor Start appears until the conflict clears.
 
 When the target is the serving host itself, the same requests go to the local router with no tunnel, as the forward already does.
 
