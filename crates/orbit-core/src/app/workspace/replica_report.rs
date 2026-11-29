@@ -123,11 +123,8 @@ pub(super) fn report(
             role: "unregistered".to_string(),
         });
     };
-    let role = checkout.role.unwrap_or(WorkspaceCheckoutRole::Owner);
-    if role != WorkspaceCheckoutRole::Replica {
-        return Err(OrbitError::NotReplicaCheckout {
-            role: role.as_str().to_string(),
-        });
+    if let Some(refusal) = refuse_non_replica(checkout.role) {
+        return Err(refusal);
     }
     let runtime = core.runtime();
     let workspace_id = runtime.workspace_runtime_binding().map_or_else(
@@ -201,6 +198,16 @@ pub(super) fn report(
         owner_machine_id: owner,
         pull_selector: selector,
         rows: std::iter::once(registered).chain(rows).collect(),
+    })
+}
+
+/// The refusal a checkout registered with `role` earns from the report, or
+/// `None` for a replica. A surface that knows the role before it opens the
+/// workspace refuses with it there, so a refusal opens nothing.
+pub fn refuse_non_replica(role: Option<WorkspaceCheckoutRole>) -> Option<OrbitError> {
+    let role = role.unwrap_or(WorkspaceCheckoutRole::Owner);
+    (role != WorkspaceCheckoutRole::Replica).then(|| OrbitError::NotReplicaCheckout {
+        role: role.as_str().to_string(),
     })
 }
 

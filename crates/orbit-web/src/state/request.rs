@@ -49,6 +49,19 @@ impl Pinned {
         Session::new(self.inner.operator.load(Ordering::Relaxed))
     }
 
+    /// The registered binding the pinned snapshot serves `id` under.
+    pub(crate) fn binding_for(&self, id: &str) -> Result<WorkspaceRuntimeBinding, WsRejection> {
+        self.inner.binding_in(&self.snapshot, id)
+    }
+
+    /// The app entry an inspection report reads `id` through: never a
+    /// writable open (see [`StateInner::resolve_observational_runtime`]).
+    pub(crate) fn observational_core_for(&self, id: &str) -> Result<Arc<Core>, WsRejection> {
+        self.inner
+            .resolve_observational_runtime(&self.snapshot, id)
+            .map(|runtime| WsCore::over(&runtime, self.session()).0)
+    }
+
     /// The app entry for a workspace from this pinned snapshot.
     pub(crate) fn core_for(&self, id: &str) -> Result<Arc<Core>, WsRejection> {
         self.runtime_for(id)

@@ -66,6 +66,8 @@ Each row is produced by a check that exists today. The report adds no check of i
 
 Asked of a checkout that is not a replica, the read answers with a typed refusal naming the checkout's role.
 
+The report only observes (STD-01 §R31). Both surfaces open the workspace write-free, as bare `orbit doctor` does: nothing is created, migrated or reconciled, the invocation writes no audit row, and the report answers from a read-only data directory. A store that was never initialized fails the open with its setup step. The dashboard refuses a non-replica from the registry's role before it opens anything, and on a cold runtime cache it reads through a write-free open that it does not cache.
+
 Each row carries `state` (`pass`, `warn`, `fail` or `skipped`), the check's own message, and `fix`: the exact command, when one exists. The operator runs fixes that touch credentials or system units ([section 6](#6-credentials-and-what-runs-on-another-host)).
 
 ## 4. The register action
