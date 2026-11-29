@@ -4,7 +4,10 @@
 use std::path::Path;
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker};
+use orbit_types::workflow::{
+    DeliveryRefreshRequest, DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker,
+    PullRequestRefreshOutcome,
+};
 use serde_json::json;
 
 use crate::context::{
@@ -15,8 +18,6 @@ use super::super::super::super::input::input_string_field;
 
 use super::super::super::checks::CheckReadGap;
 use super::super::super::operations::BASE_MODIFIED_MERGE_ATTEMPTS;
-use super::super::super::push::push_batch_changes;
-use super::super::answers::{PullRequestStatus, ReviewedMergeOutcome, read_pr_status_before};
 use super::super::auto_fix::{
     self, BlockedStopReason, BlockedVerdict, CheckRepair, base_tip_checks, blocked_verdict,
     hold_auto_fix_stop, record_landed_repair, record_published_repair, repair_failed_checks,
@@ -33,6 +34,9 @@ use super::drive_phases::{DispatchFlow, ObservedPoll, PollDriver, RedBaseStep};
 use super::merge_quota::merge_request_failure;
 use super::mutation::{observation_failure, request_merge, resolved_capabilities};
 use super::reviewed::{ensure_pr_head_is_reviewed, merge_condition_sha};
+use crate::executor::automation::vcs::pr::answers::{
+    PullRequestStatus, ReviewedMergeOutcome, read_pr_status, read_pr_status_before,
+};
 
 impl<H: ?Sized> PollDriver<'_, H> {
     pub(super) fn dispatch_state(
@@ -374,49 +378,97 @@ impl<H: ?Sized> PollDriver<'_, H> {
                         &evidence,
                     )?;
                     record_landed_repair(host, auto_fix, pr_number, &evidence)?;
-                    let mut refresh_input = input.clone();
-                    refresh_input["published_head_sha"] = json!(from);
-                    // Pin the diagnosed landed base; a second base advance
-                    // must be diagnosed on a later bounded attempt.
-                    refresh_input["landed_repair_base_sha"] = evidence["landed_base"].clone();
-                    // Keep PR identity checking against the named base.
-                    let rebased = rebase_conflicting_pr_branch(
-                        host,
-                        &refresh_input,
-                        workspace_path,
-                        pr_number,
-                        &status,
-                    )?;
-                    if self.reviewed_head_sha.is_some() {
-                        return Ok(DispatchFlow::Deliver(Box::new(
-                            Delivery::RebasedForReview {
-                                rebased,
-                                reason: "auto_fix_landed_check_repair",
-                            },
-                        )));
+                    let number = pr_number
+                        .parse::<u64>()
+                        .map_err(|_| stopped(pr_number, "invalid pull request number"))?;
+                    let request = DeliveryRefreshRequest {
+                        run_id: auto_fix.run_id.clone(),
+                        task_ids: auto_fix.task_ids.clone(),
+                        pr_number: number,
+                        head_branch: candidate.source_branch.clone(),
+                        base_branch: candidate.base_branch.clone(),
+                        expected_head_sha: from.to_owned(),
+                    };
+                    let reply = match host.refresh_delivery_pull_request(&request) {
+                        Ok(reply) => reply,
+                        Err(error) => {
+                            // The write may have succeeded despite a lost response.
+                            // Only the same base-only verification below can adopt it.
+                            match read_pr_status(host, Path::new(workspace_path), pr_number) {
+                                Ok(observed) if observed.head_sha.as_deref() != Some(from) => {
+                                    let Some(head_sha) = observed.head_sha else {
+                                        return Err(error);
+                                    };
+                                    PullRequestRefreshOutcome::Updated { head_sha }
+                                }
+                                _ => return Err(error),
+                            }
+                        }
+                    };
+                    let to = match reply {
+                        PullRequestRefreshOutcome::Updated { head_sha } => head_sha,
+                        PullRequestRefreshOutcome::Conflicting { .. } => {
+                            return self.dispatch_conflict(status);
+                        }
+                        PullRequestRefreshOutcome::AlreadyUpToDate { .. } => {
+                            return match repair_failed_checks(
+                                host,
+                                auto_fix,
+                                workspace_path,
+                                pr_number,
+                                &status,
+                                &failed,
+                                observation_budget,
+                            ) {
+                                CheckRepair::Ended(error) => Err(error),
+                                CheckRepair::ReadDeferred(deferred) => {
+                                    self.repoll_after_throttled_read(auto_fix, &deferred)?;
+                                    Ok(DispatchFlow::ContinuePoll)
+                                }
+                            };
+                        }
+                        PullRequestRefreshOutcome::Refused { reason } => {
+                            return Err(stopped(pr_number, &reason));
+                        }
+                    };
+                    let env = host.process_env();
+                    crate::executor::automation::vcs::checks::verify_refreshed_head_from_base(
+                        &env,
+                        Path::new(workspace_path),
+                        from,
+                        &to,
+                        &candidate.base_branch,
+                        Some(&candidate.source_branch),
+                        Some(number),
+                    )
+                    .map_err(|why| stopped(pr_number, &why))?;
+                    let parents = crate::executor::automation::vcs::git::git_output(
+                        &env,
+                        Path::new(workspace_path),
+                        &["rev-list", "--parents", "-n", "1", &to],
+                    )
+                    .map_err(|why| stopped(pr_number, &why.to_string()))?;
+                    let expected_base = evidence["landed_base"].as_str().unwrap_or_default();
+                    let mut commits = parents.split_whitespace();
+                    if commits.next() != Some(to.as_str())
+                        || commits.next() != Some(from)
+                        || commits.next() != Some(expected_base)
+                        || commits.next().is_some()
+                    {
+                        return Err(stopped(
+                            pr_number,
+                            "the refreshed head does not merge the diagnosed base",
+                        ));
                     }
-                    push_batch_changes(
-                        host,
-                        &json!({
-                            "job_run_id":input["job_run_id"], "completed_task_ids":input["completed_task_ids"],
-                            "workspace_path":workspace_path, "branch":rebased["head"],
-                            "rewrite_performed":rebased["rewritten"], "rewrite_head_before":rebased["head_sha_before"],
-                            "expected_remote_sha":rebased["remote_sha_before"],
-                            "lease_remote_sha":rebased["remote_sha_before"],
-                        }),
-                    )?;
-                    let to = rebased["head_sha"]
-                        .as_str()
-                        .ok_or_else(|| stopped(pr_number, "missing refreshed head"))?;
                     record_published_repair(
                         host,
                         auto_fix,
                         pr_number,
                         from,
-                        to,
+                        &to,
                         PrAutoFixBlocker::FailedChecks,
                     )?;
-                    self.pin.adopt_refreshed_candidate(Some(to));
+                    self.pin.adopt_refreshed_candidate(Some(&to));
                     self.landed_refresh_attempted = true;
                     return Ok(DispatchFlow::ContinuePoll);
                 } else {

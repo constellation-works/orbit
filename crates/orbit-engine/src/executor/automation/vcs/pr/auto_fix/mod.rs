@@ -39,7 +39,9 @@
 //!   cannot prove the failure fixed (its same job pending, skipped, missing
 //!   or unreadable), and a head an earlier poll recorded as inherited keeps
 //!   that hold through a read it cannot repeat. Other failures retain the
-//!   ordinary repair path.
+//!   ordinary repair path. Once the current base proves the held checks
+//!   green, a guarded base merge refreshes the PR; a conflict takes the
+//!   ordinary conflict repair path. Repeated holds are recorded per base head.
 //!
 //! An optional-only failure first passes the narrowly evidenced prerequisite
 //! recovery in `infrastructure`: one durable rerun, no crew or source repair.
@@ -90,7 +92,7 @@ mod verdict;
 pub(super) use admission::{AutoFix, admit};
 pub(super) use checks::{
     AutoFixPull, CheckRepair, CiRerunRecovery, base_tip_checks, failed_no_edit_rerun,
-    recover_ci_rerun, red_base_wait, repair_failed_checks,
+    recover_ci_rerun, red_base_wait, repair_failed_checks, resolve_base,
 };
 pub(super) use inherited_refresh::{InheritedRefresh, refresh_inherited_failure};
 pub(super) use ledger::{
