@@ -40,7 +40,7 @@ pub(crate) use approvals::{
 pub(crate) use automation_port::AutomationPort;
 pub(crate) use classify::DrainLeafPort;
 pub(crate) use classify::classify_workspace_auto_tasks;
-pub(crate) use drains::{drain_auto_concurrency_mode, drain_concurrency_ceiling, live_pull_drain};
+pub(crate) use drains::{drain_auto_concurrency_mode, drain_concurrency_ceiling};
 pub(crate) use idle_with_work::drain_idle_with_work;
 pub use idle_with_work::{IDLE_WITH_WORK_DAYS, IdleWithWork};
 pub(crate) use job_port::JobPort;
