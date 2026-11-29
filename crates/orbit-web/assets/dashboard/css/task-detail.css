@@ -682,10 +682,10 @@
 .task-crew-control:hover { border-color: var(--fg-mute); }
 .task-crew-control .task-crew-select:disabled { cursor: default; }
 
-/* Tags close the row, with Edit after them; the open editor
-   takes the whole line. */
+/* Tags close the row, with Edit after them; the open editor takes its own line
+   without growing the detail's scrollable width. */
 .task-levers-tags { display: flex; min-width: 0; }
-.task-levers-tags:has(.field-editor-input) { flex: 1 0 100%; }
+.task-levers-tags:has(.field-editor-input) { flex: 0 0 auto; width: 100%; }
 .task-levers .field-editor-cell { width: 100%; min-width: 0; }
 .task-levers .field-editor { width: 100%; }
 .task-levers .field-editor:has(> .field-edit) {
