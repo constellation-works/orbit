@@ -128,7 +128,7 @@ fn a_credentialless_pull_drain_excludes_claude_provider_aliases_before_claiming(
     assert_eq!(pair.run_state(&drain), JobRunState::Success);
     let (follower, _) = bound_follower(&pair);
     let warnings = orbit_core::app::run::submission_notices(
-        follower,
+        &follower,
         orbit_core::app::run::SubmissionKind::PullDrain,
     )
     .warnings();
