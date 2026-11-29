@@ -1304,7 +1304,9 @@ Answering a `plugin_request` uses the existing entry points and their checks unc
   `DecisionGate::ResidentAuthority` — because answering triggers an operator-ceiling
   plugin tool call.
 - **Channel submission (`orbit.decision.submit`):** the §3.3 checks and §4 token checks
-  run first.
+  run first. The channel store lock keeps registration and token checks valid
+  until the answer is durable; it is released before post-commit effects run.
+  A subsequent revoke or rotation cannot undo an already recorded answer.
 
 The gate's own step then runs in two phases. An out-of-process plugin call whose
 callbacks may write the same task cannot run under that task's write lock.

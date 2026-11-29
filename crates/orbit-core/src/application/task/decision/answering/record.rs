@@ -57,6 +57,27 @@ impl OrbitRuntime {
         actor_label: String,
         provenance: Option<String>,
     ) -> Result<DecisionRequest, OrbitError> {
+        self.answer_decision_request_as_human_with_commit_hook(
+            request_id,
+            answer_id,
+            note,
+            actor_label,
+            provenance,
+            || {},
+        )
+    }
+
+    /// Hold a caller's synchronization until the answer is durable, then
+    /// release it before post-commit effects (including plugin calls).
+    pub(crate) fn answer_decision_request_as_human_with_commit_hook(
+        &self,
+        request_id: &str,
+        answer_id: &str,
+        note: Option<String>,
+        actor_label: String,
+        provenance: Option<String>,
+        after_commit: impl FnOnce(),
+    ) -> Result<DecisionRequest, OrbitError> {
         if let Err(error) = self.ensure_coordination_task_write_permitted() {
             // Replicas cannot inspect authoritative requests, so direct every answer
             // to the owner. A claimed worker can still identify plugin requests
@@ -100,7 +121,7 @@ impl OrbitRuntime {
             note,
             actor_label,
             provenance,
-            |_| Ok(()),
+            (|_| Ok(()), after_commit),
         )
     }
 
@@ -122,7 +143,7 @@ impl OrbitRuntime {
             note,
             actor_label.to_string(),
             Some(format!("resident {action_key}")),
-            |request| {
+            (|request| {
                 if let Some(reason) = resident_triage_refusal(request) {
                     return Err(OrbitError::decision_refused(
                         DecisionRefusalCode::CallerNotAllowed,
@@ -143,7 +164,7 @@ impl OrbitRuntime {
                     ));
                 }
                 Ok(())
-            },
+            }, || {}),
         )
     }
 
@@ -159,8 +180,12 @@ impl OrbitRuntime {
         note: Option<String>,
         actor_label: String,
         provenance: Option<String>,
-        admit: impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
+        hooks: (
+            impl Fn(&DecisionRequest) -> Result<(), OrbitError>,
+            impl FnOnce(),
+        ),
     ) -> Result<DecisionRequest, OrbitError> {
+        let (admit, after_commit) = hooks;
         let not_found = || {
             OrbitError::decision_refused(
                 DecisionRefusalCode::RequestNotFound,
@@ -294,6 +319,7 @@ impl OrbitRuntime {
                     .find(|candidate| candidate.id == request.id);
                 Ok(())
             })?;
+        after_commit();
         // A review approval's effects on other records run only once this
         // task's lock is released.
         if let Some(effects) = deferred {
