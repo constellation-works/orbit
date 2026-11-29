@@ -8,8 +8,8 @@ use chrono::{DateTime, Utc};
 use orbit_core::Core;
 use orbit_core::app::run::{Command, exec};
 use orbit_core::app::run::{
-    JobFailureStreak, JobRunListParams, JobRunOrder, ResumeSubmissionProfile,
-    ResumeSubmissionReceipt,
+    JobFailureStreak, JobRunListParams, ResumeSubmissionProfile, ResumeSubmissionReceipt,
+    RunListFilter, RunListProfile, RunStateSelector,
 };
 use orbit_types::workflow::JobRunState;
 use serde::Deserialize;
@@ -21,13 +21,6 @@ use orbit_core::app::run::job_catalog_to_json_with_last_run;
 use super::routines::{OperationsQuery, explicit_workspace};
 
 const JOB_RUN_DEFAULT_LIMIT: usize = 25;
-
-/// Failure outcomes shared by the dashboard tile and run-list filters.
-pub(super) const FAILED_RUN_STATES: [JobRunState; 3] = [
-    JobRunState::Failed,
-    JobRunState::Timeout,
-    JobRunState::Interrupted,
-];
 
 #[derive(Deserialize, Default)]
 pub(super) struct JobRunListQuery {
@@ -49,44 +42,6 @@ pub(super) struct JobRunListQuery {
     /// the dashboard window and `orbit run history --since` share one parser.
     #[serde(default)]
     since: Option<String>,
-}
-
-#[derive(Clone, Copy)]
-enum JobRunListState {
-    All,
-    Active,
-    Failed,
-    Concrete(JobRunState),
-    Terminal,
-}
-
-impl JobRunListState {
-    fn parse(value: Option<&str>) -> Result<Self, String> {
-        match value {
-            None | Some("all") => Ok(Self::All),
-            Some("active") => Ok(Self::Active),
-            Some("failed") => Ok(Self::Failed),
-            Some("pending") => Ok(Self::Concrete(JobRunState::Pending)),
-            Some("running") => Ok(Self::Concrete(JobRunState::Running)),
-            Some("terminal") => Ok(Self::Terminal),
-            Some(_) => Err(
-                "invalid state; expected one of: all, active, failed, pending, running, terminal"
-                    .to_string(),
-            ),
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Active => "active",
-            Self::Failed => "failed",
-            Self::Concrete(JobRunState::Pending) => "pending",
-            Self::Concrete(JobRunState::Running) => "running",
-            Self::Concrete(_) => "concrete",
-            Self::Terminal => "terminal",
-        }
-    }
 }
 
 /// [ORB-10709] Optional body carrying the workspace claim token, for a resume
@@ -134,6 +89,13 @@ pub(super) async fn run_job_action(
         .into_response(),
         Err(response) => *response,
     }
+}
+
+/// Parse the dashboard's `state` query; absent means `all`.
+pub(super) fn parse_dashboard_state(value: Option<&str>) -> Result<RunStateSelector, String> {
+    RunListProfile::Dashboard
+        .parse_state(value.unwrap_or("all"))
+        .map_err(|refusal| refusal.to_string())
 }
 
 fn trimmed_filter(value: Option<&str>) -> Option<String> {
@@ -216,11 +178,11 @@ pub(super) async fn list_job_runs(
     Query(q): Query<JobRunListQuery>,
 ) -> Response {
     let limit = bounded_limit(q.limit, JOB_RUN_DEFAULT_LIMIT);
-    let state = match JobRunListState::parse(q.state.as_deref()) {
+    let state = match parse_dashboard_state(q.state.as_deref()) {
         Ok(state) => state,
         Err(message) => return bad_request(message),
     };
-    if q.include_running && !matches!(state, JobRunListState::Active) {
+    if q.include_running && state != RunStateSelector::Active {
         return bad_request("include_running requires state=active".to_string());
     }
     let scope = match resolve_job_run_scope(
@@ -244,7 +206,7 @@ pub(super) async fn list_job_runs(
 fn job_runs_page(
     core: &Core,
     scope: &JobRunScope,
-    state: JobRunListState,
+    state: RunStateSelector,
     limit: usize,
     include_running: bool,
 ) -> Result<Value, orbit_common::OrbitError> {
@@ -252,7 +214,7 @@ fn job_runs_page(
     let running = include_running.then(|| {
         job_run_list_params(
             scope,
-            JobRunListState::Concrete(JobRunState::Running),
+            RunStateSelector::Concrete(JobRunState::Running),
             Some(100),
         )
     });
@@ -262,7 +224,7 @@ fn job_runs_page(
         "total": page_data.total,
         "limit": limit,
         "truncated": page_data.total > page_data.items.len() as u64,
-        "state": state.label(),
+        "state": state.token(),
     });
     if let Some(running) = page_data.running {
         page["running_items"] = Value::Array(running);
@@ -281,35 +243,22 @@ pub(super) fn task_runs_page(
         task_id: Some(task_id.to_string()),
         ..Default::default()
     };
-    job_runs_page(core, &scope, JobRunListState::All, limit, false)
+    job_runs_page(core, &scope, RunStateSelector::All, limit, false)
 }
 
-fn job_run_list_params(
+/// The dashboard's run-list page parameters, shared with the aggregate list.
+pub(super) fn job_run_list_params(
     scope: &JobRunScope,
-    filter: JobRunListState,
+    state: RunStateSelector,
     limit: Option<usize>,
 ) -> JobRunListParams {
-    let (state, states, terminal_only) = match filter {
-        JobRunListState::All => (None, Vec::new(), false),
-        JobRunListState::Concrete(state) => (Some(state), Vec::new(), false),
-        JobRunListState::Terminal => (None, Vec::new(), true),
-        JobRunListState::Failed => (None, FAILED_RUN_STATES.to_vec(), false),
-        JobRunListState::Active => (
-            None,
-            vec![JobRunState::Pending, JobRunState::Running],
-            false,
-        ),
-    };
-    JobRunListParams {
+    RunListProfile::Dashboard.params(RunListFilter {
+        states: vec![state],
         job_id: scope.job_id.clone(),
         task_id: scope.task_id.clone(),
-        state,
-        states,
-        terminal_only,
         since: scope.since,
         limit,
-        order_by: JobRunOrder::Recency,
-    }
+    })
 }
 
 /// Submit a resume of a terminal resumable run as a new linked run.

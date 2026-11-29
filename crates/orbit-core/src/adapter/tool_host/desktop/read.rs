@@ -9,14 +9,15 @@ use orbit_common::protocol::tool_input::{
 use orbit_store::contract::{JobRunQuery, TaskListFilter};
 use orbit_types::task::{TaskEnvelopeV2, TaskPriority, TaskRelationType, TaskStatus};
 use orbit_types::tool::ToolSessionContext;
-use orbit_types::workflow::{JobRun, JobRunState};
+use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::run::{RunListFilter, RunListProfile};
 use crate::application::job::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RunStepSource,
-    add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer, project_job_run,
-    run_display_steps, run_execution_progress_to_json,
+    add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer, job_run_query,
+    project_job_run, run_display_steps, run_execution_progress_to_json,
 };
 use crate::runtime::audit::run_logs::{
     BOUNDED_EXCERPT_MAX_BYTES, RunCliInvocationProfile, bounded_redacted_text,
@@ -197,13 +198,19 @@ fn task(
 fn runs(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, OrbitError> {
     let offset = number(input, "offset", 0)?;
     prefix_bound(offset, MAX_RUN_PREFIX, "offset")?;
+    let states = optional_string(input, "status")?
+        .map(|token| RunListProfile::Workflow.parse_state(&token))
+        .transpose()
+        .map_err(|refusal| invalid(refusal.to_string()))?
+        .into_iter()
+        .collect();
     let query = JobRunQuery {
-        state: optional_string(input, "status")?
-            .map(|s| JobRunState::from_str(&s).map_err(invalid))
-            .transpose()?,
-        limit: Some(offset.saturating_add(limit).min(MAX_RUN_PREFIX)),
         include_steps: false,
-        ..JobRunQuery::default()
+        ..job_run_query(RunListProfile::Workflow.params(RunListFilter {
+            states,
+            limit: Some(offset.saturating_add(limit).min(MAX_RUN_PREFIX)),
+            ..RunListFilter::default()
+        }))
     };
     let total = runtime.stores().jobs().count_job_runs_filtered(&query)? as usize;
     let items = runtime
