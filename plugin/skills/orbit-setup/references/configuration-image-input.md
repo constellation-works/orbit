@@ -10,16 +10,16 @@
 
 ## Executor image input (`image_input`)
 
-Image input lets a crew's model read image files. Any activity whose input
-asks for images needs it. Images never travel in prompt text: Orbit stages each one as a
-file in the run's scratch directory, and the executor presents it to the model.
+Image input lets a crew's model read image files; any activity whose input
+asks for images needs it. Images never travel in prompt text: Orbit stages
+each as a file in the run's scratch directory and the executor presents it.
 
 ### Declare it on the executor
 
-Declare `spec.image_input` in the executor's installed definition, the YAML file
-`resources/executors/<executor>.yaml` under the Orbit home (`~/.orbit`), beside
-`sandbox` and `model_flag`. Like the other executor settings, it is not in
-`config.toml`, so `orbit config` does not show it.
+Declare `spec.image_input` in the executor's installed definition,
+`resources/executors/<executor>.yaml` under the Orbit home (`~/.orbit`),
+beside `sandbox` and `model_flag`. It is not in `config.toml`, so
+`orbit config` does not show it.
 
 ```yaml
 spec:
@@ -30,68 +30,67 @@ spec:
     attach_args: ["--image", "{path}"]   # attach_args mode only
 ```
 
-- `mode: native_read` presents the staged images through the CLI's own
-  file-read tool. The prompt lists their paths and tells the agent to read each
-  one. It takes no `attach_args`.
-- `mode: attach_args` appends `attach_args` to the argv once per image, with
-  `{path}` replaced by that image's staged path. Only scratch paths reach argv,
-  never image content. The template must contain `{path}`.
-- `formats` must include `png` and must not repeat a format.
-- `max_images` is at least 2, and it counts the canary.
+- `mode: native_read` presents staged images through the CLI's own file-read
+  tool; the prompt lists their paths and tells the agent to read each. It
+  takes no `attach_args`.
+- `mode: attach_args` appends `attach_args` to argv once per image, `{path}`
+  replaced by the staged path. Only scratch paths reach argv, never image
+  content. The template must contain `{path}`.
+- `formats` must include `png` and not repeat a format.
+- `max_images` is at least 2 and counts the canary.
 
-A definition with an invalid declaration fails to load with
-`invalid spec.image_input: …`, naming the problem. An unknown key is refused the
-same way.
+An invalid declaration or unknown key fails the definition's load with
+`invalid spec.image_input: …`, naming the problem.
 
-**Omission and inheritance.** An executor that omits `image_input` cannot take
-images. A request for images on a crew that uses it fails before launch with the
-non-retryable `image_input_unavailable` error, which names the executor and
-`spec.image_input`. An installed definition that omits the field takes the
+**Omission and inheritance.** An executor omitting `image_input` cannot take
+images: an image request on its crew fails before launch with the
+non-retryable `image_input_unavailable` error, naming the executor and
+`spec.image_input`. An installed definition omitting the field takes the
 shipped default executor's declaration of the same name, so existing installs
-inherit it without reseeding. A value set on the installed definition wins.
+inherit it without reseeding; a value set on the installed definition wins.
 
-The shipped declarations are:
+Shipped declarations:
 
 - **claude**: `native_read`, for PNG, JPEG, WebP and GIF.
 - **codex**: `attach_args` with `--image {path}`, for PNG, JPEG and WebP.
 - **muse**: `attach_args` with `--image {path}`, for PNG.
 - **gemini**, **antigravity**, **grok** and **copilot** declare none.
 
-Each shipped declaration rests on a lane that passed the canary probe below.
-To test a lane that declares none, add a candidate declaration to its installed
-definition, probe that crew, and keep the declaration only if its row reads `seen`.
+Each shipped declaration's lane passed the canary probe below. To test a lane
+that declares none, add a candidate declaration to its installed definition,
+probe that crew, and keep it only if the row reads `seen`.
 
 ### Opt a crew out with `vision = false`
 
-A crew can take images only when its executor declares `image_input` and the
-crew's `vision` is not `false`. `vision` defaults to `true`. Set `vision = false`
-on a crew whose model keeps returning `image_not_seen` while the same executor
-passes for other crews, such as a text-only model:
+A crew takes images only when its executor declares `image_input` and its
+`vision` (default `true`) is not `false`. Set `vision = false` on a crew whose
+model keeps returning `image_not_seen` while the same executor passes for
+other crews, such as a text-only model:
 
 ```bash
 orbit config set crews.<crew>.vision false   # set it back to true to re-enable
 ```
 
-A `vision = false` crew still does ordinary work. Its image requests fail with
+A `vision = false` crew still does ordinary work; its image requests fail with
 `image_input_unavailable` and its probe row reads `vision_off`.
 
 ### The canary and the visual hold
 
-Every image-input invocation first gets a canary: a generated PNG that shows a
-random six-character code. Orbit creates it for that invocation in scratch and
-never writes it to a task. The agent must return the code as `result.canary`.
+Every image-input invocation first gets a canary: a generated PNG showing a
+random six-character code, created in scratch for that invocation and never
+written to a task. The agent must return the code as `result.canary`.
 
 - A delivery result without the code, or with another code, is a canary miss:
-  a retryable `[image_not_seen]` step failure. The image-input probe records
-  the same miss on that crew's row and the probe run still completes, so one
-  crew does not fail the probe batch. Each check emits an
-  `activity.image_canary_checked` audit event with the crew, the mode and whether
-  the image was seen. The canary proves the image arrived, not that the model
-  judged it well.
+  a retryable `[image_not_seen]` step failure. The probe records the miss on
+  that crew's row and its run still completes, so one crew does not fail the
+  batch. Each check emits an `activity.image_canary_checked` audit event with
+  the crew, mode and whether the image was seen. The canary proves arrival,
+  not judgement.
 - A crew whose newest two or more canary checks all missed shows a visual
-  hold in `orbit agents vision-probe` until 30 minutes after its last miss. Each further consecutive miss
-  doubles the hold, up to 24 hours. The next passing check clears it. The hold
-  is read from the audit events, so probes and deliveries both count.
+  hold in `orbit agents vision-probe` until 30 minutes after its last miss;
+  each further consecutive miss doubles it, up to 24 hours, and the next
+  passing check clears it. The hold is read from audit events, so probes and
+  deliveries both count.
 
 ### Probe with `orbit agents vision-probe`
 
@@ -101,22 +100,22 @@ orbit agents vision-probe --crew <crew>           # repeatable: only the named c
 orbit agents vision-probe --timeout-seconds 900   # the default wait
 ```
 
-The probe runs one canary per crew outside any delivery and waits for each run
-to settle. Without `--crew`, every enabled crew gets a row, including crews that
-cannot take images; those rows give the reason. A crew named with `--crew` that
-cannot take images fails the command before anything launches, so fix its
+The probe runs one canary per crew outside any delivery and waits for each
+run to settle. Without `--crew`, every enabled crew gets a row, including
+crews that cannot take images (the row gives the reason). A `--crew` that
+cannot take images fails the command before anything launches; fix its
 declaration or leave it out.
 
-Each row has these columns:
+Columns:
 
 - `CREW`, `EXECUTOR` and `MODEL` name the crew and what runs it.
-- `MODE` is the executor's declared mode, or `-` when it declares none.
-- `RESULT` is the outcome, described below.
-- `HOLD` reads `N misses, until <time>` while the crew is held, else `-`.
-- `DETAIL` carries the error text, when there is one.
+- `MODE` is the declared mode, or `-` when none.
+- `RESULT` is the outcome, below.
+- `HOLD` reads `N misses, until <time>` while held, else `-`.
+- `DETAIL` carries any error text.
 
-The `--json` output adds the `run_id` of each probe run that launched; read a
-run with `orbit run show <run_id>`.
+`--json` adds each launched probe run's `run_id`; read it with
+`orbit run show <run_id>`.
 
 | RESULT | Meaning | What to do |
 |---|---|---|
