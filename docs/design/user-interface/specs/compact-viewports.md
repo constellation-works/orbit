@@ -176,7 +176,7 @@ Two lines in place of three, about 60px in place of 93px:
 | 1 | Title, then any badge that qualifies it | |
 | 2 | ID, wait or run, risk, crew, in the muted metadata style (R33) | The row's action: Approve, View run or the PR link |
 
-The action column keeps one width across rows and groups (R3). The action is drawn 28px tall inside a 44px tap target; the target's transparent band adds no space and overhangs the row's padding and the title's lower edge (STD-07 R6, R40). The crew is text at small;
+The action column keeps one width across rows and groups (R3). Approve and Ship are drawn 28px tall inside a 44px tap target; the target's transparent band adds no space and overhangs the row's padding and the title's lower edge (STD-07 R6, R40). This statement covers Approve and Ship only: View run and the PR link keep their existing sizing. The crew is text at small;
 changing a crew is done in the open task, whose head already holds the crew select. Rows at
 medium and wide keep today's layouts.
 
