@@ -326,7 +326,9 @@ function replicaCell(host, workspaceId, ownerMachineId, register, conflict = fal
 
 // The register form of a `not registered` cell, keyed like readiness so a
 // re-render keeps its inputs and result. The request goes to the target's own
-// dashboard through the forward; the serving host answers it locally.
+// dashboard through the forward, addressed by machine ID: the target's alias
+// may move to another host while a request is in flight, and the check, the
+// registration and the readiness read after it must all reach the same host.
 const registrations = new Map();
 const WRITE_LABELS = {
   host_entry: 'a host entry for the owner',
@@ -342,7 +344,7 @@ function registerForm(target, owner, source, workspaceId, register) {
   registrations.set(key, state);
   const allowed = register?.authorized === true;
   const body = el('div', { class: 'fleet-register', 'aria-live': 'polite' });
-  const forward = path => `/api/on/${encodeURIComponent(target.name)}/${path}`;
+  const forward = path => `/api/on-id/${encodeURIComponent(target.machine_id)}/${path}`;
   const request = dryRun => {
     const payload = {
       root: state.root,
@@ -426,7 +428,7 @@ function registerForm(target, owner, source, workspaceId, register) {
     state.open = details.open;
     if (!details.open || state.root !== null || state.phase === 'loading') return;
     run('loading', async () => {
-      const listed = await fetchJson(`/api/on/${encodeURIComponent(owner.name)}/workspaces`);
+      const listed = await fetchJson(`/api/on-id/${encodeURIComponent(owner.machine_id)}/workspaces`);
       const ownerRow = (Array.isArray(listed) ? listed : []).find(row => row.id === workspaceId);
       if (!ownerRow?.git_remote) throw new Error(`${owner.name} reports no remote for this workspace; register it from a terminal on ${target.name}.`);
       // The owner lists a path under its home as `~/…`, which the target
