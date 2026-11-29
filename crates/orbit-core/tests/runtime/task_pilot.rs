@@ -36,6 +36,8 @@ mod post_deploy;
 mod provider_hold;
 mod races;
 mod recheck;
+
+mod rejected_named_step;
 #[cfg(unix)]
 mod reservation_busy;
 mod review_evidence;
