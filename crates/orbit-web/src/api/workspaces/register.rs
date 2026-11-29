@@ -1,7 +1,11 @@
 //! `POST /api/workspaces`: register a checkout on this host as a replica of
 //! another host's workspace [ORB-30351], through the operation
-//! `orbit workspace init --role replica` runs. Another dashboard sends it
-//! through the host forward, `/api/on/<host>/workspaces`.
+//! `orbit workspace init --role replica` runs. The Fleet view sends it
+//! through the serving dashboard's machine-ID forward,
+//! `/api/on-id/<target-machine-id>/workspaces`, which resolves the exact
+//! target and posts this same request to it. The name-alias form,
+//! `/api/on/<host>/workspaces`, reaches the same handler but resolves its
+//! selector as a name or machine ID, so a moved alias can reach another host.
 
 use axum::extract::{FromRequest, Request, State};
 use axum::http::StatusCode;
