@@ -36,7 +36,7 @@ The dashboard already holds most of what a flow needs. The Fleet view lists each
 ## 2. Core Concepts
 
 - **Membership view.** A table on the Fleet view: one row per workspace, one column per registered host, each cell `owner`, `replica`, `not registered` or `unknown`.
-- **Replica readiness report.** One read, answered by the replica itself, that lists what must hold before it can pull work, each row taken from a check Orbit already has.
+- **Replica readiness report.** One read, answered by the replica itself, that lists what must hold before it can pull work. It combines existing registry and doctor checks with report-specific probes, including verification of a running pull-drain worker's PID and process start identity.
 - **Register action.** The dashboard's form of `orbit workspace init --role replica`: the same operation, run by the target host on its own checkout.
 - **Target host.** The host being onboarded. It must already be in the serving host's host file and reachable.
 - **Serving host.** The host whose dashboard the operator has open.

@@ -11,7 +11,7 @@ paths:
   - "crates/orbit-web/src/api/distributed.rs"
 related_features: [distributed-drain, federated-mcp, host-registry, remote-access]
 related_artifacts: [ORB-15639, ORB-14260, ORB-14194, ORB-13908, ORB-13941, ORB-14149, ORB-13663, ORB-13642, ORB-13625, ORB-12968, ORB-12516, ORB-12515, ORB-12500, ORB-12495, ORB-12564, ORB-12491, ORB-12490]
-last_validated: 2026-11-20
+last_validated: 2026-11-29
 ---
 
 # Set Up and Recover a Single-Owner Distributed Drain
@@ -598,13 +598,18 @@ orbit workspace init --role replica --name <original-workspace-name> --owner <ow
 ```
 
 Check the replica with `orbit workspace readiness` (`--json` for the report
-the dashboard reads from `/api/workspaces/<id>/replica-readiness`). Each row
-reads an existing check: the registry; `owner-host`, which judges the `hosts`
-check for the selected owner's host entry alone (`orbit doctor`'s `hosts` row
-judges every registered host, so the two can disagree); `orbit doctor`'s
-`forge-remote`, `provider-auth`, `clock-unit` and `pull-*` rows; the owner
-preflight `orbit run auto --pull` runs (step 6); and whether a pull window is
-live. A failing row exits 1 and names its fix when the check has one.
+the dashboard reads from `/api/workspaces/<id>/replica-readiness`). Rows combine
+existing registry and doctor checks with report-specific probes: the registry;
+`owner-host`, which judges the `hosts` check for the selected owner's host
+entry alone (`orbit doctor`'s `hosts` row judges every registered host, so the
+two can disagree); `orbit doctor`'s `forge-remote`, `provider-auth`,
+`clock-unit` and `pull-*` rows; the owner preflight `orbit run auto --pull`
+runs (step 6); and live pull-window status. The `drain` row reads durable
+running pull-drain records and verifies that the recorded PID is alive and that
+the process start identity matches the identity saved with the run record before
+reporting a live window. A missing or unverifiable identity is a warning, and no
+live window is skipped. A failing row exits 1 and names its fix when the check
+has one.
 The readiness owner preflight has one five-second budget for SSH, discovery
 and both protocol probes. If it times out, check the owner's SSH route and
 drain service and retry readiness. The other rows still report their results.
