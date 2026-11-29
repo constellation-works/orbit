@@ -612,6 +612,57 @@ fn reads_through_the_forward_match_the_remote_dashboard() {
 }
 
 #[test]
+fn machine_id_forward_does_not_route_to_a_colliding_name() {
+    isolated(
+        "host_forward::machine_id_forward_does_not_route_to_a_colliding_name",
+        || {
+            let b = Fixture::host("hostb", "HB");
+            let id = b.machine_id();
+            let identity = json!({"hosts": [{"local": true, "machine_id": id}]}).to_string();
+            let remote = serve_routes(
+                identity,
+                vec![(
+                    "/api/workflows/auto".to_string(),
+                    (
+                        200,
+                        "Content-Type: application/json\r\n".to_string(),
+                        json!({"destination": "replica"}).to_string(),
+                    ),
+                )],
+            );
+            // The serving host's name may equal the replica's ID.
+            let a = Fixture::host(&id, "HA");
+            write_hosts(&a, &[("hostb", &id, "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote, "spawn": null}}));
+            let server = a.server_with_path(true, stub.bin());
+            let path = format!("/api/on-id/{id}/workflows/auto{WS}");
+            let body = json!({"for_duration": "1h", "pull": "owner/workspace"});
+            assert_eq!(
+                json_ok(server.send("POST", &path, body.clone()))["destination"],
+                "replica"
+            );
+            // The old ambiguous route demonstrates the collision on the same base.
+            assert_ne!(
+                server
+                    .send(
+                        "POST",
+                        &format!("/api/on/{id}/workflows/auto{WS}"),
+                        body.clone()
+                    )
+                    .status(),
+                200
+            );
+            drop(server);
+
+            // A removed ID must not fall back to the serving host's name.
+            write_hosts(&a, &[]);
+            let server = a.server_with_path(true, stub.bin());
+            error_code(server.send("POST", &path, body), 404, "unknown_host");
+        },
+    );
+}
+
+#[test]
 fn fetch_metadata_blocks_cross_site_gets_before_host_side_effects() {
     isolated(
         "host_forward::fetch_metadata_blocks_cross_site_gets_before_host_side_effects",
