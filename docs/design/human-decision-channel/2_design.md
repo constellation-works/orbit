@@ -419,7 +419,12 @@ token fingerprint.
   `limit` and `offset` on the CLI, the MCP tool and `GET /api/decisions`; a listing that
   includes a closed state is newest first and pages at 50 by default, reporting `total`
   and `truncated`. The closed projection carries each request's summary row and
-  searchable text, so a history listing reads no unchanged closed bundle.
+  searchable text. An unscoped listing (no `task_id`) serves a task from that projection,
+  without reading its bundle, only while the bundle's stamp and projection context hold, every
+  request on it is closed and none is a `plugin_request`. A task-scoped read, a claimed worker
+  (whose task records the drain owner holds, with no local stamp), and a task with an open or
+  `plugin_request` record read the bundle each time; a corrupt bundle never yields a
+  projection.
   `GET /api/decisions/{id}` serves the `show` form read-only. Proposed ([ORB-30021]):
   the dashboard's Knowledge › Decisions view and `orbit.search` kind `decision` on top
   of it.

@@ -17,7 +17,8 @@ orbit decision answer '<request-id>' approve --note 'Reviewed the proposed scope
 ```
 
 `list` shows open requests. Add `--all` for answered, superseded and expired
-ones, or filter with `--task`, `--gate` or `--topic`. `show` prints the
+ones; a closed listing shows 50 per page, and `--limit` and `--offset` page through the
+rest. You can also filter with `--task`, `--gate` or `--topic`. `show` prints the
 request's allowed answer IDs. A stale or expired request refuses the answer.
 
 The dashboard offers the same answers. Answering directly needs no channel and
