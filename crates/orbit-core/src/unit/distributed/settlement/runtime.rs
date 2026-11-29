@@ -413,9 +413,26 @@ pub(crate) fn crew_window_from(
     }
     // [ORB-14697] Recomputed on every pass, so a crew whose reading
     // lapses is runnable again in the same window.
+    // The run input is the authority for the restriction, as for an
+    // owner drain: a name this host no longer configures fails the pass
+    // rather than widening it.
+    let input = rt
+        .stores()
+        .jobs()
+        .get_job_run(drain_run_id)?
+        .and_then(|run| run.input)
+        .unwrap_or(serde_json::Value::Null);
+    let allowlist = rt.crew_allowlist_from_input(&input)?;
     let gate = rt.provider_limit_gate(now);
     for crew in rt.settings().crews().values() {
         if excluded.iter().any(|exclusion| exclusion.crew == crew.name) {
+            continue;
+        }
+        // A crew the window's allowlist forbids never runs here, so its
+        // limit reset is no forecast of when this executor can take work.
+        if let Some(allowlist) = &allowlist
+            && !rt.crew_allowlist_permits(allowlist, &crew.name)
+        {
             continue;
         }
         if let Some(limit) = gate.limit_for(crew) {
@@ -452,16 +469,6 @@ pub(crate) fn crew_window_from(
             .cloned()
             .collect()
     });
-    // The run input is the authority for the restriction, as for an
-    // owner drain: a name this host no longer configures fails the pass
-    // rather than widening it.
-    let input = rt
-        .stores()
-        .jobs()
-        .get_job_run(drain_run_id)?
-        .and_then(|run| run.input)
-        .unwrap_or(serde_json::Value::Null);
-    let allowlist = rt.crew_allowlist_from_input(&input)?;
     // Use the same effective provider/model/account authority for diagnostics
     // and admission, including effort-qualified references.
     let permitted = match &allowlist {
