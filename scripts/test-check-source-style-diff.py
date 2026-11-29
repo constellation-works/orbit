@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import resource
 import shutil
 import subprocess
 import sys
@@ -265,6 +266,37 @@ class SourceStyleRules(unittest.TestCase):
         fix(root, "src/scrambled.rs", "src/mod_gaps.rs")
         self.assertEqual((root / "src/mod_gaps.rs").read_text(encoding="utf-8"), MOD_GAPS)
         self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
+
+    def test_fix_keeps_the_file_when_the_write_fails(self):
+        # A child limited to 1024 bytes of file size cannot write the fixed text.
+        body = "".join(f"// Comment {n} on a line of its own.\n" for n in range(40))
+        source = "pub use std::fmt;\nuse std::io;\n\n" + body + (
+            "pub fn read() -> io::Error {\n    io::Error::other(\"x\")\n}\n"
+        )
+        self.assertGreater(len(source), 1024)
+        root = scratch_repo(self, {"src/limited.rs": source})
+        path = root / "src/limited.rs"
+        path.chmod(0o640)
+
+        def limit_file_size():
+            resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
+
+        completed = subprocess.run(
+            [sys.executable, "-I", str(SCRIPTS / "check-source-style.py"), "--fix", "src/limited.rs"],
+            cwd=root,
+            env=ENV,
+            capture_output=True,
+            text=True,
+            preexec_fn=limit_file_size,
+        )
+        self.assertEqual(completed.returncode, 1, completed.stdout + completed.stderr)
+        self.assertIn("src/limited.rs", completed.stderr)
+        self.assertEqual(path.read_text(encoding="utf-8"), source)
+        self.assertEqual(os.listdir(root / "src"), ["limited.rs"])
+        # Without the limit the same file is fixed, keeping its access permissions.
+        fix(root, "src/limited.rs")
+        self.assertNotEqual(path.read_text(encoding="utf-8"), source)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o640)
 
 
 class SourceStyleDiffGate(unittest.TestCase):

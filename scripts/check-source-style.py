@@ -67,7 +67,9 @@ a comment that a blank line parts from every item is left alone and named on
 stderr. With `--mod-block`, each run of `mod x;` declarations that only blank
 lines part is closed up and sorted by name, as rustfmt sorts it; a run with a
 `#[macro_use]` module is left alone. Nothing else changes, a second run
-changes nothing, and a file that says @generated is skipped.
+changes nothing, and a file that says @generated is skipped. A file is replaced
+only after its fixed text is written in full, with its permissions kept; when
+the write fails the file is unchanged and the run exits 1.
 
 Known limits, left to review:
 - R1 reads names, so it cannot tell an irregular plural (`children`) from a
@@ -90,10 +92,13 @@ Known limits, left to review:
   constructors first and, inside each, `pub` before private.
 """
 
+import contextlib
 import os
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 
 WIDTH = 100
 ALLOWED_SINGULARS = {"status"}
@@ -706,8 +711,31 @@ def fix_text(path, text, mod_block):
     return "\n".join(rows) + ("\n" if trailing else "")
 
 
+def replace_file(path, text):
+    """Replace the file with `text`, or leave it untouched when any step fails.
+
+    The text goes to a sibling file with the original's access permissions and
+    is moved over the original only once it is written and flushed to disk.
+    """
+    target = os.path.realpath(path)
+    mode = stat.S_IMODE(os.stat(target).st_mode)
+    handle, staged = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".style-fix-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            os.fchmod(out.fileno(), mode)
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(staged, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(staged)
+        raise
+
+
 def fix_files(paths, mod_block):
     changed = 0
+    failed = 0
     for path in paths:
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
@@ -715,12 +743,18 @@ def fix_files(paths, mod_block):
         if leading_comments_say_generated(lines):
             continue
         fixed = fix_text(path, text, mod_block)
-        if fixed != text:
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(fixed)
-            changed += 1
+        if fixed == text:
+            continue
+        try:
+            replace_file(path, fixed)
+        except OSError as error:
+            print(f"{path}: source-style fix: not rewritten, the file is unchanged: {error}",
+                  file=sys.stderr)
+            failed += 1
+            continue
+        changed += 1
     print(f"source-style fix: rewrote {changed} of {len(paths)} file(s)")
-    return 0
+    return 1 if failed else 0
 
 
 # -- R13 ---------------------------------------------------------------------
