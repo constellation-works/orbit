@@ -12,6 +12,7 @@ Contents:
 - [Tripped routines](#tripped-routines)
 - [Standing-drain keeper](#standing-drain-keeper)
 - [Held ready tasks](#held-ready-tasks)
+- [Provider-limit waits](#provider-limit-waits)
 - [Stale owner base](#stale-owner-base)
 
 ## Review waits
@@ -148,6 +149,16 @@ Both are default-selected; `next` suggests starting a drain by hand (`orbit run 
 With a hold recorded the item is low and stays low however old it is; `reason` is the hold's reason and release condition. With the tag alone it is medium, high after 24 hours, and `reason` is `tagged no-drain with no hold recorded`. `detail` carries `task_hold` (the record, or `null`) and `ready_since`, the latest of the move to `backlog`, the last dependency finishing, `not_before` and the hold's `set_at`.
 
 `next` is `orbit.task.update` with `hold: {}`, which releases the hold and removes the tag. `also` offers `orbit run ship <id>` (runs the task once and keeps the hold) and `orbit.task.show`; with no hold recorded it also offers `orbit.task.update` with a `hold`, whose `needs` are `reason` and `until`. Attention never writes either text. To see only unexplained holds, read `--kind held_ready --severity medium`. A replica degrades it like the other task-level kinds.
+
+## Provider-limit waits
+
+`provider_limit_wait` lists a `backlog` task that no live executor takes because the crew it would run as is over a provider usage limit. It is the wait owner readiness reports as `provider_limit`: an executor that declared what it can run in the last ten minutes holds the crew back for a live limit, and none of them could run the crew, or another member of its pool when the crew was drawn from one. With no drain of its own, the owner's own readings count as one more executor. Only the workspace owner reports it; a replica degrades it like the other task-level kinds.
+
+It appears only once the task has waited at least an hour since it became ready and the limit resets more than an hour later. `ready` means it moved to `backlog`, its last dependency finished or its `not_before` passed. A shorter wait, or one whose reset is within the hour, raises nothing. A task tagged `no-drain`, scheduled ahead or with unfinished dependencies is not listed.
+
+The item is low, medium after the first age threshold, then high. `reason` names the crew, the provider, the reset time and the host whose reading holds it. `detail` carries `crew`, `provider`, `reading` (the reading against the limit, as that host words it), `resets_at`, `host`, `pool_drawn` and `waiting_since`.
+
+For a pool-drawn crew, `next` is `orbit.task.update` with `crew: ""`, which draws again from the task's pool; `also` offers setting another crew and `orbit.task.show`. For an explicit crew, `next` is `orbit.task.update` with `needs: ["crew"]` to set another crew. Waiting for the reset is always an option: the item clears by itself once the task can run. Reading attention changes nothing.
 
 ## Stale owner base
 

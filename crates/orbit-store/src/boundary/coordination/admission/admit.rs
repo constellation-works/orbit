@@ -209,6 +209,7 @@ impl TaskCommitBoundary {
             invalid_candidates: Vec::new(),
             deferred_conflicts: Vec::new(),
             crew_unavailable: Vec::new(),
+            provider_limited: Vec::new(),
             os_unavailable: Vec::new(),
             browser_kit_unavailable: Vec::new(),
             labels_unavailable: Vec::new(),

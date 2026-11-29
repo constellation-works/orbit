@@ -16,7 +16,7 @@ use crate::runtime::engine::crew::{
 use orbit_common::OrbitError;
 use orbit_config::ProviderLimitExplicitCrews;
 use orbit_types::identity::{Crew, same_crew_family};
-use orbit_types::task::{CrewSource, Task, is_valid_orb_task_id};
+use orbit_types::task::{CrewSource, HostOs, Task, is_valid_orb_task_id};
 use orbit_types::workflow::CrewExclusionSource;
 use serde_json::Value;
 
@@ -47,8 +47,16 @@ impl OrbitRuntime {
                 .ok()
                 .is_some_and(|overlay| !overlay["crew"].is_null())
         }) {
+            let Some(crews) = request.crews.as_ref() else {
+                return Ok(task.clone());
+            };
             return Ok(self
-                .redraw_unrunnable_pool_crew(task, request)?
+                .redraw_unrunnable_pool_crew(
+                    task,
+                    crews,
+                    request.os,
+                    &format!("claim:{}:{}", request.request_id, task.id),
+                )?
                 .unwrap_or_else(|| task.clone()));
         }
         let pools = self.auto_crew_pools_for_input(&Value::Null)?;
@@ -95,20 +103,24 @@ impl OrbitRuntime {
     /// keeps waiting. The pool is the configured one, narrowed by the
     /// executor's own window and host OS alone: this host's readings, holds
     /// and OS belong to its own work, and the executor has already folded its
-    /// provider limits into `request.crews`. A member whose executor
-    /// `host_os` excludes the requesting executor is not offered; the store
-    /// still screens the task's `os:` tags against that executor. A pool with
-    /// no member the executor can run leaves the task unchanged, so the owner
-    /// reports the skip as `crew_unavailable`. The task record is not written: the leaf reports
-    /// the crew it ran and settlement records it.
-    fn redraw_unrunnable_pool_crew(
+    /// provider limits into its `crews`. A member the executor's `os` excludes
+    /// is not offered; the store still screens the task's `os:` tags against
+    /// that executor. A pool with no member the executor can run leaves the
+    /// task unchanged, so the owner reports the skip as `crew_unavailable`, or
+    /// `provider_limited` when that crew is over a provider limit there. The
+    /// task record is not written: the leaf reports the crew it ran and
+    /// settlement records it. `seed` fixes the draw.
+    ///
+    /// Owner readiness and attention call it, through the task port, with a
+    /// census row's crews and OS to tell whether that executor would take the
+    /// task.
+    pub(crate) fn redraw_unrunnable_pool_crew(
         &self,
         task: &Task,
-        request: &orbit_store::contract::AdmissionRequest,
+        crews: &orbit_store::contract::AdmissionCrewCapability,
+        os: Option<HostOs>,
+        seed: &str,
     ) -> Result<Option<Task>, OrbitError> {
-        let Some(crews) = request.crews.as_ref() else {
-            return Ok(None);
-        };
         let Some(drawn) = task
             .crew
             .as_deref()
@@ -126,7 +138,7 @@ impl OrbitRuntime {
             .filter(CrewSource::is_automatic);
         // Members are filtered by the executor's OS, not this host's: an
         // owner on another OS still offers a member only the executor runs.
-        let host = PoolHost::Executor(request.os);
+        let host = PoolHost::Executor(os);
         let (candidates, draw_source) = match &automatic {
             Some(source) => {
                 // A recorded complexity, purpose or type pool is read on its
@@ -210,8 +222,7 @@ impl OrbitRuntime {
         if runnable.is_empty() {
             return Ok(None);
         }
-        let mut ticket =
-            super::draw::seeded_crew_ticket(format!("claim:{}:{}", request.request_id, task.id));
+        let mut ticket = super::draw::seeded_crew_ticket(seed.to_string());
         let selected = weighted_draw(&runnable, &draw_source, &mut ticket)?;
         let mut redrawn = task.clone();
         redrawn.crew = Some(selected.crew.name.clone());

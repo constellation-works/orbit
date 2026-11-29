@@ -43,6 +43,7 @@ const KINDS: &[EnumValue] = &[
     EnumValue::plain("drain_paused"),
     EnumValue::plain("drain_breaker_open"),
     EnumValue::plain("held_ready"),
+    EnumValue::plain("provider_limit_wait"),
 ];
 const SEVERITIES: &[EnumValue] = &[
     EnumValue::plain("low"),

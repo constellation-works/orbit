@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use orbit_common::OrbitError;
 use orbit_types::identity::{AutoEffortChoice, Crew};
 use orbit_types::task::{
-    CrewSource, DecisionRequest, ExecutorOsLimit, Task, TaskComplexity, TaskHistoryEntry,
+    CrewSource, DecisionRequest, ExecutorOsLimit, HostOs, Task, TaskComplexity, TaskHistoryEntry,
 };
 use orbit_types::workflow::{
     CrewPurpose, HostValidationGates, JobRun, JobRunTrigger, PipelineState, RunDeliveryObservation,
@@ -167,6 +167,18 @@ pub(crate) trait TaskJobPort {
     /// `crew_source`, else the latest assignment history entry naming its
     /// current crew; `None` for a task with no crew or no such evidence.
     fn recorded_crew_source(&self, task: &Task) -> Result<Option<CrewSource>, OrbitError>;
+
+    /// `task` on a member of its pool the executor declaring `crews` and
+    /// running on `os` can run, when its own crew cannot run there; `None`
+    /// when it keeps its crew. The redraw a pull claim makes, with `seed`
+    /// fixing the draw.
+    fn executor_pool_redraw(
+        &self,
+        task: &Task,
+        crews: &orbit_store::contract::AdmissionCrewCapability,
+        os: Option<HostOs>,
+        seed: &str,
+    ) -> Result<Option<Task>, OrbitError>;
 
     /// Whether `task`, last delivered by an owner PR run, has a pull request
     /// or a publication-preservation record that no failure-handoff receipt

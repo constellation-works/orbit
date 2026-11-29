@@ -339,6 +339,14 @@ pub(super) fn readiness_snapshot_with_detail(
     // projections; reading them again made `also_task` about twice the plain read.
     let host_os_limits = runtime.executor_host_os_limits().unwrap_or_default();
     let follower_evidence = hosts::FollowerEvidence::read(runtime);
+    // A wait no host's drain can take until a provider limit resets, read
+    // once from the census and this host's readings.
+    let provider_limit_waits = runtime
+        .provider_limit_waits(chrono::Utc::now())
+        .inspect_err(|error| {
+            tracing::warn!("readiness cannot read provider-limit waits: {error}");
+        })
+        .ok();
     let project_tasks = |snapshot: &BacklogSnapshot,
                          ids: &[String],
                          build_views: bool|
@@ -384,6 +392,9 @@ pub(super) fn readiness_snapshot_with_detail(
             projection::annotate_readiness_task_forecasts(&status_state, drain_phase, &mut tasks);
             (None, None)
         };
+        if let Some(waits) = &provider_limit_waits {
+            projection::annotate_provider_limit_waits(snapshot, waits, &mut tasks);
+        }
         // `total` describes the current view: the full backlog for the default
         // bounded listing, or the number of explicitly selected tasks.
         let total = if ids.is_empty() {

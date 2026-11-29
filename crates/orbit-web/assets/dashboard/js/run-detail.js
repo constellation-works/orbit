@@ -599,7 +599,7 @@ function buildCrewWindow(window) {
 
 // Reason codes whose `detail` adds useful context to the shared Drain card label.
 const WAITING_DETAIL_REASONS = new Set([
-  "host_os_mismatch", "browser_kit_missing", "native_os_required", "local_route_before_pr", "local_route_before_landing", "crew_unavailable", "owner_hold",
+  "host_os_mismatch", "browser_kit_missing", "native_os_required", "local_route_before_pr", "local_route_before_landing", "crew_unavailable", "provider_limit", "owner_hold",
   "invalid_candidate",
 ]);
 
@@ -610,6 +610,7 @@ const KEPT_OFF_CAUSES = {
   browser_kit_missing: "needing a host with the browser kit",
   native_os_required: "needing native evidence from another OS",
   crew_unavailable: "needing a crew this host cannot run",
+  provider_limit: "waiting for a provider usage limit to reset",
   owner_hold: "held on the owner",
   invalid_candidate: "invalid",
 };
