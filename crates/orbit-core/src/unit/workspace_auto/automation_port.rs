@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::drains::workspace_drains;
 use crate::OrbitRuntime;
-use crate::application::automation::AutomationBoardPort;
+use crate::app::automation::AutomationBoardPort;
 use crate::unit::admission::backlog_snapshot_observed;
 
 /// Adapter binding [`AutomationBoardPort`] to workspace auto's board reads.

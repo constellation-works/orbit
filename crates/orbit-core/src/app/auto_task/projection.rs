@@ -211,8 +211,7 @@ fn delivery_last_fire_json(
 ) -> Result<Value, OrbitError> {
     // Without a registered machine identity this host owns no delivery
     // consumer, so it cannot have a delivery fire to report.
-    let Ok(consumer) =
-        crate::application::automation::consumer_key(runtime, "auto-task", &definition.name)
+    let Ok(consumer) = crate::app::automation::consumer_key(runtime, "auto-task", &definition.name)
     else {
         return Ok(Value::Null);
     };
@@ -370,16 +369,14 @@ fn http_listing_json(
             {
                 json!({"reason":"state_unavailable","error":error.to_string()})
             } else {
-                match crate::application::automation::inspect_auto_task_with_open_instance(
+                match crate::app::automation::inspect_auto_task_with_open_instance(
                     runtime,
                     definition,
                     now,
                     open_duplicate,
                 ) {
                     Ok(diagnostic) => {
-                        crate::application::automation::projection::automation_summary(&json!(
-                            diagnostic
-                        ))
+                        crate::app::automation::automation_summary(&json!(diagnostic))
                     }
                     Err(error) => json!({"reason":"state_unavailable","error":error.to_string()}),
                 }

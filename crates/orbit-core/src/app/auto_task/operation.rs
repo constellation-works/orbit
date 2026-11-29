@@ -160,7 +160,7 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     let listed = super::scheduler::listed_auto_task(runtime, definition);
     let mut value = projection::auto_task_definition_document(
         &listed,
-        runtime.auto_task_enabled(&listed.definition),
+        crate::app::automation::auto_task_enabled(runtime, &listed.definition),
         listed.skipped_reason.as_deref(),
     )?;
     let (definition_root, definition_path) = super::read::auto_task_read_source(runtime, &name)?
@@ -191,7 +191,7 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     }
     let definition = listed.definition;
     if let Some(note) =
-        crate::application::automation::review_crew_overrides_definition(runtime, &definition)
+        crate::app::automation::review_crew_overrides_definition(runtime, &definition)
     {
         value["crew_overridden"] = json!(note);
     }
@@ -200,18 +200,14 @@ fn show(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitEr
     }
     if matches!(definition.schedule, AutoTaskSchedule::Deliveries { .. }) {
         let diagnostic = if input.optional_bool("preview")?.unwrap_or(false) {
-            crate::application::automation::evaluate_auto_task(
+            crate::app::automation::evaluate_auto_task(
                 runtime,
                 &definition,
                 true,
                 chrono::Utc::now(),
             )?
         } else {
-            crate::application::automation::inspect_auto_task(
-                runtime,
-                &definition,
-                chrono::Utc::now(),
-            )?
+            crate::app::automation::inspect_auto_task(runtime, &definition, chrono::Utc::now())?
         };
         value["automation"] = serde_json::to_value(&diagnostic)
             .map_err(|e| OrbitError::InvalidInput(e.to_string()))?;
@@ -252,12 +248,16 @@ fn update(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
     let waived = params.waive_batch.is_some();
     let definition = super::crud::auto_task_update(runtime, &name, params)?;
     let mut response = to_json(&definition)?;
-    response["effective_enabled"] = json!(runtime.auto_task_enabled(&definition));
+    response["effective_enabled"] = json!(crate::app::automation::auto_task_enabled(
+        runtime,
+        &definition
+    ));
     let mut warnings = super::crud::auto_task_update_tool_warnings(runtime, &definition, waived)?;
     // An edited crew the review pool replaces would otherwise read as applied.
-    warnings.extend(
-        crate::application::automation::review_crew_overrides_definition(runtime, &definition),
-    );
+    warnings.extend(crate::app::automation::review_crew_overrides_definition(
+        runtime,
+        &definition,
+    ));
     with_warnings(response, warnings)
 }
 
@@ -338,7 +338,7 @@ fn recover(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbi
     } else {
         existing_definition(runtime, &name)?
     };
-    let preview = crate::application::automation::recover_auto_task(
+    let preview = crate::app::automation::recover_auto_task(
         runtime,
         &definition,
         &request,
@@ -360,7 +360,7 @@ fn reset(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, OrbitE
     } else {
         existing_definition(runtime, &name)?
     };
-    let preview = crate::application::automation::reset_auto_task(
+    let preview = crate::app::automation::reset_auto_task(
         runtime,
         &definition,
         &request,

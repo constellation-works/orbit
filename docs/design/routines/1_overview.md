@@ -142,7 +142,7 @@ fragmentation this feature exists to end.
 | Concern | File | Task |
 |---------|------|------|
 | Routine definition type + fail-closed YAML parse | `crates/orbit-types/src/workflow/routine.rs` | Done — [ORB-10021] |
-| Shared delivery/state evaluation, immutable inputs and receipt validation | `crates/orbit-automation/src/delivery/`, `crates/orbit-automation/src/members/`, `crates/orbit-core/src/application/automation/` | Done — [ORB-11330], [ORB-11331] |
+| Shared delivery/state evaluation, immutable inputs and receipt validation | `crates/orbit-automation/src/delivery/`, `crates/orbit-automation/src/members/`, `crates/orbit-core/src/app/automation/` | Done — [ORB-11330], [ORB-11331] |
 | Registry-neutral loading, due computation and sweep kernel; Core assembly and status | `crates/orbit-automation/src/routines/`, `crates/orbit-core/src/app/routine/` | Done — [ORB-10021], [ORB-12236] |
 | Local identity/catalog composition, workspace discovery, and runtime construction | `crates/orbit-cmd/src/registry/routines.rs`, `crates/orbit-cmd/src/registry/runtime/mod.rs`, `crates/orbit-registry/src/machine_identity.rs`, `crates/orbit-registry/src/workspace_registry/` | Done — [ORB-12236], [ORB-12725] |
 | Host-local scheduler state (fires, pauses) | `crates/orbit-store/src/repository/routine.rs` | Done — [ORB-10021] |

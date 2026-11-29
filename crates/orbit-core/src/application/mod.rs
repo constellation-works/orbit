@@ -6,7 +6,7 @@
 //!
 //! - Tasks, jobs, and delivery: `task`, `task_bundle`, `job`, `workflow`,
 //!   `operator_input`.
-//! - Automation: `automation`, `seeding_policy`.
+//! - Automation: `seeding_policy`.
 //! - Agents and runs: `executor`, `vision_probe`, `statistics`.
 //! - Tool names: `tool_name_migration`.
 //! - Workspace and host: `host_labels`, `change_watch`.
@@ -15,7 +15,6 @@
 //! - `test_support` is compiled only for tests.
 
 mod application_authority;
-pub mod automation;
 pub mod change_watch;
 pub mod contracts;
 pub(crate) mod executor;

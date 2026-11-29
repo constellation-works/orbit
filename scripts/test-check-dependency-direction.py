@@ -269,7 +269,7 @@ class RelativeImportTests(unittest.TestCase):
                     path.mkdir()
 
     def test_missing_scan_paths_fail_closed(self):
-        for relative in ("task", "contracts", "automation"):
+        for relative in ("task", "contracts", "../app/automation"):
             with self.subTest(path=relative):
                 path = self.app / relative
                 path.rmdir()
@@ -522,7 +522,7 @@ class RelativeImportTests(unittest.TestCase):
               "impl OrbitRuntime {\n    pub(crate) fn drive_task(&self) {\n"
               f"        self.fresh_{owner}_method();\n    }}\n}}\n") for owner in owners],
             rejected=True,
-            shared={("../app/review" if owner == "review" else owner) + "/state.rs":
+            shared={(owner if owner == "job" else f"../app/{owner}") + "/state.rs":
                     f"impl OrbitRuntime {{\n    pub(crate) fn fresh_{owner}_method(&self) {{}}\n}}\n"
                     for owner in owners})
 
@@ -657,7 +657,7 @@ class RelativeImportTests(unittest.TestCase):
         }, rejected=False)
 
     def test_lower_modules_cannot_reach_workspace_auto(self):
-        lowers = ("contracts", "task", "job", "automation", "../app/review", "../unit/distributed",
+        lowers = ("contracts", "task", "job", "../app/automation", "../app/review", "../unit/distributed",
                   "../unit/pull_drain", "../unit/admission")
         self.check_rows([
             row for lower in lowers for row in (
@@ -672,7 +672,7 @@ class RelativeImportTests(unittest.TestCase):
         ], rejected=True)
 
     def test_lower_modules_cannot_reach_the_forecast(self):
-        lowers = ("contracts", "task", "job", "automation", "../app/review", "../unit/distributed",
+        lowers = ("contracts", "task", "job", "../app/automation", "../app/review", "../unit/distributed",
                   "../unit/pull_drain", "../unit/admission", "../unit/workspace_auto")
         self.check_rows([
             row for lower in lowers for row in (
@@ -867,7 +867,7 @@ class RelativeImportTests(unittest.TestCase):
         # evaluates delivery and conditions through automation: a cycle. Job
         # and pull admission reach the job-step rules through their own ports.
         self.check_rows([
-            row for module in ("automation", "job", "../unit/distributed") for row in (
+            row for module in ("../app/automation", "job", "../unit/distributed") for row in (
                 (f"{module}/task.rs",
                  "fn mint(runtime: &OrbitRuntime) {\n"
                  "    crate::app::auto_task::fresh_mint_params(runtime);\n}\n"),
@@ -882,16 +882,16 @@ class RelativeImportTests(unittest.TestCase):
         # The port bound in app::port passes, and auto_task keeps its downward
         # edges into automation.
         self.check_files({
-            "application/automation/auto_task_port.rs":
+            "app/automation/auto_task_port.rs":
                 "pub(crate) trait AutomationAutoTaskPort {\n"
                 "    fn listed_auto_task_definitions(&self);\n}\n",
             "app/auto_task/automation_port.rs":
-                "use crate::application::automation::AutomationAutoTaskPort;\n"
+                "use crate::app::automation::AutomationAutoTaskPort;\n"
                 "impl AutomationAutoTaskPort for AutomationPort<'_> {\n"
                 "    fn listed_auto_task_definitions(&self) {\n"
                 "        super::scheduler::auto_task_listing(self.0);\n    }\n}\n",
-            "application/automation/inspect.rs":
-                "use crate::application::automation::AutomationAutoTaskPort;\n"
+            "app/automation/inspect.rs":
+                "use crate::app::automation::AutomationAutoTaskPort;\n"
                 "fn inspect(runtime: &OrbitRuntime) {\n"
                 "    crate::app::port::AutomationAutoTask(runtime).listed_auto_task_definitions();\n}\n",
             "application/job/pipeline/admission.rs":
@@ -902,7 +902,7 @@ class RelativeImportTests(unittest.TestCase):
                 "    crate::app::port::DistributedAutoTask(rt).step_bound_claim_hold();\n}\n",
             "app/auto_task/projection.rs":
                 "fn project(runtime: &OrbitRuntime) {\n"
-                "    crate::application::automation::evaluate_auto_task(runtime);\n}\n",
+                "    crate::app::automation::evaluate_auto_task(runtime);\n}\n",
         }, rejected=False, base=self.app.parent)
 
     def test_tag_instructions_reaches_experiment_only_through_its_port(self):
@@ -1117,7 +1117,7 @@ class RelativeImportTests(unittest.TestCase):
         ], shared={"unit/landing/attempt.rs": method["../unit/landing/attempt.rs"]})
 
     def test_automation_and_auto_task_cannot_reach_routines(self):
-        modules = ("automation", "../app/auto_task")
+        modules = ("../app/automation", "../app/auto_task")
         self.check_rows([
             row for module in modules for row in (
                 (f"{module}/probe.rs", "use crate::app::routine::Probe;\n"),
@@ -1133,13 +1133,13 @@ class RelativeImportTests(unittest.TestCase):
         self.check_files({
             "../app/automation/condition/evaluate.rs":
                 "fn cadence(root: &Path) { crate::application::contracts::load_clock_settings(root); }\n",
-            "automation/pilot_presence.rs":
+            "../app/automation/pilot_presence.rs":
                 "use orbit_automation::routines::loader::declared_routine_names;\n",
             "../app/auto_task/listing.rs":
                 "use crate::application::contracts::ScheduleDisplayState;\n",
             "../app/routine/sweep.rs":
                 "use crate::app::auto_task::run;\n"
-                "use crate::application::automation::SourceCache;\n"
+                "use crate::app::automation::SourceCache;\n"
                 "use crate::unit::backlog_forecast::record;\n",
         }, rejected=False)
 
@@ -1358,7 +1358,7 @@ class RelativeImportTests(unittest.TestCase):
                 "        crate::app::port::TaskEvolution(self).project_task_checkpoint_costs();\n"
                 "    }\n}\n",
             "task/state.rs": "impl OrbitRuntime {\n    pub(crate) fn task_local_probe(&self) {}\n}\n",
-            "automation/port.rs":
+            "../app/automation/port.rs":
                 "impl TaskAutomationPort for OrbitRuntime {\n    fn schedule_probe(&self) {}\n}\n",
             "../app/port.rs":
                 "pub(crate) use super::evolution::TaskPort as TaskEvolution;\n",
@@ -1466,7 +1466,6 @@ class RelativeImportTests(unittest.TestCase):
         # layer checks.
         ("application/contracts/probe.rs", 2, "task"),
         ("application/task/probe.rs", 2, "job"),
-        ("application/automation/probe.rs", 3, "app::auto_task"),
         ("unit/distributed/probe.rs", 3, "app::experiment"),
         ("app/agent/probe.rs", 2, "experiment"),
         ("application/task/probe.rs", 3, "app::agent"),
@@ -1495,7 +1494,8 @@ class RelativeImportTests(unittest.TestCase):
         ("app/review/probe.rs", 3, "unit::landing"),
         ("application/task/probe.rs", 3, "app::review"),
         ("application/job/worker.rs", 3, "app::review"),
-        ("application/automation/probe.rs", 3, "app::review"),
+        ("app/automation/probe.rs", 3, "app::auto_task"),
+        ("app/automation/probe.rs", 3, "app::review"),
         ("unit/distributed/probe.rs", 3, "unit::pull_drain"),
         ("application/job/worker.rs", 3, "unit::distributed"),
     )
@@ -1536,7 +1536,8 @@ class RelativeImportTests(unittest.TestCase):
              "        super::super::super::job::step();\n    }\n}\n"),
             # The plain path is caught by a text pattern first; the grouped
             # tree reaches the scanner.
-            ("task/grouped.rs", "mod inner {\n    use super::super::super::{automation::Probe};\n}\n"),
+            ("task/grouped.rs",
+             "mod inner {\n    use super::super::super::super::{app::automation::Probe};\n}\n"),
             ("job/grouped.rs", "mod inner {\n    use super::{super::super::super::{unit::pull_drain::Probe}};\n}\n"),
         ], rejected=True)
         # Single-file callers are scanned by exact path; one run covers them.

@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::{ConditionDefinition, condition_consumer, condition_refusal, facts};
 use crate::OrbitRuntime;
-use crate::application::automation::AutomationAutoTaskPort;
+use crate::app::automation::AutomationAutoTaskPort;
 
 /// Most fires and subjects one status lists.
 const LISTED: usize = 20;
@@ -591,7 +591,7 @@ fn fire_index(runtime: &OrbitRuntime) -> Result<FireIndex, OrbitError> {
     let store = runtime.sqlite_store()?;
     let mut index = HashMap::new();
     let _: ControlFlow<std::convert::Infallible> =
-        crate::application::automation::for_each_workspace_consumer_state(
+        crate::app::automation::for_each_workspace_consumer_state(
             &prefix,
             |after, limit| {
                 store

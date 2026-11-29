@@ -292,7 +292,7 @@ fn auto_task_cli_delete_opt_out_restore_and_open_task_refusals_persist() {
 }
 
 fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes() {
-    use orbit_core::application::automation::consumer_key;
+    use orbit_core::app::automation::consumer_key;
 
     let fixture = Fixture::new();
     let mut trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
@@ -447,7 +447,7 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
 
 fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
     use chrono::Utc;
-    use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+    use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 
     let fixture = Fixture::new();
     git(
@@ -567,7 +567,7 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
 fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor() {
     use orbit_common::security::release::sha256_hex;
     use orbit_core::app::auto_task::{AutoTaskCursor, cursor_state_path, cursor_store};
-    use orbit_core::application::automation::consumer_key;
+    use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::AutoTaskPendingClaim;
 
     let fixture = Fixture::new();
@@ -685,7 +685,7 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
 
 fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
     use chrono::Utc;
-    use orbit_core::application::automation::consumer_key;
+    use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::automation::{
         BatchAttempt, BatchState, CoverageBatch, CoverageClass,
     };
@@ -938,7 +938,7 @@ pub(crate) fn baselined_delivery_consumer(
 ) {
     use chrono::Utc;
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-    use orbit_core::application::automation::evaluate_auto_task;
+    use orbit_core::app::automation::evaluate_auto_task;
     use orbit_core::runtime::context::ActorIdentity;
 
     git(fixture, &["checkout", "-b", "fixture-delivery"]);
@@ -1040,7 +1040,7 @@ fn move_origin_head_off_branch(fixture: &Fixture) {
 
 #[test]
 fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
-    use orbit_core::application::automation::{consumer_key, stalled_consumers};
+    use orbit_core::app::automation::{consumer_key, stalled_consumers};
     use orbit_types::workflow::automation::recovery::AutomationStall;
 
     // Runtime writes, as well as CLI writes, belong in an isolated child.
@@ -1154,7 +1154,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
 /// reported it. Its task being terminal is what makes it not executing.
 fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
     use chrono::Utc;
-    use orbit_core::application::automation::consumer_key;
+    use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::automation::{
         BatchAttempt, BatchState, CoverageBatch, SourceRevision,
     };
@@ -1367,7 +1367,7 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
             }
         },
         || {
-            orbit_core::application::automation::reset_auto_task(
+            orbit_core::app::automation::reset_auto_task(
                 &runtime,
                 &definition,
                 &request,

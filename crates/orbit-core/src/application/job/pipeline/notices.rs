@@ -141,7 +141,7 @@ impl OrbitRuntime {
                 .then(|| self.claude_worker_credential_warning())
                 .flatten(),
             task_pilot_warning: (kind == SubmissionKind::Drain)
-                .then(|| self.pilot_routine_warning())
+                .then(|| crate::app::port::JobAutomation(self).pilot_routine_warning())
                 .flatten(),
             required_validation_note: kind
                 .is_drain()

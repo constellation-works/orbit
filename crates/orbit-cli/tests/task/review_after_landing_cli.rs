@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use chrono::Utc;
-use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::{
     BatchAttempt, BatchState, CoverageBatch, Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK,
 };

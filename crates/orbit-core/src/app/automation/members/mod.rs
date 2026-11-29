@@ -10,8 +10,8 @@ pub(crate) use host::{evaluate, evaluate_with_cache};
 pub(crate) use stale::stale_tasks;
 
 use crate::OrbitRuntime;
-use crate::application::automation::PinOwner;
-use crate::application::automation::preparation::InstructionSnapshot;
+use crate::app::automation::PinOwner;
+use crate::app::automation::preparation::InstructionSnapshot;
 use chrono::{DateTime, Utc};
 use orbit_types::workflow::automation::{members::*, *};
 use std::cell::RefCell;
@@ -29,14 +29,14 @@ pub(crate) struct Host<'a> {
     /// The one policy this consumer observes, admits and fingerprints with
     /// [ORB-12745, ORB-13638].
     policy: PreparationPolicy,
-    incidents: RefCell<crate::application::automation::incidents::IncidentSession>,
+    incidents: RefCell<crate::app::automation::incidents::IncidentSession>,
     instructions: RefCell<BTreeMap<String, InstructionSnapshot>>,
     /// The pin namespace owner, resolved once [ORB-14164].
     owner: RefCell<Option<PinOwner>>,
     /// Resolve once per evaluation, best-effort fetching only outside dry
     /// runs, shared by page observation, reconciliation and admission.
     head: RefCell<Option<(String, SourceRevision)>>,
-    inspection_cache: Option<&'a crate::application::automation::SourceCache>,
+    inspection_cache: Option<&'a crate::app::automation::SourceCache>,
     /// One provider-hold scan per evaluation clock, shared by observation and
     /// admission. Observation replaces it when its clock differs.
     pilot_hold: RefCell<Option<PilotHoldCache>>,

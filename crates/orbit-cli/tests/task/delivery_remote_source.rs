@@ -15,7 +15,7 @@ use std::path::Path;
 use std::process::Command;
 
 use chrono::{Duration, Utc};
-use orbit_core::application::automation::evaluate_auto_task;
+use orbit_core::app::automation::evaluate_auto_task;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::workflow::automation::{
@@ -201,7 +201,7 @@ fn baseline_named_consumer(
 
 fn observed_commit(runtime: &orbit_core::runtime::OrbitRuntime) -> String {
     let consumer =
-        orbit_core::application::automation::consumer_key(runtime, "auto-task", CONSUMER).unwrap();
+        orbit_core::app::automation::consumer_key(runtime, "auto-task", CONSUMER).unwrap();
     runtime
         .sqlite_store()
         .unwrap()
@@ -432,8 +432,7 @@ fn named_consumer_state(
     runtime: &orbit_core::runtime::OrbitRuntime,
     name: &str,
 ) -> AutomationState {
-    let consumer =
-        orbit_core::application::automation::consumer_key(runtime, "auto-task", name).unwrap();
+    let consumer = orbit_core::app::automation::consumer_key(runtime, "auto-task", name).unwrap();
     runtime
         .sqlite_store()
         .unwrap()

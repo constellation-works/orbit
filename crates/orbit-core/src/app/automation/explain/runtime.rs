@@ -184,7 +184,7 @@ fn explain_automation_condition(
 
 /// Workspace and task conditions are the owner checkout's (§4).
 fn condition_ownership(rt: &OrbitRuntime) -> ExplainOwnership {
-    let ownership = crate::application::automation::resolve_delivery_ownership(rt, None);
+    let ownership = crate::app::automation::resolve_delivery_ownership(rt, None);
     let replica = rt.role().is_replica();
     ExplainOwnership {
         verdict: if replica {

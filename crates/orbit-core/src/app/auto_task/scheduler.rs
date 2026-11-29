@@ -1,13 +1,8 @@
 //! Core task lifecycle adapter and scheduler JSON projection.
 
-use crate::OrbitRuntime;
-use crate::application::task::{TaskAddParams, TaskListFilter};
 use chrono::{DateTime, Utc};
 use orbit_automation::auto_tasks::scheduler::{
     AutoTaskDispatch, BlockedCandidateProbe, ChangeProbe, InactivePluginSkip,
-};
-pub use orbit_automation::auto_tasks::scheduler::{
-    AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions,
 };
 use orbit_automation::condition::GuardVerdict;
 use orbit_common::OrbitError;
@@ -18,8 +13,14 @@ use orbit_types::workflow::{
 };
 use std::path::{Component, Path, PathBuf};
 
+use crate::OrbitRuntime;
+use crate::app::automation::SourceCache;
 use crate::app::plugin::InactivePlugin;
-use crate::application::automation::SourceCache;
+use crate::application::task::{TaskAddParams, TaskListFilter};
+
+pub use orbit_automation::auto_tasks::scheduler::{
+    AutoTaskFireReport, AutoTaskSchedulerOutcome, SchedulerOptions,
+};
 
 struct CachedDispatch<'a> {
     runtime: &'a OrbitRuntime,
@@ -33,7 +34,7 @@ impl AutoTaskDispatch for CachedDispatch<'_> {
         dry_run: bool,
         now: DateTime<Utc>,
     ) -> Result<orbit_types::workflow::automation::AutomationDiagnostic, OrbitError> {
-        crate::application::automation::evaluate_auto_task_with_cache(
+        crate::app::automation::evaluate_auto_task_with_cache(
             self.runtime,
             definition,
             dry_run,

@@ -836,7 +836,7 @@ pub(in crate::unit::admission) fn expiring_backlog_batches(
     runtime: &OrbitRuntime,
     backlog: &[&Task],
 ) -> BTreeMap<String, DateTime<Utc>> {
-    match crate::application::automation::expiring_frozen_batch_tasks(runtime, Utc::now()) {
+    match crate::app::automation::expiring_frozen_batch_tasks(runtime, Utc::now()) {
         Ok(mut expiring) => {
             expiring.retain(|task_id, _| backlog.iter().any(|task| task.id == *task_id));
             expiring

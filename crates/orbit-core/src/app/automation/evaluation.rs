@@ -1,7 +1,7 @@
 //! Delivery evaluation of auto-tasks and routines against this host.
 
 use crate::OrbitRuntime;
-use crate::application::automation::AutomationAutoTaskPort;
+use crate::app::automation::AutomationAutoTaskPort;
 use chrono::{DateTime, Utc};
 use orbit_automation::delivery::{self, ActionOutcome, DeliveryHost};
 use orbit_automation::{AutomationError, DeferredReason, automation_error_to_orbit};
@@ -245,13 +245,14 @@ pub(crate) fn evaluate_auto_task_with_cache(
             consumer: &consumer_key(runtime, "auto-task", &definition.name)?,
             epoch: &epoch,
             trigger: &trigger,
-            enabled: runtime.auto_task_enabled(definition),
+            enabled: super::auto_task_enabled(runtime, definition),
             dry_run,
             now,
         },
     )
 }
 
+#[cfg(feature = "test-support")]
 pub fn evaluate_routine(
     runtime: &OrbitRuntime,
     definition: &RoutineDefinition,

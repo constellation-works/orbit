@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::facts::{self, FactInputs, natural_id_order};
 use crate::OrbitRuntime;
-use crate::application::automation::AutomationAutoTaskPort;
+use crate::app::automation::AutomationAutoTaskPort;
 use crate::application::task::SYSTEM_ACTOR_LABEL;
 
 /// Longest rendering of one `{{subject.*}}` placeholder value.

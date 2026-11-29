@@ -490,12 +490,9 @@ fn list_keeps_delivery_schedules_independent_of_corrupt_time_cursors() {
 
             // Malformed trigger state is independent of malformed time cursors.
             for name in ["delivery", "disabled"] {
-                let consumer = orbit_core::application::automation::consumer_key(
-                    &fixture.runtime,
-                    "auto-task",
-                    name,
-                )
-                .unwrap();
+                let consumer =
+                    orbit_core::app::automation::consumer_key(&fixture.runtime, "auto-task", name)
+                        .unwrap();
                 fixture.runtime.sqlite_store().unwrap().with_transaction(|tx| {
                     tx.connection().execute(
                         "INSERT INTO automation_consumers (consumer, generation, state_json) VALUES (?1, 1, ?2)",

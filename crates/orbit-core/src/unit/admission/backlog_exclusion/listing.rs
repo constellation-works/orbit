@@ -543,6 +543,6 @@ pub(super) fn active_pilot_preparations(
     runtime: &OrbitRuntime,
     action: &str,
 ) -> Result<BTreeMap<String, std::collections::BTreeSet<String>>, PassError> {
-    crate::application::automation::preparation::active_task_pilot_preparations(runtime)
+    crate::app::automation::active_task_pilot_preparations(runtime)
         .map_err(|error| PassError::store(action, "read active pilot preparations", error))
 }

@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
+use orbit_core::app::automation::{consumer_key, evaluate_routine};
 use orbit_core::app::notice::{
     NoticeCaller, NoticePostRequest, NoticeSelector, close_notice, post_notice,
 };
-use orbit_core::application::automation::{consumer_key, evaluate_routine};
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::with_notice_post_time;

@@ -31,7 +31,7 @@ use orbit_engine::DispatchError;
 use orbit_types::task::{Task, declares_no_footprint, footprint_rule_applies};
 
 use crate::OrbitRuntime;
-use crate::application::automation::preparation::FootprintPilots;
+use crate::app::automation::FootprintPilots;
 
 use super::auto_admission::{
     AdmissionConflict, ConflictProvenance, DeferralReason, DeferredAdmission,

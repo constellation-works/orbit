@@ -5,8 +5,8 @@
     "env_global_accessor_calls": 50,
     "env_process_env_method_calls": 502,
     "from_kernel_ref_uses": 0,
-    "impl_orbit_runtime_files": 213,
-    "orbit_runtime_ref_param_fns": 1726,
+    "impl_orbit_runtime_files": 211,
+    "orbit_runtime_ref_param_fns": 1731,
     "runtime_top_level_modules_outside_layers": 2,
     "worker_or_owner_reads": 18
   }

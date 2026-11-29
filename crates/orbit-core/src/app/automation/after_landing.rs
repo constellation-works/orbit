@@ -21,8 +21,8 @@ use serde::Serialize;
 
 use super::{AutomationReviewPort, inspect};
 use crate::OrbitRuntime;
+use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
-use crate::application::automation::AutomationAutoTaskPort;
 use crate::application::job::crew_pools::seeded_crew_ticket;
 use orbit_types::task::TaskOsRequirement;
 use orbit_types::workflow::ReviewCrewPoolMember;
@@ -37,15 +37,6 @@ const BLOCKING_STATES: &[&str] = &[
     "needs_attention",
     "retry_deadline_expired",
 ];
-
-impl OrbitRuntime {
-    /// Whether `definition` is enabled here: its own `enabled` flag. Every
-    /// delivery evaluation, inspection and listing reads this rather than
-    /// the raw field, so they cannot disagree.
-    pub fn auto_task_enabled(&self, definition: &AutoTaskDefinition) -> bool {
-        definition.enabled
-    }
-}
 
 /// The positive-weight `workflow.purpose_crews.review` members a review task
 /// minted for `definition` may carry, and the members that are excluded: by
@@ -246,6 +237,13 @@ impl AfterLandingHealth {
     }
 }
 
+/// Whether `definition` is enabled here: its own `enabled` flag. Every
+/// delivery evaluation, inspection and listing reads this rather than
+/// the raw field, so they cannot disagree.
+pub fn auto_task_enabled(_rt: &OrbitRuntime, definition: &AutoTaskDefinition) -> bool {
+    definition.enabled
+}
+
 /// The crews a review task minted for `definition` is drawn from instead of
 /// the template's crew: `workflow.purpose_crews.review`, when this is the
 /// after-landing consumer and the crew is set. Empty otherwise.
@@ -422,7 +420,7 @@ pub(crate) fn after_landing_health(
 ) -> Result<Option<AfterLandingHealth>, OrbitError> {
     let definition = after_landing_definition(runtime)?;
     let requested = match &definition {
-        Some(definition) => runtime.auto_task_enabled(definition),
+        Some(definition) => auto_task_enabled(runtime, definition),
         None => false,
     };
     if !requested {
@@ -474,7 +472,7 @@ pub(crate) fn after_landing_health(
         return Ok(Some(health));
     };
     health.present = true;
-    health.enabled = runtime.auto_task_enabled(&definition);
+    health.enabled = auto_task_enabled(runtime, &definition);
     health.branch = Some(declared.branch.clone());
     if declared.coverage != CoverageClass::LandedCodeReviewV1 {
         health.problems.push(format!(

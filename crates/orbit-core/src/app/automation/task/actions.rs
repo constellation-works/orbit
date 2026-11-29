@@ -1,9 +1,8 @@
 //! Task/job adapters retain existing creation and evidence provenance boundaries.
 
 use crate::OrbitRuntime;
+use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::Source;
-use crate::application::automation::AutomationAutoTaskPort;
-use crate::application::automation::COVERAGE_ARTIFACT;
 use crate::runtime::run_input::recorded_task_ids;
 use chrono::{DateTime, Utc};
 use orbit_automation::{
@@ -38,9 +37,7 @@ pub(crate) fn mint(
     // [ORB-13896] After-landing review is reviewed by `workflow.purpose_crews.review`,
     // one crew drawn per batch when it is a pool [ORB-15195], from the members
     // whose executor can run under the task's `os:` tags.
-    if let Some(crew) =
-        crate::application::automation::minted_review_crew(runtime, definition, attempt)?
-    {
+    if let Some(crew) = crate::app::automation::minted_review_crew(runtime, definition, attempt)? {
         params.crew = Some(crew);
         params.crew_source = Some(CrewSource::Other(orbit_config::REVIEW_CREW_KEY.to_string()));
     }
@@ -246,7 +243,7 @@ pub(crate) fn accepted_action_coverage(
     };
     let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
     let store = runtime.sqlite_store()?;
-    let result = crate::application::automation::for_each_workspace_consumer_state(
+    let result = crate::app::automation::for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
             store
@@ -515,7 +512,7 @@ pub(crate) fn has_open_delivery_batch_attempt(
     };
     let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
     let store = runtime.sqlite_store()?;
-    let found = crate::application::automation::for_each_workspace_consumer_state(
+    let found = crate::app::automation::for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
             store

@@ -49,7 +49,7 @@ pub(crate) use admission_port::OPERATOR_READINESS_OVERRIDE_INPUT;
 pub use agent::{AgentInvokeResult, agent_invoke_result};
 pub(crate) use auto_concurrency_port::JobAutoConcurrencyPort;
 pub(crate) use auto_task_port::JobAutoTaskPort;
-pub(in crate::application) use automation_port::JobAutomationPort;
+pub(crate) use automation_port::JobAutomationPort;
 pub use catalog::CatalogReferenceLayer;
 pub(crate) use catalog::{DEFAULT_JOB_FILES, seed_default_jobs};
 pub use catalog::{JobCatalogEntry, JobCatalogFilter, job_catalog_to_json_with_last_run};
