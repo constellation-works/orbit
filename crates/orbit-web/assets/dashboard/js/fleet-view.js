@@ -129,17 +129,71 @@ function pullOutcomeUnknown(error) {
   return status === 408 || status === 429 || status >= 500;
 }
 
+// An accepted start is a bounded run: the window closes, or the run fails or
+// is stopped, and it settles. While it is `started` the control reads the run
+// through the same forward and, once it is no longer live, turns the phase to
+// `settled`: the result stays as a receipt and Start returns, with no page
+// reload. A failed read leaves the phase as it was and the next poll retries;
+// the poll ends when the render it serves leaves the page, and the next render
+// of a `started` phase resumes it. A render also reads at once, so reopening
+// readiness or Reload does not wait for the next poll.
+const PULL_LIVE_STATES = new Set(['pending', 'running', 'retrying']);
+const PULL_POLL_MS = 15000;
+
+async function readPullRun(target, workspaceId, runId) {
+  const detail = await fetchJson(`/api/on/${encodeURIComponent(target.machine_id)}/runs/${encodeURIComponent(runId)}?workspace=${encodeURIComponent(workspaceId)}`);
+  const run = detail?.run || detail;
+  return typeof run?.state === 'string' && run.state ? run.state : null;
+}
+
+function watchPull(state, target, workspaceId) {
+  const runId = state.result?.run_id;
+  const attempt = state.attempt;
+  const current = () => state.phase === 'started' && state.attempt === attempt;
+  const refresh = async () => {
+    if (!runId || state.reading || !current()) return;
+    state.reading = true;
+    try {
+      const seen = await readPullRun(target, workspaceId, runId);
+      if (!current() || !seen) return;
+      if (PULL_LIVE_STATES.has(seen)) {
+        if (state.live !== seen) { state.live = seen; state.show(); }
+      } else {
+        Object.assign(state, { phase: 'settled', ended: seen });
+        state.show();
+      }
+    } catch (error) {
+      console.error(error);
+    } finally {
+      state.reading = false;
+    }
+  };
+  if (state.watching === attempt) { refresh(); return; }
+  state.watching = attempt;
+  const poll = async () => {
+    await refresh();
+    if (state.watching !== attempt) return;
+    // The latest render owns the node; once it left the page, stop polling.
+    if (!current() || !state.body?.isConnected) { state.watching = null; return; }
+    setTimeout(poll, PULL_POLL_MS);
+  };
+  poll();
+}
+
 function pullStart(target, workspaceId, selector, register) {
   const key = `${target.machine_id}\u0000${workspaceId}`;
   const state = pulls.get(key) || { phase: 'idle' };
   pulls.set(key, state);
   const body = el('div', { class: 'fleet-pull', 'aria-live': 'polite' });
+  state.body = body;
   const reason = register?.authorized !== true
     ? `Read-only: ${register?.reason || 'starting a pull drain requires the operator session'}`
     : selector ? '' : "The owner's selector is unavailable, so the pull cannot start from here.";
   const start = () => {
+    // One submission at a time: a pending start cannot be repeated by a second click.
+    if (state.phase === 'starting') return;
     const attempt = (state.attempt || 0) + 1;
-    Object.assign(state, { attempt, phase: 'starting', error: null, result: null });
+    Object.assign(state, { attempt, phase: 'starting', error: null, result: null, live: null, ended: null });
     state.show();
     requestJson(`/api/on/${encodeURIComponent(target.machine_id)}/workflows/auto?workspace=${encodeURIComponent(workspaceId)}`, 'POST', { for_duration: PULL_WINDOW, pull: selector })
       .then(result => { if (state.attempt === attempt) Object.assign(state, { phase: 'started', result }); })
@@ -155,24 +209,39 @@ function pullStart(target, workspaceId, selector, register) {
     if (selector) nodes.push(el('p', { text: 'Registering does not start a drain. Run this on the host, or use Start:' }), el('code', { text: `orbit run auto --pull ${shellArg(selector)} --for ${PULL_WINDOW}` }));
     if (reason) nodes.push(el('p', { class: 'muted', text: reason }));
     if (state.error && state.phase !== 'unknown') nodes.push(el('p', { class: 'fleet-membership-conflict', text: `Not started: ${state.error}` }));
-    if (state.phase === 'unknown') {
+    const runId = state.result?.run_id;
+    const acknowledge = () => {
       const history = el('a', { text: `Run history on ${target.name}` });
       history.href = runsHref({ host: target.name, workspace: workspaceId });
-      const acknowledge = fleetButton('I checked, start again', `Allow another pull start on ${target.name} after checking its run history`, () => {
+      const button = fleetButton('I checked, start again', `Allow another pull start on ${target.name} after checking its run history`, () => {
         Object.assign(state, { phase: 'idle', error: null });
         state.show();
       });
+      return [history, button];
+    };
+    if (state.phase === 'unknown') {
+      const [history, button] = acknowledge();
       nodes.push(
         el('p', { class: 'fleet-membership-conflict', role: 'alert', text: `Outcome unknown: ${state.error}. ${target.name} may have started the pull; this request was not retried.` }),
         el('p', {}, ['Check ', history, ' before starting again; a second start queues another window behind the first.']),
-        acknowledge,
+        button,
       );
     } else if (state.phase === 'started') {
-      const runId = state.result?.run_id;
       const link = runId ? el('a', { text: runId }) : null;
       if (link) link.href = runHref(runId, { host: target.name, workspace: workspaceId });
-      nodes.push(el('p', {}, [`Run ${runId ? '' : '(no run id) '}${state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]));
+      nodes.push(el('p', {}, [`Run ${runId ? '' : '(no run id) '}${state.live || state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]));
+      if (runId) watchPull(state, target, workspaceId);
+      else {
+        // Without a run id the run cannot be read, so it cannot be seen to settle.
+        const [history, button] = acknowledge();
+        nodes.push(el('p', {}, ['Its end cannot be read here. Check ', history, ' before starting again.']), button);
+      }
     } else {
+      if (state.phase === 'settled') {
+        const link = runId ? el('a', { text: runId }) : null;
+        if (link) link.href = runHref(runId, { host: target.name, workspace: workspaceId });
+        nodes.push(el('p', {}, [`Last run${runId ? ' ' : ''}`, link, ` ${state.ended === 'success' ? 'finished' : state.ended}. It is no longer pulling.`]));
+      }
       const button = fleetButton(state.phase === 'starting' ? 'Starting…' : `Start pulling (${PULL_WINDOW})`, `Start a pull drain on ${target.name}`, start);
       button.disabled = Boolean(reason) || state.phase === 'starting';
       nodes.push(button);
