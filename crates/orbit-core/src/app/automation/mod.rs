@@ -79,10 +79,11 @@ use serde_json::Value;
 
 use super::exec::{self, App, Operation};
 use super::tool_call;
-pub use super::tool_call::Input;
 use crate::Core;
 use crate::OrbitRuntime;
+use evaluation::{auto_task_action_liveness, auto_task_admission_deferral};
 
+pub use super::tool_call::Input;
 pub(crate) use after_landing::{
     AfterLandingHealth, after_landing_health, after_landing_switch, auto_task_enabled,
     minted_review_crew, review_crew_overrides_definition,
@@ -96,7 +97,6 @@ pub(crate) use condition::{
 pub(crate) use consumer_states::for_each_workspace_consumer_state;
 pub(crate) use deadline::expiring_frozen_batch_tasks;
 pub(crate) use direct::record_direct_landing_intent;
-use evaluation::{auto_task_action_liveness, auto_task_admission_deferral};
 pub(crate) use evaluation::{evaluate_auto_task_with_cache, evaluate_routine_with_cache};
 pub(crate) use inspect::{
     delivery_ownership_refusal, inspect_auto_task, inspect_auto_task_with_open_instance,
@@ -120,16 +120,6 @@ pub(crate) use review_port::AutomationReviewPort;
 pub(crate) use source_cache::SourceCache;
 pub(crate) use stall::stalled_minutes;
 pub(crate) use task::{TaskPort, accepted_action_coverage};
-
-#[cfg(not(feature = "test-support"))]
-pub(crate) use evaluation::evaluate_auto_task;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use pins::release_unreferenced_attempt_pins;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use reset::reset_auto_task;
-#[cfg(not(feature = "test-support"))]
-pub(crate) use stall::stalled_consumers;
-
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use condition::{
     ConditionChainLink, ConditionEnablePreview, ConditionFireView, ConditionListing,
@@ -139,6 +129,14 @@ pub use explain::{AutomationExplain, ConditionExplain, JobStepsExplain, explain_
 pub use pins::AttemptPinCleanup;
 pub use projection::automation_summary;
 
+#[cfg(not(feature = "test-support"))]
+pub(crate) use evaluation::evaluate_auto_task;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pins::release_unreferenced_attempt_pins;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use reset::reset_auto_task;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use stall::stalled_consumers;
 // Fixture re-exports: what integration fixtures drive directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

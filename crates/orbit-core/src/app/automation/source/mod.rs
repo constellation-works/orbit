@@ -9,9 +9,17 @@ mod revision;
 #[cfg(feature = "test-support")]
 pub(crate) mod test_support;
 
+use chrono::{DateTime, Utc};
+use orbit_automation::{AutomationError, delivery::digest};
+use orbit_common::Env;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+use crate::app::automation::SourceCache;
+
 pub(crate) use clock::BudgetClock;
-#[cfg(feature = "test-support")]
-pub use clock::SOURCE_ELAPSED_ENV;
 pub(crate) use command::{LISTING_LIMIT, OUTPUT_LIMIT};
 #[cfg(test)]
 pub(crate) use command::{arm_canonical_signature_deadline, clear_canonical_signature_deadline};
@@ -20,14 +28,8 @@ pub(crate) use revision::RemoteObservation;
 #[cfg(test)]
 pub(crate) use revision::{arm_expire_source_after_next_head, clear_expired_source};
 
-use crate::app::automation::SourceCache;
-use chrono::{DateTime, Utc};
-use orbit_automation::{AutomationError, delivery::digest};
-use orbit_common::Env;
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+#[cfg(feature = "test-support")]
+pub use clock::SOURCE_ELAPSED_ENV;
 
 /// Overall budget for every git and provider command one source pass runs.
 pub(crate) const SOURCE_DEADLINE: Duration = Duration::from_secs(30);

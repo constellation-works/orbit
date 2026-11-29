@@ -7,11 +7,10 @@
 //! Drain start and every local admission pass report that, naming the
 //! workspace, the machine and the fix.
 
-use std::path::{Path, PathBuf};
-
 use orbit_automation::routines::loader::declared_routine_names;
 use orbit_common::protocol::yaml::parse_routine_yaml;
 use orbit_types::workflow::automation::members::StateTriggerKind;
+use std::path::{Path, PathBuf};
 
 use crate::OrbitRuntime;
 

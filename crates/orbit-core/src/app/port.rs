@@ -4,6 +4,27 @@
 //! and the higher app implementing it. Each binding exposes the implementor
 //! under its port name and asserts at compile time that it satisfies the trait.
 
+use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
+use crate::app::resident::ResidentRoutineStatusPort;
+use crate::app::review::{
+    ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
+};
+use crate::app::{agent, codebase};
+use crate::application::job::{
+    JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
+    JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
+};
+use crate::application::tag_instructions::TagInstructionExperimentPort;
+use crate::application::task::{
+    TaskAutomationPort, TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort,
+    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
+    TaskSweepFilingPort, TaskWorkspaceAutoPort,
+};
+use crate::unit::distributed::{
+    DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
+};
+use crate::unit::landing;
+
 pub(crate) use super::auto_task::{
     AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
     JobPort as JobAutoTask,
@@ -24,32 +45,12 @@ pub(crate) use super::review::{
     AutomationPort as AutomationReview, JobPort as JobReview, TaskPort as TaskReview,
 };
 pub(crate) use super::routine::ResidentRoutineStatus;
-use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
-use crate::app::resident::ResidentRoutineStatusPort;
-use crate::app::review::{
-    ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
-};
-use crate::app::{agent, codebase};
-use crate::application::job::{
-    JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
-    JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
-};
-use crate::application::tag_instructions::TagInstructionExperimentPort;
-use crate::application::task::{
-    TaskAutomationPort, TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort,
-    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
-    TaskSweepFilingPort, TaskWorkspaceAutoPort,
-};
 pub(crate) use crate::unit::admission::{
     DistributedPort as DistributedAdmission, JobPort as JobAdmission,
-};
-use crate::unit::distributed::{
-    DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
 };
 pub(crate) use crate::unit::distributed::{
     JobPort as JobDrain, ReviewPort as ReviewDistributed, TaskPort as TaskDistributed,
 };
-use crate::unit::landing;
 pub(crate) use crate::unit::landing::ReviewPort as ReviewLandingDispatch;
 pub(crate) use crate::unit::pull_drain::JobPort as JobPullSettlement;
 pub(crate) use crate::unit::sweep_filing::TaskPort as TaskSweepFiling;
