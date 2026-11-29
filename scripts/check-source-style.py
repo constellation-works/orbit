@@ -61,7 +61,10 @@ printed as file:line: rule: message, and any breach exits 1.
   group a blank line splits are each reported. A comment inside a group does
   not split it.
 
-Fixes (`--fix`): each file-scope use block is rewritten into the R27 groups,
+Fixes (`--fix`): each PATH is a file, or a directory that stands for the `.rs`
+files `tracked_sources()` selects beneath it (tracked or new, not ignored, not
+under `target/`). A PATH that is neither exits 2 with a one-line error naming
+it, before any file is rewritten. Each file-scope use block is rewritten into the R27 groups,
 in order, one blank line apart, each group sorted as rustfmt (style edition
 2024) sorts a run; each item keeps its comments and attributes. A block with
 a comment that a blank line parts from every item is left alone and named on
@@ -1415,6 +1418,32 @@ def tracked_sources():
     )
 
 
+def fix_paths(operands):
+    """Expand the `--fix` operands into the files to rewrite.
+
+    Returns (paths, None), or (None, the first operand that is neither a file
+    nor a directory). A file operand stands for itself. A directory stands for
+    the sources `tracked_sources()` selects beneath it, so an ignored file or
+    one under `target/` is never rewritten through a directory.
+    """
+    paths = []
+    tracked = None
+    for operand in operands:
+        if os.path.isfile(operand):
+            paths.append(operand)
+        elif os.path.isdir(operand):
+            if tracked is None:
+                tracked = tracked_sources()
+            root = os.path.abspath(operand)
+            paths.extend(
+                path for path in tracked
+                if os.path.commonpath([os.path.abspath(path), root]) == root
+            )
+        else:
+            return None, operand
+    return paths, None
+
+
 def configured_width():
     """The max_width rustfmt.toml sets, or None when it sets none."""
     if not os.path.exists("rustfmt.toml"):
@@ -1436,7 +1465,11 @@ def main():
             print(f"source-style fix: unknown option {unknown[0]}; the one option is --mod-block",
                   file=sys.stderr)
             return 2
-        paths = [arg for arg in sys.argv[2:] if not arg.startswith("--")] or tracked_sources()
+        operands = [arg for arg in sys.argv[2:] if not arg.startswith("--")]
+        paths, stray = fix_paths(operands) if operands else (tracked_sources(), None)
+        if stray is not None:
+            print(f"source-style fix: not a file or directory: {stray}", file=sys.stderr)
+            return 2
         return fix_files(paths, "--mod-block" in options)
     breaches = []
 
