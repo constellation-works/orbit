@@ -369,12 +369,15 @@ function registerForm(target, owner, source, workspaceId, register) {
     const done = await request(false);
     let report = null;
     let reportError = null;
+    let reportCode = null;
     try {
       report = await fetchJson(forward(`workspaces/${encodeURIComponent(workspaceId)}/replica-readiness`));
     } catch (error) {
       reportError = error.message || 'Readiness unavailable';
+      // The typed code decides whether the pull command and Start are withheld.
+      reportCode = error.code || null;
     }
-    return { phase: 'done', done, report, reportError };
+    return { phase: 'done', done, report, reportError, reportCode };
   });
   const input = (label, field, placeholder) => {
     const node = el('input', { type: 'text', class: 'settings-input', 'aria-label': label, placeholder });
@@ -410,7 +413,9 @@ function registerForm(target, owner, source, workspaceId, register) {
     if (state.phase === 'done') {
       nodes.push(el('p', { text: state.done.outcome === 'registered' ? `Registered ${state.done.root}${state.done.host_entry_added ? `, with a host entry for ${owner.name}` : ''}.` : `${state.done.root} was already registered.` }));
       nodes.push(state.report ? readinessReport(state.report) : el('p', { class: 'fleet-membership-conflict', text: state.reportError }));
-      nodes.push(pullStart(target, workspaceId, state.report?.pull_selector || `${owner.machine_id}/${workspaceId}`, register));
+      // The target's typed refusal of the workspace would refuse its start the
+      // same way, so the command and Start are withheld, as in the replica cell.
+      if (!PULL_WITHHELD_CODES.has(state.reportCode)) nodes.push(pullStart(target, workspaceId, state.report?.pull_selector || `${owner.machine_id}/${workspaceId}`, register));
     }
     if (state.root !== null && state.phase !== 'done') {
       const reviewed = state.phase === 'review' && state.plan;

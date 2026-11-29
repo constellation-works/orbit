@@ -83,7 +83,8 @@ host's SSH target for it.
 
 Registration does not start work. After it completes, use **Start pulling
 (1h)** below the readiness report to explicitly start a one-hour pull on the
-replica. For an existing replica, expand its **replica** cell in the same
+replica, unless that report is refused with a typed code (see below). For an
+existing replica, expand its **replica** cell in the same
 table; its readiness report has the same button. On a row with an ownership
 conflict, expanding the replica cell still shows its readiness report, but Fleet
 withholds the pull command and **Start pulling (1h)** until you resolve the owner
