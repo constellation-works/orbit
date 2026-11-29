@@ -221,17 +221,18 @@ impl<H: ?Sized> PollDriver<'_, H> {
                 return Ok(RedBaseStep::Deferred);
             }
         };
-        let Some(reason) = reason else {
+        let Some((reason, evidence)) = reason else {
             return Ok(RedBaseStep::Clear);
         };
-        let mut record = PrAutoFixBaseRed::for_failed_head(
+        let mut record = evidence.unwrap_or(PrAutoFixBaseRed::for_failed_head(
             status
                 .head_sha
                 .clone()
                 .ok_or_else(|| stopped(self.pr_number, "missing failed head"))?,
             reason.clone(),
-        );
-        if let Some(base) = input_string_field(self.input, "base")
+        ));
+        if record.landed_base.is_none()
+            && let Some(base) = input_string_field(self.input, "base")
             && let Ok((_, branch, tip)) = auto_fix::resolve_base(
                 self.host,
                 Path::new(self.workspace_path),

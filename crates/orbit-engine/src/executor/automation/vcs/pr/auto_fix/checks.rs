@@ -118,7 +118,7 @@ pub(in crate::executor::automation::vcs::pr) fn red_base_wait<
     pull: AutoFixPull<'_>,
     failed: &[(Option<String>, String)],
     deadline_ms: Option<u64>,
-) -> Result<Option<String>, Box<DeferredLogRead>> {
+) -> Result<Option<(String, Option<PrAutoFixBaseRed>)>, Box<DeferredLogRead>> {
     let AutoFixPull {
         auto_fix,
         input,
@@ -142,9 +142,12 @@ pub(in crate::executor::automation::vcs::pr) fn red_base_wait<
         deadline_ms,
     ) {
         Ok(Some(evidence)) if evidence["path"] == "known_red_base" => {
-            return Ok(Some(format!(
-                "base_red: required failures also fail on current base {}, so no repair agent runs",
-                evidence["landed_base"]
+            return Ok(Some((
+                format!(
+                    "base_red: required failures also fail on current base {}, so no repair agent runs",
+                    evidence["landed_base"]
+                ),
+                PrAutoFixBaseRed::from_base_tip_evidence(&evidence),
             )));
         }
         Ok(Some(evidence))
@@ -164,15 +167,15 @@ pub(in crate::executor::automation::vcs::pr) fn red_base_wait<
         failed,
         deadline_ms,
     ) {
-        Ok(hold) => Ok(hold),
+        Ok(hold) => Ok(hold.map(|reason| (reason, None))),
         Err(CheckReadGap::Deferred(deferred)) => Err(deferred),
         Err(CheckReadGap::Unavailable(gap)) => {
             Ok(recorded_base_red(host, auto_fix, head).then(|| {
                 tracing::warn!(pr_number, head, %gap, "auto-fix kept the recorded base_red hold");
-                format!(
+                (format!(
                     "base_red: head {head} was recorded failing as its base does, and this poll \
                  could not read the base evidence again, so no repair agent runs on this poll"
-                )
+                ), None)
             }))
         }
     }
