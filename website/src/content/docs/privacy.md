@@ -116,9 +116,11 @@ under their own terms.
   SSH sweep used by `orbit doctor`. Separately, it runs a read-only admission
   preflight with the replica's owner: it first asks whether the owner admits this
   replica, then, if the response is compatible, sends a second probe to exchange
-  protocol fingerprints. A remote owner's probes use separate SSH sessions. If
-  the first response is incompatible or refuses the request, the preflight stops
-  there. Its other rows read local state only.
+  protocol fingerprints. A remote owner's probes use separate SSH sessions. An
+  error from the first call, or an incompatible first response, stops the
+  preflight there. A response that refuses admission is compatible, so the
+  second probe still runs, and the refusal is reported after it. Its other rows
+  read local state only.
 
 ## Local servers
 
