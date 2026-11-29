@@ -2,7 +2,8 @@
 //! Incidents reads them [ORB-15517].
 //!
 //! A local provider capacity, usage-limit or unavailability hold, a busy-footprint
-//! hold, or a claimed leaf's usage limit, ends `held`, and a CI sweep whose only
+//! hold, a pilot's Git object link escape, or a claimed leaf's usage limit,
+//! ends `held`, and a CI sweep whose only
 //! gaps were run-scoped retryable errors ends `success`.
 //! Neither leaves a failed run behind, so each records one
 //! [`RUN_DEFERRED_SURFACE`] audit row, which the incident classifier lists
@@ -43,9 +44,8 @@ impl OrbitRuntime {
         log_best_effort("record run deferral", run_id.unwrap_or_default(), result);
     }
 
-    /// Record a provider capacity, usage-limit, unavailability or
-    /// busy-footprint deferral; every other hold already names its own
-    /// resumption.
+    /// Record deferrals for local provider conditions, busy footprints and
+    /// pilot sandbox setup blocked on Git object links.
     pub(crate) fn record_held_deferral(
         &self,
         run: &JobRun,
@@ -56,6 +56,7 @@ impl OrbitRuntime {
             held @ (HeldFailure::ProviderCapacity
             | HeldFailure::ProviderLimit
             | HeldFailure::ProviderUnavailable
+            | HeldFailure::GitObjectLinkEscape
             | HeldFailure::FootprintUnavailable),
         ) = held
         {

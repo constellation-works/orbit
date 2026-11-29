@@ -445,10 +445,14 @@ fn metadata_entry_refusal(path: &Path, refused: RefusedEntry) -> OrbitError {
                 .to_string()
         }
     };
-    OrbitError::PolicyDenied(format!(
+    let message = format!(
         "Git protection refuses symlink, special-file or hard-linked metadata entry `{}`{remedy}",
         path.display()
-    ))
+    );
+    match refused {
+        RefusedEntry::ObjectEscape => OrbitError::GitObjectLinkEscape(message),
+        RefusedEntry::Alias | RefusedEntry::Special => OrbitError::PolicyDenied(message),
+    }
 }
 
 fn scan_git_tree(

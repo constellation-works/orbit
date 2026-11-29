@@ -20,6 +20,9 @@ pub enum OrbitError {
     /// Filesystem-scoping policy refused the requested operation.
     #[error("policy denied: {0}")]
     PolicyDenied(String),
+    /// Git protection found an object inode with a name outside its store.
+    #[error("policy denied: {0}")]
+    GitObjectLinkEscape(String),
     /// A plugin callback selected a checkout its backend sandbox does not cover.
     #[error("{0}")]
     CallbackWorkspaceOutsideSandbox(String),

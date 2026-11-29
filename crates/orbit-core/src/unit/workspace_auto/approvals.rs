@@ -44,7 +44,9 @@
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskStatus};
-use orbit_types::workflow::{DrainHoldFinding, DrainWaitingTask};
+use orbit_types::workflow::{
+    DrainHoldFinding, DrainWaitingTask, GIT_OBJECT_LINK_ESCAPE_ERROR_CODE,
+};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -317,6 +319,7 @@ pub(super) fn approval_snapshot(
             && held_classification(entry).is_none()
             && let Some(pilot) = pilots.iter().find(|pilot| {
                 !pilot.is_live()
+                    && !pilot.git_object_link_escape
                     && pilot.task_ids.contains(&task.id)
                     && entry.at >= pilot.submitted_at
             })
@@ -355,6 +358,7 @@ pub(super) fn approval_snapshot(
         }
         if let Some(run_id) = pilots.iter().find_map(|pilot| {
             (!pilot.is_live()
+                && !pilot.git_object_link_escape
                 && pilot.task_ids.contains(&task.id)
                 && changed_at.is_none_or(|at| pilot.submitted_at > at))
             .then_some(pilot.run_id.as_str())
@@ -372,6 +376,24 @@ pub(super) fn approval_snapshot(
             id: task.id,
             crew: normalized_task_crew(task.crew.as_deref()),
         });
+    }
+    if !snapshot.candidates.is_empty()
+        && pilots.iter().any(|pilot| pilot.git_object_link_escape)
+        && let Err(error @ OrbitError::GitObjectLinkEscape(_)) = runtime.check_git_protection()
+    {
+        let detail = error.to_string();
+        snapshot.held.extend(
+            snapshot
+                .candidates
+                .drain(..)
+                .map(|candidate| DrainWaitingTask {
+                    task_id: candidate.id,
+                    reason: Some(GIT_OBJECT_LINK_ESCAPE_ERROR_CODE.into()),
+                    detail: Some(detail.clone()),
+                    blocked_by: Vec::new(),
+                    findings: Vec::new(),
+                }),
+        );
     }
     Ok(snapshot)
 }

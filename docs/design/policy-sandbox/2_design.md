@@ -423,6 +423,16 @@ inode's link count. If several inodes have names outside the store, the first
 one reported comes from hash-map iteration, so its selection is not ordered by
 traversal and may vary.
 
+The sandbox reports a verified object-store link escape as a typed refusal.
+Task-pilot records it as `git_object_link_escape` and holds the run before
+provider launch. The run diagnostic carries the refused path and its remedy.
+A scheduled pilot keeps its batch pending while a read-only scan of the
+registered checkout still reports the escape. When it clears, the routine
+releases the unfinished members for fresh admission without spending retry
+budget. A drain whose pilot encountered the hold reports the checkout remedy
+and leaves the proposals eligible after repair. Other metadata refusals keep
+their existing failure classification.
+
 Host Git operations can remove a transient entry such as `maintenance.lock`
 between directory enumeration and inspection. Preparation restarts the whole
 metadata scan on a descendant `NotFound`, with at most three attempts, and

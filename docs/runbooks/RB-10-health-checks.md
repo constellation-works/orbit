@@ -97,6 +97,16 @@ to stderr; when a check fails they write the one-line count to stderr.
 | `worktree-reclaim` | Bytes reclaimable from kept run worktrees and host validation output | `warning` above 10 GiB or when inspection fails; otherwise `ok`. Inspect `orbit gc worktrees --reclaim`; to reclaim the declared output, run `ORBIT_OPERATOR=1 orbit gc worktrees --reclaim --confirm`. `skipped` outside a Git checkout. |
 | `routine-freshness` | Enabled cron routines whose last success — or first observation, when none has succeeded — is older than three times that routine's schedule interval | `warning` naming each stale routine; `ok` otherwise, including when no enabled cron routine is scheduled; `skipped` when this host has no machine identity. Inspect `orbit routine list` and run `orbit clock tick`. |
 
+A sandboxed task-pilot run stops as `held` with the code
+`git_object_link_escape` when a Git object has a hard link outside the
+protected object store. Look at the run diagnostic for the affected object and
+the repair to make on that host. For objects shared with a local clone,
+remove the clone or recreate it with `--no-hardlinks`. Run `orbit doctor` to
+confirm the repair. Scheduled pilots and drains that encountered the hold
+wait for the link escape to clear before trying to pilot again. For an
+explicit pilot, rerun it after repairing the checkout. Orbit leaves the
+Git objects and their links in place.
+
 The skills check also scans symlinks directly under `.agents/skills` and `.claude/skills`
 beside the selected global root (`~/.orbit` by default, or the root selected with
 `--root` / `ORBIT_ROOT`). A missing link target produces a warning naming the link

@@ -326,6 +326,9 @@ pub fn execute_job_with_resume(
             // neither final recovery nor the failure handoff may touch it.
             // Finalization holds the run for a later admission.
             Err((error @ DispatchError::FootprintUnavailable(_), _, _)) => return Err(error),
+            // The host refused sandbox setup before the pilot could start.
+            // Retry and recovery cannot repair the host checkout.
+            Err((error @ DispatchError::GitObjectLinkEscape(_), _, _)) => return Err(error),
             // A fresh claim can retry against the new primary baseline.
             // There is no checkout repair or failure handoff to run.
             Err((error @ DispatchError::ClaimedPrimaryCheckoutMoved { .. }, _, code)) => {

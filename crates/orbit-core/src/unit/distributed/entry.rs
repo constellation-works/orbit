@@ -190,22 +190,6 @@ pub fn drain_entry_admission(
     Ok(decision)
 }
 
-/// Run the sandbox's Git protection scan on the registered checkout, as
-/// every leaf would at launch. `orbit doctor` reports the refusal.
-/// Hosts other than Linux and macOS report the scan as unavailable.
-pub fn check_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        crate::runtime::git_sandbox::scan_checkout(&rt.paths().repo_root)
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        Err(OrbitError::CapabilityRefused(
-            "Git protection scan is only available on Linux and macOS".to_string(),
-        ))
-    }
-}
-
 /// Refuse a drain on a host whose Git protection would fail every leaf
 /// into `blocked`. Only an executor with an OS sandbox this host can apply
 /// runs the scan, so a host without one is never held for it.
@@ -218,11 +202,13 @@ pub fn preflight_git_protection(rt: &OrbitRuntime) -> Result<(), OrbitError> {
     if !sandboxed {
         return Ok(());
     }
-    check_git_protection(rt).map_err(|error| match error {
-        OrbitError::PolicyDenied(reason) => OrbitError::PolicyDenied(format!(
-            "this host's Git protection would refuse every sandboxed leaf, so no task was \
+    rt.check_git_protection().map_err(|error| match error {
+        OrbitError::PolicyDenied(reason) | OrbitError::GitObjectLinkEscape(reason) => {
+            OrbitError::PolicyDenied(format!(
+                "this host's Git protection would refuse every sandboxed leaf, so no task was \
                  claimed: {reason}"
-        )),
+            ))
+        }
         other => other,
     })
 }

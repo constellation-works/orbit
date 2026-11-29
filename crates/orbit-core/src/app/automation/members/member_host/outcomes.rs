@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use orbit_automation::AutomationError;
 use orbit_automation::members::MemberOutcome;
+use orbit_common::OrbitError;
 use orbit_types::workflow::automation::members::{MemberAttempt, MemberBatchEvidence};
+use orbit_types::workflow::{GIT_OBJECT_LINK_ESCAPE_ERROR_CODE, is_git_object_link_escape_held};
 use serde_json::Value;
 
 use super::super::{Host, stale_tasks};
@@ -60,6 +62,20 @@ impl Host<'_> {
             return self.notice_outcome(attempt, id, stopped, run.state);
         }
 
+        let git_hold = is_git_object_link_escape_held(&run);
+        if git_hold
+            && (!stopped
+                || matches!(
+                    self.runtime.check_git_protection(),
+                    Err(OrbitError::GitObjectLinkEscape(_))
+                ))
+        {
+            // Keep the batch pending while the registered checkout still
+            // refuses preparation. A later sweep releases it for fresh
+            // observation without spending a retry or failing its members.
+            return Ok(MemberOutcome::Pending);
+        }
+
         // Only the exact canonical deterministic apply steps can provide this
         // record. Agent prose and unrelated output keys are never searched.
         let steps = PilotSteps::of(self.runtime, &run, self.trigger.kind)?;
@@ -68,6 +84,21 @@ impl Host<'_> {
         let Some(initial) = checkpoint(steps.apply).filter(|output| is_apply_output(output)) else {
             if !stopped {
                 return Ok(MemberOutcome::Pending);
+            }
+            if git_hold {
+                return Ok(MemberOutcome::Settled(MemberBatchEvidence {
+                    action_id: id.into(),
+                    attempt_id: attempt.id.clone(),
+                    applied: Vec::new(),
+                    failed: BTreeMap::new(),
+                    superseded: attempt
+                        .members()
+                        .iter()
+                        .map(|member| {
+                            (member.key.clone(), GIT_OBJECT_LINK_ESCAPE_ERROR_CODE.into())
+                        })
+                        .collect(),
+                }));
             }
             // A retry would replay the frozen source; once the branch moved
             // under any member's material, no member was applied and every
@@ -172,6 +203,10 @@ impl Host<'_> {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 superseded.insert(member.key.clone(), format!("{reason}: {detail}"));
+                continue;
+            }
+            if git_hold && repairs_requested && repair.is_none() {
+                superseded.insert(member.key.clone(), GIT_OBJECT_LINK_ESCAPE_ERROR_CODE.into());
                 continue;
             }
             let reason = outcome

@@ -80,6 +80,7 @@ pub(super) fn run_admitted_step(
         Err(DispatchError::ReviewEvidenceHold(_)) => ("held", None),
         Err(
             error @ (DispatchError::ForgeUnavailableHold(_)
+            | DispatchError::GitObjectLinkEscape(_)
             | DispatchError::DeliveryRefused { .. }
             | DispatchError::ClaimedPrimaryCheckoutMoved { .. }
             | DispatchError::FootprintUnavailable(_)),

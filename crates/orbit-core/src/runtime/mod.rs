@@ -62,6 +62,20 @@ impl OrbitRuntime {
         Self { kernel }
     }
 
+    /// Run the sandbox's Git protection scan on the registered checkout.
+    pub(crate) fn check_git_protection(&self) -> Result<(), orbit_common::OrbitError> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            git_sandbox::scan_checkout(&self.paths().repo_root)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            Err(orbit_common::OrbitError::CapabilityRefused(
+                "Git protection scan is only available on Linux and macOS".to_string(),
+            ))
+        }
+    }
+
     /// Build the exact task permalink `<origin>/t/<id>` when
     /// `machine.web.public_url` is configured on this runtime's machine.
     pub(crate) fn task_permalink_url(&self, task_id: &str) -> Option<String> {

@@ -159,6 +159,7 @@ pub(in super::super) fn dispatch_prepared_provider(
     } = context;
     let resolved_sandbox = resolve_dispatch_sandbox(
         host,
+        activity_name,
         &prepared.provider,
         fs_profile,
         prepared.source_checkout.subprocess_cwd.as_deref(),

@@ -267,13 +267,23 @@ fn append_terminal_denies(
     // Host Git state is never a provider convenience grant. Append
     // these last so even a side root inside metadata stays denied.
     crate::runtime::git_sandbox::append_git_denies(&runtime.paths().repo_root, resolved)
-        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+        .map_err(git_protection_dispatch_error)?;
     if let Some(cwd) = subprocess_cwd {
         crate::runtime::git_sandbox::append_git_denies(cwd, resolved)
-            .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+            .map_err(git_protection_dispatch_error)?;
     }
     deny_recovery_checkout_orbit(recovery_checkout, resolved);
     Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn git_protection_dispatch_error(error: orbit_common::OrbitError) -> DispatchError {
+    match error {
+        orbit_common::OrbitError::GitObjectLinkEscape(message) => {
+            DispatchError::GitObjectLinkEscape(message)
+        }
+        other => DispatchError::CliInvocationPermanent(other.to_string()),
+    }
 }
 
 /// Recovery has no writable Orbit stores. Preserve only its existing scratch
