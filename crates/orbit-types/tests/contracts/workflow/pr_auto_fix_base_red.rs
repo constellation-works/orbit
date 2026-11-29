@@ -68,3 +68,44 @@ fn minimal_hold_note_is_clipped_and_legacy_json_notes_still_decode() {
         .with_decision(Some(TaskDecision::PrAutoFixBaseRed(minimal.clone())));
     assert_eq!(PrAutoFixBaseRed::from_entry(&typed), Some(minimal));
 }
+
+fn proven(checks: &[(&str, &str)], base: &str) -> PrAutoFixBaseRed {
+    let mut record = rich("x");
+    record.landed_base = Some(base.into());
+    record.checks = Some(
+        checks
+            .iter()
+            .map(|(name, signature)| {
+                json!({"failed_job": {"name": name}, "signature": signature,
+                    "base_commit": base})
+            })
+            .collect(),
+    );
+    record
+}
+
+#[test]
+fn a_hold_covers_only_the_failures_it_proved() {
+    let test = proven(&[("test", "broken_base")], "4d4b9eb");
+    let both = proven(
+        &[("lint", "broken_base"), ("test", "broken_base")],
+        "4d4b9eb",
+    );
+    assert!(both.covers_failures(&test), "a re-read of fewer red checks");
+    assert!(both.covers_failures(&both));
+    assert!(!test.covers_failures(&both), "a new red check is new proof");
+    assert!(
+        !test.covers_failures(&proven(&[("test", "another")], "4d4b9eb")),
+        "another signature is another proof"
+    );
+    assert!(
+        !test.covers_failures(&proven(&[("test", "broken_base")], "5e5e5e5")),
+        "another decisive commit is another proof"
+    );
+    let minimal = PrAutoFixBaseRed::for_failed_head("a".repeat(40), "base_red".into());
+    assert!(
+        test.covers_failures(&minimal),
+        "a minimal hold proves nothing"
+    );
+    assert!(!minimal.covers_failures(&test));
+}

@@ -126,6 +126,28 @@ impl PrAutoFixBaseRed {
         !self.failing_check_names().is_empty()
     }
 
+    /// Whether every failure `other` proves is already proven here: each of
+    /// its checks appears by name, normalized signature and decisive base
+    /// commit. A record naming no checks is covered by any record. A re-read
+    /// that sees fewer red checks is covered; one that sees another red check
+    /// is not, so the new proof is retained.
+    #[must_use]
+    pub fn covers_failures(&self, other: &Self) -> bool {
+        let proven = |check: &serde_json::Value| {
+            (
+                check["failed_job"]["name"].as_str().map(str::to_owned),
+                check["signature"].as_str().map(str::to_owned),
+                check["base_commit"].as_str().map(str::to_owned),
+            )
+        };
+        let held: Vec<_> = self.checks.iter().flatten().map(proven).collect();
+        other
+            .checks
+            .iter()
+            .flatten()
+            .all(|check| held.contains(&proven(check)))
+    }
+
     /// Whether `other` records the same hold: the same failed head, landed
     /// base and failing checks. A hold with no named checks is told apart by
     /// its reason. Evidence payloads (job objects, log excerpts) do not

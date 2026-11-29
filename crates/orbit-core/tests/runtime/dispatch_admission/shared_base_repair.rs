@@ -372,6 +372,54 @@ fn a_known_red_base_proves_the_cycle_and_no_human_crew_files_nothing() {
     assert_eq!(runtime.list_tasks().unwrap().len(), tasks_before);
 }
 
+/// A later poll on the same head and base proves a second red check. The
+/// ledger retains that record beside the first, so the repair of the second
+/// check's signature sees the same circular wait.
+fn a_later_proven_check_on_the_same_base_proves_its_own_cycle() {
+    let (_root, runtime, repo) = runtime();
+    write_files(&repo, &["Cargo.lock", "src/feature.rs"]);
+    let pr = red_pr(&runtime, Proof::KnownRedBase);
+    let lint = "error: lint broke on the base";
+    let repair = sweep_repair(&runtime, "lint repair", lint);
+    let output = list_backlog_tasks(&runtime, json!({}));
+    assert!(
+        excluded_entry(&output, &repair.id)["detail"]
+            .as_str()
+            .is_none_or(|detail| !detail.contains("no owner decision is recorded yet")),
+        "the lint failure is unproven until its record exists: {output}"
+    );
+    let record = PrAutoFixBaseRed::from_base_tip_evidence(&json!({
+        "failed_head": HEAD,
+        "landed_base": BASE,
+        "base_branch": "agent-main",
+        "source": "latest_push",
+        "path": "known_red_base",
+        "checks": [
+            {"failed_job": {"name": "CI / Check / Clippy / Test"}, "base_commit": BASE,
+             "signature": SIGNATURE},
+            {"failed_job": {"name": "CI / Check / Lint"}, "base_commit": BASE,
+             "signature": lint}
+        ]
+    }))
+    .expect("known-red evidence");
+    append(
+        &runtime,
+        &pr.id,
+        PR_AUTO_FIX_BASE_RED_EVENT,
+        &record.history_note(),
+        Some(TaskDecision::PrAutoFixBaseRed(record)),
+    );
+    let output = list_backlog_tasks(&runtime, json!({}));
+    assert!(!admitted(&output).contains(&repair.id), "{output}");
+    let detail = excluded_entry(&output, &repair.id)["detail"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the cycle is named: {output}"))
+        .to_string();
+    for needle in [pr.id.as_str(), &BASE[..12], "CI / Check / Lint"] {
+        assert!(detail.contains(needle), "detail names {needle}: {detail}");
+    }
+}
+
 /// A new PR head pushed after the head-failure record ends the proof, so the
 /// repair reads as an ordinary conflict; once the PR leaves review its lock
 /// frees and the repair is admitted normally.
@@ -528,6 +576,7 @@ crate::scenario_table!(
     shared_base_repair_scenarios,
     a_red_pr_and_its_shared_base_repair_name_their_cycle_once,
     a_known_red_base_proves_the_cycle_and_no_human_crew_files_nothing,
+    a_later_proven_check_on_the_same_base_proves_its_own_cycle,
     the_cycle_ends_with_a_new_head_and_the_repair_admits_once_the_lock_frees,
     a_refused_decision_raise_retries_the_one_filed_task,
 );
