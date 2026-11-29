@@ -106,8 +106,11 @@ function readinessReport(payload) {
 // A replica does no work until a pull drain runs on it, and registering never
 // starts one. This step shows the command and sends the pull start the
 // dashboard already has (`POST /api/workflows/auto` with a `pull` selector) to
-// the target, through the forward or locally. State is keyed like readiness so
-// a re-render keeps the result; the latest render's node is the one updated.
+// the target, through the forward or locally. The POST addresses the target by
+// machine ID, not its mutable name, so a rename or an alias reassigned to
+// another host while the tab is open cannot send the drain elsewhere; a
+// removed machine is refused. State is keyed like readiness so a re-render
+// keeps the result; the latest render's node is the one updated.
 const pulls = new Map();
 const PULL_WINDOW = '1h';
 
@@ -123,7 +126,7 @@ function pullStart(target, workspaceId, selector, register) {
     const attempt = (state.attempt || 0) + 1;
     Object.assign(state, { attempt, phase: 'starting', error: null, result: null });
     state.show();
-    requestJson(`/api/on/${encodeURIComponent(target.name)}/workflows/auto?workspace=${encodeURIComponent(workspaceId)}`, 'POST', { for_duration: PULL_WINDOW, pull: selector })
+    requestJson(`/api/on/${encodeURIComponent(target.machine_id)}/workflows/auto?workspace=${encodeURIComponent(workspaceId)}`, 'POST', { for_duration: PULL_WINDOW, pull: selector })
       .then(result => { if (state.attempt === attempt) Object.assign(state, { phase: 'started', result }); })
       .catch(error => { if (state.attempt === attempt) Object.assign(state, { phase: 'idle', error: error.message || 'The pull did not start' }); })
       .finally(() => { if (state.attempt === attempt) state.show(); });
