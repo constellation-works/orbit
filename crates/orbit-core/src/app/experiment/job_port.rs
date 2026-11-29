@@ -1,4 +1,4 @@
-//! Experiment's side of the job-owned experiment port [ORB-23015].
+//! Experiment adapters for crew-pool and job operations [ORB-23015].
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::CapturedExperiments;
@@ -7,10 +7,11 @@ use serde_json::Value;
 use crate::OrbitRuntime;
 use crate::application::contracts::ExperimentCrewPool;
 use crate::application::job::JobExperimentPort;
+use crate::unit::crew_pool::CrewPoolExperimentPort;
 
 pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
 
-impl JobExperimentPort for JobPort<'_> {
+impl CrewPoolExperimentPort for JobPort<'_> {
     fn job_experiment_crew_pool(
         &self,
         task_id: &str,
@@ -41,7 +42,9 @@ impl JobExperimentPort for JobPort<'_> {
             .map(|crew| crew.assignment.model);
         super::capture::install_experiment_memory_capture(self.0, input, model.as_deref())
     }
+}
 
+impl JobExperimentPort for JobPort<'_> {
     fn install_job_claimed_experiment_crew(&self, input: &mut Value) -> Result<(), OrbitError> {
         super::run_policy::install_claimed_experiment_crew(self.0, input)
     }

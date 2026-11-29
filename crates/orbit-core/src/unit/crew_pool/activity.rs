@@ -10,6 +10,7 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
+use super::CrewPoolDrainPort;
 use super::candidate::{
     configured_complexity_pool, inspection_capable_default_crew, inspection_capable_pool,
 };
@@ -17,7 +18,6 @@ use super::draw::{complexity_crews_key, draw_crew_pool, permitted_candidates, so
 use super::purpose::{activity_fallback_tier, purpose_pool_candidates};
 use crate::OrbitRuntime;
 use crate::application::contracts::{CrewCandidate, HostProviderHold};
-use crate::application::job::JobDrainPort;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
 

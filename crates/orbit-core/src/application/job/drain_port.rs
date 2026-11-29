@@ -1,9 +1,8 @@
 //! What job runs need from the distributed drain and pull settlement
 //! [ORB-17937].
 //!
-//! Job submission takes the drain entry decision, crew draws skip crews
-//! under a host provider hold, and cancel, stop and worker execution settle
-//! the pull admissions a run carries. `distributed` and `pull_drain` own
+//! Job submission takes the drain entry decision; cancel, stop and worker
+//! execution settle the pull admissions a run carries. `distributed` and `pull_drain` own
 //! those rules, and both also drive job runs, so a direct call from here
 //! would close a cycle. These ports are the way in: `unit::distributed` and
 //! `unit::pull_drain` implement them on runtime-backed adapters bound in
@@ -14,15 +13,14 @@
 //! handoff completion authority, through [`JobDrainPort`] too: both sit
 //! below `distributed`, which drives them.
 
-use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::TaskCommitBoundary;
-use orbit_store::contract::{AdmissionReceipt, DrainLeafOccupancy, LocalPullAdmission};
+use orbit_store::contract::{DrainLeafOccupancy, LocalPullAdmission};
 use orbit_types::workflow::{JobRun, ResourceThrottle};
 
 use crate::application::contracts::{
-    ClaimedLeafStage, DrainClaimedLeaf, DrainEntryPoint, HostProviderHold, PullCrewWindow,
-    PullLeafClaim, PullSettlementEntry, RefusedPullSettlement,
+    ClaimedLeafStage, DrainClaimedLeaf, DrainEntryPoint, PullCrewWindow, PullLeafClaim,
+    PullSettlementEntry, RefusedPullSettlement,
 };
 
 /// Drain admission and owner coordination reads job code calls,
@@ -44,9 +42,6 @@ pub(crate) trait JobDrainPort {
 
     /// The host resource throttle admission currently sees, if any.
     fn admission_throttle(&self) -> Option<ResourceThrottle>;
-
-    /// Unavailable and capacity holds still standing on this host at `now`.
-    fn host_provider_holds(&self, now: DateTime<Utc>) -> Vec<HostProviderHold>;
 
     /// The claimed leaves pull drain `drain_run_id` is still carrying; empty
     /// for every other run.
@@ -81,10 +76,6 @@ pub(crate) trait JobDrainPort {
 
     /// The task commit boundary owner admissions are reserved through.
     fn owner_commit_boundary(&self) -> Result<TaskCommitBoundary, OrbitError>;
-
-    /// The admission receipt the owner issued for the current claim
-    /// `claim_id`.
-    fn claim_admission_receipt(&self, claim_id: &str) -> Result<AdmissionReceipt, OrbitError>;
 
     /// The leaf stage of the claimed leaf this host still holds a pull
     /// admission for on `task_id`, with the leaf's run ID and recorded state

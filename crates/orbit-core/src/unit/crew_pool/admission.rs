@@ -8,6 +8,7 @@ use orbit_types::task::{
 };
 use serde_json::{Value, json};
 
+use super::CrewPoolExperimentPort;
 use super::auto_effort::{reresolve_auto_candidates, task_auto_effort_subject};
 use super::candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates, capture_auto_crew_pools,
@@ -25,7 +26,6 @@ use super::pool::{
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack, write_back_admitted_task_crew};
 use crate::OrbitRuntime;
 use crate::application::contracts::{PROVIDER_LIMIT_REASSIGNMENT_PREFIX, auto_task_minted};
-use crate::application::job::JobExperimentPort;
 use crate::application::task::TaskRecords;
 use crate::application::task::provider_limit::ProviderLimit;
 use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};

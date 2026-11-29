@@ -11,6 +11,7 @@ use orbit_types::workflow::CrewExclusionSource;
 use serde_json::Value;
 use std::path::Path;
 
+use super::CrewPoolExperimentPort;
 use super::auto_effort::reresolve_auto_candidates;
 use super::candidate::{
     auto_crew_pools_for_input, auto_task_crew_candidates_before_model_access,
@@ -22,7 +23,6 @@ use super::pool::PoolHost;
 use super::purpose::purpose_pool_candidates_on;
 use super::task_type::type_pool_candidates;
 use crate::OrbitRuntime;
-use crate::application::job::JobExperimentPort;
 use crate::runtime::engine::crew::{
     BundleCrews, ClaimedTaskSnapshot, TASK_PILOT_JOB, claimed_task_from_input, loaded_job_name,
     mixed_bundle_crew_error, normalized_task_crew, run_input_crew_override,

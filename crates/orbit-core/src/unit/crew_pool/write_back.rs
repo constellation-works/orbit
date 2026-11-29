@@ -22,9 +22,9 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use super::CrewPoolDrainPort;
 use super::pool::{POLICY_PIPELINES, SELECTION_KEY};
 use crate::OrbitRuntime;
-use crate::application::job::JobDrainPort;
 use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 use crate::runtime::run_input::{non_empty, singular_task_id_from_input};
 
