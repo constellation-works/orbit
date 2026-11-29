@@ -228,7 +228,8 @@ the rules, see [Post and retire fleet notices](/how-to/fleet-notices/).
 **Tasks** groups tasks in the order you act on them: **Awaiting approval**
 (`proposed`), review, blocked, in progress, then backlog. Each row carries the
 action its group waits on: **Approve** on a proposed task, **Ship** on a
-backlog task, and **View run** on a task in progress.
+backlog task, and **View run** on a task in progress. A proposed or review task
+with an open revision-bound decision shows **Decision** in place of **Approve**.
 
 To find work, search the top bar from any dashboard page. It covers every
 active workspace you own. Task ID-prefix matches rank before title or text
@@ -254,7 +255,7 @@ Open a task to see its detail and every action its status allows:
 | Action | Shown for |
 |---|---|
 | **ship** | `backlog`. Runs the workspace's ship mode (`pr` or `local`). Disabled while a ship run for the task is in flight. |
-| **approve** | `proposed` or `review`. Refused while an unfinished local run lists the task; the error names the run. Stop the run, then approve. |
+| **approve** | `proposed` or `review`. Refused while an unfinished local run lists the task; the error names the run. Stop the run, then approve. Also refused while an open revision-bound decision is pending, with ``Answer decision request `<id>` before approving this task``. The detail hides **approve** and says `Answer decision <id> above before approving.` Answer the decision above, then approve. |
 | **reject** | `proposed`, `review`, or `backlog`. |
 | **archive** | Any status except `archived`. |
 | **comment** | Any status. A comment's **#** button copies a link to that comment. |
@@ -476,10 +477,13 @@ option, the recommended one first. Clicking an option shows its consequence,
 asks you to confirm, and records the answer with your note, as
 `orbit decision answer` does. A refused answer changes nothing and leaves
 the decision open. The card shows the refusal's code and message until you
-dismiss it or it expires, including after the task detail refreshes. A blocked task's
+dismiss it or it expires, including after the task detail refreshes. An open
+revision-bound decision on a proposed or review task appears as its own card
+in the task detail. A blocked task's
 [final-recovery decision](/how-to/continuous-delivery/#7-recover-from-a-failed-delivery)
-sits in its block callout, and a pilot-warning decision in the pilot-hold
-callout. Every other open decision lists under **Decision needed**; see
+sits in its block callout, and a pilot-warning decision sits in the pilot-hold
+callout when no revision-bound decision card is present. Every other open
+decision lists under **Decision needed**; see
 [Decision channels](/how-to/decision-channels/#decisions-an-agent-raises-on-a-human-task).
 
 ### If a task action is refused
