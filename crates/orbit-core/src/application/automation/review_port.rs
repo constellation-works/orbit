@@ -19,7 +19,7 @@ use orbit_types::workflow::ReviewCrewPoolMember;
 use orbit_types::workflow::automation::recovery::{ModelRefusedCrew, OsExcludedCrew};
 use orbit_types::workflow::automation::{AutomationState, SourcePage};
 
-use super::source::Source;
+use crate::app::automation::source::Source;
 use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
 
 /// Review coverage and reviewer-pool reads automation code calls,

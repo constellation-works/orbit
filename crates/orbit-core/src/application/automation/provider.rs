@@ -1,7 +1,7 @@
 //! Provider identities establish grouping; first-parent commits establish ordering.
 
-use super::source::Source;
 use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
 use crate::application::task::TaskListFilter;
 use orbit_automation::{AutomationError, DeferredReason, delivery::digest};
 use orbit_common::OrbitError;
@@ -16,7 +16,7 @@ const PR_KEY_PREFIX: &str = "pr:";
 /// Bounds one PR's attribution read; a bundle holds far fewer tasks.
 const MAX_LANDING_TASKS: usize = 100;
 
-pub(super) fn association(
+pub(crate) fn association(
     pr: &Value,
     repository: &str,
     branch: &str,
@@ -46,7 +46,7 @@ pub(super) fn association(
     })
 }
 
-pub(super) fn group(
+pub(crate) fn group(
     source: &Source<'_>,
     state: &AutomationState,
     repository: &str,

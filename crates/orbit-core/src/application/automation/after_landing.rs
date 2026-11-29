@@ -19,11 +19,9 @@ use orbit_types::workflow::automation::{
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule};
 use serde::Serialize;
 
-use super::{
-    AutomationReviewPort, inspect,
-    source::{RemoteObservation, Source},
-};
+use super::{AutomationReviewPort, inspect};
 use crate::OrbitRuntime;
+use crate::app::automation::source::{RemoteObservation, Source};
 use crate::application::automation::AutomationAutoTaskPort;
 use crate::application::job::crew_pools::seeded_crew_ticket;
 use orbit_types::task::TaskOsRequirement;
@@ -334,7 +332,7 @@ fn crew_os_hold(
 /// attempt's action key, so a retried mint carries the same crew while the
 /// pool and tags are unchanged. With no eligible member this refuses, naming
 /// the hold, and never substitutes another crew.
-pub(super) fn minted_review_crew(
+pub(crate) fn minted_review_crew(
     runtime: &OrbitRuntime,
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,

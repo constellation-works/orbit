@@ -53,7 +53,7 @@ pub(super) fn resulting_fingerprint(
         return Ok(None);
     };
     let current = runtime.get_task(task_id)?;
-    runtime
+    crate::app::port::TaskAutomation(runtime)
         .task_material_fingerprint(&current, revision, policy)
         .map(Some)
         .map_err(orbit_automation::automation_error_to_orbit)

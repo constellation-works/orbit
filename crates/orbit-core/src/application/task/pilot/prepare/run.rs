@@ -45,7 +45,7 @@ pub(crate) fn prepare(
     input: &Value,
 ) -> Result<Value, DispatchError> {
     let workspace_root = requested_workspace_root(runtime, action, input)?;
-    let claim = runtime
+    let claim = crate::app::port::TaskAutomation(runtime)
         .state_claim(input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let source = resolve_source_snapshot(runtime, action, input, &workspace_root)?;
@@ -82,7 +82,7 @@ pub(crate) fn prepare(
     let explicit_mode = !explicit_task_ids.is_empty();
     let recheck_request = repilot::recheck_request(action, input)?;
     let run_id = repilot::pilot_run_id(input);
-    let mut active_preparations = runtime
+    let mut active_preparations = crate::app::port::TaskAutomation(runtime)
         .pilot_preparation_holders()
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // A retried prepare is not held by its own run.
@@ -92,14 +92,14 @@ pub(crate) fn prepare(
             !holders.is_empty()
         });
     }
-    let policy = runtime
+    let policy = crate::app::port::TaskAutomation(runtime)
         .claim_preparation_policy(claim.as_ref())
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // A claimed task the branch already changed under is not piloted against
     // the frozen source: it settles superseded, and its member is claimed
     // afresh at the head [ORB-14476]. Apply carries these outcomes.
     let superseded = match &claim {
-        Some(claim) => runtime
+        Some(claim) => crate::app::port::TaskAutomation(runtime)
             .stale_claimed_tasks(
                 claim,
                 &policy,
@@ -463,7 +463,7 @@ pub(crate) fn prepare(
         }
 
         if let Some(source) = &source {
-            let fingerprints = runtime
+            let fingerprints = crate::app::port::TaskAutomation(runtime)
                 .task_pilot_fingerprints(&task, &source.source_revision, &policy)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
             // Each task is checked against the batch member that claimed it.
@@ -509,7 +509,7 @@ pub(crate) fn prepare(
     // Selection read the holders before any work. This re-check and this
     // run's reservation are one critical section of the commit boundary, so
     // of two runs preparing one task at once exactly one keeps it.
-    let reservation = runtime
+    let reservation = crate::app::port::TaskAutomation(runtime)
         .reserve_pilot_tasks(
             run_id,
             &retained

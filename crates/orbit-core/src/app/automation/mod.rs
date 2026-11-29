@@ -12,9 +12,19 @@
 //! inside that entry, and that call runs the flow. The two dashboard reads
 //! have no registry verb and no tool: they read the store directly.
 
+pub(crate) mod condition;
+
+mod explain;
+
+pub(crate) mod members;
+
 mod operation;
 
 mod read;
+
+pub(crate) mod source;
+
+pub(crate) mod task;
 
 use orbit_common::OrbitError;
 use orbit_common::governance::automation::AutomationVerb;
@@ -27,6 +37,16 @@ use crate::Core;
 
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::application::automation::projection::automation_summary;
+pub use condition::{
+    ConditionChainLink, ConditionEnablePreview, ConditionFireView, ConditionListing,
+    ConditionStallCleared, ConditionStatus,
+};
+pub(crate) use condition::{
+    auto_task_condition_listing, auto_task_enable_preview, clear_condition_stall,
+    routine_condition_listing,
+};
+pub use explain::{AutomationExplain, ConditionExplain, JobStepsExplain, explain_automation};
+pub(crate) use task::{TaskPort, accepted_action_coverage};
 
 /// What the automation app can be asked to do.
 pub enum Command {

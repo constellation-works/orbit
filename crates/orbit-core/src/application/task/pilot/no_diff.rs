@@ -238,7 +238,8 @@ impl VerifiedNoDiff {
         if self.cited_commits.is_empty() {
             return Err("the assessment cites no commit".into());
         }
-        let source = runtime.bounded_source();
+        let automation = crate::app::port::TaskAutomation(runtime);
+        let source = automation.bounded_source();
         let source = source.as_ref();
         let base = runtime.workspace_base_branch();
         let base_refs = [

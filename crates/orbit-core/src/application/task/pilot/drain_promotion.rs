@@ -815,7 +815,7 @@ pub(super) fn classify_reuse(
             detail: Some("description or acceptance criteria changed after the assessment".into()),
         });
     }
-    let policy = runtime.claim_preparation_policy(None)?;
+    let policy = crate::app::port::TaskAutomation(runtime).claim_preparation_policy(None)?;
     let validated = certified_validated_task(
         task,
         assessment.clone(),

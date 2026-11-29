@@ -15,7 +15,7 @@ impl<'a> Source<'a> {
     /// Prove and collect a bounded canonical replay of a diverged consumer.
     /// Provider association uses the same path as ordinary observation, but
     /// every commit in the bounded repair range must be resolved in this pass.
-    pub(in crate::application::automation) fn replay_history_with_lookup(
+    pub(crate) fn replay_history_with_lookup(
         &self,
         branch: &str,
         state: &AutomationState,
@@ -258,7 +258,7 @@ impl<'a> Source<'a> {
         ))
     }
 
-    pub(in crate::application::automation) fn replay_history(
+    pub(crate) fn replay_history(
         &self,
         branch: &str,
         state: &AutomationState,
@@ -277,6 +277,116 @@ impl<'a> Source<'a> {
             },
             accepted_receipts,
         )
+    }
+
+    /// Pin the batch boundaries so the frozen input stays reachable during review.
+    pub(crate) fn retain_batch(&self, batch: &CoverageBatch) -> Result<(), AutomationError> {
+        let prefix = format!(
+            "refs/orbit/automation/{}/{}",
+            digest(batch.consumer.as_bytes()),
+            batch.id
+        );
+
+        self.git(&[
+            "update-ref",
+            &format!("{prefix}/from"),
+            &batch.from_exclusive.commit,
+        ])?;
+
+        self.git(&[
+            "update-ref",
+            &format!("{prefix}/through"),
+            &batch.through_inclusive.commit,
+        ])?;
+
+        Ok(())
+    }
+
+    /// Pinned refs this consumer holds for its frozen batches.
+    pub(crate) fn retained_refs(&self, consumer: &str) -> Result<Vec<String>, AutomationError> {
+        let prefix = format!("refs/orbit/automation/{}/", digest(consumer.as_bytes()));
+
+        Ok(self
+            .git(&["for-each-ref", "--format=%(refname)", &prefix])?
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Drop pins whose batch is being forgotten. They exist only to keep a
+    /// frozen input reachable, so a pin that cannot be deleted is reported to
+    /// the caller rather than failing the operation that forgot the batch.
+    pub(crate) fn release_refs(&self, refs: &[String]) -> Vec<String> {
+        refs.iter()
+            .filter(|name| self.git(&["update-ref", "-d", name]).is_err())
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn verify_batch(&self, batch: &CoverageBatch) -> Result<(), AutomationError> {
+        if self.revision(&batch.from_exclusive.commit)? != batch.from_exclusive
+            || self.revision(&batch.through_inclusive.commit)? != batch.through_inclusive
+        {
+            return Err(AutomationError::Deferred(
+                DeferredReason::SourceRevisionChanged,
+            ));
+        }
+
+        let (_, head) = self.head(&batch.branch)?;
+
+        // A non-ancestor is divergence. Deadline and budget stay deferred:
+        // folding every merge-base failure into `history_diverged` would
+        // settle a closed action during an outage.
+        if !self.is_ancestor(&batch.through_inclusive.commit, &head.commit)? {
+            return Err(AutomationError::Deferred(DeferredReason::HistoryDiverged));
+        }
+
+        let range = format!(
+            "{}..{}",
+            batch.from_exclusive.commit, batch.through_inclusive.commit
+        );
+
+        let actual = self
+            .git(&["rev-list", "--first-parent", "--reverse", &range])?
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+
+        if actual != batch.commits {
+            return Err(AutomationError::Deferred(
+                DeferredReason::SourceMembershipChanged,
+            ));
+        }
+
+        Ok(())
+    }
+
+    /// Every path each frozen delivery's `before..after` diff changes, keyed
+    /// by delivery key: the paths its coverage evidence must account for
+    /// [ORB-15186]. Renames list both sides, independent of `diff.renames`.
+    pub(crate) fn delivery_changed_paths(
+        &self,
+        batch: &CoverageBatch,
+    ) -> Result<BTreeMap<String, Vec<String>>, AutomationError> {
+        batch
+            .deliveries
+            .iter()
+            .map(|delivery| {
+                let paths = self.git_matching_paths(
+                    &[
+                        "diff",
+                        "--name-only",
+                        "--no-renames",
+                        "-z",
+                        &delivery.before.commit,
+                        &delivery.after.commit,
+                        "--",
+                    ],
+                    |_| true,
+                )?;
+                Ok((delivery.key.clone(), paths))
+            })
+            .collect()
     }
 
     fn first_parent_range(
@@ -484,131 +594,12 @@ impl<'a> Source<'a> {
         }
         Ok(revisions)
     }
-
-    /// Pin the batch boundaries so the frozen input stays reachable during review.
-    pub(in crate::application::automation) fn retain_batch(
-        &self,
-        batch: &CoverageBatch,
-    ) -> Result<(), AutomationError> {
-        let prefix = format!(
-            "refs/orbit/automation/{}/{}",
-            digest(batch.consumer.as_bytes()),
-            batch.id
-        );
-
-        self.git(&[
-            "update-ref",
-            &format!("{prefix}/from"),
-            &batch.from_exclusive.commit,
-        ])?;
-
-        self.git(&[
-            "update-ref",
-            &format!("{prefix}/through"),
-            &batch.through_inclusive.commit,
-        ])?;
-
-        Ok(())
-    }
-
-    /// Pinned refs this consumer holds for its frozen batches.
-    pub(in crate::application::automation) fn retained_refs(
-        &self,
-        consumer: &str,
-    ) -> Result<Vec<String>, AutomationError> {
-        let prefix = format!("refs/orbit/automation/{}/", digest(consumer.as_bytes()));
-
-        Ok(self
-            .git(&["for-each-ref", "--format=%(refname)", &prefix])?
-            .lines()
-            .map(str::to_owned)
-            .collect())
-    }
-
-    /// Drop pins whose batch is being forgotten. They exist only to keep a
-    /// frozen input reachable, so a pin that cannot be deleted is reported to
-    /// the caller rather than failing the operation that forgot the batch.
-    pub(in crate::application::automation) fn release_refs(&self, refs: &[String]) -> Vec<String> {
-        refs.iter()
-            .filter(|name| self.git(&["update-ref", "-d", name]).is_err())
-            .cloned()
-            .collect()
-    }
-
-    pub(in crate::application::automation) fn verify_batch(
-        &self,
-        batch: &CoverageBatch,
-    ) -> Result<(), AutomationError> {
-        if self.revision(&batch.from_exclusive.commit)? != batch.from_exclusive
-            || self.revision(&batch.through_inclusive.commit)? != batch.through_inclusive
-        {
-            return Err(AutomationError::Deferred(
-                DeferredReason::SourceRevisionChanged,
-            ));
-        }
-
-        let (_, head) = self.head(&batch.branch)?;
-
-        // A non-ancestor is divergence. Deadline and budget stay deferred:
-        // folding every merge-base failure into `history_diverged` would
-        // settle a closed action during an outage.
-        if !self.is_ancestor(&batch.through_inclusive.commit, &head.commit)? {
-            return Err(AutomationError::Deferred(DeferredReason::HistoryDiverged));
-        }
-
-        let range = format!(
-            "{}..{}",
-            batch.from_exclusive.commit, batch.through_inclusive.commit
-        );
-
-        let actual = self
-            .git(&["rev-list", "--first-parent", "--reverse", &range])?
-            .lines()
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-
-        if actual != batch.commits {
-            return Err(AutomationError::Deferred(
-                DeferredReason::SourceMembershipChanged,
-            ));
-        }
-
-        Ok(())
-    }
-
-    /// Every path each frozen delivery's `before..after` diff changes, keyed
-    /// by delivery key: the paths its coverage evidence must account for
-    /// [ORB-15186]. Renames list both sides, independent of `diff.renames`.
-    pub(in crate::application::automation) fn delivery_changed_paths(
-        &self,
-        batch: &CoverageBatch,
-    ) -> Result<BTreeMap<String, Vec<String>>, AutomationError> {
-        batch
-            .deliveries
-            .iter()
-            .map(|delivery| {
-                let paths = self.git_matching_paths(
-                    &[
-                        "diff",
-                        "--name-only",
-                        "--no-renames",
-                        "-z",
-                        &delivery.before.commit,
-                        &delivery.after.commit,
-                        "--",
-                    ],
-                    |_| true,
-                )?;
-                Ok((delivery.key.clone(), paths))
-            })
-            .collect()
-    }
 }
 
 /// Frozen-batch mismatches. Operational failures, including a prefixed
 /// `source_fetch_failed`, are not mismatches: evidence evaluation defers
 /// them instead of rejecting coverage.
-pub(in crate::application::automation) fn is_batch_mismatch(error: &AutomationError) -> bool {
+pub(crate) fn is_batch_mismatch(error: &AutomationError) -> bool {
     matches!(
         deferred_reason(error),
         Some(

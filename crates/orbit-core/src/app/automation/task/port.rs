@@ -10,8 +10,9 @@ use orbit_types::workflow::automation::members::{MemberAttempt, PreparationPolic
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::automation::source::Source;
-use crate::application::automation::{members, pilot_reservation, preparation};
+use crate::app::automation::members;
+use crate::app::automation::source::Source;
+use crate::application::automation::preparation;
 use crate::application::contracts::PilotFingerprints;
 use crate::application::contracts::PilotTaskReservation;
 use crate::application::task::{SourceGit, TaskAutomationPort};
@@ -30,11 +31,15 @@ impl SourceGit for Source<'_> {
     }
 }
 
-impl TaskAutomationPort for OrbitRuntime {
+/// The state scheduler's implementation of the task-owned
+/// [`TaskAutomationPort`], bound in `app::port`.
+pub(crate) struct TaskPort<'a>(pub(crate) &'a OrbitRuntime);
+
+impl TaskAutomationPort for TaskPort<'_> {
     fn bounded_source(&self) -> Box<dyn SourceGit + '_> {
         Box::new(Source::new(
-            &self.paths().repo_root,
-            self.execution_env_policy().process_env(),
+            &self.0.paths().repo_root,
+            self.0.execution_env_policy().process_env(),
         ))
     }
 
@@ -43,11 +48,11 @@ impl TaskAutomationPort for OrbitRuntime {
         run_id: Option<&str>,
         task_ids: &[String],
     ) -> Result<PilotTaskReservation, OrbitError> {
-        pilot_reservation::reserve(self, run_id, task_ids)
+        crate::application::automation::reserve_pilot_run_tasks(self.0, run_id, task_ids)
     }
 
     fn state_claim(&self, value: &Value) -> Result<Option<MemberAttempt>, OrbitError> {
-        members::claim(self, value)
+        members::claim(self.0, value)
     }
 
     fn stale_claimed_tasks(
@@ -58,14 +63,14 @@ impl TaskAutomationPort for OrbitRuntime {
         task_ids: &[String],
         material: &BTreeMap<String, Vec<String>>,
     ) -> Result<BTreeMap<String, String>, OrbitError> {
-        members::stale_tasks(self, claim, policy, prepared, task_ids, material)
+        members::stale_tasks(self.0, claim, policy, prepared, task_ids, material)
     }
 
     fn claim_preparation_policy(
         &self,
         claim: Option<&MemberAttempt>,
     ) -> Result<PreparationPolicy, OrbitError> {
-        preparation::claim_policy(self, claim)
+        preparation::claim_policy(self.0, claim)
     }
 
     fn task_material_fingerprint(
@@ -74,7 +79,7 @@ impl TaskAutomationPort for OrbitRuntime {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<String, AutomationError> {
-        preparation::fingerprint(self, task, revision, policy)
+        preparation::fingerprint(self.0, task, revision, policy)
     }
 
     fn task_pilot_fingerprint(
@@ -83,7 +88,7 @@ impl TaskAutomationPort for OrbitRuntime {
         revision: Option<&str>,
         policy: &PreparationPolicy,
     ) -> Result<String, AutomationError> {
-        preparation::pilot_fingerprint(self, task, revision, policy)
+        preparation::pilot_fingerprint(self.0, task, revision, policy)
     }
 
     fn task_pilot_fingerprints(
@@ -92,7 +97,7 @@ impl TaskAutomationPort for OrbitRuntime {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<PilotFingerprints, AutomationError> {
-        preparation::fingerprints(self, task, revision, policy)
+        preparation::fingerprints(self.0, task, revision, policy)
     }
 
     fn task_freshness_digests(
@@ -101,29 +106,29 @@ impl TaskAutomationPort for OrbitRuntime {
         revision: &str,
         policy: &PreparationPolicy,
     ) -> Result<BTreeMap<String, String>, AutomationError> {
-        preparation::component_digests(self, task, revision, policy)
+        preparation::component_digests(self.0, task, revision, policy)
     }
 
     fn pilot_preparation_holders(&self) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
-        preparation::active_task_pilot_preparations(self)
+        preparation::active_task_pilot_preparations(self.0)
     }
 
     fn escalation_triage_holders(&self) -> Result<BTreeMap<String, BTreeSet<String>>, OrbitError> {
-        preparation::active_escalation_triages(self)
+        preparation::active_escalation_triages(self.0)
     }
 
     fn escalation_triage_checkpoints(
         &self,
         task_id: &str,
     ) -> Result<BTreeMap<String, Value>, OrbitError> {
-        preparation::escalation_triage_checkpoints_holding(self, task_id)
+        preparation::escalation_triage_checkpoints_holding(self.0, task_id)
     }
 
     fn has_open_delivery_batch_attempt(&self, task_id: &str) -> Result<bool, OrbitError> {
-        super::actions::has_open_delivery_batch_attempt(self, task_id)
+        super::actions::has_open_delivery_batch_attempt(self.0, task_id)
     }
 
     fn is_task_own_orbit_run(&self, task: &Task, run_id: Option<&str>) -> Result<bool, OrbitError> {
-        super::actions::is_task_own_orbit_run(self, task, run_id)
+        super::actions::is_task_own_orbit_run(self.0, task, run_id)
     }
 }

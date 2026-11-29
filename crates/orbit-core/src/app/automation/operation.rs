@@ -19,14 +19,14 @@ pub(super) fn dispatch(
         AutomationVerb::Explain => {
             let definition = input.required_string("definition")?;
             let subject = input.optional_string("subject")?;
-            let report = runtime.explain_automation(&definition, subject.as_deref())?;
+            let report = super::explain_automation(runtime, &definition, subject.as_deref())?;
             serde_json::to_value(report)
                 .map_err(|error| OrbitError::Execution(format!("automation explain: {error}")))
         }
         AutomationVerb::ClearStall => {
             let definition = input.required_string("definition")?;
             let reason = input.required_string("reason")?;
-            let cleared = runtime.clear_condition_stall(&definition, &reason)?;
+            let cleared = super::clear_condition_stall(runtime, &definition, &reason)?;
             serde_json::to_value(cleared)
                 .map_err(|error| OrbitError::Execution(format!("automation clear-stall: {error}")))
         }

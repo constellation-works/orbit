@@ -18,13 +18,13 @@ pub(crate) fn apply(
 ) -> Result<Value, DispatchError> {
     let workspace_root = requested_workspace_root(runtime, action, input)?;
     let mut envelope = ApplyInput::parse(action, input)?.envelope(action, &workspace_root)?;
-    let claim = runtime
+    let claim = crate::app::port::TaskAutomation(runtime)
         .state_claim(&envelope.prepared)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // The same consumer policy prepare fingerprinted under; a run without a
     // claim evaluates the default eligibility and configured freshness
     // [ORB-12745, ORB-13638].
-    let policy = runtime
+    let policy = crate::app::port::TaskAutomation(runtime)
         .claim_preparation_policy(claim.as_ref())
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let source = SourceSnapshot::from_prepared(&envelope.prepared, action)?;
@@ -40,7 +40,7 @@ pub(crate) fn apply(
     // superseded, whatever their pilot returned, so their members are claimed
     // afresh at the head; disjoint siblings still apply [ORB-14476].
     let source_superseded = match &claim {
-        Some(claim) => runtime
+        Some(claim) => crate::app::port::TaskAutomation(runtime)
             .stale_claimed_tasks(
                 claim,
                 &policy,

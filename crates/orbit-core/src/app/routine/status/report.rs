@@ -229,8 +229,10 @@ pub(super) fn routine_statuses_from_store(
                     .find(|(_, runtime)| runtime.shared_root() == routine.source_orbit_dir)
                     .map_or_else(
                         || serde_json::json!({"reason": "source_unavailable"}),
-                        |(_, runtime)| match runtime.routine_condition_listing(&routine.definition)
-                        {
+                        |(_, runtime)| match crate::app::automation::routine_condition_listing(
+                            runtime,
+                            &routine.definition,
+                        ) {
                             Ok(listing) => serde_json::json!({
                                 "reason": listing
                                     .as_ref()

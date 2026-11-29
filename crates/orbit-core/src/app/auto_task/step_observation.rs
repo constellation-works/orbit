@@ -18,7 +18,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::automation::condition::{evaluate_guard, facts};
+use crate::app::automation::condition::{evaluate_guard, facts};
 
 use super::completion::contract_admission_hold;
 use super::job_step::{bound_task, parse_frozen_job, resolve_target};

@@ -13,6 +13,7 @@ mod subjects;
 
 pub use job::JobStepsExplain;
 pub use report::*;
+pub use runtime::explain_automation;
 
 /// Most matches and closest misses one explain lists.
 const MAX_LISTED: usize = 20;

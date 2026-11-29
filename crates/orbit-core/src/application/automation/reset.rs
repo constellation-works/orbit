@@ -46,7 +46,8 @@ use orbit_types::workflow::automation::recovery::{ResetPreview, ResetRequest};
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule};
 use serde::Serialize;
 
-use super::{ownership, source::Source};
+use super::ownership;
+use crate::app::automation::source::Source;
 
 /// What deleting a delivery definition did to its consumer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

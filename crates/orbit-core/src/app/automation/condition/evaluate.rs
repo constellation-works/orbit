@@ -9,10 +9,10 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::automation::ConditionTrigger;
 use orbit_types::workflow::{AutoTaskDefinition, AutoTaskSchedule, RoutineDefinition};
 
-use super::super::consumer_key;
 use super::facts;
 use super::host::{self, Target};
 use crate::OrbitRuntime;
+use crate::application::automation::consumer_key;
 
 /// A definition carrying a condition, with what it fires.
 pub(crate) struct ConditionDefinition<'a> {
@@ -85,7 +85,7 @@ pub(crate) fn condition_refusal(runtime: &OrbitRuntime) -> Option<&'static str> 
     if runtime.role().is_replica() {
         return Some("replica_checkout");
     }
-    super::super::ownership::resolve(runtime, None).refusal()
+    crate::application::automation::resolve_delivery_ownership(runtime, None).refusal()
 }
 
 /// The consumer key of a condition definition.

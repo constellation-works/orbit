@@ -11,14 +11,14 @@ use orbit_common::Env;
 #[cfg(feature = "test-support")]
 pub use orbit_common::env_vars::ORBIT_TEST_SOURCE_ELAPSED_MS as SOURCE_ELAPSED_ENV;
 
-pub(in crate::application::automation) struct BudgetClock {
+pub(crate) struct BudgetClock {
     started: Instant,
     #[cfg(feature = "test-support")]
     frozen: Option<Duration>,
 }
 
 impl BudgetClock {
-    pub(in crate::application::automation) fn start(env: &Env) -> Self {
+    pub(crate) fn start(env: &Env) -> Self {
         #[cfg(not(feature = "test-support"))]
         let _ = env;
         Self {
@@ -52,7 +52,7 @@ impl BudgetClock {
         }
     }
 
-    pub(in crate::application::automation) fn elapsed(&self) -> Duration {
+    pub(crate) fn elapsed(&self) -> Duration {
         #[cfg(feature = "test-support")]
         if let Some(elapsed) = self.frozen {
             return elapsed;

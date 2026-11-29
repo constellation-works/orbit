@@ -5,7 +5,7 @@ use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery, TaskHandoff};
 
 use crate::OrbitRuntime;
-use crate::application::automation::source::Source;
+use crate::app::automation::source::Source;
 use crate::application::contracts::EngineHostPort;
 
 use super::refusal;

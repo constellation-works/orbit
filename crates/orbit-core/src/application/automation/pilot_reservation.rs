@@ -57,7 +57,7 @@ pub(super) fn live_reservations(
 /// holders. Held tasks stay with their holder; the rest replace whatever this
 /// run reserved before, so a retried prepare keeps its own tasks. Without a
 /// run ID nothing is reserved, but holders are still reported.
-pub(super) fn reserve(
+pub(crate) fn reserve(
     runtime: &OrbitRuntime,
     run_id: Option<&str>,
     task_ids: &[String],

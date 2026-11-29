@@ -47,7 +47,7 @@ pub(crate) struct SourceCache {
 }
 
 impl SourceCache {
-    pub(super) fn inspection(
+    pub(crate) fn inspection(
         &self,
         root: PathBuf,
         branch: &str,
@@ -57,7 +57,7 @@ impl SourceCache {
         cached(&self.inspections, (root, branch.into(), preparation), read)
     }
 
-    pub(super) fn head(
+    pub(crate) fn head(
         &self,
         git_dir: PathBuf,
         repository: &str,
@@ -75,7 +75,7 @@ impl SourceCache {
     /// per request; each routine's page is derived from this snapshot. The
     /// snapshot is shared by reference: deriving a page must not copy the
     /// workspace population per routine.
-    pub(super) fn task_snapshot(
+    pub(crate) fn task_snapshot(
         &self,
         workspace: &str,
         fetch: impl FnOnce() -> Result<Vec<orbit_types::task::TaskEnvelopeV2>, OrbitError>,
@@ -87,7 +87,7 @@ impl SourceCache {
 
     /// One workspace's indexed task statuses, fetched once per request and
     /// shared by reference, like [`Self::task_snapshot`].
-    pub(super) fn status_index(
+    pub(crate) fn status_index(
         &self,
         workspace: &str,
         fetch: impl FnOnce() -> Result<BTreeMap<String, TaskStatus>, OrbitError>,
@@ -97,7 +97,7 @@ impl SourceCache {
         })
     }
 
-    pub(super) fn task(
+    pub(crate) fn task(
         &self,
         workspace: &str,
         id: &str,
@@ -106,7 +106,7 @@ impl SourceCache {
         memoize_success(&self.tasks, (workspace.to_string(), id.to_string()), fetch)
     }
 
-    pub(super) fn preparations(
+    pub(crate) fn preparations(
         &self,
         workspace: &str,
         kind: &'static str,
@@ -115,7 +115,7 @@ impl SourceCache {
         memoize_success(&self.preparations, (workspace.to_string(), kind), fetch)
     }
 
-    pub(super) fn lookup(
+    pub(crate) fn lookup(
         &self,
         repository: &str,
         branch: &str,

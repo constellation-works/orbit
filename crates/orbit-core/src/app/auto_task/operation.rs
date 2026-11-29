@@ -281,14 +281,14 @@ fn toggle(runtime: &OrbitRuntime, input: &OperationInput) -> Result<Value, Orbit
                 "--dry-run previews enabling a condition definition; use `on`".into(),
             ));
         }
-        let preview = runtime.auto_task_enable_preview(&name)?;
+        let preview = crate::app::automation::auto_task_enable_preview(runtime, &name)?;
         return serde_json::to_value(&preview)
             .map_err(|error| OrbitError::Io(format!("encode enable preview: {error}")));
     }
     // Enabling a condition runs its dry run first; the write refuses
     // `too_many_matches` itself, and the preview says what the enable did.
     let preview = (enabled && condition)
-        .then(|| runtime.auto_task_enable_preview(&name))
+        .then(|| crate::app::automation::auto_task_enable_preview(runtime, &name))
         .transpose()?;
     let mut value = to_json(&super::toggle::auto_task_toggle(runtime, &name, enabled)?)?;
     if let Some(preview) = preview {

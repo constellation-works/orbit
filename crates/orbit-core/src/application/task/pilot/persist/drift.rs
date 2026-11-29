@@ -19,7 +19,7 @@ pub(super) fn task_snapshot_drift(
         .material
         .as_ref()
         .is_some_and(|(expected, revision)| {
-            runtime
+            crate::app::port::TaskAutomation(runtime)
                 .task_material_fingerprint(current, revision, policy)
                 .map_or(true, |fingerprint| &fingerprint != expected)
         })

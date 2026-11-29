@@ -18,8 +18,8 @@
 //! wrote into one shared namespace, which no owner can prove are its own.
 
 use super::consumer_states;
-use super::source::Source;
 use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
 use orbit_automation::{
     AutomationError, DeferredReason, automation_error_to_orbit, delivery::digest,
 };
@@ -47,7 +47,7 @@ const HEX_DIGITS: &str = "0123456789abcdef";
 /// identities whose stores hold every consumer and run that can name them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Owner {
+pub(crate) struct Owner {
     schema: u32,
     /// Canonical Orbit root; its host store holds the consumers and runs.
     root: String,
@@ -61,7 +61,7 @@ pub(super) struct Owner {
 impl Owner {
     /// This runtime's owner. Any identity that cannot be resolved refuses
     /// rather than falling back to a namespace another owner could share.
-    pub(super) fn of(runtime: &OrbitRuntime, source: &Source) -> Result<Self, AutomationError> {
+    pub(crate) fn of(runtime: &OrbitRuntime, source: &Source) -> Result<Self, AutomationError> {
         let machine = runtime
             .automation_machine_identity()
             .ok_or_else(|| unproven("no registered machine identity"))?;
@@ -327,7 +327,7 @@ fn moved(refname: &str, pinned: &str, commit: &str) -> AutomationError {
 /// Pin the source `attempt` froze in `owner`'s namespace and return the ref.
 /// An existing pin is kept only when it names the same commit, so an
 /// idempotent retry succeeds and a ref someone repointed is never rebound.
-pub(super) fn pin(
+pub(crate) fn pin(
     source: &Source,
     owner: &Owner,
     attempt: &MemberAttempt,
@@ -357,7 +357,7 @@ pub(super) fn pin(
 /// is this owner's. Git deletes it only while it still names the commit the
 /// attempt froze. A legacy shared pin is never deleted. Returns whether a pin
 /// was deleted.
-pub(super) fn release(
+pub(crate) fn release(
     source: &Source,
     owner: &Owner,
     attempt: &MemberAttempt,

@@ -12,7 +12,6 @@ use orbit_types::workflow::automation::members::{
 };
 use serde_json::json;
 
-use super::super::super::pins;
 use super::super::Host;
 use crate::OrbitRuntime;
 use crate::application::task::escalation_triage_steps::{PilotWarningCandidacy, triaged_at};
@@ -161,7 +160,7 @@ impl MemberHost for Host<'_> {
         }
 
         // Pin the source the attempt froze so the run can still reach it later.
-        pins::pin(&self.source(), &self.owner()?, attempt)?;
+        crate::application::automation::pin_attempt(&self.source(), &self.owner()?, attempt)?;
 
         let origin = match self.trigger.kind {
             StateTriggerKind::PreparationEligible => "preparation",
@@ -214,10 +213,9 @@ impl MemberHost for Host<'_> {
     }
 
     fn release(&self, attempt: &MemberAttempt) {
-        if let Err(error) = self
-            .owner()
-            .and_then(|owner| pins::release(&self.source(), &owner, attempt))
-        {
+        if let Err(error) = self.owner().and_then(|owner| {
+            crate::application::automation::release_attempt_pin(&self.source(), &owner, attempt)
+        }) {
             tracing::warn!(
                 routine = self.routine,
                 attempt = attempt.id,

@@ -896,7 +896,7 @@ Proposals that the slices confirm:
 |---|---|
 | Mandate, authority, checkpoint and evolution shapes | `crates/orbit-types/src/workflow/resident/` and `crates/orbit-types/src/record/evolution.rs` |
 | `resident_authority` gate | `DecisionGate` in `crates/orbit-types/src/task/decision/request/gates.rs` |
-| `resident_due` kind and observation | `StateTriggerKind` in `crates/orbit-types/src/workflow/automation/members.rs`; observation beside the existing rules in `crates/orbit-core/src/application/automation/members/member_host/observation.rs` |
+| `resident_due` kind and observation | `StateTriggerKind` in `crates/orbit-types/src/workflow/automation/members.rs`; observation beside the existing rules in `crates/orbit-core/src/app/automation/members/member_host/observation.rs` |
 | Grants, control, relay, checkpoint, metrics, digest | `crates/orbit-core/src/app/resident/` |
 | Cycle job and activities | a new `resident_cycle_pipeline` job under `crates/orbit-core/assets/jobs/` and `resident_*` activities under `crates/orbit-core/assets/activities/` |
 | Seeded routines | `crates/orbit-core/assets/routines/` (disabled) |

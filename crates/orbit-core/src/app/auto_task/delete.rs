@@ -268,7 +268,7 @@ pub fn auto_task_delete_command(
             definition.schedule,
             orbit_types::workflow::AutoTaskSchedule::Condition { .. }
         ) {
-            crate::application::automation::condition::forget_condition_state(
+            crate::app::automation::condition::forget_condition_state(
                 rt,
                 orbit_automation::condition::ConditionCarrier::AutoTask,
                 name,

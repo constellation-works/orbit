@@ -116,14 +116,14 @@ pub mod test_support {
     /// traits directly.
     pub use crate::adapter::engine_host::EngineHost;
     pub use crate::app::auto_task::completion_test_support::with_completion_adapter_run;
+    /// Freeze source budget time in an isolated test process and its CLI children.
+    pub use crate::app::automation::source::SOURCE_ELAPSED_ENV;
+    pub use crate::app::automation::source::test_support::with_delivery_source_clock;
     pub use crate::app::notice::{with_notice_close_snapshot_hook, with_notice_post_time};
     pub use crate::app::resident::{
         with_resident_action_close_failure, with_resident_cycle_admission_checkpoint,
     };
     pub use crate::app::review::fulfilment_test_support::with_review_evidence_completion;
-    /// Freeze source budget time in an isolated test process and its CLI children.
-    pub use crate::application::automation::source::SOURCE_ELAPSED_ENV;
-    pub use crate::application::automation::source::test_support::with_delivery_source_clock;
     pub use crate::application::automation::with_reset_probe_hook;
     pub use crate::application::job::crew_pools::{
         with_crew_backfill_checkpoint, with_crew_draw_quantile, with_crew_selection_checkpoint,

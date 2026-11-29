@@ -9,7 +9,7 @@ const WORKSPACE_CONSUMER_PAGE_SIZE: usize = 100;
 /// Read through the empty page that proves exhaustion, unless the visitor
 /// breaks early. Validate each whole page before visiting any of its rows so
 /// a corrupt later row cannot be hidden by an earlier match.
-pub(super) fn for_each_workspace_consumer_state<T, B>(
+pub(crate) fn for_each_workspace_consumer_state<T, B>(
     prefix: &str,
     mut read_page: impl FnMut(Option<&str>, usize) -> Result<Vec<T>, OrbitError>,
     consumer_key: impl Fn(&T) -> &str,

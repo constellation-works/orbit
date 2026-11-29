@@ -1,8 +1,9 @@
 //! Task/job adapters retain existing creation and evidence provenance boundaries.
 
 use crate::OrbitRuntime;
+use crate::app::automation::source::Source;
 use crate::application::automation::AutomationAutoTaskPort;
-use crate::application::automation::{COVERAGE_ARTIFACT, consumer_states, source::Source};
+use crate::application::automation::COVERAGE_ARTIFACT;
 use crate::runtime::run_input::recorded_task_ids;
 use chrono::{DateTime, Utc};
 use orbit_automation::{
@@ -27,7 +28,7 @@ const REVIEW_WITHOUT_EXECUTION_SUMMARY: &str = "review_closed_without_execution_
 
 const RECEIPT_LIMIT: usize = 100;
 
-pub(in crate::application::automation) fn mint(
+pub(crate) fn mint(
     runtime: &OrbitRuntime,
     definition: &AutoTaskDefinition,
     attempt: &BatchAttempt,
@@ -37,9 +38,9 @@ pub(in crate::application::automation) fn mint(
     // [ORB-13896] After-landing review is reviewed by `workflow.purpose_crews.review`,
     // one crew drawn per batch when it is a pool [ORB-15195], from the members
     // whose executor can run under the task's `os:` tags.
-    if let Some(crew) = crate::application::automation::after_landing::minted_review_crew(
-        runtime, definition, attempt,
-    )? {
+    if let Some(crew) =
+        crate::application::automation::minted_review_crew(runtime, definition, attempt)?
+    {
         params.crew = Some(crew);
         params.crew_source = Some(CrewSource::Other(orbit_config::REVIEW_CREW_KEY.to_string()));
     }
@@ -82,7 +83,7 @@ pub(in crate::application::automation) fn mint(
 }
 
 /// The admitted task's outcome as settlement sees it.
-pub(in crate::application::automation) fn outcome(
+pub(crate) fn outcome(
     runtime: &OrbitRuntime,
     source: &Source<'_>,
     attempt: &BatchAttempt,
@@ -212,10 +213,7 @@ fn blocked_run_stopped(runtime: &OrbitRuntime, task: &Task) -> Result<bool, Auto
 /// run's failure wrote (`workflow_run_failed` naming `run_id`). Only the
 /// latest transition counts: a later move — a requeue, a resume, an
 /// operator's block — supersedes the failure's block.
-pub(in crate::application::automation) fn blocked_by_failed_run(
-    history: &[TaskHistoryEntry],
-    run_id: &str,
-) -> bool {
+pub(crate) fn blocked_by_failed_run(history: &[TaskHistoryEntry], run_id: &str) -> bool {
     history
         .iter()
         .rev()
@@ -248,7 +246,7 @@ pub(crate) fn accepted_action_coverage(
     };
     let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
     let store = runtime.sqlite_store()?;
-    let result = consumer_states::for_each_workspace_consumer_state(
+    let result = crate::application::automation::for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
             store
@@ -315,7 +313,7 @@ fn validated_evidence(
 
 /// A claim can survive the mint but miss the action-id checkpoint. Resolve
 /// its permanent key without replaying creation against a changed definition.
-pub(in crate::application::automation) fn action_id(
+pub(crate) fn action_id(
     runtime: &OrbitRuntime,
     attempt: &BatchAttempt,
 ) -> Result<Option<String>, OrbitError> {
@@ -329,7 +327,7 @@ pub(in crate::application::automation) fn action_id(
         .map(|task| task.id))
 }
 
-pub(in crate::application::automation) fn job_outcome(
+pub(crate) fn job_outcome(
     runtime: &OrbitRuntime,
     source: &Source<'_>,
     attempt: &BatchAttempt,
@@ -401,9 +399,7 @@ pub(in crate::application::automation) fn job_outcome(
 fn source_verified(source: &Source<'_>, batch: &CoverageBatch) -> Result<bool, AutomationError> {
     match source.verify_batch(batch) {
         Ok(()) => Ok(true),
-        Err(error) if crate::application::automation::source::is_batch_mismatch(&error) => {
-            Ok(false)
-        }
+        Err(error) if crate::app::automation::source::is_batch_mismatch(&error) => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -519,7 +515,7 @@ pub(crate) fn has_open_delivery_batch_attempt(
     };
     let prefix = format!("{machine}/{}/", runtime.workspace_id()?);
     let store = runtime.sqlite_store()?;
-    let found = consumer_states::for_each_workspace_consumer_state(
+    let found = crate::application::automation::for_each_workspace_consumer_state(
         &prefix,
         |after, limit| {
             store

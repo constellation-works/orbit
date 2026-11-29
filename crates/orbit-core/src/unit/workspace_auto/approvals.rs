@@ -144,7 +144,7 @@ pub(super) fn approval_snapshot(
         closed: Vec::new(),
         reusable: Vec::new(),
     };
-    let holders = runtime.pilot_preparation_holders()?;
+    let holders = crate::app::port::TaskAutomation(runtime).pilot_preparation_holders()?;
     // A stale assessment on a claimed task keeps holding: the claim is still
     // executing against the meaning the claim froze. Everywhere else a stale
     // assessment is a repilot candidate below, not an operator hold.

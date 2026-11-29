@@ -8,6 +8,7 @@ pub(crate) use super::auto_task::{
     AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
     JobPort as JobAutoTask,
 };
+pub(crate) use super::automation::TaskPort as TaskAutomation;
 pub(crate) use super::evolution::TaskPort as TaskEvolution;
 pub(crate) use super::experiment::{
     DistributedPort as DistributedExperiment, JobPort as JobExperiment,
@@ -37,9 +38,9 @@ use crate::application::job::{
 };
 use crate::application::tag_instructions::TagInstructionExperimentPort;
 use crate::application::task::{
-    TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort, TaskExperimentPort,
-    TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort, TaskSweepFilingPort,
-    TaskWorkspaceAutoPort,
+    TaskAutomationPort, TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort,
+    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
+    TaskSweepFilingPort, TaskWorkspaceAutoPort,
 };
 pub(crate) use crate::unit::admission::{
     DistributedPort as DistributedAdmission, JobPort as JobAdmission,
@@ -68,6 +69,7 @@ const _: () = {
 };
 
 const _: () = {
+    const fn binds_task_automation<T: TaskAutomationPort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
     const fn binds_task_evolution<T: TaskEvolutionPort>() {}
     const fn binds_task_notice<T: TaskNoticePort>() {}
@@ -77,6 +79,7 @@ const _: () = {
     const fn binds_task_sweep_filing<T: TaskSweepFilingPort>() {}
     const fn binds_task_workspace_auto<T: TaskWorkspaceAutoPort>() {}
 
+    binds_task_automation::<TaskAutomation<'_>>();
     binds_task_distributed::<TaskDistributed<'_>>();
     binds_task_evolution::<TaskEvolution<'_>>();
     binds_task_notice::<TaskNotice<'_>>();

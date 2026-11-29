@@ -97,7 +97,7 @@ pub(super) fn status_only_fingerprint(
 ) -> Option<String> {
     let (_, revision) = snapshot.material.as_ref()?;
     let neutral = snapshot.status_neutral_fingerprint.as_ref()?;
-    let fresh = runtime
+    let fresh = crate::app::port::TaskAutomation(runtime)
         .task_pilot_fingerprints(current, revision, policy)
         .ok()?;
     if &fresh.status_neutral != neutral {
@@ -122,7 +122,9 @@ pub(super) fn material_change_detail(
     let Some((_, revision)) = snapshot.material.as_ref() else {
         return MATERIAL_CHANGED_DETAIL.to_string();
     };
-    let Ok(fresh) = runtime.task_freshness_digests(current, revision, policy) else {
+    let Ok(fresh) =
+        crate::app::port::TaskAutomation(runtime).task_freshness_digests(current, revision, policy)
+    else {
         return MATERIAL_CHANGED_DETAIL.to_string();
     };
     let mut drifted = BTreeSet::new();

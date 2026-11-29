@@ -11,10 +11,10 @@ use orbit_types::workflow::automation::members::{
 };
 use serde_json::json;
 
+use crate::app::automation::members::Host;
 use crate::app::notice::{
     NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
 };
-use crate::application::automation::members::Host;
 
 /// Why a retained notice member is admitted or released.
 ///
