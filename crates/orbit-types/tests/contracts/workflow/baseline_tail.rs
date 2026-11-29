@@ -37,6 +37,23 @@ fn the_tail_keeps_a_primary_make_error_beside_progress_output() {
 }
 
 #[test]
+fn the_tail_keeps_the_recipe_footer_when_it_is_the_only_diagnostic() {
+    let footer = "make: *** [Makefile:2: all] Error 7";
+    assert_eq!(
+        tail(&format!("checking prerequisites\n{footer}\n")),
+        vec!["checking prerequisites".to_string(), footer.to_string()]
+    );
+    let output = format!(
+        "checking prerequisites\nci-guardrails-phase: style wall_seconds=1 exit=7\n\
+         {footer}\nmake: *** Waiting for unfinished jobs....\n"
+    );
+    assert_eq!(
+        tail(&output),
+        vec!["checking prerequisites".to_string(), footer.to_string()]
+    );
+}
+
+#[test]
 fn the_tail_skips_make_waiting_for_unfinished_jobs_notice() {
     let output = "guard: first diagnostic\ndetail 1\ndetail 2\ndetail 3\ndetail 4\n\
          make: *** [Makefile:9: ci-guards] Error 7\n\
