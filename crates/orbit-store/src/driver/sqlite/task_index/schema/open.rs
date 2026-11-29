@@ -126,6 +126,34 @@ fn holds_partitions(workspaces_dir: &Path) -> Result<bool, OrbitError> {
     Ok(false)
 }
 
+/// Refuse an absent registry while the bundle root still holds partitions. Such
+/// a registry was lost, not never created. A writable open would recreate it
+/// empty with an unknown high-water mark, so the refusal names the recovery
+/// path instead of the listing that only first-time setup needs. It is an
+/// [`OrbitError::Store`] rather than `StoreWritableOpenOwed`, because one
+/// ordinary writable open cannot repair it. An absent registry with no
+/// partitions passes, so the caller's first-time setup refusal applies.
+pub(in crate::driver::sqlite::task_index) fn refuse_lost_registry(
+    path: &Path,
+    workspaces_dir: &Path,
+) -> Result<(), OrbitError> {
+    if !matches!(path.try_exists(), Ok(false)) || !holds_partitions(workspaces_dir)? {
+        return Ok(());
+    }
+    Err(OrbitError::Store(format!(
+        "the task registry '{}' does not exist, but task partitions already exist under '{}', \
+         so the registry was lost rather than never created. Running `orbit task list` recreates \
+         it empty with its id high-water mark unknown, and that does not recover the tasks: new \
+         task ids stay refused until the mark is set. Recover with Orbit stopped on this host: \
+         restore `index.sqlite` with its `-wal` and `-shm` files from a backup if one exists, then \
+         run `orbit task reindex` in each workspace checkout. Then, when no backup was restored or \
+         ids may have been issued after its backup, run `orbit workspace init --force \
+         --task-id-start <N>` from one checkout, with N above every task id this host has issued.",
+        path.display(),
+        workspaces_dir.display()
+    )))
+}
+
 fn allocator_seeded(conn: &Connection) -> Result<bool, OrbitError> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM allocator_state WHERE authority = 'local')",

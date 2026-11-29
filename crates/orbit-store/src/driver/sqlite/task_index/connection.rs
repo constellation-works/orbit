@@ -8,7 +8,7 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, TryLockError};
 
-use super::schema::open::{assert_readable_schema, migrate_writable};
+use super::schema::open::{assert_readable_schema, migrate_writable, refuse_lost_registry};
 use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};
 use crate::fs::path_safety::normalize_path;
 
@@ -117,8 +117,11 @@ impl TaskIndexDb {
 
     /// Open an existing registry without creating files, applying schema, or
     /// taking a writer connection. Used by a differing-generation read-only join.
+    /// An absent registry over retained partitions is refused as lost, naming its
+    /// recovery; see [`refuse_lost_registry`].
     pub(crate) fn open_read_only(path: &Path) -> Result<Self, OrbitError> {
         let workspaces_dir = workspaces_dir_of(path);
+        refuse_lost_registry(path, &workspaces_dir)?;
         let conn =
             orbit_common::storage::sqlite::open_existing_store_read_only(path, "task registry")?;
         let readable = assert_readable_schema(&conn, path)?;

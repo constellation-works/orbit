@@ -926,3 +926,86 @@ fn the_fleet_pull_command_binds_the_replica_from_another_checkout_on_the_host() 
         "the scoped command reaches the replica's own owner check: {scoped}"
     );
 }
+
+/// Take a task registry away the way a loss does: the database and its sidecars.
+fn lose_task_registry(path: &Path) {
+    fs::remove_file(path).expect("remove the task registry");
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        let _ = fs::remove_file(PathBuf::from(sidecar));
+    }
+}
+
+/// A missing task registry is first-time setup when no task partition exists,
+/// and a lost registry once partitions remain. The listing is the setup step
+/// only in the first case; after a loss it is not recovery, so the refusal names
+/// the recovery path instead.
+#[test]
+fn a_missing_task_registry_is_lost_only_when_partitions_remain() {
+    let replica = Fixture::new(
+        Some("https://github.com/example/readiness.git"),
+        &["--role", "replica", "--owner", OWNER_MACHINE],
+    );
+    let registry = replica.home.join(".orbit/tasks/index.sqlite");
+
+    // Never used: no partition exists, so the listing is the setup step.
+    lose_task_registry(&registry);
+    let before = replica.state();
+    let first_time = refusal(&replica.orbit(&["workspace", "readiness", "--json"]));
+    let text = first_time["error"].as_str().expect("error text");
+    assert!(text.contains("orbit task list"), "{first_time}");
+    assert!(!text.contains("was lost"), "{first_time}");
+    assert!(!registry.exists(), "the refusal creates no registry");
+    assert_eq!(changed(&before, &replica.state()), Vec::<PathBuf>::new());
+
+    // A listing recreates the registry. A replica refuses task writes, so the
+    // test creates the workspace's partition directory that a task write would
+    // leave beneath the registry.
+    assert!(replica.orbit(&["task", "list"]).status.success());
+    let workspace = replica.json(&["workspace", "show", "--json"]);
+    let partition = replica
+        .home
+        .join(".orbit/tasks/workspaces")
+        .join(workspace["workspace"]["id"].as_str().expect("workspace id"));
+    fs::create_dir_all(&partition).expect("retained partition");
+    assert!(partition.is_dir());
+
+    // The same registry now lost over that partition is refused as lost.
+    lose_task_registry(&registry);
+    let before = replica.state();
+    let lost = refusal(&replica.orbit(&["workspace", "readiness", "--json"]));
+    let text = lost["error"].as_str().expect("error text");
+    assert!(text.contains("was lost"), "{lost}");
+    assert!(text.contains("orbit task reindex"), "{lost}");
+    assert!(text.contains("--task-id-start"), "{lost}");
+    assert!(text.contains("backup"), "{lost}");
+    assert!(
+        !text.contains("create the workspace stores"),
+        "the first-time setup hint must not name a lost registry: {lost}"
+    );
+    assert!(!registry.exists(), "the refusal creates no registry");
+    assert_eq!(changed(&before, &replica.state()), Vec::<PathBuf>::new());
+
+    // Doctor opens the same store: its runtime row carries the recovery and
+    // offers no listing as the fix.
+    let doctor = replica.json(&["doctor", "--json"]);
+    let runtime = doctor
+        .as_array()
+        .expect("doctor rows")
+        .iter()
+        .find(|row| row["check"] == "runtime")
+        .unwrap_or_else(|| panic!("doctor has no runtime row: {doctor}"));
+    assert!(
+        runtime["message"].as_str().unwrap().contains("was lost"),
+        "{runtime}"
+    );
+    assert!(
+        !runtime["remediation"]
+            .as_str()
+            .unwrap()
+            .contains("orbit task list"),
+        "{runtime}"
+    );
+    assert!(!registry.exists(), "doctor creates no registry");
+}
