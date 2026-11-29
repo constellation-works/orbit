@@ -1,5 +1,5 @@
 // Observe › Fleet presentation. Registry mutation and probe state stay in hosts.js.
-import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime, requestJson, runHref } from './common.js';
+import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime, requestJson, runHref, runsHref } from './common.js';
 import { describeResource, hostVerdict } from './host-resources.js';
 
 export function fleetButton(label, help, click, cls = '') {
@@ -114,6 +114,21 @@ function readinessReport(payload) {
 const pulls = new Map();
 const PULL_WINDOW = '1h';
 
+// Whether a rejected pull start proves nothing was submitted. A pre-flight
+// refusal never sent the request, and a 4xx is the owner's explicit refusal
+// (`start_refused`, a bad selector) before any run exists. A rejection with
+// no status (a lost response or body) or a 5xx, including the forward's 502
+// `process_timeout` and `unreachable_destination`, can follow a request the
+// target already accepted: it persists the run before it formats the receipt.
+// The start offers no request identity to replay, so a second submission
+// would queue a second window behind the first (STD-03 §R31).
+const PULL_PREFLIGHT_CODES = new Set(['stale_workspace_visit', 'authorization_denied']);
+function pullOutcomeUnknown(error) {
+  const status = typeof error?.status === 'number' ? error.status : null;
+  if (status === null) return !PULL_PREFLIGHT_CODES.has(error?.code);
+  return status === 408 || status === 429 || status >= 500;
+}
+
 function pullStart(target, workspaceId, selector, register) {
   const key = `${target.machine_id}\u0000${workspaceId}`;
   const state = pulls.get(key) || { phase: 'idle' };
@@ -128,15 +143,31 @@ function pullStart(target, workspaceId, selector, register) {
     state.show();
     requestJson(`/api/on/${encodeURIComponent(target.machine_id)}/workflows/auto?workspace=${encodeURIComponent(workspaceId)}`, 'POST', { for_duration: PULL_WINDOW, pull: selector })
       .then(result => { if (state.attempt === attempt) Object.assign(state, { phase: 'started', result }); })
-      .catch(error => { if (state.attempt === attempt) Object.assign(state, { phase: 'idle', error: error.message || 'The pull did not start' }); })
+      .catch(error => {
+        if (state.attempt !== attempt) return;
+        if (pullOutcomeUnknown(error)) Object.assign(state, { phase: 'unknown', error: error.message || 'No response was received' });
+        else Object.assign(state, { phase: 'idle', error: error.message || 'The pull did not start' });
+      })
       .finally(() => { if (state.attempt === attempt) state.show(); });
   };
   state.show = () => {
     const nodes = [];
     if (selector) nodes.push(el('p', { text: 'Registering does not start a drain. Run this on the host, or use Start:' }), el('code', { text: `orbit run auto --pull ${shellArg(selector)} --for ${PULL_WINDOW}` }));
     if (reason) nodes.push(el('p', { class: 'muted', text: reason }));
-    if (state.error) nodes.push(el('p', { class: 'fleet-membership-conflict', text: `Not started: ${state.error}` }));
-    if (state.phase === 'started') {
+    if (state.error && state.phase !== 'unknown') nodes.push(el('p', { class: 'fleet-membership-conflict', text: `Not started: ${state.error}` }));
+    if (state.phase === 'unknown') {
+      const history = el('a', { text: `Run history on ${target.name}` });
+      history.href = runsHref({ host: target.local ? null : target.name, workspace: workspaceId });
+      const acknowledge = fleetButton('I checked, start again', `Allow another pull start on ${target.name} after checking its run history`, () => {
+        Object.assign(state, { phase: 'idle', error: null });
+        state.show();
+      });
+      nodes.push(
+        el('p', { class: 'fleet-membership-conflict', role: 'alert', text: `Outcome unknown: ${state.error}. ${target.name} may have started the pull; this request was not retried.` }),
+        el('p', {}, ['Check ', history, ' before starting again; a second start queues another window behind the first.']),
+        acknowledge,
+      );
+    } else if (state.phase === 'started') {
       const runId = state.result?.run_id;
       const link = runId ? el('a', { text: runId }) : null;
       if (link) link.href = runHref(runId, { host: target.local ? null : target.name, workspace: workspaceId });
