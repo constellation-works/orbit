@@ -462,9 +462,13 @@ fn plan(
         Some(origin) => origin,
     };
 
-    let registry = workspace_registry::load_registry_from(&workspace_registry::registry_path_for(
-        global_root,
-    ))?;
+    // Observational: planning (a dry run, or a refusal) must not persist a
+    // registry migration. `register_checkout` migrates under the registry lock
+    // when an accepted request writes.
+    let registry = workspace_registry::load_registry_from_read_only(
+        &workspace_registry::registry_path_for(global_root),
+    )?
+    .registry;
     let mut already_registered = false;
     if let Some(checkout) = registry
         .checkouts
