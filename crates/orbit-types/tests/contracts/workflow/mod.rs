@@ -1,5 +1,8 @@
 mod activity_v2;
 mod candidate_carry;
+
+mod ci_evidence;
+
 mod ci_rerun;
 mod commit_message;
 mod delivery_conventions;

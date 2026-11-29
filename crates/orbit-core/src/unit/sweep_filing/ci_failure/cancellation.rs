@@ -3,9 +3,10 @@
 
 use std::collections::BTreeSet;
 
+use orbit_types::workflow::{CiErrorOperation, CiRetryableError};
 use serde_json::{Value, json};
 
-use super::evidence::run_id_key;
+use super::evidence::{run_id_key, run_id_value_key};
 
 /// Mirrors collection's classification: `concurrency_cancellation` is the
 /// annotation collection attaches to a job its concurrency group cancelled.
@@ -64,24 +65,24 @@ pub(super) fn split_inconclusive_cancellations(
     (remaining, inconclusive)
 }
 
-fn log_or_checkout_investigation_operation(operation: &str) -> bool {
+fn log_or_checkout_investigation_operation(operation: &CiErrorOperation) -> bool {
     matches!(
         operation,
-        "run_logs"
-            | "run_logs_all"
-            | "checkout_evidence"
-            | "checkout_evidence_budget"
-            | "job_log_truncated"
-            | "job_log_budget"
+        CiErrorOperation::RunLogs
+            | CiErrorOperation::RunLogsAll
+            | CiErrorOperation::CheckoutEvidence
+            | CiErrorOperation::CheckoutEvidenceBudget
+            | CiErrorOperation::JobLogTruncated
+            | CiErrorOperation::JobLogBudget
     )
 }
 
 /// Absent logs for a cancelled job with no failed steps are not a repair
 /// gap. Keep transport, auth, listing, and genuine-failure log errors.
 pub(super) fn drop_inconclusive_log_errors(
-    errors: Vec<Value>,
+    errors: Vec<CiRetryableError>,
     inconclusive: &[Value],
-) -> Vec<Value> {
+) -> Vec<CiRetryableError> {
     let inconclusive_runs: BTreeSet<String> = inconclusive.iter().filter_map(run_id_key).collect();
     let inconclusive_jobs: BTreeSet<(String, u64)> = inconclusive
         .iter()
@@ -95,17 +96,13 @@ pub(super) fn drop_inconclusive_log_errors(
     errors
         .into_iter()
         .filter(|error| {
-            let operation = error
-                .get("operation")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if !log_or_checkout_investigation_operation(operation) {
+            if !log_or_checkout_investigation_operation(&error.operation) {
                 return true;
             }
-            let Some(run_id) = run_id_key(error) else {
+            let Some(run_id) = run_id_value_key(error.run_id.as_ref()) else {
                 return true;
             };
-            match error.get("job_id").and_then(Value::as_u64) {
+            match error.job_id_u64() {
                 Some(job_id) => !inconclusive_jobs.contains(&(run_id, job_id)),
                 None => !inconclusive_runs.contains(&run_id),
             }

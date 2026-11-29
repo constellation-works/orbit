@@ -284,6 +284,7 @@ fn missing_failed_jobs_are_held_then_escalated_or_filed_when_available() {
                 .any(|error| {
                     error["stage"] == "registration"
                         && error["operation"] == "run_view"
+                        && error["gap"] == "no_failed_jobs"
                         && error["message"] == "failed run returned no failed jobs"
                 }),
             "{evidence:#}"
