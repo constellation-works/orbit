@@ -1,6 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
 
 use orbit_common::OrbitError;
+use orbit_store::contract::{ExecutionClaimPhase, JobRunQuery};
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{self, JobRun, JobRunState};
 use serde_json::Value;
 
@@ -8,42 +13,13 @@ use crate::OrbitRuntime;
 use crate::application::job::{run_display_steps, run_error_step};
 use crate::application::task::TaskRow;
 
+use crate::runtime::run_input::carried_task_ids;
+use crate::runtime::task_pr_forge::ReviewDelivery;
+
+use super::stalled_review::{ReviewDeliveryRead, live_check_repair, stalled_review};
 use super::{history, value};
 
-pub(super) fn failed_step_id(runtime: &OrbitRuntime, run: &JobRun) -> Option<String> {
-    if let Ok(Some(state)) = runtime.read_run_state(&run.run_id)
-        && let Some(checkpoint) = &state.failure_activity_checkpoint
-    {
-        return Some(checkpoint.failed_step_id.clone());
-    }
-    // Audit-derived steps carry the YAML step id (e.g. `complete_pr`).
-    let display = run_display_steps(run, || {
-        runtime
-            .collect_run_audit_steps(&run.run_id)
-            .unwrap_or_default()
-    });
-    let from_display = display
-        .records
-        .iter()
-        .rev()
-        .find(|step| {
-            step.state != "skipped"
-                && (step.error_message.is_some()
-                    || matches!(step.state.as_str(), "failed" | "timeout" | "interrupted"))
-        })
-        .map(|step| step.target_id.clone());
-    if from_display.is_some() {
-        return from_display;
-    }
-    run_error_step(run).map(|step| step.target_id.clone())
-}
-
-fn is_live(run: &JobRun) -> bool {
-    matches!(
-        run.state,
-        JobRunState::Pending | JobRunState::Running | JobRunState::Retrying
-    )
-}
+const REVIEW_READ_BUDGET: Duration = Duration::from_secs(8);
 
 impl OrbitRuntime {
     /// Attention for one task row, using the same lookup and projection as lists.
@@ -53,7 +29,8 @@ impl OrbitRuntime {
 
     /// Attention for a list page: chunked indexed ownership seeks, with an
     /// independent eight-run recency window per eligible task and batched step
-    /// reads. Audit reads are only for flagged rows. No forge calls.
+    /// reads. Active review deliveries are excluded before the bounded forge
+    /// read. Audit reads are only for rows with a failed run.
     pub fn delivery_attention_map<'a>(
         &self,
         rows: impl IntoIterator<Item = &'a TaskRow>,
@@ -69,6 +46,20 @@ impl OrbitRuntime {
         if ids.is_empty() {
             return Ok(BTreeMap::new());
         }
+        let mut review = self
+            .stalled_review_deliveries(rows.iter().copied(), chrono::Utc::now())
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "Could not read stalled review deliveries");
+                Default::default()
+            });
+        if let Some((task_id, error)) = review.errors.first() {
+            tracing::debug!(
+                %error,
+                %task_id,
+                affected_count = review.errors.len(),
+                "Review delivery coverage is incomplete"
+            );
+        }
         let runs = self.stores().jobs().recent_job_runs_for_tasks(
             workflow::TASK_PR_PIPELINE_JOB,
             &ids,
@@ -76,6 +67,13 @@ impl OrbitRuntime {
         )?;
         let mut map = BTreeMap::new();
         for row in rows {
+            if let Some(stalled) = review.stalled.remove(&row.task.id) {
+                map.insert(row.task.id.clone(), stalled.projection());
+                continue;
+            }
+            if review.cleared.contains(&row.task.id) {
+                continue;
+            }
             let runs = runs
                 .get(&row.task.id)
                 .map(Vec::as_slice)
@@ -83,15 +81,21 @@ impl OrbitRuntime {
             let newest = runs
                 .iter()
                 .find(|run| history::single_task(run, &row.task.id));
+            // A healthy open head retires an old delivery warning only when
+            // it moved after the newest run ended. An unchanged head (for
+            // example after a rejected before-landing review) or one whose
+            // movement is unknown keeps the failed run and its step visible.
+            if let Some(pushed_at) = review.unstalled.get(&row.task.id)
+                && !newest.is_some_and(|run| {
+                    history::run_failed(run) && !pushed_at.is_some_and(|at| at > run.recency_at())
+                })
+            {
+                continue;
+            }
             // Detail has always treated any carried live run, including a
             // multi-task repair, as repairing within this task's window.
             let repairing = runs.iter().any(is_live);
-            let failed = newest.filter(|run| {
-                matches!(
-                    run.state,
-                    JobRunState::Failed | JobRunState::Timeout | JobRunState::Interrupted
-                )
-            });
+            let failed = newest.filter(|run| history::run_failed(run));
             let step = failed.and_then(|run| failed_step_id(self, run));
             if let Some(value) = value::delivery_attention_value(
                 &row.task,
@@ -142,4 +146,141 @@ impl OrbitRuntime {
         }
         Ok(best)
     }
+
+    pub(crate) fn stalled_review_deliveries<'a>(
+        &self,
+        rows: impl IntoIterator<Item = &'a TaskRow>,
+        now: DateTime<Utc>,
+    ) -> Result<ReviewDeliveryRead, OrbitError> {
+        let mut read = ReviewDeliveryRead::default();
+        if !self.stored().task().reads_visible() || self.stored().task().held_by_owner() {
+            return Ok(read);
+        }
+        let candidates = rows
+            .into_iter()
+            .filter(|row| row.task.status == TaskStatus::Review)
+            .filter_map(|row| Some((row, row.task.github_pr_number()?.parse::<u64>().ok()?)))
+            .collect::<Vec<_>>();
+        let repo = &self.paths().repo_root;
+        if candidates.is_empty() || !has_forge_remote(repo) {
+            return Ok(read);
+        }
+        let active = self.active_review_deliveries()?;
+        let forge = self.task_pr_forge();
+        let deadline = Instant::now() + REVIEW_READ_BUDGET;
+        for (row, number) in candidates {
+            if active.contains(&row.task.id) {
+                read.cleared.insert(row.task.id.clone());
+                continue;
+            }
+            match forge.review_delivery(repo, number, deadline) {
+                Ok(Some(ReviewDelivery::Open(head))) if live_check_repair(row, number, &head) => {
+                    read.cleared.insert(row.task.id.clone());
+                }
+                Ok(Some(ReviewDelivery::Open(head))) => {
+                    let pushed_at = head.pushed_at;
+                    match stalled_review(row, number, head, now) {
+                        Ok(Some(stalled)) => {
+                            read.stalled.insert(row.task.id.clone(), stalled);
+                        }
+                        Ok(None) => {
+                            read.unstalled.insert(row.task.id.clone(), pushed_at);
+                        }
+                        Err(error) => read.errors.push((row.task.id.clone(), error)),
+                    }
+                }
+                Ok(Some(ReviewDelivery::Closed)) => {
+                    read.cleared.insert(row.task.id.clone());
+                }
+                Ok(None) => {}
+                Err(error) => read.errors.push((row.task.id.clone(), error)),
+            }
+        }
+        Ok(read)
+    }
+
+    fn active_review_deliveries(&self) -> Result<BTreeSet<String>, OrbitError> {
+        let claims = self.inspect_live_execution_claims()?;
+        let mut active = claims
+            .into_iter()
+            .filter(|record| {
+                matches!(
+                    record.claim.phase,
+                    ExecutionClaimPhase::Claimed | ExecutionClaimPhase::Running
+                )
+            })
+            .map(|record| record.claim.task_id)
+            .collect::<BTreeSet<_>>();
+        for job in [
+            workflow::TASK_PR_PIPELINE_JOB,
+            workflow::TASK_CLAIMED_PR_PIPELINE_JOB,
+            workflow::TASK_LANDING_PIPELINE_JOB,
+        ] {
+            let runs = self.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+                job_id: Some(job.into()),
+                states: vec![
+                    JobRunState::Pending,
+                    JobRunState::Running,
+                    JobRunState::Retrying,
+                ],
+                include_steps: false,
+                input_keys: Some(&["task_id", "task_ids"]),
+                ..Default::default()
+            })?;
+            active.extend(
+                runs.iter()
+                    .filter_map(|run| run.input.as_ref())
+                    .flat_map(carried_task_ids),
+            );
+        }
+        Ok(active)
+    }
+}
+
+pub(super) fn failed_step_id(runtime: &OrbitRuntime, run: &JobRun) -> Option<String> {
+    if let Ok(Some(state)) = runtime.read_run_state(&run.run_id)
+        && let Some(checkpoint) = &state.failure_activity_checkpoint
+    {
+        return Some(checkpoint.failed_step_id.clone());
+    }
+    // Audit-derived steps carry the YAML step id (e.g. `complete_pr`).
+    let display = run_display_steps(run, || {
+        runtime
+            .collect_run_audit_steps(&run.run_id)
+            .unwrap_or_default()
+    });
+    let from_display = display
+        .records
+        .iter()
+        .rev()
+        .find(|step| {
+            step.state != "skipped"
+                && (step.error_message.is_some()
+                    || matches!(step.state.as_str(), "failed" | "timeout" | "interrupted"))
+        })
+        .map(|step| step.target_id.clone());
+    if from_display.is_some() {
+        return from_display;
+    }
+    run_error_step(run).map(|step| step.target_id.clone())
+}
+
+fn is_live(run: &JobRun) -> bool {
+    matches!(
+        run.state,
+        JobRunState::Pending | JobRunState::Running | JobRunState::Retrying
+    )
+}
+
+fn has_forge_remote(path: &std::path::Path) -> bool {
+    git2::Repository::open(path).ok().is_some_and(|repo| {
+        repo.find_remote("origin").ok().is_some_and(|remote| {
+            remote.url().is_ok_and(|url| {
+                url.starts_with("https://")
+                    || url.starts_with("http://")
+                    || url.starts_with("ssh://")
+                    || (url.contains('@') && url.contains(':'))
+            })
+        })
+    })
 }

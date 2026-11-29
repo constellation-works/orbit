@@ -1,4 +1,6 @@
 use orbit_common::OrbitError;
+use orbit_types::workflow::DeliveryRefusal;
+use serde_json::{Value, json};
 
 use super::ResumePlan;
 use crate::OrbitRuntime;
@@ -41,7 +43,16 @@ impl OrbitRuntime {
         claim_token: Option<&str>,
     ) -> Result<PipelineInvokeResult, OrbitError> {
         self.require_workspace_claim("orbit.workflow.run.resume", claim_token)?;
-        let plan = self.plan_job_run_resume(source_run_id)?;
+        let mut plan = self.plan_job_run_resume(source_run_id)?;
+        if crate::application::job::pr_repair::held_refusal(&plan.source)
+            == Some(DeliveryRefusal::MergeQuotaUnsent)
+            && let Some(state) = plan.resume_state.as_mut()
+            && let Some(pr_number) = state.pipeline["pr_open"]["pr_number"].as_str()
+        {
+            // Quota can outlast the stopped watch's deadline. The new watch
+            // checks the durable reset and reuses the original review pins.
+            state.completion_deadlines.remove(pr_number);
+        }
         self.submit_planned_resume(&plan, actor)
     }
 
@@ -62,7 +73,7 @@ impl OrbitRuntime {
     }
 
     /// Submit a resume `plan` made under the workspace claim.
-    fn submit_planned_resume(
+    pub(super) fn submit_planned_resume(
         &self,
         plan: &ResumePlan,
         actor: Option<&str>,
@@ -88,6 +99,80 @@ impl OrbitRuntime {
             None => self.submit_persisted_pipeline_run(PipelineSubmission {
                 resume: Some(plan),
                 ..PipelineSubmission::catalog(&job_id, input, actor)
+            }),
+        }
+    }
+}
+
+/// Surface compatibility profile for a resume submission receipt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResumeSubmissionProfile {
+    /// The native CLI's detached one-shot dispatch fields, shared with
+    /// `orbit run job`.
+    Cli,
+    /// The `orbit.workflow` resume tool and `POST /job-runs/:id/resume` HTTP
+    /// receipt.
+    Envelope,
+}
+
+/// One accepted resume submission, projected consistently across surfaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResumeSubmissionReceipt {
+    job_id: String,
+    run_id: String,
+    state: &'static str,
+    queued: bool,
+    submitted_at: String,
+    source_run_id: String,
+    profile: ResumeSubmissionProfile,
+}
+
+impl ResumeSubmissionReceipt {
+    /// Capture the receipt of the run `OrbitRuntime::submit_resume_run`
+    /// accepted as a resume of `source_run_id`.
+    #[must_use]
+    pub fn new(
+        invoke: &PipelineInvokeResult,
+        source_run_id: &str,
+        profile: ResumeSubmissionProfile,
+    ) -> Self {
+        Self {
+            job_id: invoke.job_name.clone(),
+            run_id: invoke.run_id.clone(),
+            state: invoke.submission_state(),
+            queued: invoke.queued,
+            submitted_at: invoke.submitted_at.clone(),
+            source_run_id: source_run_id.to_string(),
+            profile,
+        }
+    }
+
+    /// The submission state: `queued` while waiting for a concurrency slot,
+    /// otherwise `submitted`.
+    #[must_use]
+    pub const fn state(&self) -> &'static str {
+        self.state
+    }
+
+    /// Project the receipt for its surface profile.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        match self.profile {
+            ResumeSubmissionProfile::Cli => json!({
+                "job_id": self.job_id,
+                "run_id": self.run_id,
+                "state": self.state,
+                "queued": self.queued,
+                "submitted_at": self.submitted_at,
+                "waited": false,
+            }),
+            ResumeSubmissionProfile::Envelope => json!({
+                "workflow": "resume",
+                "job_id": self.job_id,
+                "run_id": self.run_id,
+                "retry_source_run_id": self.source_run_id,
+                "state": self.state,
+                "submitted_at": self.submitted_at,
             }),
         }
     }

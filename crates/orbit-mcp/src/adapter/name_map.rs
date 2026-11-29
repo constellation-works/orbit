@@ -1,20 +1,10 @@
-use std::collections::{BTreeMap, HashMap};
-use std::fmt;
-
 use orbit_types::tool::{ToolSchema, mcp_advertised_tool_name};
 #[cfg(test)]
 use rmcp::ErrorData as McpError;
 #[cfg(test)]
 use serde_json::json;
-
-/// Sanitize an Orbit tool name into the character set MCP clients accept.
-///
-/// Cursor enforces `[a-zA-Z0-9_]` and VS Code enforces `[a-z0-9_-]`. Replacing
-/// `.` with `_` keeps Orbit's existing names within the intersection of both
-/// rule sets without renaming any internal canonical identifier.
-pub(super) fn sanitize_tool_name(name: &str) -> String {
-    mcp_advertised_tool_name(name)
-}
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ToolNameCollision {
@@ -46,6 +36,15 @@ impl fmt::Display for ToolNameCollision {
             self.canonical_names.join(", ")
         )
     }
+}
+
+/// Sanitize an Orbit tool name into the character set MCP clients accept.
+///
+/// Cursor enforces `[a-zA-Z0-9_]` and VS Code enforces `[a-z0-9_-]`. Replacing
+/// `.` with `_` keeps Orbit's existing names within the intersection of both
+/// rule sets without renaming any internal canonical identifier.
+pub(super) fn sanitize_tool_name(name: &str) -> String {
+    mcp_advertised_tool_name(name)
 }
 
 pub(super) fn build_name_map(

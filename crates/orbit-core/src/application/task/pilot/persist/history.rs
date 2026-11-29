@@ -12,6 +12,9 @@ use crate::application::task::{TaskAutomationPort, legacy_decisions};
 
 use super::super::apply::admission::PreparedTaskSnapshot;
 
+pub(super) const MATERIAL_CHANGED_DETAIL: &str =
+    "task meaning or dependency evidence changed after preparation";
+
 /// Only applied no-target assessments carry this receipt. The status is kept
 /// separately because the shared material hash treats proposed and backlog
 /// as equally eligible under the default predicate.
@@ -94,7 +97,7 @@ pub(super) fn status_only_fingerprint(
 ) -> Option<String> {
     let (_, revision) = snapshot.material.as_ref()?;
     let neutral = snapshot.status_neutral_fingerprint.as_ref()?;
-    let fresh = runtime
+    let fresh = crate::app::port::TaskAutomation(runtime)
         .task_pilot_fingerprints(current, revision, policy)
         .ok()?;
     if &fresh.status_neutral != neutral {
@@ -102,9 +105,6 @@ pub(super) fn status_only_fingerprint(
     }
     Some(fresh.material)
 }
-
-pub(super) const MATERIAL_CHANGED_DETAIL: &str =
-    "task meaning or dependency evidence changed after preparation";
 
 /// Name the freshness components whose digests moved. An empty diff stays
 /// unnamed: eligibility can change the material hash without any configured
@@ -122,7 +122,9 @@ pub(super) fn material_change_detail(
     let Some((_, revision)) = snapshot.material.as_ref() else {
         return MATERIAL_CHANGED_DETAIL.to_string();
     };
-    let Ok(fresh) = runtime.task_freshness_digests(current, revision, policy) else {
+    let Ok(fresh) =
+        crate::app::port::TaskAutomation(runtime).task_freshness_digests(current, revision, policy)
+    else {
         return MATERIAL_CHANGED_DETAIL.to_string();
     };
     let mut drifted = BTreeSet::new();

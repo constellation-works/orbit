@@ -7,18 +7,25 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
+use orbit_core::application::job::DrainAdmissionsStopRequest;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::bootstrap::init::{InitOptions, init_workspace_at_root};
-use orbit_core::{DrainAdmissionsStopRequest, OrbitRuntime, Task, TaskComplexity, TaskStatus};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_types::task::Task;
+use orbit_types::task::TaskComplexity;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use tempfile::TempDir;
 
 const LEAF_JOB: &str = "task_auto_pipeline";
 
 struct LocalDrainFixture {
-    _root: TempDir,
+    // Shared with the worker guard, which keeps it if a worker outlives teardown.
+    _root: Arc<TempDir>,
     repo: PathBuf,
     workspace: PathBuf,
     runtime: OrbitRuntime,
@@ -67,7 +74,7 @@ impl LocalDrainFixture {
             .with_host_resource_probe(crate::dispatch_admission::PressureProbe::calm())
             .with_automation_machine_identity(Some("fixture-machine".into()));
         Self {
-            _root: root,
+            _root: Arc::new(root),
             repo,
             workspace,
             runtime,
@@ -144,7 +151,7 @@ impl LocalDrainFixture {
     }
 
     fn settle_leaf(&self, leaf_run_id: &str, task: &Task) {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {
@@ -153,7 +160,7 @@ impl LocalDrainFixture {
                 },
             )
             .unwrap();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             self.runtime.sqlite_store().unwrap(),
             self.runtime.workspace_id().unwrap(),
         );
@@ -191,6 +198,7 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
     let release = Path::new(fixture._root.path()).join("release-workers");
     let mut owned_workers =
         crate::worker_fixture::install_owned_workers(&release, fixture.repo.clone());
+    owned_workers.retain_workspace(fixture._root.clone());
 
     let task_a = fixture.backlog_task("pool-initial", TaskComplexity::Medium);
 

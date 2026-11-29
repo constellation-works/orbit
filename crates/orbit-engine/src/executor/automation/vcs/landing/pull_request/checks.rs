@@ -7,7 +7,9 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::json;
 
-use crate::context::{HandoffLandingStep, RuntimeHost};
+use crate::context::{
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 use super::super::super::base::refresh::RefreshStep;
 use super::super::super::checks::{
@@ -25,7 +27,9 @@ use super::super::record::{behind_base, describe, refuse_pr};
 use super::super::run::transport_failure;
 use super::poll::{LandingPoll, Step};
 
-impl<'a, H: RuntimeHost + ?Sized> LandingPoll<'a, H> {
+impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
+    LandingPoll<'a, H>
+{
     /// Refines the state with the required checks and records whether the
     /// landing is only waiting for them.
     pub(super) fn read_required_checks(
@@ -106,6 +110,7 @@ impl<'a, H: RuntimeHost + ?Sized> LandingPoll<'a, H> {
     /// recovered before anything stops on it.
     pub(super) fn recover_failed_checks(
         &mut self,
+        process_env: &orbit_common::Env,
         status: &PullRequestStatus,
         state: &PrMergeState,
         owed: &OwedHostedChecks,
@@ -143,7 +148,7 @@ impl<'a, H: RuntimeHost + ?Sized> LandingPoll<'a, H> {
                 &format!("{reason}, so the candidate stays in review"),
             )?);
         }
-        let tip = landing_tip(context, self.view);
+        let tip = landing_tip(process_env, context, self.view);
         // A rerun or branch update is an external write, and one that
         // failed may have been applied, so neither retries the pass.
         let recovered = recover_failed_checks(

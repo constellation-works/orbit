@@ -1,11 +1,14 @@
-use std::fs;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::runtime::audit::run::AuditStepOutcome;
-use orbit_core::{JobRunState, V2AuditEventInsertParams};
+use orbit_core::test_support::V2AuditEventInsertParams;
+use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
+use std::fs;
 
 use super::support::{Fixture, isolated, json_ok};
+
+/// The dashboard API's per-message cap for list projections.
+const LIST_MESSAGE_MAX_BYTES: usize = 2048;
 
 // Seed the production audit budget in one transaction, rather than paying for
 // 50,000 runtime writes or adding a test-only setting to the HTTP server.
@@ -27,7 +30,7 @@ fn fill_stderr_audit_budget(fixture: &Fixture, count: usize, ts: DateTime<Utc>) 
                             'heartbeat', ?2, 'filler', 'http-fixture', '{}' FROM filler",
                     (i64::try_from(count).unwrap(), ts.to_rfc3339()),
                 )
-                .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
             Ok(())
         })
         .unwrap();
@@ -74,7 +77,7 @@ fn stderr_audit_budget_discloses_truncation_and_distinguishes_exact_exhaustion()
                         tx.connection().execute(
                             "UPDATE v2_audit_events SET payload_json = '[' WHERE event_id = 'boundary'",
                             [],
-                        ).map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                        ).map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
                         Ok(())
                     }).unwrap();
                     seeded += 1;
@@ -380,9 +383,6 @@ fn step_errors_without_failure_detail_report_its_absence() {
         },
     );
 }
-
-/// The dashboard API's per-message cap for list projections.
-const LIST_MESSAGE_MAX_BYTES: usize = 2048;
 
 #[test]
 fn long_step_errors_are_bounded_in_errors_and_friction_and_the_run_keeps_them() {

@@ -5,7 +5,9 @@
 //! that admits a cycle's ship also decides these actions and the separate
 //! `recover` right's `resume_delivery` action.
 
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::app::resident;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 
 use super::*;
 
@@ -50,7 +52,7 @@ fn operator_only_calls(task: &str, run: &str, workspace: &str) -> Vec<(&'static 
 
 fn blocked_task(fx: &Fixture, title: &str) -> String {
     let id = fx.task(title);
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &id,
             TaskAutomationUpdate {
@@ -253,7 +255,7 @@ fn repilot_and_requeue_need_a_live_cycle_holding_dispatch() {
     fx.grant(&dispatcher, &["dispatch"]);
     let run = fx.cycle_run(&dispatcher, "resident-cycle-stale");
     fx.begin_cycle(&run, Utc::now());
-    fx.runtime.finish_resident_cycle(&run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     fx.as_brokered_cycle(&dispatcher, &run, || both("resident_cycle_stale"));
 
     // A managed run that is no cycle, and a session with no run binding, stay
@@ -382,7 +384,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
         .task_history()
         .update_task_history(
             &task,
-            orbit_store::contracts::TaskHistoryUpdateParams {
+            orbit_store::contract::TaskHistoryUpdateParams {
                 actor: "system".into(),
                 append_history: vec![request.history_entry("system")],
                 ..Default::default()
@@ -398,8 +400,9 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
                 json!({"id": request.id, "answer": "reject"}),
             )
             .unwrap_err();
+        // A cycle reaches the answer only through `answer_triage`.
         assert!(
-            error.contains("inactive on the agent tool surface"),
+            error.contains("resident_right_refused") && error.contains("answer_triage"),
             "{error}"
         );
         let error = request_call(&workspace).unwrap_err();
@@ -428,7 +431,7 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
         })
         .unwrap()
         .id;
-    other_runtime
+    orbit_core::test_support::EngineHost::new(&other_runtime)
         .apply_task_automation_update(
             &foreign_task,
             TaskAutomationUpdate {
@@ -461,4 +464,103 @@ fn delivery_recovery_refuses_missing_right_scope_and_irreversible_decisions() {
     let row = fx.latest_action_row(&covered, brief["cycle"].as_str().unwrap());
     assert_eq!(row.tool, "orbit.task.resume_delivery");
     assert_eq!(row.subject.as_deref(), Some(foreign_task.as_str()));
+}
+
+#[cfg(unix)]
+#[test]
+fn delivery_recovery_refuses_reversible_archive_but_allows_other_options() {
+    use orbit_types::task::{
+        DecisionAction, DecisionAnswer, DecisionBinding, DecisionGate, DecisionOption,
+        DecisionRequest, DecisionRiskTier,
+    };
+
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::recover::delivery_recovery_refuses_reversible_archive_but_allows_other_options",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let workspace = fx.runtime.workspace_id().unwrap();
+    for archive in [true, false] {
+        let task = blocked_task(&fx, "Recovery decision options");
+        let mandate = fx.mandate(&task);
+        fx.grant(&mandate, &["recover"]);
+        let run = fx.cycle_run(
+            &mandate,
+            if archive {
+                "recovery-archive"
+            } else {
+                "recovery-allowed"
+            },
+        );
+        fx.begin_cycle(&run, Utc::now());
+        let episode = fx
+            .runtime
+            .get_task_history(&task)
+            .unwrap()
+            .into_iter()
+            .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
+            .unwrap();
+        let answer = |id: &str, action| {
+            let mut answer = DecisionAnswer::plain(id, id, "Apply this option");
+            answer.option = Some(DecisionOption {
+                summary: id.into(),
+                rewrite: None,
+                action: Some(action),
+            });
+            answer
+        };
+        let mut answers = vec![answer("requeue", DecisionAction::Requeue)];
+        if archive {
+            answers.push(answer("archive", DecisionAction::Archive));
+        } else {
+            answers.push(answer("repilot", DecisionAction::RePilot));
+        }
+        let request = DecisionRequest::new(
+            task.clone(),
+            DecisionGate::BlockTriage,
+            answers,
+            DecisionBinding::BlockEpisode {
+                episode: episode
+                    .at
+                    .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            },
+            "final_recovery".into(),
+            Utc::now(),
+        );
+        assert_eq!(request.risk_tier, DecisionRiskTier::Reversible);
+        assert!(
+            request
+                .answers
+                .iter()
+                .all(|answer| answer.risk_tier == DecisionRiskTier::Reversible)
+        );
+        assert!(request.human_action.is_none());
+        fx.runtime
+            .stores()
+            .task_history()
+            .update_task_history(
+                &task,
+                orbit_store::contract::TaskHistoryUpdateParams {
+                    actor: "system".into(),
+                    append_history: vec![request.history_entry("system")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        fx.as_brokered_cycle(&mandate, &run, || {
+            let error = fx.agent_call("orbit.task.resume_delivery", json!({
+                "id": task, "run_id": "jrun-unobserved", "diagnosis": "Repair the preserved change",
+                "workspace": workspace
+            })).unwrap_err();
+            if archive {
+                assert!(
+                    error.contains("resident_recovery_decision_refused"),
+                    "{error}"
+                );
+            } else {
+                assert!(error.contains("source run missing"), "{error}");
+            }
+        });
+    }
 }

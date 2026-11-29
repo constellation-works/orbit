@@ -5,13 +5,14 @@
 //! The fixture composes the host OS, so each test behaves the same on the
 //! Linux and macOS machines CI runs it on.
 
+use orbit_common::OrbitError;
+use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{
-    CompletionPolicy, OrbitError, OrbitRuntime, ShipMode, Task, TaskComplexity, TaskStatus,
-};
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::HostOs;
+use orbit_types::task::{Task, TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRunState, JobRunTrigger, PipelineState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -52,7 +53,7 @@ fn task(runtime: &OrbitRuntime, title: &str, tags: &[&str], status: TaskStatus) 
 }
 
 fn backlog(runtime: &OrbitRuntime) -> Value {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -81,7 +82,7 @@ fn excluded<'a>(output: &'a Value, task: &str) -> Option<&'a Value> {
 
 /// A running `job` run, as its worker leaves it, with `input`.
 fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -101,7 +102,7 @@ fn running_run(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
 
 fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
     runtime
-        .submit_ship_run(orbit_core::ShipRunRequest {
+        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
             task_ids: &[task.to_string()],
@@ -144,7 +145,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
     assert_eq!(skipped["detail"], wait, "{discovered}");
 
     let drain = running_run(&linux, "workspace_auto_pipeline", json!({}));
-    let wave = linux
+    let wave = orbit_core::test_support::EngineHost::new(&linux)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -173,7 +174,9 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
     assert_eq!(waiting.reason.as_deref(), Some("host_os_mismatch"));
     assert_eq!(waiting.detail.as_deref(), Some(wait));
 
-    let readiness = linux.workspace_auto_readiness(&[], None, 50, &[]).unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&linux, &[], None, 50, &[])
+            .unwrap();
     let entry = readiness["tasks"]
         .as_array()
         .unwrap()
@@ -193,7 +196,7 @@ fn a_linux_host_withholds_and_refuses_a_macos_task_and_names_the_wait() {
         matches!(&refused, OrbitError::PolicyDenied(message) if message.contains(wait)),
         "{refused}"
     );
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         linux.sqlite_store().unwrap(),
         linux.workspace_id().unwrap(),
     );
@@ -248,7 +251,7 @@ fn retagging_applies_at_the_next_admission_and_never_moves_running_work() {
         linux.get_task(&running.id).unwrap().status,
         TaskStatus::InProgress
     );
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         linux.sqlite_store().unwrap(),
         linux.workspace_id().unwrap(),
     );

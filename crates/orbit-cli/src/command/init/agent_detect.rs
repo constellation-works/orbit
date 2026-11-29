@@ -9,13 +9,40 @@
 use std::env;
 use std::path::PathBuf;
 
+use orbit_common::Env;
+
+/// Snapshot of which agent CLIs are available. Orbit executes agent activities
+/// through the CLI agent path only [ORB-10801], so a detected provider CLI is
+/// what makes a provider usable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DetectedAgents {
+    pub claude_cli: bool,
+    pub codex_cli: bool,
+    pub gemini_cli: bool,
+    /// Antigravity CLI (`agy`). Distinct from the legacy `gemini` binary:
+    /// `agy` is the current Google terminal agent, while `gemini` remains the
+    /// enterprise/API-key Gemini CLI. [ORB-11299]
+    pub antigravity_cli: bool,
+    pub grok_cli: bool,
+    /// The standalone `copilot` CLI (npm `@github/copilot`). The retired
+    /// `gh-copilot` gh extension is deliberately not probed: it is a shell
+    /// command *suggester*, not an agent, and Orbit never dispatches to it.
+    /// [ORB-10946]
+    pub copilot_cli: bool,
+    /// Muse Code, Meta's terminal coding agent, whose launcher is `muse`.
+    /// A detected `muse` is evidence of the Muse execution lane only; the
+    /// model it runs is a separate crew choice. [ORB-16577]
+    pub muse_cli: bool,
+    pub ollama_cli: bool,
+}
+
 /// Returns true when an executable named `name` is found on `PATH`. Walks the
 /// process `PATH` manually (no extra crate dep).
-fn binary_on_path(name: &str) -> bool {
-    let Some(path_var) = env::var_os("PATH") else {
+fn binary_on_path(name: &str, env: &Env) -> bool {
+    let Some(path_var) = env.path() else {
         return false;
     };
-    for dir in env::split_paths(&path_var) {
+    for dir in env::split_paths(path_var) {
         if dir.as_os_str().is_empty() {
             continue;
         }
@@ -53,42 +80,17 @@ fn is_executable_file(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Snapshot of which agent CLIs are available. Orbit executes agent activities
-/// through the CLI agent path only [ORB-10801], so a detected provider CLI is
-/// what makes a provider usable.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct DetectedAgents {
-    pub claude_cli: bool,
-    pub codex_cli: bool,
-    pub gemini_cli: bool,
-    /// Antigravity CLI (`agy`). Distinct from the legacy `gemini` binary:
-    /// `agy` is the current Google terminal agent, while `gemini` remains the
-    /// enterprise/API-key Gemini CLI. [ORB-11299]
-    pub antigravity_cli: bool,
-    pub grok_cli: bool,
-    /// The standalone `copilot` CLI (npm `@github/copilot`). The retired
-    /// `gh-copilot` gh extension is deliberately not probed: it is a shell
-    /// command *suggester*, not an agent, and Orbit never dispatches to it.
-    /// [ORB-10946]
-    pub copilot_cli: bool,
-    /// Muse Code, Meta's terminal coding agent, whose launcher is `muse`.
-    /// A detected `muse` is evidence of the Muse execution lane only; the
-    /// model it runs is a separate crew choice. [ORB-16577]
-    pub muse_cli: bool,
-    pub ollama_cli: bool,
-}
-
 /// Probe the host `PATH` and return a [`DetectedAgents`] snapshot.
-pub fn detect() -> DetectedAgents {
+pub fn detect(env: &Env) -> DetectedAgents {
     DetectedAgents {
-        claude_cli: binary_on_path("claude"),
-        codex_cli: binary_on_path("codex"),
-        gemini_cli: binary_on_path("gemini"),
-        antigravity_cli: binary_on_path("agy"),
-        grok_cli: binary_on_path("grok"),
-        copilot_cli: binary_on_path("copilot"),
-        muse_cli: binary_on_path("muse"),
-        ollama_cli: binary_on_path("ollama"),
+        claude_cli: binary_on_path("claude", env),
+        codex_cli: binary_on_path("codex", env),
+        gemini_cli: binary_on_path("gemini", env),
+        antigravity_cli: binary_on_path("agy", env),
+        grok_cli: binary_on_path("grok", env),
+        copilot_cli: binary_on_path("copilot", env),
+        muse_cli: binary_on_path("muse", env),
+        ollama_cli: binary_on_path("ollama", env),
     }
 }
 

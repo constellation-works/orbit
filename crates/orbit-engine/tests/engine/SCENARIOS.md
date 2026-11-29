@@ -21,6 +21,8 @@ SHA pins and error assertions remain exercised. Real Git/provider subprocess
 budgets and cleanup continue to use real clocks. The held-slot fixtures retain
 real locks and admission heartbeats, then advance the existing supervision clock
 after the wrapper signals that its queue interval earned the capped credit.
+The shared checkout, substitute forge, delivery host, and child harness live in
+[`pr_landing_fixture/`](pr_landing_fixture/).
 
 ## Retired nextest entries and surviving rows
 
@@ -50,6 +52,8 @@ after the wrapper signals that its queue interval earned the capped credit.
 - `a_resume_to_an_earlier_step_keeps_the_named_target`
 - `a_resume_to_an_admission_or_nonexistent_step_is_escalated`
 - `a_malformed_decision_is_escalated`
+- `a_malformed_decision_keeps_the_failed_step_evidence`
+- `a_malformed_decision_with_repair_evidence_keeps_the_failed_step_evidence`
 
 ### `final_recovery::recovery_contracts_4`
 
@@ -190,6 +194,20 @@ certifies the repaired head as both the original head and publication lease.
 - `an_uncertified_rewrite_is_never_reset_during_authenticated_sync`
 - `exhausted_preparation_never_dispatches_source_recovery`
 
+### `v2_worktree_lifecycle::local_base_freshness::local_base_freshness_contracts`
+
+- `a_clean_owner_behind_origin_starts_at_origin_without_moving_owner`
+- `a_literal_origin_prefixed_base_fetches_its_exact_remote_branch`
+- `a_large_clean_advance_is_admitted`
+- `a_dirty_owner_behind_origin_is_refused_and_left_unmoved`
+- `a_diverged_owner_base_is_refused_and_left_unmoved`
+- `an_ignored_owner_file_at_a_new_origin_path_is_preserved`
+- `an_ignored_owner_file_at_an_incoming_ancestor_path_is_preserved`
+- `an_ignored_owner_file_at_a_new_gitlink_path_is_preserved`
+- `an_unrelated_ignored_owner_file_does_not_block_admission`
+- `landing_preserves_ignored_owner_files`
+- `local_setup_keeps_the_owner_base_when_origin_is_absent_or_unreachable`
+
 ### `v2_worktree_lifecycle::absorbed_candidate::absorption_contracts_1`
 
 - `an_identical_landed_patch_settles_before_candidate_validation`
@@ -254,6 +272,7 @@ certifies the repaired head as both the original head and publication lease.
 - `commit_verifier_accepts_already_landed_through_symlinked_parent_workspace`
 - `commit_verifier_refuses_already_landed_with_escaping_anchor_symlink`
 - `commit_verifier_refusal_names_already_landed_field_contract`
+- `commit_verifier_names_a_moved_selector_anchor_and_settles_the_corrected_one`
 
 ### `commit_verifier::commit_evidence_contracts_3`
 
@@ -404,9 +423,11 @@ certifies the repaired head as both the original head and publication lease.
 ### `handoff_landing::handoff_landing_contracts_1`
 
 - `a_local_candidate_landing_names_its_task_before_the_branch_moves`
+- `owner_local_landing_refuses_and_preserves_cache_shaped_work`
 - `a_candidate_that_cannot_fast_forward_records_no_landing_intent`
 - `a_mismatched_merged_pr_resolves_the_intent_before_stopping_later_attempts`
 - `an_already_landed_landing_holds_when_its_evidence_went_stale`
+- `handoff_fake_refuses_unscoped_automation_updates`
 
 ### `handoff_landing::handoff_landing_contracts_2`
 
@@ -417,8 +438,10 @@ certifies the repaired head as both the original head and publication lease.
 ### `handoff_landing::handoff_landing_contracts_3`
 
 - `owner_landing_waits_for_exact_required_checks_before_one_verified_merge`
+- `owner_landing_waits_out_pending_only_block_before_checks_pass`
 - `owner_landing_waits_for_required_checks_the_head_has_not_reported`
 - `owner_landing_pending_evidence_never_extends_refusal_or_merge_authority`
+- `landing_poll_uses_the_completion_clock_for_elapsed_provider_time`
 
 ### `handoff_landing::handoff_landing_contracts_4`
 
@@ -426,12 +449,47 @@ certifies the repaired head as both the original head and publication lease.
 - `a_required_aggregate_after_recovery_is_classified_without_waiting`: labelled rows `after rerun` (retired `a_required_aggregate_after_rerun_is_classified_without_waiting`) and `after branch update` (retired `a_required_aggregate_after_branch_update_is_classified_without_waiting`)
 - `a_transient_rerun_waits_for_queued_replacement_jobs`
 - `owner_landing_waits_for_unknown_then_clean_and_retains_expired_or_blocked_evidence`
+- `externally_merged_base_chain_lands_after_fetching_the_retained_pull_ref`
+- `handoff_merge_in_progress_contracts`
 
 ### `handoff_landing::handoff_landing_contracts_5`
 
 - `adopted_provider_head_accepts_readable_empty_policy`
 - `adopted_provider_head_accepts_authentic_legacy_success`
 - `adopted_provider_head_refuses_unavailable_or_unsatisfied_policy`
+
+### `handoff_landing::handoff_landing_contracts_6`
+
+- `untouched_failure_reruns_once_after_fresh_base_pass`
+- `suspicion_only_history_cannot_admit_repair_from_a_non_pr_run`
+- `untouched_failure_uses_a_fresh_pass_behind_the_moving_tip`
+- `untouched_failure_requires_the_same_signature_unchanged_head_rerun`
+- `untouched_failure_escalates_after_configured_base_ci_cycles`
+- `base_suspect_failure_on_a_proven_green_base_requeues_the_candidate`
+- `untouched_failure_on_a_moved_tip_follows_the_fresh_base_check`
+- `a_candidate_caused_check_failure_requeues_the_candidate`
+
+### `handoff_landing::handoff_landing_contracts_7`
+
+- `a_check_failure_inherited_from_the_base_updates_the_branch_and_lands`
+- `inherited_landing_waits_for_a_later_passing_base_and_updates_again`
+- `landing_accepts_two_clean_operator_base_merges_and_refuses_a_dirty_hop`
+- `an_inherited_failure_that_survives_the_branch_update_gets_one_repair`
+- `a_branch_update_is_verified_against_the_base_it_merged`
+
+### `handoff_landing::handoff_landing_contracts_8`
+
+- `untouched_failure_with_a_passing_base_repairs_when_its_retry_is_unreadable`
+- `unreadable_retry_evidence_stops_the_landing_naming_the_read_failure`
+- `an_unreadable_log_and_a_spent_transient_rerun_hold_the_landing`
+- `a_transient_check_failure_respects_the_configured_retry_limit`
+- `a_check_failure_whose_evidence_cannot_be_read_spends_nothing`
+- `a_required_aggregate_failure_is_classified_from_its_source_annotations`
+
+### `handoff_landing::handoff_landing_contracts_9`
+
+- `untouched_failure_checks_push_history_through_the_real_adapter`
+- `transient_non_pull_request_rerun_is_refused_without_retrying`
 
 ### `forge_hold::forge_hold_contracts_1`
 
@@ -582,6 +640,11 @@ These families reuse one bounded child and pristine Git seed; each named row sti
 - `a_failed_review_revalidation_rejects_and_preserves_both_commits`
 - `a_red_base_during_pr_revalidation_holds_the_task`
 
+### `pr_landing::review_revalidation_widening`
+
+- `review_revalidation_widens_selectors_for_a_reviewer_change_outside_task_ownership`
+- `review_revalidation_preserves_quoted_reviewer_filenames`
+
 ### `pr_landing::review_repair_leases`
 
 - `a_merged_lease_preserves_the_review_repair_and_any_other_move_loses_the_lease`
@@ -615,6 +678,7 @@ These families reuse one bounded child and pristine Git seed; each named row sti
 - `a_network_flake_is_rerun_before_the_candidate_is_judged`
 - `remote_base_transport_retries_preserve_access_refusals`
 - `claimed_handoff_fetch_timeout_uses_only_a_related_cached_base`
+- `claimed_handoff_missing_remote_ref_never_uses_the_cached_base`
 
 ### `pr_landing::linux_deferral_contracts`
 
@@ -848,27 +912,18 @@ remain pipeline-owned; full CI is separately run on the PR.
 
 ## Worktree lifecycle shared setup
 
-All 48 `v2_worktree_lifecycle::worktree_contracts_N` rows keep their scenario
-functions, names, `cfg(unix)` gates and assertions. The rows now share the
-fixture steps they used to repeat: checkout setup (`setup_checkout`,
-`gc_checkout`, `landing_checkout`), GC reports, Git queries (`head`, `status`,
-`branch`), substitute providers (`install_provider`,
-`PreparedRebase::with_provider`), conflict fields and recovery input, the
-agent-loop spec and audit sink, and the preserved-candidate requeue and
-resume steps. The two held-candidate rows share one body
-(`assert_held_candidate_resumes_carried`). The `worktree_families!` macro builds each
-family's rows from the function names, so the reported row names are
-unchanged. Scenarios no longer wrap themselves in `isolated`, because the
-family test already runs them in an isolated child under the same deadline.
+`worktree_families!` registers all 50 named rows in `landing_identity` and the
+nine `worktree_contracts_N` tests. Each family retains its row order and platform
+gates and runs in an isolated child under the shared deadline. The upgrade
+refusal and wait timeout rows call `assert_held_candidate_resumes_carried` with
+their own failed step and hold decision. Both names still emit their original
+`qa-scenario-pass` markers.
 
-The family declarations use `worktree_families!` to share the isolation and
-scenario runner while retaining all nine test names and their original row
-partitions. `Fixture::hosted` and `Fixture::with_checkout` build independent
-repositories and hosts; `Fixture::with_provider` installs the substitute CLI
-before applying the existing host-copy rules. The nested-repository scenario
-keeps its explicit provider path because it replaces the script between
-stages. `PreservedCandidate::feature` names the common candidate contents;
-`assert_fresh` shares the unchanged outcome, base-head and clean-tree checks
-between spec/discard and held-candidate retirement cases. Typed fixture record
-helpers share in-memory map reads and writes without sharing stores between
-scenarios or retaining a lock during dispatch. No scenario is retired.
+The `worktree_lifecycle_support/` modules contain the checkout scenarios, the
+GC scenarios and the host's runtime capability implementations. Singleton and
+bundled checkouts use the same admission helper. The local landing rows share
+the setup for the checkout holding `main`, and branch selection runs local and
+remote synchronization as named cases with the same base and checkout checks.
+`PreservedCandidate::feature_on_advanced_base` prepares the common feature
+candidate and returns the exact base commit for rows that assert its identity.
+Each scenario still owns its fixture repository, host and audit state.

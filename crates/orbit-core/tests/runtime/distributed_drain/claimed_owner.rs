@@ -10,6 +10,7 @@
 //! its gate's host-owned channel writes.
 
 use super::*;
+use orbit_engine::RunLifecycle;
 
 use super::claimed_review::{ReviewedLeaf, revision};
 
@@ -277,7 +278,7 @@ fn a_colliding_owner_run_does_not_supply_a_followers_friction_model() {
     owner
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&workspace, &colliding, None)
+        .write(|tx| tx.job_run().put(&workspace, &colliding, None))
         .unwrap();
     assert_eq!(
         owner
@@ -335,7 +336,7 @@ fn an_owner_local_claim_still_uses_its_bound_runs_model() {
         .follower
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&workspace, &run, None)
+        .write(|tx| tx.job_run().put(&workspace, &run, None))
         .unwrap();
 
     let bound = local
@@ -387,7 +388,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     let snapshot = owner
         .run_tool("orbit.task.show", json!({"id": leaf.task}))
         .unwrap();
-    let host_update = json!(orbit_store::contracts::ClaimWorkerUpdate {
+    let host_update = json!(orbit_store::contract::ClaimWorkerUpdate {
         expected_status: Some(orbit_types::task::TaskStatus::InProgress),
         status_note: Some("agent-controlled note".into()),
         evidence: ClaimEvidence {
@@ -398,7 +399,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     });
     // A forged delivery would mark operator steering consumed and clear the
     // promotion gate without any prompt carrying it.
-    let forged_delivery = json!(orbit_store::contracts::ClaimSteeringRecord::Delivery {
+    let forged_delivery = json!(orbit_store::contract::ClaimSteeringRecord::Delivery {
         step_id: "implement_one".into(),
         through: None,
         delivered: Vec::new(),
@@ -486,7 +487,7 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
     );
 
     // The engine's typed call uses host provenance and can supply these fields.
-    leaf.bound
+    orbit_core::test_support::EngineHost::new(&leaf.bound)
         .apply_task_automation_update(
             &leaf.task,
             orbit_engine::TaskAutomationUpdate {
@@ -508,8 +509,8 @@ fn agent_input_cannot_select_host_updates_or_escape_the_worker_allowlist() {
             .iter()
             .any(|entry| entry.note.as_deref() == Some("host-owned note"))
     );
-    let task = RuntimeHost::update_task_from_activity(
-        &leaf.bound,
+    let task = RunLifecycle::update_task_from_activity(
+        &orbit_core::test_support::EngineHost::new(&leaf.bound),
         &leaf.task,
         orbit_engine::TaskActivityUpdate {
             status: orbit_types::task::TaskStatus::InProgress,
@@ -545,12 +546,15 @@ fn a_worker_update_persists_redacted_text_and_a_task_scoped_audit() {
             .unwrap()
             .contains(secret)
     );
-    let rows = leaf
-        .pair
-        .wire
-        .owner
-        .list_audit_events(None, None, None, None, 50)
-        .unwrap();
+    let rows = orbit_core::app::audit::list_audit_events(
+        &leaf.pair.wire.owner,
+        None,
+        None,
+        None,
+        None,
+        50,
+    )
+    .unwrap();
     assert!(
         rows.iter()
             .any(|row| row.task_id.as_deref() == Some(&leaf.task)
@@ -624,7 +628,9 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
     // with an omitted model and a human-looking runtime actor (ORB-16220).
     bound
         .clone()
-        .with_actor(orbit_core::ActorIdentity::human("human:operator"))
+        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+            "human:operator",
+        ))
         .run_tool(
             "orbit.task.artifact.put",
             json!({
@@ -693,9 +699,12 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
         .expect("the owner accepts the reviewed handoff");
     assert!(
         owner
-            .review_store()
+            .sqlite_store()
             .unwrap()
-            .review_certificate(&owner.workspace_id().unwrap(), &attempt_id)
+            .read()
+            .and_then(|snapshot| snapshot
+                .review()
+                .certificate(&owner.workspace_id().unwrap(), &attempt_id))
             .unwrap()
             .is_some(),
         "the owner pins the gate's certificate"
@@ -721,8 +730,8 @@ fn a_claimed_worker_cannot_plant_review_records_that_its_gate_still_writes() {
 /// same mutation commits nothing and duplicates no comment, and a
 /// settlement's comment is searchable on the same terms.
 fn claim_evidence_is_searchable_without_reindex() {
-    use orbit_core::{GlobalSearchKind, GlobalSearchParams};
-    use orbit_store::contracts::ClaimWorkerUpdate;
+    use orbit_core::app::search::{GlobalSearchKind, GlobalSearchParams};
+    use orbit_store::contract::ClaimWorkerUpdate;
 
     let pair = Pair::new(1);
     let owner = pair.wire.owner.clone();
@@ -740,17 +749,19 @@ fn claim_evidence_is_searchable_without_reindex() {
         }),
     );
     let search = |query: &str| {
-        owner
-            .global_search(GlobalSearchParams {
+        orbit_core::app::search::global_search(
+            &owner,
+            GlobalSearchParams {
                 query: Some(query.into()),
                 kind: GlobalSearchKind::Task,
                 limit: 10,
                 ..Default::default()
-            })
-            .unwrap()
-            .results
-            .iter()
-            .any(|hit| hit.id.as_deref() == Some(task.as_str()))
+            },
+        )
+        .unwrap()
+        .results
+        .iter()
+        .any(|hit| hit.id.as_deref() == Some(task.as_str()))
     };
     // The task was indexed when it was created and planned, before either
     // token existed.

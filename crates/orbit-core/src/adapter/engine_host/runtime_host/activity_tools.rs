@@ -1,15 +1,16 @@
-use std::collections::BTreeSet;
-use std::sync::Arc;
-
 use orbit_engine::{DispatchError, ResolvedActivityTools};
 use orbit_tools::{ActivityBinding, FsAuditLogger, ReservationOwnerContext, ToolContext};
 use orbit_types::policy::UNRESTRICTED_FS_PROFILE;
 use orbit_types::task::{ReservationOwnerMetadata, Task};
 use orbit_types::tool::{ToolSessionContext, tool_requirement_name};
 use orbit_types::workflow::{ActivityToolDenyPolicy, tool_allowed, tools_allowed_by_disallow_list};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
 
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
+use crate::app::resident;
 use crate::application::job::{
     DisallowGrant, IMPLEMENTING_ACTIVITY, agent_tool_grant_classification, classify_disallow_grant,
     drops_disallowed_requirements, granted_tool_refusal,
@@ -28,6 +29,14 @@ pub(crate) const NOTICE_AGENT_TOOLS: &[&str] = &[
     "orbit.notice.show",
     "orbit.notice.close",
 ];
+
+/// Granted names whose disallow entries the implementer lifts, and covered
+/// grants it keeps denied because they are classified mutating.
+#[derive(Default)]
+struct GrantedDenyLifts {
+    lifted: BTreeSet<String>,
+    held_mutating: BTreeSet<String>,
+}
 
 /// Give the named notice activities the agent notice tools, even if a
 /// future baseline change drops them. Managed agents always may post and
@@ -67,6 +76,7 @@ pub(super) fn resolve_activity_tools(
                 .collect(),
             omitted_requirement_notes,
             granted_tools: Vec::new(),
+            resident_tools: Vec::new(),
             suppressed_tools: Vec::new(),
         });
     }
@@ -83,6 +93,7 @@ pub(super) fn resolve_activity_tools(
         effective_tools,
         omitted_requirement_notes,
         granted_tools: Vec::new(),
+        resident_tools: Vec::new(),
         suppressed_tools: Vec::new(),
     })
 }
@@ -104,6 +115,7 @@ pub(super) fn resolve_activity_tools(
 /// its capability, process, coordination and claimed-mode checks at call time.
 pub(super) fn resolve_activity_tool_denials(
     runtime: &OrbitRuntime,
+    run_id: Option<&str>,
     task_ids: &[String],
     activity: &str,
     disallow_list: &[String],
@@ -159,6 +171,9 @@ pub(super) fn resolve_activity_tool_denials(
             .into_iter()
             .filter(|tool| !suppressed_tools.contains(tool))
             .collect(),
+        resident_tools: run_id.map_or_else(Vec::new, |run_id| {
+            resident::resident_cycle_granted_tools(runtime, run_id, activity)
+        }),
         suppressed_tools,
     })
 }
@@ -170,11 +185,11 @@ fn crew_memory_suppressions(
     tasks: &[Task],
     activity: Option<&str>,
 ) -> Result<Vec<String>, DispatchError> {
-    runtime
-        .crew_memory_tool_suppressions(tasks, activity)
-        .map_err(|error| {
+    crate::app::crew_memory::crew_memory_tool_suppressions(runtime, tasks, activity).map_err(
+        |error| {
             DispatchError::CliInvocationFailed(format!("resolve crew memory tool scope: {error}"))
-        })
+        },
+    )
 }
 
 fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, DispatchError> {
@@ -192,14 +207,6 @@ fn load_tasks(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Vec<Task>, 
             Ok(task)
         })
         .collect()
-}
-
-/// Granted names whose disallow entries the implementer lifts, and covered
-/// grants it keeps denied because they are classified mutating.
-#[derive(Default)]
-struct GrantedDenyLifts {
-    lifted: BTreeSet<String>,
-    held_mutating: BTreeSet<String>,
 }
 
 /// Classify every selected task's grant against the implementer's disallow
@@ -331,6 +338,10 @@ fn admit_required_tools(
     ))
 }
 
+/// Default tool context for a v2 activity, anchored at the primary repository
+/// checkout. Deterministic plugin delivery calls that target a task worktree
+/// rebind this context via [`rebind_activity_tool_context_to_worktree`] after
+/// authenticating the single admitted task and its `worktree_setup` checkout.
 pub(super) fn tool_context_for_activity(
     runtime: &OrbitRuntime,
     run_id: Option<&str>,
@@ -355,8 +366,13 @@ pub(super) fn tool_context_for_activity(
         .unwrap_or_default();
     let proc_spawn_environment = Some(runtime.agent_environment(&[]));
     let run_id = run_id.map(str::trim).filter(|value| !value.is_empty());
+    let activity = run_id.map(|job_run_id| ActivityBinding {
+        job_run_id: job_run_id.to_string(),
+        task_id: None,
+    });
 
     ToolContext {
+        env: runtime.env().clone(),
         cwd: std::env::current_dir()
             .ok()
             .map(|cwd| cwd.to_string_lossy().into_owned()),
@@ -377,16 +393,39 @@ pub(super) fn tool_context_for_activity(
         }),
         // The dispatcher adds the task from the activity's run input; the
         // run is this context's own, never a tool's.
-        activity_binding: run_id.map(|job_run_id| ActivityBinding {
-            job_run_id: job_run_id.to_string(),
-            task_id: None,
-        }),
+        activity_binding: activity.clone(),
         orbit_host: Some(build_orbit_tool_host(
-            runtime,
+            crate::Core::within_tool_entry(runtime.clone()),
             None,
-            ToolHostRun::InProcess(run_id.map(ToOwned::to_owned)),
+            ToolHostRun::InProcess(activity),
             ToolSessionContext::default(),
         )),
         ..Default::default()
     }
+}
+
+/// Rebind an activity's tool context onto an authenticated single-task
+/// worktree so plugin workspace context, process cwd, callback scope, and
+/// `{{workspace}}` filesystem grants all follow that checkout together.
+pub(in crate::adapter::engine_host) fn rebind_activity_tool_context_to_worktree(
+    runtime: &OrbitRuntime,
+    tool_context: &mut ToolContext,
+    worktree_root: &Path,
+    run_id: &str,
+    task_id: &str,
+) {
+    let worktree_text = worktree_root.to_string_lossy().into_owned();
+    tool_context.workspace_root = Some(worktree_root.to_path_buf());
+    tool_context.cwd = Some(worktree_text);
+    let activity = ActivityBinding {
+        job_run_id: run_id.to_string(),
+        task_id: Some(task_id.to_string()),
+    };
+    tool_context.activity_binding = Some(activity.clone());
+    tool_context.orbit_host = Some(build_orbit_tool_host(
+        crate::Core::within_tool_entry(runtime.clone()),
+        Some(task_id.to_string()),
+        ToolHostRun::InProcess(Some(activity)),
+        tool_context.session_context.clone(),
+    ));
 }

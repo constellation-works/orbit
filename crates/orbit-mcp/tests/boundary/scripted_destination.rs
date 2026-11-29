@@ -1,40 +1,17 @@
 //! Scripted destinations for the federated mux. The probe stands in for SSH
 //! so routing and lost-answer classification run without a live host.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
-
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
 use orbit_mcp::federated::{Destination, DestinationProbe, DestinationSnapshot, RoutedSession};
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use orbit_types::workspace::{Workspace, WorkspaceStatus};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 pub(crate) const OWNER_MACHINE: &str = "hm_owner";
 pub(crate) const REPLICA_MACHINE: &str = "hm_replica";
-
-pub(crate) fn destination(ssh: &str, machine_id: &str) -> Destination {
-    Destination::ssh(ssh, machine_id)
-}
-
-pub(crate) fn workspace(id: &str, owner_machine_id: Option<&str>) -> Workspace {
-    let at = Utc
-        .with_ymd_and_hms(2026, 8, 23, 0, 0, 0)
-        .single()
-        .expect("fixture timestamp");
-    Workspace {
-        id: id.to_string(),
-        name: id.trim_start_matches("ws_").to_string(),
-        owner_machine_id: owner_machine_id.map(ToOwned::to_owned),
-        git_remote: None,
-        ship_mode: None,
-        base_branch: "main".to_string(),
-        status: WorkspaceStatus::Active,
-        created_at: at,
-        updated_at: at,
-    }
-}
 
 type RoutedCall = (String, String, Value);
 
@@ -223,6 +200,28 @@ impl RoutedSession for ScriptedRoute {
                     .to_string(),
             }),
         }
+    }
+}
+
+pub(crate) fn destination(ssh: &str, machine_id: &str) -> Destination {
+    Destination::ssh(ssh, machine_id)
+}
+
+pub(crate) fn workspace(id: &str, owner_machine_id: Option<&str>) -> Workspace {
+    let at = Utc
+        .with_ymd_and_hms(2026, 8, 23, 0, 0, 0)
+        .single()
+        .expect("fixture timestamp");
+    Workspace {
+        id: id.to_string(),
+        name: id.trim_start_matches("ws_").to_string(),
+        owner_machine_id: owner_machine_id.map(ToOwned::to_owned),
+        git_remote: None,
+        ship_mode: None,
+        base_branch: "main".to_string(),
+        status: WorkspaceStatus::Active,
+        created_at: at,
+        updated_at: at,
     }
 }
 

@@ -175,8 +175,8 @@ fn routine_list_preserves_unchanged_registry_modification_time() {
     assert_home_empty(&fixture.home);
 }
 
-/// NEXT DUE is computed in the host zone while a fire is recorded in UTC; the
-/// table reads both in the host zone [ORB-14709].
+/// NEXT DUE and LAST FIRE read in the CLI's short UTC form whatever the host
+/// zone, so one row never mixes zones [ORB-14709].
 fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
     let fixture = Fixture::initialized();
     let root_arg = fixture.root.to_string_lossy().into_owned();
@@ -222,23 +222,23 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         .lines()
         .find(|line| line.contains(&scheduled))
         .unwrap_or_else(|| panic!("a row for {scheduled}:\n{text}"));
-    let instants = regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d")
-        .expect("instant pattern")
-        .find_iter(row)
-        .map(|found| found.as_str())
-        .collect::<Vec<_>>();
-    assert_eq!(
-        instants.len(),
-        2,
-        "NEXT DUE and LAST FIRE are both set:\n{row}"
+    let last_fire = crate::short_time::short_utc_str("2026-01-15T08:00:00+00:00");
+    assert!(
+        !regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d")
+            .expect("instant pattern")
+            .is_match(row),
+        "no full RFC 3339 instant in the human row:\n{row}"
+    );
+    let next_due = row.split('\t').nth(5).unwrap_or_default();
+    assert!(
+        regex::Regex::new(r"^(\d{4}-)?(\d\d-\d\d )?\d\d:\d\d$")
+            .expect("short time pattern")
+            .is_match(next_due),
+        "NEXT DUE reads in short UTC:\n{row}"
     );
     assert!(
-        instants.iter().all(|instant| instant.ends_with("+05:30")),
-        "both instants read in the host zone:\n{row}"
-    );
-    assert!(
-        row.contains("succeeded @ 2026-01-15T13:30:00+05:30"),
-        "the UTC fire reads as the same instant in the host zone:\n{row}"
+        row.contains(&format!("succeeded @ {last_fire}")),
+        "the UTC fire reads in short UTC whatever the host zone ({last_fire}):\n{row}"
     );
     assert_home_empty(&fixture.home);
 }

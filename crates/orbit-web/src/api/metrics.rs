@@ -1,18 +1,18 @@
 //! `/metrics/*` parity endpoints for the retired CLI metrics views.
 
-use crate::state::Ws;
 use axum::extract::{Path, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
-use orbit_core::application::job::JobRunListParams;
-use orbit_core::metrics::aggregate as aggregate_knowledge_stats;
-use orbit_core::{InvocationInsertParams, InvocationQuery};
+use orbit_core::app::audit::{InvocationInsertParams, InvocationQuery};
+use orbit_core::app::run::{Command, exec};
 use serde::Deserialize;
 
 use super::{
     HISTORY_MAX_LIMIT, LimitQuery, blocking, bounded_limit, map_runtime_error, non_empty_string,
 };
+use crate::state::run_read;
+use crate::state::{Ws, WsCore};
 
 const INVOCATIONS_DEFAULT_LIMIT: usize = 20;
 
@@ -46,25 +46,45 @@ pub(super) struct OrchestratorMetricsQuery {
     until: Option<String>,
 }
 
+impl MetricsInvocationsQuery {
+    fn into_invocation_query(self) -> Result<InvocationQuery, orbit_common::OrbitError> {
+        Ok(InvocationQuery {
+            succeeded_candidate_only: false,
+            since: parse_rfc3339_opt(self.since, "since")?,
+            until: parse_rfc3339_opt(self.until, "until")?,
+            workspace_id: None,
+            job_run_id: optional_query_string(self.job_run_id),
+            activity_id: optional_query_string(self.activity_id),
+            task_id: optional_query_string(self.task_id),
+            agent: optional_query_string(self.agent),
+            model: optional_query_string(self.model),
+            tool_name: optional_query_string(self.tool_name),
+            limit: bounded_limit(self.limit, INVOCATIONS_DEFAULT_LIMIT),
+            skip_tool_calls: false,
+        })
+    }
+}
+
 /// Aggregates the most recent runs. An omitted `limit` covers the widest
 /// window the history endpoints allow rather than every run ever recorded.
-pub(super) async fn knowledge_metrics(Ws(runtime): Ws, Query(q): Query<LimitQuery>) -> Response {
+pub(super) async fn knowledge_metrics(
+    WsCore(core): WsCore,
+    Query(q): Query<LimitQuery>,
+) -> Response {
+    let limit = bounded_limit(q.limit, HISTORY_MAX_LIMIT);
     match blocking("knowledge metrics", move || {
-        runtime.list_job_runs(JobRunListParams {
-            limit: Some(bounded_limit(q.limit, HISTORY_MAX_LIMIT)),
-            ..Default::default()
-        })
+        exec(&core, Command::knowledge_metrics(limit)).map(|outcome| outcome.value)
     })
     .await
     {
-        Ok(runs) => Json(aggregate_knowledge_stats(&runs)).into_response(),
+        Ok(summary) => Json(summary).into_response(),
         Err(response) => *response,
     }
 }
 
 pub(super) async fn activity_metrics(Ws(runtime): Ws) -> Response {
     match blocking("activity metrics", move || {
-        runtime.activity_invocation_metrics()
+        run_read(&runtime, Command::activity_metrics())
     })
     .await
     {
@@ -74,14 +94,22 @@ pub(super) async fn activity_metrics(Ws(runtime): Ws) -> Response {
 }
 
 pub(super) async fn tool_metrics(Ws(runtime): Ws) -> Response {
-    match blocking("tool metrics", move || runtime.tool_invocation_metrics()).await {
+    match blocking("tool metrics", move || {
+        run_read(&runtime, Command::tool_metrics())
+    })
+    .await
+    {
         Ok(rows) => Json(rows).into_response(),
         Err(response) => *response,
     }
 }
 
 pub(super) async fn task_metrics(Ws(runtime): Ws, Path(id): Path<String>) -> Response {
-    match blocking("task metrics", move || runtime.task_invocation_metrics(&id)).await {
+    match blocking("task metrics", move || {
+        run_read(&runtime, Command::task_metrics(&id))
+    })
+    .await
+    {
         Ok(row) => Json(row).into_response(),
         Err(response) => *response,
     }
@@ -103,7 +131,7 @@ pub(super) async fn orchestrator_metrics(
         Err(error) => return map_runtime_error(error),
     };
     match blocking("orchestrator metrics", move || {
-        runtime.orchestrator_invocation_metrics(since, until)
+        run_read(&runtime, Command::orchestrator_metrics(since, until))
     })
     .await
     {
@@ -121,7 +149,7 @@ pub(super) async fn invocation_metrics(
         Err(e) => return map_runtime_error(e),
     };
     match blocking("invocation metrics", move || {
-        runtime.workspace_invocation_records(query)
+        run_read(&runtime, Command::invocations(query))
     })
     .await
     {
@@ -135,7 +163,7 @@ pub(super) async fn ingest_invocation(
     Json(params): Json<InvocationInsertParams>,
 ) -> Response {
     match blocking("ingest invocation", move || {
-        runtime.insert_invocation_trace_record(&params)
+        run_read(&runtime, Command::ingest_invocation(&params))
     })
     .await
     {
@@ -144,34 +172,15 @@ pub(super) async fn ingest_invocation(
     }
 }
 
-impl MetricsInvocationsQuery {
-    fn into_invocation_query(self) -> Result<InvocationQuery, orbit_core::OrbitError> {
-        Ok(InvocationQuery {
-            succeeded_candidate_only: false,
-            since: parse_rfc3339_opt(self.since, "since")?,
-            until: parse_rfc3339_opt(self.until, "until")?,
-            workspace_id: None,
-            job_run_id: optional_query_string(self.job_run_id),
-            activity_id: optional_query_string(self.activity_id),
-            task_id: optional_query_string(self.task_id),
-            agent: optional_query_string(self.agent),
-            model: optional_query_string(self.model),
-            tool_name: optional_query_string(self.tool_name),
-            limit: bounded_limit(self.limit, INVOCATIONS_DEFAULT_LIMIT),
-            skip_tool_calls: false,
-        })
-    }
-}
-
 fn parse_rfc3339_opt(
     value: Option<String>,
     field_name: &str,
-) -> Result<Option<DateTime<Utc>>, orbit_core::OrbitError> {
+) -> Result<Option<DateTime<Utc>>, orbit_common::OrbitError> {
     match optional_query_string(value) {
         Some(raw) => DateTime::parse_from_rfc3339(&raw)
             .map(|dt| Some(dt.with_timezone(&Utc)))
             .map_err(|error| {
-                orbit_core::OrbitError::InvalidInput(format!("invalid {field_name}: {error}"))
+                orbit_common::OrbitError::InvalidInput(format!("invalid {field_name}: {error}"))
             }),
         None => Ok(None),
     }

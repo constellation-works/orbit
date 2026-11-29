@@ -13,8 +13,11 @@ use super::checkpoint::{recorded_workspace_matches, recovery_run_id};
 use super::divergence::{commit_sha, remote_branch_sha};
 use super::rebase::prepare_pr_handoff_inner;
 use super::rebase_recovery::{RecoveredRewrite, ensure_clean_for_rewrite, recovered_rewrite};
-use crate::context::{RebaseRecoveryAttemptScope, RuntimeHost};
+use crate::context::{
+    RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 use orbit_common::OrbitError;
+use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
 const PREPARE: &str = "prepare_branch";
@@ -42,13 +45,22 @@ fn preparation(input: &Value) -> Option<&Value> {
         .filter(|value| !value.is_null())
 }
 
+fn exhausted(reason: impl std::fmt::Display) -> OrbitError {
+    OrbitError::DeliveryRefused {
+        refusal: DeliveryRefusal::BaseChaseExhausted,
+        message: format!(
+            "base_chase_exhausted: {reason}; the candidate is preserved for a later delivery"
+        ),
+    }
+}
+
 fn refusal(reason: impl std::fmt::Display) -> OrbitError {
     OrbitError::Execution(format!("prepared_base_refresh_refused: {reason}"))
 }
 
 /// Sign the initial preparation separately from rewrite recovery. The whole
 /// payload is bound by the existing host authority; no new trust store exists.
-pub(super) fn certify_preparation<H: RuntimeHost + ?Sized>(
+pub(super) fn certify_preparation<H: RunLifecycle + ReviewGate + Recovery + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -76,7 +88,7 @@ pub(super) fn certify_preparation<H: RuntimeHost + ?Sized>(
 
 /// Project the authenticated refresh into conflict recovery's failed input as
 /// well as its retry. Neither consumer may recover against the superseded pin.
-pub(crate) fn refreshed_input<H: RuntimeHost + ?Sized>(
+pub(crate) fn refreshed_input<H: RunLifecycle + ReviewGate + Recovery + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -87,7 +99,7 @@ pub(crate) fn refreshed_input<H: RuntimeHost + ?Sized>(
     effective_input(host, input, &context).map(|(effective, _)| effective)
 }
 
-fn effective_input<H: RuntimeHost + ?Sized>(
+fn effective_input<H: RunLifecycle + ReviewGate + Recovery + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -150,7 +162,9 @@ fn effective_input<H: RuntimeHost + ?Sized>(
     Ok((effective, latest))
 }
 
-pub(super) fn synchronize<H: RuntimeHost + ?Sized>(
+pub(super) fn synchronize<
+    H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -160,24 +174,11 @@ pub(super) fn synchronize<H: RuntimeHost + ?Sized>(
         return rebase(input, &mut false);
     }
     let (mut effective, mut latest) = effective_input(host, input, context)?;
+    let process_env = host.process_env();
     loop {
         validate_owner(host, recovery_run_id(input, context), context)?;
-        if !rebase_in_progress(&context.workspace_path)? {
-            let current = commit_sha(&context.workspace_path, "HEAD")?;
-            if let Some(latest) = &latest
-                && latest["source_preparation"]
-                    == *preparation(input).ok_or_else(|| refusal("missing preparation"))?
-                && current == required_input_string(&effective, "head_sha")?
-                && now_ms()?
-                    >= latest["deadline_ms"]
-                        .as_u64()
-                        .ok_or_else(|| refusal("refresh lost its deadline"))?
-            {
-                return Err(refusal(format!(
-                    "fresh preparation deadline exhausted; original stale preparation error: {}; attempt trace: {}",
-                    latest["original_error"], latest["attempt_trace"]
-                )));
-            }
+        if !rebase_in_progress(&process_env, &context.workspace_path)? {
+            let current = commit_sha(&process_env, &context.workspace_path, "HEAD")?;
             if current != required_input_string(&effective, "head_sha")?
                 && !matches!(
                     recovered_rewrite(host, &effective, context, &current)?,
@@ -192,11 +193,28 @@ pub(super) fn synchronize<H: RuntimeHost + ?Sized>(
             }
         }
         if remote_branch_sha(
+            &process_env,
             &context.workspace_path,
             required_input_string(&effective, "head")?,
         )? != effective["remote_sha"].as_str().map(ToOwned::to_owned)
         {
             return Err(refusal("remote candidate lease changed"));
+        }
+        if !rebase_in_progress(&process_env, &context.workspace_path)?
+            && let Some(latest) = &latest
+            && latest["source_preparation"]
+                == *preparation(input).ok_or_else(|| refusal("missing preparation"))?
+            && commit_sha(&process_env, &context.workspace_path, "HEAD")?
+                == required_input_string(&effective, "head_sha")?
+            && now_ms()?
+                >= latest["deadline_ms"]
+                    .as_u64()
+                    .ok_or_else(|| refusal("refresh lost its deadline"))?
+        {
+            return Err(exhausted(format!(
+                "fresh preparation deadline exhausted; original stale preparation error: {}; attempt trace: {}",
+                latest["original_error"], latest["attempt_trace"]
+            )));
         }
         let mut stale = false;
         match rebase(&effective, &mut stale) {
@@ -224,7 +242,7 @@ pub(super) fn synchronize<H: RuntimeHost + ?Sized>(
                         latest = Some(next);
                     }
                     Err(reason) => {
-                        return Err(refusal(format!(
+                        let detail = format!(
                             "{reason}; original stale preparation error: {}; attempt trace: {}",
                             latest
                                 .as_ref()
@@ -234,7 +252,21 @@ pub(super) fn synchronize<H: RuntimeHost + ?Sized>(
                                 .as_ref()
                                 .map(|value| &value["attempt_trace"])
                                 .unwrap_or(&Value::Null),
-                        )));
+                        );
+                        return Err(match reason {
+                            OrbitError::DeliveryRefused {
+                                refusal: DeliveryRefusal::BaseChaseExhausted,
+                                ..
+                            } => exhausted(detail),
+                            OrbitError::Execution(ref message)
+                                if latest.is_some()
+                                    && message
+                                        == "prepared_base_refresh_refused: fresh preparation deadline exhausted" =>
+                            {
+                                exhausted(detail)
+                            }
+                            _ => refusal(detail),
+                        });
                     }
                 }
             }
@@ -243,7 +275,7 @@ pub(super) fn synchronize<H: RuntimeHost + ?Sized>(
     }
 }
 
-fn refresh<H: RuntimeHost + ?Sized>(
+fn refresh<H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     context: &HandoffContext,
@@ -254,7 +286,7 @@ fn refresh<H: RuntimeHost + ?Sized>(
     let run_id = recovery_run_id(input, context);
     let attempts = host.rebase_recovery_attempts(run_id, REFRESH)?;
     if attempts.len() >= MAX_REFRESHES {
-        return Err(refusal(format!(
+        return Err(exhausted(format!(
             "exhausted {MAX_REFRESHES} fresh preparation attempts"
         )));
     }
@@ -267,7 +299,7 @@ fn refresh<H: RuntimeHost + ?Sized>(
     let remaining = deadline
         .checked_sub(now_ms()?)
         .filter(|ms| *ms > 0)
-        .ok_or_else(|| refusal("fresh preparation deadline exhausted"))?;
+        .ok_or_else(|| exhausted("fresh preparation deadline exhausted"))?;
     // Fetches and reads share one remaining deadline. No Git rewrite occurs
     // under this guard; normal rebase timeout cleanup keeps its own budget.
     let _deadline = GitDeadlineGuard::install(std::time::Duration::from_millis(remaining));
@@ -276,7 +308,7 @@ fn refresh<H: RuntimeHost + ?Sized>(
     // Conflict recovery may have rewritten the prepared candidate before the
     // base moved again. Pin that exact authenticated HEAD for this refresh;
     // the initial preparation still records the pre-recovery identity.
-    let head_sha = commit_sha(workspace, "HEAD")?;
+    let head_sha = commit_sha(&host.process_env(), workspace, "HEAD")?;
     if head_sha != required_input_string(effective, "head_sha")?
         && !matches!(
             recovered_rewrite(host, effective, context, &head_sha)?,
@@ -291,27 +323,43 @@ fn refresh<H: RuntimeHost + ?Sized>(
     let old_base = required_input_string(effective, "base_sha")?;
     let unchanged = || -> Result<(), OrbitError> {
         validate_owner(host, run_id, context)?;
-        if rebase_in_progress(workspace)?
-            || git_output(workspace, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim() != head
-            || commit_sha(workspace, "HEAD")? != head_sha
-            || remote_branch_sha(workspace, head)?
+        if rebase_in_progress(&host.process_env(), workspace)?
+            || git_output(
+                &host.process_env(),
+                workspace,
+                &["rev-parse", "--abbrev-ref", "HEAD"],
+            )?
+            .trim()
+                != head
+            || commit_sha(&host.process_env(), workspace, "HEAD")? != head_sha
+            || remote_branch_sha(&host.process_env(), workspace, head)?
                 != effective["remote_sha"].as_str().map(ToOwned::to_owned)
         {
             return Err(refusal(
                 "candidate, branch, remote lease or rebase state changed",
             ));
         }
-        ensure_clean_for_rewrite(workspace, &head_sha, "a stale prepared base")
+        ensure_clean_for_rewrite(
+            &host.process_env(),
+            workspace,
+            &head_sha,
+            "a stale prepared base",
+        )
     };
     unchanged()?;
     let mut prepare_input = input.clone();
     prepare_input["base_sync"] = input["preparation"]["preparation"]["base_sync"].clone();
-    let mut next =
-        prepare_pr_handoff_inner(&prepare_input, context).map_err(|failure| failure.1)?;
+    let mut next = prepare_pr_handoff_inner(&host.process_env(), &prepare_input, context)
+        .map_err(|failure| failure.1)?;
     let new_base = required_input_string(&next, "base_sha")?;
     if next["base_ref"] != base_ref
         || new_base == old_base
-        || !crate::executor::automation::vcs::git::is_ancestor(workspace, old_base, new_base)?
+        || !crate::executor::automation::vcs::git::is_ancestor(
+            &host.process_env(),
+            workspace,
+            old_base,
+            new_base,
+        )?
     {
         return Err(refusal(
             "base did not strictly advance along its prepared ancestry",
@@ -321,11 +369,11 @@ fn refresh<H: RuntimeHost + ?Sized>(
     if next["head"] != head
         || next["head_sha"] != head_sha
         || next["remote_sha"] != effective["remote_sha"]
-        || now_ms()? >= deadline
     {
-        return Err(refusal(
-            "preparation changed candidate/lease or exhausted its deadline",
-        ));
+        return Err(refusal("preparation changed candidate/lease"));
+    }
+    if now_ms()? >= deadline {
+        return Err(exhausted("fresh preparation deadline exhausted"));
     }
     let mut trace = latest
         .and_then(|value| value["attempt_trace"].as_array())
@@ -348,7 +396,7 @@ fn refresh<H: RuntimeHost + ?Sized>(
     persist(host, context, REFRESH, next)
 }
 
-pub(super) fn validate_owner<H: RuntimeHost + ?Sized>(
+pub(super) fn validate_owner<H: ReviewGate + ?Sized>(
     host: &H,
     run_id: &str,
     context: &HandoffContext,
@@ -365,7 +413,7 @@ pub(super) fn validate_owner<H: RuntimeHost + ?Sized>(
     )
 }
 
-fn persist<H: RuntimeHost + ?Sized>(
+fn persist<H: RunLifecycle + ReviewGate + Recovery + ?Sized>(
     host: &H,
     context: &HandoffContext,
     step: &str,

@@ -8,6 +8,9 @@
 //! still succeeds, the names (never values) are in a drain or ship receipt's
 //! `warning` (stderr for a job start) and on the run record.
 
+mod cleanup;
+mod crew_readiness;
+
 use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
@@ -31,9 +34,6 @@ const NOT_PASSED: &str = "FIXTURE_NOT_PASS_LISTED";
 const EMPTY: &str = "FIXTURE_EMPTY_TOKEN";
 const JOB: &str = "env_pass_fixture";
 const CREW_SOURCE: &str = "FIXTURE_CREW_ENV_SOURCE";
-
-mod cleanup;
-mod crew_readiness;
 
 struct Fixture {
     _temp: Option<TempDir>,
@@ -222,6 +222,92 @@ impl Fixture {
             .find(|row| row["check"] == "env-pass")
             .cloned()
             .unwrap_or_else(|| panic!("no env-pass row: {rows}"))
+    }
+}
+
+#[cfg(unix)]
+impl Fixture {
+    fn clock_env(&self, contents: &str, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = self.home.join(".orbit/clock.env");
+        fs::write(&path, contents).expect("write clock.env");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod clock.env");
+    }
+
+    fn tick_with(&self, set: &[(&str, &str)], dry_run: bool) -> (Value, String) {
+        if !dry_run {
+            self.submitted.set(true);
+        }
+        let mut command = self.command(set);
+        command.args(["clock", "tick", "--json"]);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let output = command.output().expect("clock tick");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            output.status.success(),
+            "clock tick failed: {stdout}{stderr}"
+        );
+        assert!(
+            [SECRET, AMBIENT_SECRET]
+                .iter()
+                .all(|secret| { !stdout.contains(secret) && !stderr.contains(secret) }),
+            "clock tick printed a clock.env value: {stdout}{stderr}"
+        );
+        (serde_json::from_str(&stdout).expect("tick JSON"), stderr)
+    }
+
+    fn tick(&self) -> (Value, String) {
+        self.tick_with(&[], false)
+    }
+
+    fn clock_probe(&self) {
+        use std::os::unix::fs::PermissionsExt;
+
+        // This fixed executor checks its actual environment after both detached
+        // worker and provider dispatch. It emits only boolean results.
+        let provider = self.home.join("codex");
+        fs::write(&provider, format!(
+            "#!/bin/sh\ncat >/dev/null\n\
+             file=false; ambient=false; empty=false; filtered=false\n\
+             [ \"${{{UNSET}-}}\" = '{SECRET}' ] && file=true\n\
+             [ \"${{{SET}-}}\" = '{AMBIENT_SECRET}' ] && ambient=true\n\
+             [ \"${{{EMPTY}-}}\" = '{SECRET}' ] && empty=true\n\
+             [ \"${{{NOT_PASSED}+present}}\" != present ] && filtered=true\n\
+             printf '{{\"schemaVersion\":1,\"status\":\"success\",\"result\":{{\"file\":%s,\"ambient\":%s,\"empty\":%s,\"filtered\":%s}},\"error\":null}}\\n' \"$file\" \"$ambient\" \"$empty\" \"$filtered\"\n"
+        )).expect("write credential probe");
+        fs::set_permissions(&provider, fs::Permissions::from_mode(0o755)).unwrap();
+        let root = self.home.join(".orbit");
+        fs::write(
+            root.join("resources/executors/codex.yaml"),
+            serde_json::json!({
+                "schemaVersion": 2, "kind": "Executor", "metadata": {"name": "codex"},
+                "spec": {"executor_type": "direct_agent", "command": provider,
+                    "args": [], "sandbox": "off", "env": {}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            root.join(format!("resources/jobs/{JOB}.yaml")),
+            serde_json::json!({
+                "schemaVersion": 2, "kind": "Job", "metadata": {"name": JOB},
+                "spec": {"state": "enabled", "kind": "workflow", "steps": [{
+                    "id": "probe", "spec": {"type": "agent_loop", "provider": "codex",
+                        "backend": "cli", "description": "Probe the child environment",
+                        "instruction": "Return the fixed fixture response",
+                        "wall_clock_timeout_seconds": 10}
+                }]}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(self.repo.join(".orbit/routines/clock-env-fixture.yaml"), format!(
+            "schemaVersion: 1\nname: clock-env-fixture\nenabled: true\ntrigger: {{ cron: '* * * * *' }}\ntarget: job:{JOB}\n"
+        )).unwrap();
     }
 }
 
@@ -546,92 +632,6 @@ fn doctor_does_not_warn_for_unset_template_defaults_after_fresh_init() {
 }
 
 #[cfg(unix)]
-impl Fixture {
-    fn clock_env(&self, contents: &str, mode: u32) {
-        use std::os::unix::fs::PermissionsExt;
-
-        let path = self.home.join(".orbit/clock.env");
-        fs::write(&path, contents).expect("write clock.env");
-        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).expect("chmod clock.env");
-    }
-
-    fn tick_with(&self, set: &[(&str, &str)], dry_run: bool) -> (Value, String) {
-        if !dry_run {
-            self.submitted.set(true);
-        }
-        let mut command = self.command(set);
-        command.args(["clock", "tick", "--json"]);
-        if dry_run {
-            command.arg("--dry-run");
-        }
-        let output = command.output().expect("clock tick");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        assert!(
-            output.status.success(),
-            "clock tick failed: {stdout}{stderr}"
-        );
-        assert!(
-            [SECRET, AMBIENT_SECRET]
-                .iter()
-                .all(|secret| { !stdout.contains(secret) && !stderr.contains(secret) }),
-            "clock tick printed a clock.env value: {stdout}{stderr}"
-        );
-        (serde_json::from_str(&stdout).expect("tick JSON"), stderr)
-    }
-
-    fn tick(&self) -> (Value, String) {
-        self.tick_with(&[], false)
-    }
-
-    fn clock_probe(&self) {
-        use std::os::unix::fs::PermissionsExt;
-
-        // This fixed executor checks its actual environment after both detached
-        // worker and provider dispatch. It emits only boolean results.
-        let provider = self.home.join("codex");
-        fs::write(&provider, format!(
-            "#!/bin/sh\ncat >/dev/null\n\
-             file=false; ambient=false; empty=false; filtered=false\n\
-             [ \"${{{UNSET}-}}\" = '{SECRET}' ] && file=true\n\
-             [ \"${{{SET}-}}\" = '{AMBIENT_SECRET}' ] && ambient=true\n\
-             [ \"${{{EMPTY}-}}\" = '{SECRET}' ] && empty=true\n\
-             [ \"${{{NOT_PASSED}+present}}\" != present ] && filtered=true\n\
-             printf '{{\"schemaVersion\":1,\"status\":\"success\",\"result\":{{\"file\":%s,\"ambient\":%s,\"empty\":%s,\"filtered\":%s}},\"error\":null}}\\n' \"$file\" \"$ambient\" \"$empty\" \"$filtered\"\n"
-        )).expect("write credential probe");
-        fs::set_permissions(&provider, fs::Permissions::from_mode(0o755)).unwrap();
-        let root = self.home.join(".orbit");
-        fs::write(
-            root.join("resources/executors/codex.yaml"),
-            serde_json::json!({
-                "schemaVersion": 2, "kind": "Executor", "metadata": {"name": "codex"},
-                "spec": {"executor_type": "direct_agent", "command": provider,
-                    "args": [], "sandbox": "off", "env": {}}
-            })
-            .to_string(),
-        )
-        .unwrap();
-        fs::write(
-            root.join(format!("resources/jobs/{JOB}.yaml")),
-            serde_json::json!({
-                "schemaVersion": 2, "kind": "Job", "metadata": {"name": JOB},
-                "spec": {"state": "enabled", "kind": "workflow", "steps": [{
-                    "id": "probe", "spec": {"type": "agent_loop", "provider": "codex",
-                        "backend": "cli", "description": "Probe the child environment",
-                        "instruction": "Return the fixed fixture response",
-                        "wall_clock_timeout_seconds": 10}
-                }]}
-            })
-            .to_string(),
-        )
-        .unwrap();
-        fs::write(self.repo.join(".orbit/routines/clock-env-fixture.yaml"), format!(
-            "schemaVersion: 1\nname: clock-env-fixture\nenabled: true\ntrigger: {{ cron: '* * * * *' }}\ntarget: job:{JOB}\n"
-        )).unwrap();
-    }
-}
-
-#[cfg(unix)]
 fn set_worker_containment(fixture: &Fixture, enabled: bool) {
     let path = fixture.home.join(".orbit/config.toml");
     let mut config: DocumentMut = fs::read_to_string(&path)
@@ -803,6 +803,7 @@ fn clock_credentials_reach_workers_with_ambient_precedence_and_dry_run_loads_not
     // nested agent sandbox refuses to apply [ORB-15409]. Guard here, not in
     // the child, so the deferrable notice reaches this run's output.
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "clock_credentials_reach_workers_with_ambient_precedence_and_dry_run_loads_nothing",
     ) {
         return;
@@ -942,6 +943,7 @@ fn clock_credential_loader_child() {
         });
         started.recv().unwrap();
         let entries = orbit_common::security::operator_env::load_clock_env(
+            &orbit_common::Env::capture(),
             &root,
             &[UNSET.to_string(), SET.to_string(), EMPTY.to_string()],
         )
@@ -953,11 +955,13 @@ fn clock_credential_loader_child() {
                 (EMPTY.to_string(), SECRET.to_string())
             ]
         );
-        let policy =
-            orbit_config::ResolvedConfig::load(&orbit_config::ConfigRoots::global_only(&root))
-                .unwrap()
-                .execution_env
-                .with_defaults(&entries);
+        let policy = orbit_config::ResolvedConfig::load(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::global_only(&root),
+        )
+        .unwrap()
+        .execution_env
+        .with_defaults(&entries);
         let environment: std::collections::BTreeMap<_, _> =
             policy.agent_subprocess_env(&[EMPTY]).into_iter().collect();
         assert_eq!(environment.get(UNSET).map(String::as_str), Some(SECRET));

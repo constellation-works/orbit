@@ -1,7 +1,7 @@
 //! Optional lexical index handle for read-only or unavailable storage.
-use std::path::Path;
 
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use super::store::LexicalStore;
 

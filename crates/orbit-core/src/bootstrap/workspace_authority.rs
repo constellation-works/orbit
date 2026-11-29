@@ -43,17 +43,16 @@
 //! under it. An existing record is never replaced, and an unreadable or
 //! malformed one refuses every pending migration and every adoption.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::file_lock::{FileLockGuard, FileLockOptions, acquire_exclusive_file_lock};
 use orbit_common::fs::generation::{GenerationUpdate, authority_root};
-use orbit_store::workflow::layout::{
+use orbit_store::migrate::layout::{
     SUPPORTED_LAYOUT_VERSION, current_layout_version, layout_ever_stamped,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use crate::bootstrap::installed_binary::verify_installed_binary_keeps_state;
 
@@ -71,6 +70,23 @@ const AUTHORITY_LEDGER: &str = "state/generation-authorities.json";
 /// The lock every generation participant holds, relative to an authority
 /// root. Its presence shows a root has served as an authority.
 const GENERATION_LOCK: &str = ".generation.lock";
+
+const RECORDED_REMEDY: &str = "Run the command under the generation authority its clients use \
+     (the same home directory, `--root` or ORBIT_ROOT), where admission waits for them to \
+     quiesce";
+
+const ADOPTION_REMEDY: &str = "Stop every orbit process that uses this workspace, under any \
+     home directory, `--root` or ORBIT_ROOT, then run `orbit migrate --adopt-authority \
+     <authority>` under the authority they use and re-run";
+
+const OTHER_AUTHORITY_REMEDY: &str = "Stop that authority's orbit processes that use this \
+     workspace and re-run; this process's authority cannot wait for them";
+
+const UNUSABLE_REMEDY: &str = "Orbit never replaces the record: restore it to name the \
+     generation authority this workspace's clients use, as `{\"authority\":\"<absolute \
+     path>\"}`, and re-run under that authority";
+
+const RETRY_REMEDY: &str = "Re-run the command";
 
 #[derive(Debug, Serialize, Deserialize)]
 struct AuthorityRecord {
@@ -483,7 +499,8 @@ fn fence_authorities(
     let admissions = authorities
         .iter()
         .map(|authority| {
-            GenerationUpdate::acquire_fence(authority).map_err(|error| unfenced(authority, error))
+            GenerationUpdate::acquire_fence(&orbit_common::Env::capture(), authority)
+                .map_err(|error| unfenced(authority, error))
         })
         .collect::<Result<_, _>>()?;
     Ok((admissions, authorities))
@@ -686,23 +703,6 @@ fn read_authority_record(shared_root: &Path) -> Result<Option<PathBuf>, String> 
         )),
     }
 }
-
-const RECORDED_REMEDY: &str = "Run the command under the generation authority its clients use \
-     (the same home directory, `--root` or ORBIT_ROOT), where admission waits for them to \
-     quiesce";
-
-const ADOPTION_REMEDY: &str = "Stop every orbit process that uses this workspace, under any \
-     home directory, `--root` or ORBIT_ROOT, then run `orbit migrate --adopt-authority \
-     <authority>` under the authority they use and re-run";
-
-const OTHER_AUTHORITY_REMEDY: &str = "Stop that authority's orbit processes that use this \
-     workspace and re-run; this process's authority cannot wait for them";
-
-const UNUSABLE_REMEDY: &str = "Orbit never replaces the record: restore it to name the \
-     generation authority this workspace's clients use, as `{\"authority\":\"<absolute \
-     path>\"}`, and re-run under that authority";
-
-const RETRY_REMEDY: &str = "Re-run the command";
 
 fn refused(
     shared_root: &Path,

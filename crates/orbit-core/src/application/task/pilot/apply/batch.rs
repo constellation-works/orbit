@@ -18,13 +18,13 @@ pub(crate) fn apply(
 ) -> Result<Value, DispatchError> {
     let workspace_root = requested_workspace_root(runtime, action, input)?;
     let mut envelope = ApplyInput::parse(action, input)?.envelope(action, &workspace_root)?;
-    let claim = runtime
+    let claim = crate::app::port::TaskAutomation(runtime)
         .state_claim(&envelope.prepared)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     // The same consumer policy prepare fingerprinted under; a run without a
     // claim evaluates the default eligibility and configured freshness
     // [ORB-12745, ORB-13638].
-    let policy = runtime
+    let policy = crate::app::port::TaskAutomation(runtime)
         .claim_preparation_policy(claim.as_ref())
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let source = SourceSnapshot::from_prepared(&envelope.prepared, action)?;
@@ -40,7 +40,7 @@ pub(crate) fn apply(
     // superseded, whatever their pilot returned, so their members are claimed
     // afresh at the head; disjoint siblings still apply [ORB-14476].
     let source_superseded = match &claim {
-        Some(claim) => runtime
+        Some(claim) => crate::app::port::TaskAutomation(runtime)
             .stale_claimed_tasks(
                 claim,
                 &policy,
@@ -94,6 +94,16 @@ pub(crate) fn apply(
                 .collect::<BTreeMap<_, _>>()
         })
         .unwrap_or_default();
+    let pilot_notes = source
+        .as_ref()
+        .map(|source| {
+            crate::application::pilot_note::admitted_pilot_notes_at(
+                &runtime.paths().repo_root,
+                runtime.pilot_note_settings(),
+                &source.source_revision,
+            )
+        })
+        .unwrap_or_default();
     let context = ApplyContext {
         runtime,
         action,
@@ -108,6 +118,7 @@ pub(crate) fn apply(
         pilot_crew: pilot_crew.as_deref(),
         round,
         partition_draws: &partition_draws,
+        pilot_notes: &pilot_notes,
     };
     let mut applied = Applied::default();
     let mut partition_decisions = partitions

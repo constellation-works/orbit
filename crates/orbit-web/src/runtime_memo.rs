@@ -7,7 +7,9 @@
 //! cutoffs such as `24h` still hit), audited plugin panel reads,
 //! `/api/diagnostics/errors` (keyed by its time range and row limit), and
 //! `/api/diagnostics/friction` (keyed by month and row limit), and
-//! `/api/cost` (keyed by the canonical window), the Analytics Metrics trend
+//! `/api/cost` (keyed by the canonical window), the workspace friction rates
+//! the Frictions list and stats endpoints share within one poll (dropped by a
+//! dashboard friction write), the Analytics Metrics trend
 //! endpoints under `/api/diagnostics/` (`implement_one`, `completions`,
 //! `defects`, `task_tokens`, `turns_to_edit`, `diff_stats` and
 //! `delivery_friction`), and the codebase analytics scan behind
@@ -23,16 +25,16 @@
 //! served while one background recompute replaces it. Every
 //! payload served from a memo reports its age in an `Age` header.
 
+use axum::http::{HeaderName, header};
+use orbit_common::OrbitError;
+use orbit_core::Core;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
-
-use axum::http::{HeaderName, header};
-use orbit_core::{OrbitError, OrbitRuntime};
-use serde_json::Value;
 
 /// Freshness bound for the dashboard memos the 30 s poll reads: audit summary,
 /// cost, diagnostics errors and diagnostics friction. A viewer's polls
@@ -73,6 +75,13 @@ pub(crate) const AGENT_SCAN_TTL: Duration = Duration::from_secs(300);
 /// one background refresh runs. Older than this, a request waits for a fresh
 /// scan instead of reading hours-old rankings.
 pub(crate) const AGENT_SCAN_STALE_LIMIT: Duration = Duration::from_secs(3600);
+
+/// Freshness bound for a workspace's friction rates. The Frictions poll reads
+/// the Open list, the Triaged list and Stats together, and each carries the
+/// same workspace-wide rates; this is long enough for that cohort to share one
+/// computation and far shorter than the 30 s poll, so the next ordinary
+/// refresh recomputes. A dashboard friction write drops the entry at once.
+pub(crate) const FRICTION_STATS_TTL: Duration = Duration::from_secs(2);
 
 /// A memoized body and how long ago it was computed.
 pub(crate) struct Served<V> {
@@ -139,7 +148,7 @@ struct Slot<V> {
 }
 
 struct Cached<V> {
-    runtime: Option<Weak<OrbitRuntime>>,
+    runtime: Option<Weak<Core>>,
     computed_at: Instant,
     ttl: Duration,
     /// How long past `ttl` the entry may still be served stale.
@@ -163,7 +172,7 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
     /// compute is not stored, so the next waiter retries.
     pub(crate) async fn get_or_compute<F>(
         &self,
-        runtime: &Arc<OrbitRuntime>,
+        runtime: &Arc<Core>,
         key: K,
         ttl: Duration,
         compute: F,
@@ -245,7 +254,7 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
     /// read retries.
     pub(crate) async fn get_or_refresh<F>(
         &self,
-        runtime: &Arc<OrbitRuntime>,
+        runtime: &Arc<Core>,
         key: K,
         ttl: Duration,
         stale_for: Duration,
@@ -287,9 +296,19 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
             .await
     }
 
+    /// Drop every entry computed for `runtime`, so its next read recomputes.
+    /// A compute already running finishes into a slot no later read finds.
+    pub(crate) fn invalidate(&self, runtime: &Arc<Core>) {
+        let identity = Arc::as_ptr(runtime) as usize;
+        self.slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(owner, _), _| *owner != identity);
+    }
+
     async fn compute<F>(
         &self,
-        runtime: Option<&Arc<OrbitRuntime>>,
+        runtime: Option<&Arc<Core>>,
         key: K,
         ttl: Duration,
         compute: F,
@@ -313,7 +332,7 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
     async fn compute_in<F>(
         &self,
         slot: &Slot<V>,
-        runtime: Option<&Arc<OrbitRuntime>>,
+        runtime: Option<&Arc<Core>>,
         ttl: Duration,
         stale_for: Duration,
         churn: Option<u64>,
@@ -368,7 +387,7 @@ impl<K: Eq + Hash, V: Send + Sync + 'static> RuntimeMemo<K, V> {
 }
 
 impl<V> Slot<V> {
-    fn hit(&self, runtime: Option<&Arc<OrbitRuntime>>) -> Option<Served<V>> {
+    fn hit(&self, runtime: Option<&Arc<Core>>) -> Option<Served<V>> {
         self.served(runtime, Cached::is_fresh)
     }
 
@@ -388,13 +407,13 @@ impl<V> Slot<V> {
     }
 
     /// An entry past its freshness bound that may still be served stale.
-    fn stale(&self, runtime: &Arc<OrbitRuntime>) -> Option<Served<V>> {
+    fn stale(&self, runtime: &Arc<Core>) -> Option<Served<V>> {
         self.served(Some(runtime), Cached::is_servable)
     }
 
     fn served(
         &self,
-        runtime: Option<&Arc<OrbitRuntime>>,
+        runtime: Option<&Arc<Core>>,
         usable: fn(&Cached<V>) -> bool,
     ) -> Option<Served<V>> {
         let guard = self.value.lock().unwrap_or_else(PoisonError::into_inner);
@@ -414,7 +433,7 @@ impl<V> Slot<V> {
 
     fn store(
         &self,
-        runtime: Option<Weak<OrbitRuntime>>,
+        runtime: Option<Weak<Core>>,
         ttl: Duration,
         stale_for: Duration,
         churn: Option<u64>,
@@ -446,13 +465,6 @@ impl<V> Slot<V> {
     }
 }
 
-fn churn_stamp(churn: &impl Hash) -> u64 {
-    use std::hash::Hasher;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    churn.hash(&mut hasher);
-    hasher.finish()
-}
-
 impl<V> Cached<V> {
     fn is_fresh(&self) -> bool {
         self.computed_at.elapsed() < self.ttl
@@ -462,4 +474,11 @@ impl<V> Cached<V> {
     fn is_servable(&self) -> bool {
         self.computed_at.elapsed() < self.ttl + self.stale_for
     }
+}
+
+fn churn_stamp(churn: &impl Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    churn.hash(&mut hasher);
+    hasher.finish()
 }

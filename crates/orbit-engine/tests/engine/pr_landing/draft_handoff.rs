@@ -1,7 +1,9 @@
 //! Section-gap drafts published by a follower must reach a repair, not a
 //! permanently stopped owner landing (ORB-18534).
 use super::*;
-use orbit_engine::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate, PrConfig};
+use orbit_engine::test_support::impl_test_host;
+use orbit_engine::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
+use orbit_engine::{RunLifecycle, RuntimeHostRunSettings};
 use orbit_types::workflow::{DeliveryConventions, PR_SECTIONS_ARTIFACT};
 
 struct DraftLanding<'a> {
@@ -10,23 +12,49 @@ struct DraftLanding<'a> {
     updates: Mutex<Vec<HandoffLandingUpdate>>,
 }
 
-impl orbit_engine::test_support::NullRuntimeHost for DraftLanding<'_> {
-    fn pr_config(&self) -> PrConfig {
-        RuntimeHost::pr_config(self.follower)
-    }
+impl_test_host! { impl Dispatch for DraftLanding<'_> {} }
 
-    fn handoff_landing_context(&self, _: &str) -> Res<HandoffLandingContext> {
-        Ok(self.context.clone())
+impl_test_host! {
+    impl HostEnvironment for DraftLanding<'_> {
     }
+}
 
-    fn get_task_history(&self, id: &str) -> Res<Vec<TaskHistoryEntry>> {
-        RuntimeHost::get_task_history(self.follower, id)
+impl_test_host! {
+    impl RuntimeHostRunSettings for DraftLanding<'_> {
+        fn run_settings(&self) -> std::sync::Arc<orbit_engine::RunSettings> {
+            std::sync::Arc::new(orbit_engine::RunSettings {
+                pr_config: RuntimeHostRunSettings::run_settings(self.follower).pr_config.clone(),
+                ..orbit_engine::RunSettings::default()
+            })
+        }
     }
+}
 
-    fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Res<()> {
-        locked(&self.updates).push(update.clone());
-        Ok(())
+impl_test_host! {
+    impl RunLifecycle for DraftLanding<'_> {
+        fn get_task_history(&self, id: &str) -> Res<Vec<TaskHistoryEntry>> {
+            RunLifecycle::get_task_history(self.follower, id)
+        }
     }
+}
+
+impl_test_host! { impl Recovery for DraftLanding<'_> {} }
+
+impl_test_host! {
+    impl ReviewGate for DraftLanding<'_> {
+        fn handoff_landing_context(&self, _: &str) -> Res<HandoffLandingContext> {
+            Ok(self.context.clone())
+        }
+
+        fn record_handoff_landing(&self, update: &HandoffLandingUpdate) -> Res<()> {
+            locked(&self.updates).push(update.clone());
+            Ok(())
+        }
+    }
+}
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for DraftLanding<'_> {}
 }
 
 fn hand_off<'a>(fx: &Fixture, follower: &'a DeliveryHost, spent: bool) -> DraftLanding<'a> {
@@ -44,6 +72,7 @@ fn hand_off<'a>(fx: &Fixture, follower: &'a DeliveryHost, spent: bool) -> DraftL
     DraftLanding {
         follower,
         context: HandoffLandingContext {
+            security_state_review_required: false,
             handoff_id: "draft-handoff".into(),
             task_id: TASK_ID.into(),
             claim_id: "claim-landing".into(),

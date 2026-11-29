@@ -1,16 +1,15 @@
 //! Application secrets are minted once, hashed at rest, and passed by fd.
 
+use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::fs::File;
 use std::path::Path;
-
-use sha2::{Digest, Sha256};
 
 use crate::OrbitError;
 use crate::security::token;
 
 /// Descriptor number, never a credential value. Only local CLI calls read it.
-pub const APPLICATION_CREDENTIAL_FD_ENV: &str = "ORBIT_APPLICATION_CREDENTIAL_FD";
+pub use crate::env_vars::ORBIT_APPLICATION_CREDENTIAL_FD as APPLICATION_CREDENTIAL_FD_ENV;
 
 /// A one-time mint result. Deliberately neither serializable nor cloneable.
 pub struct ApplicationCredential {
@@ -36,6 +35,8 @@ impl ApplicationCredential {
         Ok(Self { id, value })
     }
 
+    /// Return the public consent identifier without exposing the credential needed to authorize
+    /// calls.
     pub fn consent_id(&self) -> &str {
         &self.id
     }
@@ -66,8 +67,8 @@ impl ApplicationCredential {
 
     /// Read a bounded regular file through an inherited descriptor without
     /// changing its shared offset. Pipes and invalid descriptors fail closed.
-    pub fn from_process_descriptor() -> Result<Option<Self>, OrbitError> {
-        let Some(raw) = std::env::var_os(APPLICATION_CREDENTIAL_FD_ENV) else {
+    pub fn from_process_descriptor(env: &crate::Env) -> Result<Option<Self>, OrbitError> {
+        let Some(raw) = env.orbit_application_credential_fd() else {
             return Ok(None);
         };
         let refused =

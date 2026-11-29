@@ -8,9 +8,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::Utc;
-use orbit_core::OrbitRuntime;
-use orbit_engine::{RebaseRecoveryAttemptScope, RuntimeHost};
-use orbit_store::contracts::JobRunStoreBackend;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::RebaseRecoveryAttemptScope;
+use orbit_engine::Recovery;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -28,7 +29,7 @@ struct Fixture {
     global: PathBuf,
     repo: PathBuf,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
     run: String,
 }
 
@@ -39,7 +40,7 @@ fn fixture() -> Fixture {
     std::fs::create_dir_all(&global).unwrap();
     std::fs::create_dir_all(repo.join(".orbit")).unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -71,7 +72,7 @@ impl Fixture {
 
     /// Admit a recovery of the stopped rebase from `head_before` onto `pinned`.
     fn admit(&self, head_before: &str, pinned: &str) -> u64 {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .begin_rebase_recovery_attempt(
                 &self.run,
                 STEP,
@@ -126,7 +127,7 @@ impl Fixture {
     }
 
     fn verifies(&self, checkpoint: &Value) -> bool {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .verify_rebase_recovery(&self.run, STEP, checkpoint)
             .unwrap()
     }
@@ -139,8 +140,7 @@ fn a_resumed_run_certifies_its_second_recovery_of_one_step_scenario() {
     // again, so A keeps the pinned result.
     let attempt = fixture.admit(CANDIDATE, PINNED);
     let recovery_a = fixture.completion(attempt, CANDIDATE, PINNED, HEAD_A);
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .checkpoint_rebase_recovery(&fixture.run, STEP, &recovery_a)
         .unwrap();
     assert_eq!(fixture.stored(), Some(recovery_a.clone()));
@@ -151,8 +151,7 @@ fn a_resumed_run_certifies_its_second_recovery_of_one_step_scenario() {
     let attempt = fixture.admit(HEAD_A, ADVANCED);
     assert_eq!(attempt, 2);
     let recovery_b = fixture.completion(attempt, HEAD_A, ADVANCED, HEAD_B);
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .checkpoint_rebase_recovery(&fixture.run, STEP, &recovery_b)
         .expect("a second legitimate recovery of the step certifies");
     assert_eq!(fixture.stored(), Some(recovery_b.clone()));
@@ -178,19 +177,23 @@ fn a_resumed_run_certifies_its_second_recovery_of_one_step_scenario() {
     let restarted =
         OrbitRuntime::from_roots(&fixture.global, &fixture.repo.join(".orbit")).unwrap();
     assert!(
-        restarted
+        orbit_core::test_support::EngineHost::new(&restarted)
             .verify_rebase_recovery(&fixture.run, STEP, &recovery_b)
             .unwrap()
     );
     assert!(
-        !restarted
+        !orbit_core::test_support::EngineHost::new(&restarted)
             .verify_rebase_recovery(&fixture.run, STEP, &recovery_a)
             .unwrap()
     );
     // A recovery admitted before the restart cannot certify after a newer one.
-    let error =
-        RuntimeHost::checkpoint_rebase_recovery(&restarted, &fixture.run, STEP, &recovery_a)
-            .expect_err("a superseded attempt never certifies");
+    let error = Recovery::checkpoint_rebase_recovery(
+        &orbit_core::test_support::EngineHost::new(&restarted),
+        &fixture.run,
+        STEP,
+        &recovery_a,
+    )
+    .expect_err("a superseded attempt never certifies");
     assert!(error.to_string().contains("superseded"), "{error}");
     assert_eq!(fixture.stored(), Some(recovery_b));
 }
@@ -202,16 +205,14 @@ fn a_certified_attempt_whose_copy_failed_is_reissued_unchanged_scenario() {
     let fixture = fixture();
     let attempt = fixture.admit(CANDIDATE, PINNED);
     let recovery_a = fixture.completion(attempt, CANDIDATE, PINNED, HEAD_A);
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .checkpoint_rebase_recovery(&fixture.run, STEP, &recovery_a)
         .unwrap();
 
     let attempt = fixture.admit(HEAD_A, ADVANCED);
     let recovery_c = fixture.completion(attempt, HEAD_A, ADVANCED, HEAD_C);
     let fault = fail_writes_naming(&fixture, HEAD_C);
-    let error = fixture
-        .runtime
+    let error = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .checkpoint_rebase_recovery(&fixture.run, STEP, &recovery_c)
         .expect_err("the run-store copy fails");
     assert!(
@@ -227,8 +228,7 @@ fn a_certified_attempt_whose_copy_failed_is_reissued_unchanged_scenario() {
     );
 
     drop(fault);
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .checkpoint_rebase_recovery(&fixture.run, STEP, &recovery_c)
         .expect("the identical completion is re-issued and persisted");
     assert_eq!(fixture.stored(), Some(recovery_c.clone()));
@@ -244,8 +244,7 @@ fn the_host_reports_each_reserved_attempt_and_certifies_a_chase_as_the_newest_sc
     let fixture = fixture();
     let attempt = fixture.admit(CANDIDATE, PINNED);
     let recovery = fixture.completion(attempt, CANDIDATE, PINNED, HEAD_A);
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .checkpoint_rebase_recovery(&fixture.run, STEP, &recovery)
         .unwrap();
 
@@ -253,15 +252,14 @@ fn the_host_reports_each_reserved_attempt_and_certifies_a_chase_as_the_newest_sc
     let attempt = fixture.admit(CANDIDATE, ADVANCED);
     let mut chase = fixture.completion(attempt, CANDIDATE, ADVANCED, HEAD_B);
     chase["chased_from"] = json!(HEAD_A);
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .checkpoint_rebase_recovery(&fixture.run, STEP, &chase)
         .expect("a chase certifies as the step's newest attempt");
     assert!(fixture.verifies(&chase));
     assert!(!fixture.verifies(&recovery));
 
     let reserved = |runtime: &OrbitRuntime, step: &str| {
-        runtime
+        orbit_core::test_support::EngineHost::new(runtime)
             .rebase_recovery_attempts(&fixture.run, step)
             .unwrap()
             .into_iter()
@@ -283,10 +281,10 @@ fn the_host_reports_each_reserved_attempt_and_certifies_a_chase_as_the_newest_sc
 /// disk would between certification and the run-store copy. Dropping the
 /// returned connection's trigger restores the store.
 fn fail_writes_naming(fixture: &Fixture, marker: &str) -> WriteFault {
-    let db = orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::new(
-        &fixture.global,
-        fixture.repo.join(".orbit"),
-    ))
+    let db = orbit_config::resolved_audit_db_path(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::new(&fixture.global, fixture.repo.join(".orbit")),
+    )
     .unwrap();
     let connection = rusqlite::Connection::open(db).unwrap();
     connection
@@ -322,7 +320,7 @@ impl Drop for WriteFault {
 fn fresh_preparation_certificates_bind_all_observations_across_restart_scenario() {
     let fixture = fixture();
     let certify = |runtime: &OrbitRuntime, step: &str, base: &str, extra: Value| {
-        let attempt = runtime
+        let attempt = orbit_core::test_support::EngineHost::new(runtime)
             .begin_rebase_recovery_attempt(
                 &fixture.run,
                 step,
@@ -343,7 +341,7 @@ fn fresh_preparation_certificates_bind_all_observations_across_restart_scenario(
             .as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
-        runtime
+        orbit_core::test_support::EngineHost::new(runtime)
             .checkpoint_rebase_recovery(&fixture.run, step, &payload)
             .unwrap();
         payload
@@ -367,12 +365,12 @@ fn fresh_preparation_certificates_bind_all_observations_across_restart_scenario(
     let restarted =
         OrbitRuntime::from_roots(&fixture.global, &fixture.repo.join(".orbit")).unwrap();
     assert!(
-        restarted
+        orbit_core::test_support::EngineHost::new(&restarted)
             .verify_rebase_recovery(&fixture.run, "prepare_branch", &initial)
             .unwrap()
     );
     assert!(
-        restarted
+        orbit_core::test_support::EngineHost::new(&restarted)
             .verify_rebase_recovery(&fixture.run, "sync_base_preparation", &fresh)
             .unwrap()
     );
@@ -394,15 +392,15 @@ fn fresh_preparation_certificates_bind_all_observations_across_restart_scenario(
     ] {
         let mut altered = fresh.clone();
         altered[field] = json!("foreign");
+        let verified = orbit_core::test_support::EngineHost::new(&restarted)
+            .verify_rebase_recovery(&fixture.run, "sync_base_preparation", &altered);
         assert!(
-            !restarted
-                .verify_rebase_recovery(&fixture.run, "sync_base_preparation", &altered)
-                .unwrap_or(false),
-            "altered {field} must never authenticate a fresh preparation"
+            matches!(verified, Ok(false)),
+            "altered {field} must be rejected, not authenticated or errored: {verified:?}"
         );
     }
     assert_eq!(
-        restarted
+        orbit_core::test_support::EngineHost::new(&restarted)
             .rebase_recovery_attempts(&fixture.run, "sync_base_preparation")
             .unwrap()
             .len(),
@@ -425,4 +423,159 @@ crate::scenario_table!(
 crate::scenario_table!(
     fresh_preparation_certificates_bind_all_observations_across_restart,
     fresh_preparation_certificates_bind_all_observations_across_restart_scenario
+);
+
+/// Databases created by builds before `authority.db` moved under `orbit-store`
+/// (both pre-ledger `ensure_schema` files and v1 ledgered files) open cleanly
+/// through the new driver and verify their persisted certificates without
+/// rewriting existing records.
+fn pre_change_authority_database_opens_and_verifies_certificates_scenario() {
+    use orbit_core::runtime::recovery_authority::RecoveryAuthority;
+
+    let base_checkpoint = |run_id: &str, head_sha: &str, attempt: Option<u64>| {
+        let mut payload = json!({
+            "run_id": run_id,
+            "step_id": STEP,
+            "task_ids": ["ORB-11977"],
+            "workspace_path": "/fixture/workspace",
+            "head": "orbit/ORB-11977",
+            "head_sha_before": "1111111111111111111111111111111111111111",
+            "original_base_sha": "2222222222222222222222222222222222222222",
+            "base_ref": "refs/remotes/origin/agent-main",
+            "target_base_sha": "3333333333333333333333333333333333333333",
+            "base_sha": "3333333333333333333333333333333333333333",
+            "remote_sha_before": Value::Null,
+            "head_sha": head_sha,
+            "rewritten": true,
+        });
+        if let Some(attempt) = attempt {
+            payload["recovery_attempt"] = json!(attempt);
+        }
+        payload
+    };
+
+    // 1. Pre-ledger (`ensure_schema`, no `schema_meta`): adopts v1 and verifies
+    //    both its pre-attempt legacy certificate and its attempt certificate.
+    {
+        let global = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let authority_dir = global.path().join("state/recovery-authority");
+        std::fs::create_dir_all(&authority_dir).unwrap();
+        let db_path = authority_dir.join(orbit_store::recovery_authority::FILE_NAME);
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch(include_str!("../fixtures/pre_change_authority_v0.sql"))
+            .unwrap();
+
+        let authority = RecoveryAuthority::open(global.path()).unwrap();
+        let legacy = base_checkpoint(
+            "jrun-20261004-0001-1",
+            "4444444444444444444444444444444444444444",
+            None,
+        );
+        assert!(
+            authority
+                .verify("jrun-20261004-0001-1", STEP, &legacy)
+                .unwrap()
+        );
+        let mut forged_legacy = legacy.clone();
+        forged_legacy["head_sha"] = json!("9999999999999999999999999999999999999999");
+        assert!(
+            !authority
+                .verify("jrun-20261004-0001-1", STEP, &forged_legacy)
+                .unwrap()
+        );
+
+        let pre_ledger_attempt = base_checkpoint(
+            "jrun-20261015-0002-1",
+            "5555555555555555555555555555555555555555",
+            Some(1),
+        );
+        assert!(
+            authority
+                .verify("jrun-20261015-0002-1", STEP, &pre_ledger_attempt)
+                .unwrap()
+        );
+        let mut forged_attempt = pre_ledger_attempt.clone();
+        forged_attempt["head_sha"] = json!("9999999999999999999999999999999999999999");
+        assert!(
+            !authority
+                .verify("jrun-20261015-0002-1", STEP, &forged_attempt)
+                .unwrap()
+        );
+        assert_eq!(
+            authority.attempts("jrun-20261015-0002-1", STEP).unwrap(),
+            vec![RebaseRecoveryAttemptScope {
+                workspace_path: "/fixture/workspace".to_string(),
+                head_sha_before: "1111111111111111111111111111111111111111".to_string(),
+                target_base_sha: "3333333333333333333333333333333333333333".to_string(),
+            }]
+        );
+        drop(authority);
+
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let baseline_name: String = conn
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'migration.v0001'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(baseline_name, "recovery_authority_baseline");
+    }
+
+    // 2. Pre-change ledgered v1: keeps the baseline ledger entry and
+    //    verifies its persisted attempt certificate.
+    {
+        let global = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let authority_dir = global.path().join("state/recovery-authority");
+        std::fs::create_dir_all(&authority_dir).unwrap();
+        let db_path = authority_dir.join(orbit_store::recovery_authority::FILE_NAME);
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch(include_str!("../fixtures/pre_change_authority_v1.sql"))
+            .unwrap();
+
+        let authority = RecoveryAuthority::open(global.path()).unwrap();
+        let ledgered_attempt = base_checkpoint(
+            "jrun-20261124-0003-1",
+            "6666666666666666666666666666666666666666",
+            Some(1),
+        );
+        assert!(
+            authority
+                .verify("jrun-20261124-0003-1", STEP, &ledgered_attempt)
+                .unwrap()
+        );
+        let mut forged = ledgered_attempt.clone();
+        forged["head_sha"] = json!("9999999999999999999999999999999999999999");
+        assert!(
+            !authority
+                .verify("jrun-20261124-0003-1", STEP, &forged)
+                .unwrap()
+        );
+        assert_eq!(
+            authority.attempts("jrun-20261124-0003-1", STEP).unwrap(),
+            vec![RebaseRecoveryAttemptScope {
+                workspace_path: "/fixture/workspace".to_string(),
+                head_sha_before: "1111111111111111111111111111111111111111".to_string(),
+                target_base_sha: "3333333333333333333333333333333333333333".to_string(),
+            }]
+        );
+        drop(authority);
+
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let applied_at: String = conn
+            .query_row(
+                "SELECT updated_at FROM schema_meta WHERE key = 'migration.v0001'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(applied_at, "2026-11-24T00:00:00Z");
+    }
+}
+
+crate::scenario_table!(
+    pre_change_authority_database_opens_and_verifies_certificates,
+    pre_change_authority_database_opens_and_verifies_certificates_scenario
 );

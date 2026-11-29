@@ -1,12 +1,11 @@
 //! The listener's blocking client for the lease intake socket.
 
+use orbit_common::OrbitError;
+use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
-
-use orbit_core::OrbitError;
-use serde::{Deserialize, Serialize};
 
 use super::protocol::version_mismatch_message;
 use super::{

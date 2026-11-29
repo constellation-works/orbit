@@ -12,7 +12,7 @@
 use super::super::rescue::{WorktreeGcRecovery, committed_recovery};
 use super::leftovers::worker_may_be_alive;
 use super::paths::attributed_task_ids;
-use crate::context::RuntimeHost;
+use crate::context::HostEnvironment;
 use chrono::{DateTime, Utc};
 use orbit_types::workflow::JobRun;
 use std::path::Path;
@@ -31,7 +31,7 @@ impl Parked {
 /// Why a parked run's worktree must stay whatever its tree holds: the action
 /// and its detail. A claim that is not settled may still deliver the leaf's
 /// candidate to its owner, and a worker may still write it.
-pub(super) fn parked_hold<H: RuntimeHost + ?Sized>(
+pub(super) fn parked_hold<H: HostEnvironment + ?Sized>(
     host: &H,
     run: &JobRun,
 ) -> Option<(&'static str, Option<String>)> {
@@ -46,9 +46,16 @@ pub(super) fn parked_hold<H: RuntimeHost + ?Sized>(
 /// commits survive the run branch's deletion; the error keeps the worktree
 /// and its branch.
 pub(super) fn parked_commits_survive(
+    process_env: &orbit_common::Env,
     path: &Path,
     run: &JobRun,
     branch: &str,
 ) -> Result<(String, Option<WorktreeGcRecovery>), String> {
-    committed_recovery(path, branch, &attributed_task_ids(run), &run.run_id)
+    committed_recovery(
+        process_env,
+        path,
+        branch,
+        &attributed_task_ids(run),
+        &run.run_id,
+    )
 }

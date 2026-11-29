@@ -10,93 +10,6 @@
 //  toolchain locator plus an unrelated secret), or a real `bash`/`zsh` with a
 //  disposable `HOME` whose profile extends PATH.
 
-/// What `env -i PATH=/usr/bin:/bin orbit run auto …` hands the worker.
-const MINIMAL_PATH: &str = "/usr/bin:/bin";
-
-struct Host {
-    _dir: TempDir,
-    home: PathBuf,
-    tools: PathBuf,
-}
-
-impl Host {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        let tools = home.join(".toolchain/bin");
-        fs::create_dir_all(&tools).unwrap();
-        executable(
-            &tools.join("orbit-fake-tool-13987"),
-            "#!/bin/sh\necho toolchain-ok\n",
-        );
-        Self {
-            _dir: dir,
-            home,
-            tools,
-        }
-    }
-
-    /// The minimal environment a non-interactive launcher provides.
-    fn launcher_env(&self) -> Vec<(String, String)> {
-        vec![
-            ("HOME".to_string(), self.home.display().to_string()),
-            ("PATH".to_string(), MINIMAL_PATH.to_string()),
-            ("USER".to_string(), "orbit-test".to_string()),
-        ]
-    }
-
-    /// A login shell whose profile prints a banner, extends PATH, exports a
-    /// toolchain locator and an unrelated secret, then runs `-c`.
-    fn fake_login_shell(&self, name: &str, body_before_exec: &str) -> PathBuf {
-        let shell = self.home.join(name);
-        executable(
-            &shell,
-            &format!(
-                "#!/bin/sh\n\
-                 [ \"$1\" = -i ] && shift\n\
-                 [ \"$1\" = -l ] && [ \"$2\" = -c ] || exit 64\n\
-                 echo 'Welcome to the fake login shell'\n\
-                 {body_before_exec}\n\
-                 PATH=\"{tools}:$PATH\"; export PATH\n\
-                 CARGO_HOME=\"$HOME/.cargo\"; export CARGO_HOME\n\
-                 ORBIT_TEST_LOGIN_SECRET=leaked; export ORBIT_TEST_LOGIN_SECRET\n\
-                 eval \"$3\"\n",
-                tools = self.tools.display()
-            ),
-        );
-        shell
-    }
-
-    /// A real bash login profile sources an rc with the usual interactive
-    /// guard. Profile logging records startup reaching the profile, which a
-    /// timed-out probe need not do, without using real dotfiles.
-    fn bash_rc(&self, profile_setup: &str, interactive_setup: &str) {
-        fs::write(
-            self.home.join(".bash_profile"),
-            format!(
-                "export PATH={MINIMAL_PATH}\n\
-                 printf '%s\\n' \"$-\" >> \"$HOME/probes\"\n\
-                 {profile_setup}\n\
-                 . \"$HOME/.bashrc\"\n"
-            ),
-        )
-        .unwrap();
-        fs::write(
-            self.home.join(".bashrc"),
-            format!(
-                "case $- in *i*) ;; *) return ;; esac\n\
-                 echo 'rc banner'\n\
-                 {interactive_setup}\n"
-            ),
-        )
-        .unwrap();
-    }
-
-    fn login_path(&self) -> String {
-        format!("{}:{MINIMAL_PATH}", self.tools.display())
-    }
-}
-
 #[cfg(unix)]
 fn executable(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
@@ -118,6 +31,7 @@ fn shell(program: &Path) -> LoginShell {
 /// resolved environment and nothing else.
 fn run_with(env: &ValidationEnvironment, command: &str) -> (bool, String) {
     let outcome = run_process(
+        &orbit_common::Env::capture(),
         &ExecRequest {
             program: "/bin/sh".to_string(),
             args: vec!["-c".to_string(), command.to_string()],
@@ -145,6 +59,7 @@ fn a_minimal_launcher_path_gets_the_login_shell_toolchain() {
     let login = host.fake_login_shell("fake-login-sh", "");
 
     let resolved = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy::default(),
         &shell(&login),
@@ -199,6 +114,7 @@ fn real_login_shells_report_the_profile_path() {
         )
         .unwrap();
         let resolved = ValidationEnvironment::resolve(
+            &orbit_common::Env::capture(),
             host.launcher_env(),
             &ValidationEnvPolicy::default(),
             &shell(Path::new(program)),
@@ -235,6 +151,7 @@ fn configured_path_prepends_or_replaces_and_is_the_recorded_source() {
     let expanded = format!("{}/.extra/bin:/opt/orbit/bin", host.home.display());
 
     let prepended = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy {
             path: configured.clone(),
@@ -250,6 +167,7 @@ fn configured_path_prepends_or_replaces_and_is_the_recorded_source() {
     assert_eq!(prepended.preflight_warning(), None);
 
     let replaced = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy {
             path: configured,
@@ -282,6 +200,7 @@ fn a_failing_or_hanging_login_shell_falls_back_to_the_launcher() {
     let broken = host.fake_login_shell("broken-login-sh", "echo 'profile error' >&2; exit 3");
 
     let failed = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy::default(),
         &shell(&broken),
@@ -303,6 +222,7 @@ fn a_failing_or_hanging_login_shell_falls_back_to_the_launcher() {
 
     let hanging = host.fake_login_shell("hanging-login-sh", "sleep 30");
     let timed_out = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy::default(),
         &LoginShell::new(&hanging, Duration::from_millis(300)),
@@ -328,6 +248,7 @@ fn a_login_shell_ignoring_sigterm_is_still_bounded_by_the_probe_timeout() {
 
     let started = Instant::now();
     let resolved = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy::default(),
         &LoginShell::new(&stubborn, Duration::from_millis(300)),
@@ -355,6 +276,7 @@ fn disabled_resolution_never_starts_the_login_shell() {
     );
 
     let resolved = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy {
             login_shell: false,
@@ -390,6 +312,7 @@ fn a_resolution_is_reused_within_the_cache_window() {
 
     for _ in 0..3 {
         let resolved = ValidationEnvironment::resolve(
+            &orbit_common::Env::capture(),
             host.launcher_env(),
             &ValidationEnvPolicy::default(),
             &shell(&login),
@@ -414,8 +337,12 @@ fn interactive_rc_toolchains_are_found_and_can_be_disabled() {
         ),
     );
     let bash = shell(Path::new("/bin/bash"));
-    let interactive =
-        ValidationEnvironment::resolve(host.launcher_env(), &ValidationEnvPolicy::default(), &bash);
+    let interactive = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
+        host.launcher_env(),
+        &ValidationEnvPolicy::default(),
+        &bash,
+    );
     assert_eq!(
         interactive.probe_mode,
         Some(LoginShellMode::InteractiveLogin)
@@ -431,6 +358,7 @@ fn interactive_rc_toolchains_are_found_and_can_be_disabled() {
     assert!(passed, "interactive rc supplies the tool: {output}");
 
     let login = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy {
             interactive: false,
@@ -523,6 +451,7 @@ fn broken_interactive_rcs_fall_back_with_bounded_cached_outcomes() {
             resolve_with_ready_timeout(&host, &bash)
         } else {
             ValidationEnvironment::resolve(
+                &orbit_common::Env::capture(),
                 host.launcher_env(),
                 &ValidationEnvPolicy::default(),
                 &bash,
@@ -586,6 +515,7 @@ fn broken_interactive_rcs_fall_back_with_bounded_cached_outcomes() {
              exit 91\n",
         );
         let cached = ValidationEnvironment::resolve(
+            &orbit_common::Env::capture(),
             host.launcher_env(),
             &ValidationEnvPolicy::default(),
             &bash,
@@ -639,6 +569,7 @@ fn resolve_with_ready_timeout(host: &Host, bash: &LoginShell) -> ValidationEnvir
         || {
             with_supervisor_seam(seam, || {
                 ValidationEnvironment::resolve(
+                    &orbit_common::Env::capture(),
                     host.launcher_env(),
                     &ValidationEnvPolicy::default(),
                     bash,
@@ -668,6 +599,7 @@ fn startup_failures_are_recorded_and_cached() {
     let program = host.home.join("missing-shell");
     let probe = shell(&program);
     let failed = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy::default(),
         &probe,
@@ -682,6 +614,7 @@ fn startup_failures_are_recorded_and_cached() {
     executable(&program, "#!/bin/sh\nexit 9\n");
     assert_eq!(
         ValidationEnvironment::resolve(
+            &orbit_common::Env::capture(),
             host.launcher_env(),
             &ValidationEnvPolicy::default(),
             &probe,
@@ -731,6 +664,7 @@ fn python_validation_commands_do_not_write_bytecode() {
     let host = Host::new();
     let login = host.fake_login_shell("fake-login-sh", "");
     let resolved = ValidationEnvironment::resolve(
+        &orbit_common::Env::capture(),
         host.launcher_env(),
         &ValidationEnvPolicy::default(),
         &shell(&login),
@@ -769,6 +703,7 @@ fn python_validation_commands_do_not_write_bytecode() {
             .env
             .push(("PATH".to_string(), std::env::var("PATH").unwrap()));
         let outcome = run_process(
+            &orbit_common::Env::capture(),
             &ExecRequest {
                 program: "/bin/sh".to_string(),
                 args: vec!["-c".to_string(), "python3 run_check.py".to_string()],
@@ -792,4 +727,66 @@ fn python_validation_commands_do_not_write_bytecode() {
             "Python validation must not create __pycache__/"
         );
     }
+}
+
+/// The worker owns a controlling terminal, while its probe must not inherit it.
+#[cfg(unix)]
+#[test]
+fn interactive_probe_detaches_from_controlling_pty() {
+    if std::env::var_os("ORBIT_TEST_PTY_CHILD").is_some() {
+        // SAFETY: opening the controlling terminal only checks this child's setup.
+        let tty = unsafe { libc::open(c"/dev/tty".as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
+        assert!(tty >= 0, "fixture must have a controlling terminal");
+        // SAFETY: tty is the open descriptor from open above, checked valid and closed once here.
+        unsafe { libc::close(tty) };
+        let host = Host::new();
+        let started = Instant::now();
+        let resolved = shell(Path::new("/bin/bash"))
+            .resolve(&orbit_common::Env::capture(), &host.launcher_env())
+            .unwrap();
+        assert_eq!(resolved.mode, LoginShellMode::InteractiveLogin);
+        assert_eq!(resolved.fallback_reason, None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        return;
+    }
+    // The helper starts a new session with a real controlling PTY and bounds
+    // the child independently of the login probe's ten-second timeout.
+    let script = r#"
+import fcntl, os, pty, signal, subprocess, sys, termios
+master, slave = pty.openpty()
+def attach():
+    os.setsid()
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+p = subprocess.Popen([sys.argv[1], '--exact', 'interactive_probe_detaches_from_controlling_pty', '--nocapture'], env={**os.environ, 'ORBIT_TEST_PTY_CHILD': '1'}, preexec_fn=attach)
+try:
+    status = p.wait(timeout=3)
+except subprocess.TimeoutExpired:
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+    raise
+finally:
+    os.close(master)
+    os.close(slave)
+sys.exit(status)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let mut command = Command::new("python3");
+    command
+        .arg("-c")
+        .arg(script)
+        .arg(std::env::current_exe().unwrap());
+    let output = orbit_common::test_env::run_child_test_within(
+        &mut command,
+        "controlling PTY",
+        dir.path(),
+        Duration::from_secs(5),
+        Duration::from_secs(6),
+    );
+    assert!(
+        output.status.success(),
+        "stdout: {} stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }

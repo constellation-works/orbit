@@ -15,13 +15,19 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use orbit_common::OrbitError;
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{ExternalRef, TaskStatus};
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tracing::{
+    Event, Subscriber,
+    field::{Field, Visit},
+};
+use tracing_subscriber::{Layer, layer::Context, prelude::*};
 
 const BOT: &str = "orbit-bot";
 
@@ -116,6 +122,35 @@ impl TaskPrForge for FakeForge {
     }
 }
 
+#[derive(Default)]
+struct PrClosureWarnings(Arc<Mutex<Vec<String>>>);
+
+impl<S: Subscriber> Layer<S> for PrClosureWarnings {
+    fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
+        if event.metadata().target() != "orbit.core.pr_closure"
+            || *event.metadata().level() != tracing::Level::WARN
+        {
+            return;
+        }
+        let mut message = CapturedMessage::default();
+        event.record(&mut message);
+        if let Some(message) = message.0 {
+            self.0.lock().unwrap().push(message);
+        }
+    }
+}
+
+#[derive(Default)]
+struct CapturedMessage(Option<String>);
+
+impl Visit for CapturedMessage {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = Some(format!("{value:?}"));
+        }
+    }
+}
+
 struct Fixture {
     _root: TempDir,
     runtime: OrbitRuntime,
@@ -182,7 +217,7 @@ impl Fixture {
 
     /// Record PRs on the task the way delivery automation does.
     fn record_prs(&self, task_id: &str, numbers: &[u64]) {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task_id,
                 TaskAutomationUpdate {
@@ -252,7 +287,7 @@ fn landing_through_a_pr_closes_the_tasks_other_orbit_prs_naming_the_landing() {
     fx.record_prs(&task_id, &[11, 13, 12]);
     fx.move_to_review(&task_id);
 
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -416,7 +451,7 @@ fn a_new_run_leaves_blocked_prs_open() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[13]);
     fx.update(json!({ "id": task_id, "status": "in_progress", "model": "codex" }));
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -481,6 +516,51 @@ fn forge_errors_are_warnings_and_never_fail_the_transition() {
         fx.forge.closed_numbers(),
         vec![13],
         "the other PR still closes"
+    );
+}
+
+#[test]
+fn pr_closure_warnings_name_the_requeue_or_terminal_decision() {
+    if !super::dispatch_admission::isolated(
+        "task_pr_closure::pr_closure_warnings_name_the_requeue_or_terminal_decision",
+    ) {
+        return;
+    }
+    let fx = Fixture::new();
+    let requeued = fx.add_task("Requeue warning");
+    let terminal = fx.add_task("Terminal warning");
+    fx.record_prs(&requeued, &[11]);
+    fx.record_prs(&terminal, &[13]);
+    fx.move_to_review(&requeued);
+
+    fx.forge.state().fail_list = true;
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(PrClosureWarnings(Arc::clone(&warnings)));
+    tracing::subscriber::with_default(subscriber, || {
+        fx.update(json!({
+            "id": requeued,
+            "status": "backlog",
+            "note": "try again",
+            "model": "codex"
+        }));
+        fx.runtime
+            .archive_task_as_operator(&terminal, false)
+            .expect("a failed PR lookup does not fail the archive");
+    });
+
+    let warnings = warnings.lock().unwrap();
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings.iter().any(|message| {
+            message.contains("after the task's requeue") && !message.contains("terminal decision")
+        }),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|message| message.contains("after the task's terminal decision")),
+        "{warnings:?}"
     );
 }
 
@@ -559,7 +639,7 @@ fn leaving_blocked_keeps_the_failure_handoff_pr_until_its_candidate_is_discarded
     fx.record_prs(&task_id, &[13]);
     let block = |fx: &Fixture| {
         fx.update(json!({ "id": task_id, "status": "in_progress", "model": "codex" }));
-        fx.runtime
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &task_id,
                 TaskAutomationUpdate {
@@ -610,7 +690,7 @@ fn automation_requeues_close_nothing() {
     fx.record_prs(&task_id, &[11]);
     fx.update(json!({ "id": task_id, "status": "in_progress", "model": "codex" }));
 
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -642,7 +722,7 @@ fn a_shelved_failure_handoff_pr_stays_open_across_later_shelf_moves() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[13]);
     fx.update(json!({ "id": task_id, "status": "in_progress", "model": "codex" }));
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -676,7 +756,7 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[11]);
     fx.move_to_review(&task_id);
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         fx.runtime.sqlite_store().unwrap(),
         fx.runtime.workspace_id().unwrap(),
     );
@@ -691,7 +771,7 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
         .unwrap();
     jobs.mark_job_run_running(&run.run_id, chrono::Utc::now(), std::process::id())
         .unwrap();
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -703,10 +783,12 @@ fn a_requeue_while_the_tasks_run_is_live_closes_nothing() {
 
     // Force does not authenticate an unbound publication. Refuse atomically,
     // then exercise the live-PR closure guard through the explicit discard.
-    let operator = fx
-        .runtime
-        .clone()
-        .with_actor(orbit_core::ActorIdentity::human("human:operator"));
+    let operator =
+        fx.runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            ));
     let before = fx.runtime.get_task(&task_id).unwrap();
     let history = fx.runtime.get_task_history(&task_id).unwrap();
     operator
@@ -754,7 +836,7 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
     fx.seed_forge(&task_id, &other);
     fx.record_prs(&task_id, &[11]);
     fx.move_to_review(&task_id);
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         fx.runtime.sqlite_store().unwrap(),
         fx.runtime.workspace_id().unwrap(),
     );
@@ -777,7 +859,7 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
         .unwrap(),
         "the source run the task stays bound to is terminal"
     );
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task_id,
             TaskAutomationUpdate {
@@ -809,10 +891,12 @@ fn a_requeue_while_a_resumed_retry_is_live_closes_nothing() {
 
     // Force does not authenticate an unbound publication. Refuse atomically,
     // then exercise the live-PR closure guard through the explicit discard.
-    let operator = fx
-        .runtime
-        .clone()
-        .with_actor(orbit_core::ActorIdentity::human("human:operator"));
+    let operator =
+        fx.runtime
+            .clone()
+            .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+                "human:operator",
+            ));
     let before = fx.runtime.get_task(&task_id).unwrap();
     let history = fx.runtime.get_task_history(&task_id).unwrap();
     operator

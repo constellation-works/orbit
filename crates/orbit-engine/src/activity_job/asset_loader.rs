@@ -12,9 +12,6 @@ use orbit_types::workflow::activity_job::{
     validate_response_correction_activity, validate_trusted_host_activity,
 };
 
-fn parse_schema_header(yaml: &str) -> Result<SchemaHeader, serde_yaml::Error> {
-    serde_yaml::from_str(yaml)
-}
 use orbit_types::workflow::{
     ToolAllowlistError, activity_tool_policy_deprecation, validate_activity_tool_allowlist,
 };
@@ -99,6 +96,24 @@ impl AssetLoadError {
     }
 }
 
+/// Checks a parsed document that declares the given `schemaVersion` for keys
+/// its typed read would not refuse: the retired `role`, and for jobs the
+/// auto-task keys a schemaVersion 2 file may not name.
+type CheckDocument = fn(&serde_yaml::Value, u32) -> Result<(), AssetLoadError>;
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct V2EnvelopeYaml<T> {
+    #[serde(rename = "schemaVersion")]
+    schema_version: u32,
+    kind: ResourceKind,
+    metadata: orbit_types::resource::ResourceMetadata,
+    spec: T,
+}
+
+fn parse_schema_header(yaml: &str) -> Result<SchemaHeader, serde_yaml::Error> {
+    serde_yaml::from_str(yaml)
+}
+
 /// The `metadata.name` declared in `yaml`, when the document parses far
 /// enough to recover it. Returns `None` for unreadable documents or a
 /// missing/empty/non-string name.
@@ -162,11 +177,6 @@ pub fn load_job_asset(yaml: &str) -> Result<JobAsset, AssetLoadError> {
         spec: res.spec,
     })
 }
-
-/// Checks a parsed document that declares the given `schemaVersion` for keys
-/// its typed read would not refuse: the retired `role`, and for jobs the
-/// auto-task keys a schemaVersion 2 file may not name.
-type CheckDocument = fn(&serde_yaml::Value, u32) -> Result<(), AssetLoadError>;
 
 /// Read the envelope of an asset whose header names one of `versions`: its
 /// header, the retired-role check, and the typed body.
@@ -344,13 +354,4 @@ fn require_kind(actual: &ResourceKind, expected: ResourceKind) -> Result<(), Ass
             actual: actual.to_string(),
         })
     }
-}
-
-#[derive(Debug, Clone, serde::Deserialize)]
-struct V2EnvelopeYaml<T> {
-    #[serde(rename = "schemaVersion")]
-    schema_version: u32,
-    kind: ResourceKind,
-    metadata: orbit_types::resource::ResourceMetadata,
-    spec: T,
 }

@@ -1,4 +1,4 @@
-//! Domain contracts for this Orbit types module.
+//! Task model, lifecycle status, plan, decision, artifact, readiness, and regression contracts; imports `identity` and `workflow` within `orbit-types` only (I/O-free).
 
 mod artifacts;
 mod context;
@@ -7,6 +7,11 @@ mod epic;
 mod error;
 mod fields_updated;
 mod granted_tools;
+
+mod history_note;
+
+mod hold;
+
 mod host_labels;
 mod light_delivery;
 mod model;
@@ -27,6 +32,7 @@ mod tags_changed;
 mod ui_requirement;
 mod work_class;
 pub use error::TaskError;
+pub use hold::{HOLD_RELEASED_EVENT, HOLD_SET_EVENT, TaskHold, TaskHoldInput, TaskHoldText};
 pub use resolves::{
     RESOLVES_SIDE_EFFECT_PENDING_EVENT, RESOLVES_TARGET_NOTE_PREFIX, ResolvesSideEffectRecord,
     ResolvesSideEffectState, named_friction_targets, pending_resolves_entries,
@@ -42,27 +48,32 @@ pub use context::{
 pub use decision::{
     ACCEPT_FINDINGS_ANSWER_ID, AGENT_DECISION_MAX_OPTIONS, AGENT_DECISION_MIN_OPTIONS,
     AgentDecisionOptionInput, AgentDecisionRequestError, CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT,
-    CiFailureIdentity, CiFailureIdentityError, CiFailureSource, CodeScanningAlertEvidence,
-    CodeScanningAlertEvidenceError, CrewAssignmentField, CrewAssignmentState,
-    DECISION_ANSWERED_EVENT, DECISION_DIGEST_EXPIRY_WINDOW_HOURS, DECISION_MODEL_CONFIRMED_EVENT,
-    DECISION_REOPENED_EVENT, DECISION_REQUESTED_EVENT, DECISION_TOKEN_CONSUMED_EVENT,
-    DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAction, DecisionAnswer, DecisionBinding,
-    DecisionGate, DecisionOption, DecisionOptionError, DecisionOptionInput, DecisionRequest,
-    DecisionRequestState, DecisionResolution, DecisionRewrite, DecisionRiskTier,
-    DesktopMutationReceipt, DesktopMutationReceiptError, FINAL_RECOVERY_DECIDED_EVENT,
-    JobStepInvocation, MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO,
-    ModelAnswerCitation, ModelAnswerConfirmation, ModelAnswerEnablement, ModelCitedPrecedent,
-    PILOT_ADMISSION_DECIDED_EVENT, PRECEDENT_ACTOR, PRECEDENT_BOOKKEEPING_NOTE,
-    PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal, PilotAdmissionVerdict,
-    PrecedentCitation, PrecedentSource, PublicationHistoryError, PublicationProofContainer,
-    PublicationProofValue, PublicationPushCheckpoint, PublicationPushDecision,
-    PublicationPushPerformed, PublicationPushProof, PublicationSettlingDecision,
-    PublicationSettlingObservation, RESIDENT_AUTHORITY_GRANT, RESIDENT_AUTHORITY_REJECT,
-    REVIEW_SETTLED_EVENT, RecordedCrewAssignment, RecordedFinalRecovery, RecordedReviewFinding,
-    RecordedReviewSettlement, ReviewSettlementGate, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT,
-    TaskDecision, agent_decision_answers, current_candidate_identity, decision_option_answers,
-    decision_requests_from_history, is_precedent_bookkeeping, normalize_agent_decision_topic,
-    recorded_review_settlements,
+    CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError, CiFailureSource,
+    CodeScanningAlertEvidence, CodeScanningAlertEvidenceError, CodeScanningGroupEvidence,
+    CodeScanningGroupEvidenceError, CrewAssignmentField, CrewAssignmentState,
+    DECISION_ANSWERED_EVENT, DECISION_APPLIED_EVENT, DECISION_APPLY_UNKNOWN_GRACE_SECS,
+    DECISION_DIGEST_EXPIRY_WINDOW_HOURS, DECISION_MODEL_CONFIRMED_EVENT, DECISION_REOPENED_EVENT,
+    DECISION_REQUESTED_EVENT, DECISION_SUPERSEDED_EVENT, DECISION_TOKEN_CONSUMED_EVENT,
+    DECISION_WITHDRAWN_EVENT, DEFAULT_DECISION_REQUEST_TTL_HOURS, DecisionAction, DecisionAnswer,
+    DecisionApplied, DecisionApplyOutcome, DecisionApplyProvenance, DecisionApplyRecord,
+    DecisionApplyState, DecisionBinding, DecisionGate, DecisionHistoryProjection, DecisionOption,
+    DecisionOptionError, DecisionOptionInput, DecisionRequest, DecisionRequestState,
+    DecisionResolution, DecisionRewrite, DecisionRiskTier, DecisionSummaryAnswer,
+    DecisionSummaryRow, DesktopMutationReceipt, DesktopMutationReceiptError,
+    FINAL_RECOVERY_DECIDED_EVENT, JobStepInvocation, MODEL_ANSWER_ACTOR, MODEL_ANSWER_CONFIRM,
+    MODEL_ANSWER_VETO, ModelAnswerCitation, ModelAnswerConfirmation, ModelAnswerEnablement,
+    ModelCitedPrecedent, PILOT_ADMISSION_DECIDED_EVENT, PRECEDENT_ACTOR,
+    PRECEDENT_BOOKKEEPING_NOTE, PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal,
+    PilotAdmissionVerdict, PluginApply, PrecedentCitation, PrecedentSource,
+    PublicationHistoryError, PublicationProofContainer, PublicationProofValue,
+    PublicationPushCheckpoint, PublicationPushDecision, PublicationPushPerformed,
+    PublicationPushProof, PublicationSettlingDecision, PublicationSettlingObservation,
+    RESIDENT_AUTHORITY_GRANT, RESIDENT_AUTHORITY_REJECT, REVIEW_SETTLED_EVENT,
+    RecordedCrewAssignment, RecordedFinalRecovery, RecordedReviewFinding, RecordedReviewSettlement,
+    ReviewSettlementGate, SCRIPT_GRANT_GRANT, SCRIPT_GRANT_REJECT, TaskDecision,
+    agent_decision_answers, current_candidate_identity, decision_answer_line,
+    decision_option_answers, decision_requests_from_history, is_precedent_bookkeeping,
+    normalize_agent_decision_topic, recorded_review_settlements,
 };
 pub use epic::{EPIC_TAG, EpicHierarchyNode, has_epic_tag, inherited_only_epic_roots};
 pub use fields_updated::{
@@ -73,6 +84,9 @@ pub use granted_tools::{
     GRANTED_TOOLS_CHANGED_EVENT, GRANTED_TOOLS_FIELD, TOOL_NAMES_MIGRATED_EVENT,
     granted_tools_change_note, tool_names_migrated_note,
 };
+
+pub use history_note::history_note_summary;
+
 pub use host_labels::{
     MAX_HOST_LABEL_BYTES, REQUIRES_LABELS_FIELD, TAG_REQUIRES_LABELS_KEY, TagLabelRequirements,
     effective_host_labels, host_labels_unavailable, host_labels_wait, missing_host_labels,
@@ -113,16 +127,16 @@ pub use model::{
     PERF_LANE_TAGS, RedrawReason, ResolvedTaskDependency, ResolvedTaskRelation,
     TASK_REFERENCE_NOT_VERIFIABLE_HERE, Task, TaskArtifact, TaskComment, TaskComplexity,
     TaskCreateStatus, TaskHistoryEntry, TaskOrigin, TaskPriority, TaskReferenceIndex, TaskStatus,
-    TaskType, UNSET_BUCKET, UnsatisfiableTaskDependency, archived_task_completed_before_archive,
-    artifact_presentation, automatic_dispatch_cmp, automatic_dispatch_cmp_with_affinity,
-    automatic_dispatch_cmp_with_expiry, complexity_bucket, complexity_bucket_ord,
-    delivery_job_selection, deserialize_required_tools, image_bytes_match_media_type,
-    inline_safe_artifact_media_type, is_inline_image_media_type, is_system_identity_tag,
-    is_textual_artifact_media_type, labeled_or_unset, media_type_for_artifact_path,
-    names_task_delivery_pull_request, needs_perf_lane, normalize_required_tools,
-    normalize_task_dependencies, normalize_task_tags, normalized_artifact_media_type,
-    perf_lane_detail, perf_lane_hold_reason, push_external_ref_if_missing,
-    resolve_task_dependencies, resolve_task_dependencies_with_index,
+    TaskType, TaskWriteProvenance, TaskWriteSurface, UNSET_BUCKET, UnsatisfiableTaskDependency,
+    archived_task_completed_before_archive, artifact_presentation, automatic_dispatch_cmp,
+    automatic_dispatch_cmp_with_affinity, automatic_dispatch_cmp_with_expiry, complexity_bucket,
+    complexity_bucket_ord, delivery_job_selection, deserialize_required_tools,
+    image_bytes_match_media_type, inline_safe_artifact_media_type, is_human_attributed_task_actor,
+    is_inline_image_media_type, is_system_identity_tag, is_textual_artifact_media_type,
+    labeled_or_unset, media_type_for_artifact_path, names_task_delivery_pull_request,
+    needs_perf_lane, normalize_required_tools, normalize_task_dependencies, normalize_task_tags,
+    normalized_artifact_media_type, perf_lane_detail, perf_lane_hold_reason,
+    push_external_ref_if_missing, resolve_task_dependencies, resolve_task_dependencies_with_index,
     satisfy_completed_archived_dependencies, task_dependencies_ready_with_index, task_matches_tags,
     unmet_task_dependencies, unmet_task_dependencies_with_index, unsatisfiable_task_dependencies,
     unsatisfiable_task_dependencies_with_index, validate_task_dependencies_with,
@@ -168,5 +182,6 @@ pub use ui_requirement::{
     BROWSER_KIT_INSTALL_COMMAND, UI_TAG, browser_kit_wait, requires_browser_kit,
 };
 pub use work_class::{
-    CHANGE_WORK_CLASS, NO_DIFF_WORK_CLASS, auto_task_template, is_no_diff_expected, work_class,
+    CHANGE_WORK_CLASS, NO_DIFF_WORK_CLASS, SECURITY_STATE_REVIEW_TAG, auto_task_template,
+    is_no_diff_expected, requires_security_state_review, work_class,
 };

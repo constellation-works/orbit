@@ -38,6 +38,9 @@
 //! rather than falling back to cwd-losing environment state or another
 //! registered workspace.
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod host_output;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -49,9 +52,6 @@ use serde_json::Value;
 use tempfile::tempdir;
 
 use crate::fixture_crew;
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod host_output;
 
 struct Workspace {
     repo: PathBuf,
@@ -467,17 +467,17 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
     // public registered-runtime composition so machine identity, task prefix
     // and workspace binding stay identical to the CLI path. In particular,
     // a bare Core runtime would leave a fresh allocator at its default prefix.
-    use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
     use orbit_core::application::task::TaskAddParams;
     use orbit_core::runtime::OrbitRuntimeRoots;
-    use orbit_engine::RuntimeHost;
+    use orbit_core::test_support::fixture_engine::RunLifecycle;
     use orbit_types::workflow::JobRunState;
 
-    let runtime = RegisteredRuntimeFactory::open_resolved_roots(OrbitRuntimeRoots {
+    let runtime = orbit_cmd::test_support::open_resolved_roots(OrbitRuntimeRoots {
         global_root: home.join(".orbit"),
         shared_root: orbit_dir.to_path_buf(),
         local_root: orbit_dir.to_path_buf(),
     })
+    .map(orbit_core::composition::Opening::into_runtime)
     .expect("registered GC fixture runtime");
     let task = runtime
         .add_task(TaskAddParams {
@@ -491,7 +491,7 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
         .expect("archive GC fixture task");
     let task_id = task.id.to_string();
     let now = Utc::now();
-    let run = runtime
+    let run = orbit_core::test_support::EngineHost::new(&runtime)
         .insert_job_run(
             "gc_fixture_pipeline",
             1,
@@ -517,13 +517,13 @@ pub(super) fn seed_archived_run(orbit_dir: &Path, home: &Path, label: &str) -> (
             .expect("GC fixture owner"),
     );
     assert!(
-        runtime
+        orbit_core::test_support::EngineHost::new(&runtime)
             .mark_job_run_running(&run.run_id, now, owner.id())
             .expect("start GC fixture run")
             .owns_execution()
     );
     assert!(
-        runtime
+        orbit_core::test_support::EngineHost::new(&runtime)
             .finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
             .expect("finish GC fixture run")
     );

@@ -1,7 +1,8 @@
 ---
 title: Mid-Run Operator Steering — Design
 owner: codex
-last_updated: 2026-11-20
+created_date: 2026-10-17
+updated_date: 2026-11-27
 last_validated: 2026-11-06
 status: Implemented
 feature: mid-run-steering
@@ -28,7 +29,7 @@ The watermark lives on the run, not the task: two runs of one task (a retry, a c
 
 ## 2. Delivery at safe points
 
-Headless executors are one-shot subprocesses in the generic lane contract (see [docs/runbooks/executor-onboarding.md](../../runbooks/executor-onboarding.md)). The generic engine has no portable way to write into a provider process mid-turn, so version one delivers only where the host already builds a fresh prompt:
+Headless executors are one-shot subprocesses in the generic lane contract (see [docs/runbooks/RB-08-executor-onboarding.md](../../runbooks/RB-08-executor-onboarding.md)). The generic engine has no portable way to write into a provider process mid-turn, so version one delivers only where the host already builds a fresh prompt:
 
 - the executor's single post-recovery attempt and step-failure recovery,
 - validation-repair rounds,
@@ -65,7 +66,7 @@ A comment that *asks* for any of those things is legitimate steering text for th
 
 ## 5. Configuration
 
-Two additive keys in the existing `workflow.*` namespace, documented in [CONFIG.md](../../CONFIG.md#workflowmid_run_steering--operator-comments-after-dispatch):
+Two additive keys in the existing `workflow.*` namespace, documented in [configuration reference](../../config/03-workflow.md#workflowmid_run_steering--operator-comments-after-dispatch):
 
 | Key | Built-in default | Meaning |
 |-----|------------------|---------|

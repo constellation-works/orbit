@@ -4,13 +4,6 @@
 //! crate boundary; the listener's other guarantees are tested there
 //! (`tests/http_api/lease_listener.rs`).
 
-use std::io::Write;
-use std::net::SocketAddr;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -21,8 +14,14 @@ use orbit_auth::scope::{
     HardLeasePermission, LeasePriorityCeiling, LeaseTokenScope, LeaseTokenVerb, PrincipalClass,
 };
 use orbit_auth::store::LeaseTokenStore;
-use orbit_core::OrbitRuntime;
+use orbit_core::test_support::{FixtureRuntime, fixture_core};
 use serde_json::{Value, json};
+use std::io::Write;
+use std::net::SocketAddr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tower::ServiceExt;
 
 use crate::api::tests::test_support::enter_isolated_child;
@@ -197,9 +196,9 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
     std::fs::write(repo_root.join("src/x.rs"), "pub fn x() {}\n").unwrap();
     std::fs::write(repo_root.join("src/y.rs"), "pub fn y() {}\n").unwrap();
     std::fs::write(repo_root.join("src/z.rs"), "pub fn z() {}\n").unwrap();
-    super::enable_leases(&workspace_root);
+    super::lease::enable_leases(&workspace_root);
     let runtime =
-        Arc::new(OrbitRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
+        Arc::new(FixtureRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
 
     let home = tmp.path().join("orbit-lease");
     let mut store = provisioned_store(&home);
@@ -256,7 +255,7 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
         let _entered = tokio.enter();
         socket
             .serve(
-                DashboardState::single(Arc::clone(&runtime)),
+                DashboardState::single(Arc::new(fixture_core(&runtime))),
                 IntakeLimits::default(),
             )
             .unwrap()
@@ -268,13 +267,14 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
     std::fs::write(&cert_path, pair.cert.pem()).unwrap();
     std::fs::write(&key_path, pair.signing_key.serialize_pem()).unwrap();
     std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let intake_socket = Some(socket_path.to_str().unwrap().to_string());
     let settings = crate::lease_listener::LeaseListenerSettings {
         bind: Some("0.0.0.0:0".to_string()),
-        intake_socket: Some(socket_path.to_str().unwrap().to_string()),
         tls: Some(crate::lease_listener::LeaseListenerTlsSettings {
             cert: cert_path.to_str().unwrap().to_string(),
             key: key_path.to_str().unwrap().to_string(),
         }),
+        intake_socket,
         ..crate::lease_listener::LeaseListenerSettings::default()
     };
     let tls_config = LeaseListenerConfig::from_settings(&settings).unwrap();
@@ -485,9 +485,8 @@ fn a_granted_lease_carries_the_tokens_principal_and_scope_through_the_intake_soc
     let trace_output = String::from_utf8(trace.0.lock().unwrap().clone()).unwrap();
     assert!(!trace_output.contains(&alice));
     assert!(!trace_output.contains(&format!("%6F{}", &alice[1..])));
-    let events = runtime
-        .list_audit_events(None, None, None, None, 100)
-        .unwrap();
+    let events =
+        orbit_core::app::audit::list_audit_events(&runtime, None, None, None, None, 100).unwrap();
     let intake: Vec<_> = events
         .iter()
         .filter(|event| {
@@ -603,9 +602,9 @@ fn listener_notices_and_events_match_orbit_web_and_stay_in_the_tokens_workspaces
     for name in ["x", "y"] {
         std::fs::write(repo_root.join(format!("src/{name}.rs")), "pub fn f() {}\n").unwrap();
     }
-    super::enable_leases(&workspace_root);
+    super::lease::enable_leases(&workspace_root);
     let runtime =
-        Arc::new(OrbitRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
+        Arc::new(FixtureRuntime::from_roots(&global_root, &workspace_root).expect("runtime"));
 
     let home = tmp.path().join("orbit-lease");
     let mut store = provisioned_store(&home);
@@ -660,7 +659,7 @@ fn listener_notices_and_events_match_orbit_web_and_stay_in_the_tokens_workspaces
         let _entered = tokio.enter();
         socket
             .serve(
-                DashboardState::single(Arc::clone(&runtime)),
+                DashboardState::single(Arc::new(fixture_core(&runtime))),
                 IntakeLimits::default(),
             )
             .unwrap()
@@ -670,7 +669,8 @@ fn listener_notices_and_events_match_orbit_web_and_stay_in_the_tokens_workspaces
         &config(socket_path.clone(), LeaseClientAddressPolicy::Direct),
         store,
     );
-    let web = crate::serve::build_app(DashboardState::single(Arc::clone(&runtime))).unwrap();
+    let web =
+        crate::serve::build_app(DashboardState::single(Arc::new(fixture_core(&runtime)))).unwrap();
 
     tokio.block_on(async {
         let web_notices = |query: String| {

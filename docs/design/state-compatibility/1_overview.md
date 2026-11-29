@@ -1,7 +1,8 @@
 ---
 title: State Compatibility — Overview
 owner: claude
-last_updated: 2026-11-03
+created_date: 2026-09-13
+updated_date: 2026-11-03
 last_validated: 2026-11-03
 status: Draft
 stage: shipped
@@ -11,7 +12,7 @@ doc_role: overview
 type: design
 summary: How an Orbit binary decides whether it may open workspace state written by a newer Orbit, instead of refusing every command on a version number.
 tags: [state-compatibility, migrations, upgrades]
-paths: ["crates/orbit-store/src/contracts/compat.rs", "crates/orbit-store/src/workflow/layout/**", "crates/orbit-store/src/driver/sqlite/migration/**", "crates/orbit-cmd/src/migrate.rs"]
+paths: ["crates/orbit-common/src/storage/compatibility.rs", "crates/orbit-store/src/migrate/layout/**", "crates/orbit-store/src/driver/sqlite/host/**", "crates/orbit-cmd/src/migrate.rs"]
 related_features: [state-compatibility, orbit-core]
 related_artifacts: [ORB-10003, ORB-10012, ORB-11994, ORB-12078, ORB-12434]
 ---
@@ -73,17 +74,17 @@ answers in advance, and the older binary reads that answer.
 
 | Concern | File | Task |
 | --- | --- | --- |
-| Compatibility types and the decision | `crates/orbit-store/src/contracts/compat.rs` | Done — [ORB-12434] |
-| Layout registry, marker, and `layout.compat` | `crates/orbit-store/src/workflow/layout/registry.rs`, `crates/orbit-store/src/workflow/layout/marker.rs` | Done — [ORB-10012], [ORB-12434] |
-| Shared schema engine and frozen store ledger | `crates/orbit-store/src/driver/sqlite/migration/ledger/` | Done — [ORB-10003], [ORB-12434], [ORB-15821] |
-| Read-only enforcement on the store handle | `crates/orbit-store/src/driver/sqlite/connection.rs` | Done — [ORB-12434] |
+| Compatibility types and the decision | `crates/orbit-common/src/storage/compatibility.rs` | Done — [ORB-12434] |
+| Layout registry, marker, and `layout.compat` | `crates/orbit-store/src/migrate/layout/registry.rs`, `crates/orbit-store/src/migrate/layout/marker.rs` | Done — [ORB-10012], [ORB-12434] |
+| Shared schema engine and frozen store ledger | `crates/orbit-common/src/storage/sqlite/ledger/`, `crates/orbit-store/src/driver/sqlite/host/schema/mod.rs` | Done — [ORB-10003], [ORB-12434], [ORB-15821] |
+| Read-only enforcement on the store handle | `crates/orbit-store/src/driver/sqlite/host/connection.rs` | Done — [ORB-12434] |
 | Operator reporting (`orbit migrate`) | `crates/orbit-cmd/src/migrate.rs`, `crates/orbit-cli/src/command/migrate.rs` | Done — [ORB-10012], [ORB-12434] |
-| Older-writer classification and upgrade admission | `crates/orbit-store/src/contracts/compat.rs`, `crates/orbit-common/src/fs/generation/` | Done — [ORB-13631] |
-| Task registry ledger and pre-ledger fence | `crates/orbit-store/src/driver/sqlite/task_registry/ledger.rs` | Done — [ORB-15822] |
-| Frozen feature ledgers absorbed by store v49 | `crates/orbit-store/src/driver/sqlite/migration/feature_ledgers/` | Done — [ORB-15823] |
-| Recovery authority's own ledger | `crates/orbit-runtime/src/recovery_authority/schema.rs` | Done — [ORB-15824] |
-| Older-client-safe handoff attribution, store v57 | `crates/orbit-store/src/driver/sqlite/migration/handoff_settlement.rs` | Done — [ORB-17530] |
-| Skipped-step checkpoint fence, layout v9 | `crates/orbit-store/src/workflow/layout/registry.rs` | Done — [ORB-21604] |
+| Older-writer classification and upgrade admission | `crates/orbit-common/src/storage/compatibility.rs`, `crates/orbit-common/src/fs/generation/` | Done — [ORB-13631] |
+| Task registry ledger and pre-ledger fence | `crates/orbit-store/src/driver/sqlite/task_index/schema/mod.rs` | Done — [ORB-15822] |
+| Frozen feature ledgers absorbed by store v49 | `crates/orbit-store/src/driver/sqlite/host/schema/feature_ledgers/` | Done — [ORB-15823] |
+| Recovery authority's own ledger | `crates/orbit-store/src/driver/sqlite/authority/schema/mod.rs` | Done — [ORB-15824] |
+| Older-client-safe handoff attribution, store v57 | `crates/orbit-store/src/driver/sqlite/host/schema/task_coordination_rows.rs` | Done — [ORB-17530] |
+| Skipped-step checkpoint fence, layout v9 | `crates/orbit-store/src/migrate/layout/registry.rs` | Done — [ORB-21604] |
 
 The one-ledger-per-database work designed in [ORB-15729] is complete through
 [ORB-15821], [ORB-15822], [ORB-15823] and [ORB-15824]. The committed scope is

@@ -1,8 +1,5 @@
 //! Registry validation: schema/role diagnostics and canonicalization.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_types::identity::validate_machine_id;
@@ -11,8 +8,27 @@ use orbit_types::workspace::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use super::WorkspaceRegistryMachineContext;
+
+/// The fields checked before a typed deserialize is trusted to explain a
+/// failure: a missing `schema_version` selects the pre-path-free refusal, and a
+/// version or role-token problem is reported in registry terms rather than as
+/// a serde variant error.
+#[derive(Debug, Deserialize)]
+struct RegistryProbe {
+    schema_version: Option<Value>,
+    #[serde(default)]
+    checkouts: Vec<CheckoutRoleProbe>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CheckoutRoleProbe {
+    workspace_id: Option<String>,
+    role: Option<Value>,
+}
 
 /// Validates local checkout paths, marking their logical workspace invalid
 /// when the local repository root no longer exists. Checkoutless logical
@@ -64,23 +80,6 @@ pub fn parse_workspace_registry(
     check_schema_version(u64::from(registry.schema_version))?;
     let changed = validate_workspace_registry(&mut registry, context)?;
     Ok((registry, changed))
-}
-
-/// The fields checked before a typed deserialize is trusted to explain a
-/// failure: a missing `schema_version` selects the pre-path-free refusal, and a
-/// version or role-token problem is reported in registry terms rather than as
-/// a serde variant error.
-#[derive(Debug, Deserialize)]
-struct RegistryProbe {
-    schema_version: Option<Value>,
-    #[serde(default)]
-    checkouts: Vec<CheckoutRoleProbe>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CheckoutRoleProbe {
-    workspace_id: Option<String>,
-    role: Option<Value>,
 }
 
 /// Explain why the typed deserialize of `content` failed. `typed_error` is

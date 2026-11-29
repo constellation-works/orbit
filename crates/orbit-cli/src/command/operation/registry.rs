@@ -1,11 +1,13 @@
-use super::super::{Commands, Execute};
+use orbit_common::Env;
+
 use super::spec::*;
+use crate::command::{Commands, ExecuteCore};
 
 impl Commands {
     /// Resolve all cross-cutting behavior for this command from one exhaustive
     /// declaration. Do not add a wildcard arm: exhaustiveness is the guardrail
     /// that keeps new CLI commands from silently inheriting policy defaults.
-    pub fn operation(&self) -> CommandOperation {
+    pub fn operation(&self, env: &Env) -> CommandOperation {
         match self {
             Commands::Application(command) => {
                 use super::super::application::ApplicationSubcommand;
@@ -27,9 +29,9 @@ impl Commands {
                         id,
                     )),
                     None,
-                    runtime_dispatch!(Application),
+                    // The review app's `exec` authorizes `application` commands.
+                    core_dispatch!(Application),
                 )
-                .governed_when(true, "application", subcommand)
             }
             Commands::Init(_) => CommandOperation::new(
                 RuntimeNeed::Forbidden,
@@ -41,40 +43,40 @@ impl Commands {
                 use super::super::workspace::WorkspacePublicationSubcommand;
                 use super::super::workspace::WorkspaceSourceRemoteSubcommand;
                 use super::super::workspace::WorkspaceSubcommand;
-                let (subcommand, runtime_need, governed) = match &command.command {
-                    WorkspaceSubcommand::Init(_) => ("init", RuntimeNeed::Forbidden, false),
-                    WorkspaceSubcommand::Sync(_) => ("sync", RuntimeNeed::Forbidden, false),
-                    WorkspaceSubcommand::Rebind(_) => ("rebind", RuntimeNeed::Forbidden, false),
-                    WorkspaceSubcommand::List(_) => ("list", RuntimeNeed::HostReadOnly, false),
-                    WorkspaceSubcommand::Show(_) => ("show", RuntimeNeed::HostReadOnly, false),
+                // `app::workspace::exec` authorizes the governed `remove` and confirmed
+                // `teardown`, so no governed operation is declared here.
+                let (subcommand, runtime_need) = match &command.command {
+                    WorkspaceSubcommand::Init(_) => ("init", RuntimeNeed::Forbidden),
+                    WorkspaceSubcommand::Sync(_) => ("sync", RuntimeNeed::Forbidden),
+                    WorkspaceSubcommand::Rebind(_) => ("rebind", RuntimeNeed::Forbidden),
+                    WorkspaceSubcommand::List(_) => ("list", RuntimeNeed::HostReadOnly),
+                    WorkspaceSubcommand::Show(_) => ("show", RuntimeNeed::HostReadOnly),
                     WorkspaceSubcommand::SourceRemote(command) => match &command.command {
                         WorkspaceSourceRemoteSubcommand::Show(_) => {
-                            ("source-remote-show", RuntimeNeed::Required, false)
+                            ("source-remote-show", RuntimeNeed::Required)
                         }
                         WorkspaceSourceRemoteSubcommand::Rebind(_) => {
-                            ("source-remote-rebind", RuntimeNeed::Required, false)
+                            ("source-remote-rebind", RuntimeNeed::Required)
                         }
                     },
-                    WorkspaceSubcommand::ShipMode(_) => ("ship-mode", RuntimeNeed::Required, false),
-                    WorkspaceSubcommand::Role(_) => ("role", RuntimeNeed::Required, false),
+                    WorkspaceSubcommand::ShipMode(_) => ("ship-mode", RuntimeNeed::Required),
+                    WorkspaceSubcommand::Role(_) => ("role", RuntimeNeed::Required),
                     WorkspaceSubcommand::Publication(command) => match &command.command {
                         WorkspacePublicationSubcommand::Bind(_) => {
-                            ("publication-bind", RuntimeNeed::Required, false)
+                            ("publication-bind", RuntimeNeed::Required)
                         }
                         WorkspacePublicationSubcommand::Show(_) => {
-                            ("publication-show", RuntimeNeed::Required, false)
+                            ("publication-show", RuntimeNeed::Required)
                         }
                         WorkspacePublicationSubcommand::Rebind(_) => {
-                            ("publication-rebind", RuntimeNeed::Required, true)
+                            ("publication-rebind", RuntimeNeed::Required)
                         }
-                        WorkspacePublicationSubcommand::Remove(args) => {
-                            ("publication-remove", RuntimeNeed::Required, args.confirm)
+                        WorkspacePublicationSubcommand::Remove(_) => {
+                            ("publication-remove", RuntimeNeed::Required)
                         }
                     },
-                    WorkspaceSubcommand::Remove(_) => ("remove", RuntimeNeed::Required, true),
-                    WorkspaceSubcommand::Teardown(args) => {
-                        ("teardown", RuntimeNeed::Required, args.confirm)
-                    }
+                    WorkspaceSubcommand::Remove(_) => ("remove", RuntimeNeed::Required),
+                    WorkspaceSubcommand::Teardown(_) => ("teardown", RuntimeNeed::Required),
                 };
                 CommandOperation::new(
                     runtime_need,
@@ -87,7 +89,6 @@ impl Commands {
                     None,
                     dispatch_workspace,
                 )
-                .governed_when(governed, "workspace", subcommand)
             }
             Commands::Config(command) => {
                 use super::super::config::ConfigSubcommand;
@@ -105,7 +106,7 @@ impl Commands {
                     RuntimeNeed::Required,
                     Some(admin_meta("config", Some(subcommand), Some("config"), None)),
                     None,
-                    runtime_dispatch!(Config),
+                    dispatch_config,
                 )
             }
             Commands::Host(command) => {
@@ -115,6 +116,8 @@ impl Commands {
                     HostSubcommand::List(_) => ("list", None),
                     HostSubcommand::Show(args) => ("show", Some(args.host.as_str())),
                     HostSubcommand::Rename(args) => ("rename", Some(args.host.as_str())),
+                    HostSubcommand::Offline(args) => ("offline", Some(args.target.host.as_str())),
+                    HostSubcommand::Online(args) => ("online", Some(args.host.as_str())),
                     HostSubcommand::Remove(args) => ("remove", Some(args.host.as_str())),
                 };
                 CommandOperation::new(
@@ -259,18 +262,16 @@ impl Commands {
             }
             Commands::Gc(command) => {
                 use super::super::gc::GcTarget;
-                let (target, reaps, runtime_need) = match &command.target {
-                    GcTarget::Worktrees(args) => ("worktrees", args.confirm, RuntimeNeed::Required),
+                let (target, runtime_need) = match &command.target {
+                    GcTarget::Worktrees(_) => ("worktrees", RuntimeNeed::Required),
                     // Tmp GC must observe pending/running/retrying rows without bootstrap
                     // reconciliation turning stale owners into terminal runs.
-                    GcTarget::Tmp(args) => ("tmp", args.confirm, RuntimeNeed::ReadOnly),
+                    GcTarget::Tmp(_) => ("tmp", RuntimeNeed::ReadOnly),
                     // Host-level leftovers outside any run; nothing to reconcile.
-                    GcTarget::Deployments(args) => {
-                        ("deployments", args.confirm, RuntimeNeed::ReadOnly)
-                    }
-                    GcTarget::Audit(args) => ("audit", args.confirm, RuntimeNeed::Required),
-                    GcTarget::Runs(args) => ("runs", args.confirm, RuntimeNeed::Required),
-                    GcTarget::Journal(args) => ("journal", args.confirm, RuntimeNeed::Required),
+                    GcTarget::Deployments(_) => ("deployments", RuntimeNeed::ReadOnly),
+                    GcTarget::Audit(_) => ("audit", RuntimeNeed::Required),
+                    GcTarget::Runs(_) => ("runs", RuntimeNeed::Required),
+                    GcTarget::Journal(_) => ("journal", RuntimeNeed::Required),
                 };
                 CommandOperation::new(
                     runtime_need,
@@ -281,9 +282,9 @@ impl Commands {
                         Some(target),
                     )),
                     None,
-                    runtime_dispatch!(Gc),
+                    // The gc app's `exec` authorizes a reaping `--confirm`.
+                    core_dispatch!(Gc),
                 )
-                .governed_when(reaps, "gc", target)
             }
             Commands::Clock(command) => {
                 use super::super::clock::ClockSubcommand;
@@ -320,8 +321,8 @@ impl Commands {
             ),
             Commands::Routine(command) => {
                 use super::super::routine::RoutineSubcommand;
-                // The two governed verbs open a runtime so the authorization
-                // chokepoint can decide and audit; the rest stay runtime-free.
+                // The two governed verbs open a runtime so the routine app's
+                // `exec` can decide and audit; the rest stay runtime-free.
                 let (subcommand, target_id, toggle) = match &command.command {
                     RoutineSubcommand::List(_) => ("list", None, None),
                     RoutineSubcommand::Show(_) => ("show", None, None),
@@ -350,41 +351,25 @@ impl Commands {
                     meta.arguments_json =
                         Some(serde_json::json!({ "action": args.action() }).to_string());
                 }
-                let mut operation =
-                    CommandOperation::new(runtime_need, Some(meta), None, dispatch_routine);
-                if let Some(toggle) = toggle {
-                    operation = operation.governed_when(true, "routine", toggle);
-                }
-                operation
+                // The routine app's `exec` authorizes `enable` and `disable`.
+                CommandOperation::new(runtime_need, Some(meta), None, dispatch_routine)
             }
             Commands::Script(command) => {
                 use super::super::script::ScriptSubcommand;
-                let (subcommand, target_id, runtime_need, governed) = match &command.command {
-                    ScriptSubcommand::List(_) => ("list", None, RuntimeNeed::ReadOnly, false),
-                    ScriptSubcommand::Show(args) => (
-                        "show",
-                        Some(args.name.as_str()),
-                        RuntimeNeed::ReadOnly,
-                        false,
-                    ),
-                    ScriptSubcommand::Grant(args) => (
-                        "grant",
-                        Some(args.name.as_str()),
-                        RuntimeNeed::Required,
-                        true,
-                    ),
-                    ScriptSubcommand::Revoke(args) => (
-                        "revoke",
-                        Some(args.name.as_str()),
-                        RuntimeNeed::Required,
-                        true,
-                    ),
-                    ScriptSubcommand::History(args) => (
-                        "history",
-                        Some(args.name.as_str()),
-                        RuntimeNeed::ReadOnly,
-                        false,
-                    ),
+                let (subcommand, target_id, runtime_need) = match &command.command {
+                    ScriptSubcommand::List(_) => ("list", None, RuntimeNeed::ReadOnly),
+                    ScriptSubcommand::Show(args) => {
+                        ("show", Some(args.name.as_str()), RuntimeNeed::ReadOnly)
+                    }
+                    ScriptSubcommand::Grant(args) => {
+                        ("grant", Some(args.name.as_str()), RuntimeNeed::Required)
+                    }
+                    ScriptSubcommand::Revoke(args) => {
+                        ("revoke", Some(args.name.as_str()), RuntimeNeed::Required)
+                    }
+                    ScriptSubcommand::History(args) => {
+                        ("history", Some(args.name.as_str()), RuntimeNeed::ReadOnly)
+                    }
                 };
                 CommandOperation::new(
                     runtime_need,
@@ -395,9 +380,8 @@ impl Commands {
                         target_id,
                     )),
                     None,
-                    runtime_dispatch!(Script),
+                    core_dispatch!(Script),
                 )
-                .governed_when(governed, "script", subcommand)
             }
             Commands::Task(command) => {
                 use super::super::task::TaskInvocation;
@@ -407,7 +391,7 @@ impl Commands {
                     // The registry-derived task verbs take their runtime need,
                     // audit metadata and id routing from the spec.
                     TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) => {
-                        return task_operation(invocation, boxed_runtime_dispatch!(Task));
+                        return task_operation(invocation, boxed_context_dispatch!(Task));
                     }
                     TaskSubcommand::Operation(TaskInvocation::Contention(_)) => {
                         ("locks-contention", None, None)
@@ -452,28 +436,19 @@ impl Commands {
                     // be routed from the ID alone.
                     _ => RuntimeNeed::Required,
                 };
+                // The task app's `exec` authorizes the command and writes
+                // its audit row; the metadata here covers a refusal before
+                // the command reaches it, and lock contention, which has no
+                // app yet.
                 CommandOperation::new(
                     runtime_need,
                     Some(admin_meta("task", Some(subcommand), target_type, target_id)),
                     None,
-                    boxed_runtime_dispatch!(Task),
-                )
-                .governed_when(
-                    matches!(
-                        &command.command,
-                        TaskSubcommand::Publication(publication)
-                            if matches!(
-                                publication.command,
-                                TaskPublicationSubcommand::Publish(_)
-                                    | TaskPublicationSubcommand::Restore(_)
-                            )
-                    ),
-                    "task",
-                    subcommand,
+                    boxed_context_dispatch!(Task),
                 )
             }
             Commands::Search(command) => {
-                let mut operation = registry_operation(&command.query, runtime_dispatch!(Search));
+                let mut operation = registry_operation(&command.query, core_dispatch!(Search));
                 if command.command.is_some() {
                     operation.runtime_need = RuntimeNeed::Required;
                 }
@@ -484,66 +459,57 @@ impl Commands {
             }
             // ADR-0209 bearing 1 [ORB-10358]: friction is registry-driven, so
             // runtime need and audit metadata derive from its spec. A new
-            // friction verb needs no edit here.
+            // friction verb needs no edit here. It runs through the friction
+            // app's `exec`, which authorizes it and writes its audit row; the
+            // metadata here covers a refusal before the command reaches it.
             Commands::Friction(command) => {
-                registry_operation(&command.command, runtime_dispatch!(Friction))
+                registry_operation(&command.command, core_dispatch!(Friction))
             }
             // Decision requests are registry-driven like friction; the
             // answer verb's write effect makes its runtime need required.
-            // Answering is the operator's, so it is authorized before
-            // dispatch; the handler applies it as a human write.
+            // They run through the task app's `exec`. Answering, reversing
+            // and marking a rule auto are the operator's: `exec` authorizes
+            // them and applies each as a human write.
             Commands::Decision(command) => {
-                use orbit_common::governance::decision::DecisionVerb;
-                let (governed, subcommand) = match command.command.spec.verb {
-                    DecisionVerb::Answer => (true, "answer"),
-                    DecisionVerb::Reverse => (true, "reverse"),
-                    DecisionVerb::RuleAuto => (true, "rule-auto"),
-                    _ => (false, "answer"),
-                };
-                registry_operation(&command.command, runtime_dispatch!(Decision))
-                    .governed_when(governed, "decision", subcommand)
+                registry_operation(&command.command, core_dispatch!(Decision))
             }
-            Commands::Audit(command) => {
-                use super::super::audit::AuditSubcommand;
+            Commands::Audit(_) => {
                 // `audit` emits no command-level audit row (it would audit
-                // reads of the audit log), so a denial here is recorded only by
+                // reads of the audit log); `app::audit::exec` authorizes
+                // `audit prune --confirm`, so a denial is recorded only by
                 // the authorization row the decision itself writes.
-                let prunes =
-                    matches!(&command.command, AuditSubcommand::Prune(args) if args.confirm);
-                CommandOperation::new(RuntimeNeed::Required, None, None, runtime_dispatch!(Audit))
-                    .governed_when(prunes, "audit", "prune")
+                CommandOperation::new(RuntimeNeed::Required, None, None, core_dispatch!(Audit))
             }
             // Fleet notices are registry-driven like friction.
             Commands::Notice(command) => {
-                registry_operation(&command.command, runtime_dispatch!(Notice))
+                registry_operation(&command.command, core_dispatch!(Notice))
             }
             // Resident mandates are registry-driven like notices.
             Commands::Evolution(command) => {
-                registry_operation(&command.command, runtime_dispatch!(Evolution))
+                registry_operation(&command.command, core_dispatch!(Evolution))
             }
             Commands::Resident(command) => {
-                registry_operation(&command.command, runtime_dispatch!(Resident))
+                registry_operation(&command.command, core_dispatch!(Resident))
             }
             // Experiments are registry-driven like friction.
             Commands::Experiment(command) => {
-                registry_operation(&command.command, runtime_dispatch!(Experiment))
+                registry_operation(&command.command, core_dispatch!(Experiment))
             }
             // Codebase analytics is registry-driven like friction.
             Commands::Attention(command) => {
-                let mut operation =
-                    registry_operation(&command.query, runtime_dispatch!(Attention));
+                let mut operation = registry_operation(&command.query, core_dispatch!(Attention));
                 operation.runtime_need = RuntimeNeed::HostReadOnly;
                 operation
             }
             Commands::Codebase(command) => {
-                registry_operation(&command.command, runtime_dispatch!(Codebase))
+                registry_operation(&command.command, core_dispatch!(Codebase))
             }
             // The agent scorecards are registry-driven like codebase.
             Commands::Agents(command) => {
                 use super::super::agents::AgentsSubcommand;
                 match &command.command {
                     AgentsSubcommand::Operation(invocation) => {
-                        registry_operation(invocation, runtime_dispatch!(Agents))
+                        registry_operation(invocation, core_dispatch!(Agents))
                     }
                     // The ranking reads the scan; calibration writes the
                     // workspace's season file and audits as an admin action.
@@ -552,7 +518,7 @@ impl Commands {
                             RuntimeNeed::ReadOnly,
                             None,
                             None,
-                            runtime_dispatch!(Agents),
+                            core_dispatch!(Agents),
                         ),
                         Some(_) => CommandOperation::new(
                             RuntimeNeed::Required,
@@ -563,7 +529,7 @@ impl Commands {
                                 None,
                             )),
                             None,
-                            runtime_dispatch!(Agents),
+                            core_dispatch!(Agents),
                         ),
                     },
                     // The probe submits one canary run per crew, so it opens
@@ -577,7 +543,7 @@ impl Commands {
                             None,
                         )),
                         None,
-                        runtime_dispatch!(Agents),
+                        core_dispatch!(Agents),
                     ),
                 }
             }
@@ -585,7 +551,7 @@ impl Commands {
                 RuntimeNeed::Required,
                 Some(admin_meta("log", Some("tail"), Some("log_feed"), None)),
                 None,
-                runtime_dispatch!(Log),
+                core_dispatch!(Log),
             ),
             Commands::Doctor(command) => {
                 use super::super::doctor::DoctorSubcommand;
@@ -634,15 +600,15 @@ impl Commands {
                         target_id,
                     )),
                     None,
-                    runtime_dispatch!(Doctor),
+                    core_env_dispatch!(Doctor),
                 )
             }
             Commands::AutoTask(command) => {
-                registry_operation(&command.command, runtime_dispatch!(AutoTask))
+                registry_operation(&command.command, core_dispatch!(AutoTask))
             }
             // Condition explain is registry-driven like crew.
             Commands::Automation(command) => {
-                registry_operation(&command.command, runtime_dispatch!(Automation))
+                registry_operation(&command.command, core_dispatch!(Automation))
             }
             Commands::Job(command) => {
                 use super::super::job::JobSubcommand;
@@ -680,9 +646,9 @@ impl Commands {
                 } else {
                     RuntimeNeed::Required
                 };
-                CommandOperation::new(runtime_need, Some(meta), None, runtime_dispatch!(Job))
+                CommandOperation::new(runtime_need, Some(meta), None, core_dispatch!(Job))
             }
-            Commands::Tool(command) => tool_operation(command),
+            Commands::Tool(command) => tool_operation(command, env),
             // `orbit <ns> <verb>` is `orbit tool run <ns>.<verb>` in another
             // spelling (§4.6), so it declares the same operation: the same
             // runtime need, the same audit row, and the same dispatch into
@@ -702,15 +668,14 @@ impl Commands {
                         tool_name: Some(args.name.clone()),
                         target_type: Some("tool".to_string()),
                         target_id: Some(args.name.clone()),
-                        role: tool_run_actor_role(args),
+                        role: tool_run_actor_role(args, env),
                         arguments_json: None,
                         job_run_id: None,
                     }),
                     Some(false),
                     |command, context| match command {
-                        Commands::PluginGroup(invocation) => {
-                            (*invocation).execute(context.runtime()?)
-                        }
+                        Commands::PluginGroup(invocation) => invocation
+                            .execute(|args| args.execute_with_env(context.core()?, context.env)),
                         _ => dispatch_mismatch("PluginGroup"),
                     },
                 )
@@ -771,7 +736,12 @@ impl Commands {
                         target_id.as_deref(),
                     )),
                     None,
-                    runtime_dispatch!(Plugin),
+                    |command, context| match command {
+                        Commands::Plugin(command) => {
+                            command.execute_with_env(context.core()?, context.env)
+                        }
+                        _ => dispatch_mismatch("Plugin"),
+                    },
                 )
             }
             Commands::Mcp(command) => {
@@ -825,7 +795,7 @@ impl Commands {
                         target_id,
                     )),
                     None,
-                    runtime_dispatch!(Skill),
+                    core_dispatch!(Skill),
                 )
             }
         }

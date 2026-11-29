@@ -8,11 +8,14 @@ use super::super::CliDispatchContext;
 use crate::activity_job::cli_runner::inspection::SourceInspection;
 use crate::activity_job::dispatcher::{DispatchError, ResolvedSandbox};
 use crate::context::{
-    ProvenanceEnv, ResolvedActivityTools, default_python_cache_prefix, provenance_env,
+    HostEnvironment, ProvenanceEnv, ResolvedActivityTools, RunLifecycle,
+    RuntimeHostProcessEnvironment, default_python_cache_prefix, provenance_env,
 };
+use orbit_common::env_vars;
 use orbit_common::process::build_budget::WAIT_DIRECTORY_ENV;
 use orbit_common::security::child_env::{
     ACTIVITY_MCP_TOOLSETS_ENV, MCP_MANAGED_REGISTRY_ROOT_ENV, MCP_MANAGED_WORKSPACE_ENV,
+    TASK_IDENTITY_ENV_VARS,
 };
 use orbit_tools::ToolContext;
 use std::path::{Path, PathBuf};
@@ -20,10 +23,35 @@ use std::time::Duration;
 
 /// Environment variable `scripts/cargo-deny.sh` reads for a writable
 /// advisory database root [ORB-11983].
-const CARGO_DENY_DB_PATH_ENV: &str = "CARGO_DENY_DB_PATH";
+use orbit_common::env_vars::CARGO_DENY_DB_PATH as CARGO_DENY_DB_PATH_ENV;
 
 /// Scratch subdirectory holding this run's cargo-deny advisory database.
 const CARGO_DENY_ADVISORY_DB_SUBDIR: &str = "cargo-deny-advisory-db";
+
+pub(super) struct ProviderEnvironmentInput<'a, H: ?Sized> {
+    pub(super) context: CliDispatchContext<'a, H>,
+    pub(super) provider: &'a str,
+    pub(super) model: &'a Option<String>,
+    pub(super) inspection: &'a Option<SourceInspection>,
+    pub(super) tool_ctx: &'a ToolContext,
+    pub(super) task_id: Option<&'a str>,
+    pub(super) wall_clock_timeout: Duration,
+    pub(super) timeout_seconds: u64,
+    pub(super) scratch: &'a Path,
+    pub(super) tool_disallow_list: &'a Option<Vec<String>>,
+    pub(super) activity_tools: &'a ResolvedActivityTools,
+    pub(super) orbit_env: Vec<(String, String)>,
+    pub(super) subprocess_cwd: &'a Option<PathBuf>,
+    pub(super) sandbox: Option<&'a ResolvedSandbox>,
+    pub(super) child_env: &'a mut Vec<(String, String)>,
+    pub(super) fixed_env: &'a [(&'static str, &'static str)],
+}
+
+pub(super) struct PreparedProviderEnvironment {
+    pub(super) scratch_dir: Option<PathBuf>,
+    pub(super) build_wait_directory: tempfile::TempDir,
+    pub(super) python_cache_directory: tempfile::TempDir,
+}
 
 /// Prepare the per-run cargo-deny advisory database directory [ORB-21352].
 ///
@@ -95,33 +123,10 @@ fn sandbox_profile_allows_modify(
     Ok(allowed)
 }
 
-pub(super) struct ProviderEnvironmentInput<'a> {
-    pub(super) context: CliDispatchContext<'a>,
-    pub(super) provider: &'a str,
-    pub(super) model: &'a Option<String>,
-    pub(super) inspection: &'a Option<SourceInspection>,
-    pub(super) tool_ctx: &'a ToolContext,
-    pub(super) task_id: Option<&'a str>,
-    pub(super) wall_clock_timeout: Duration,
-    pub(super) timeout_seconds: u64,
-    pub(super) scratch: &'a Path,
-    pub(super) tool_disallow_list: &'a Option<Vec<String>>,
-    pub(super) activity_tools: &'a ResolvedActivityTools,
-    pub(super) orbit_env: Vec<(String, String)>,
-    pub(super) subprocess_cwd: &'a Option<PathBuf>,
-    pub(super) sandbox: Option<&'a ResolvedSandbox>,
-    pub(super) child_env: &'a mut Vec<(String, String)>,
-    pub(super) fixed_env: &'a [(&'static str, &'static str)],
-}
-
-pub(super) struct PreparedProviderEnvironment {
-    pub(super) scratch_dir: Option<PathBuf>,
-    pub(super) build_wait_directory: tempfile::TempDir,
-    pub(super) python_cache_directory: tempfile::TempDir,
-}
-
-pub(super) fn prepare_provider_environment(
-    input: ProviderEnvironmentInput<'_>,
+pub(super) fn prepare_provider_environment<
+    H: HostEnvironment + RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+>(
+    input: ProviderEnvironmentInput<'_, H>,
 ) -> Result<PreparedProviderEnvironment, DispatchError> {
     let ProviderEnvironmentInput {
         context,
@@ -166,7 +171,10 @@ pub(super) fn prepare_provider_environment(
         agent_model: model.as_deref(),
         agent_task_id: task_id,
     });
-    dispatch_env.push(("ORBIT_TASK_ACTOR_KIND".to_string(), "agent".to_string()));
+    dispatch_env.push((
+        env_vars::ORBIT_TASK_ACTOR_KIND.to_string(),
+        "agent".to_string(),
+    ));
     // A nested `proc.spawn` may run as long as this invocation has left. The
     // supervisor's clock starts at spawn, a moment after this, so the stamped
     // deadline never outlasts the provider.
@@ -205,7 +213,8 @@ pub(super) fn prepare_provider_environment(
         activity_tools
             .granted_tools
             .iter()
-            .chain(activity_tools.requested_tools.iter())
+            .chain(&activity_tools.requested_tools)
+            .chain(&activity_tools.resident_tools)
             .map(|tool| format!("tool:{tool}")),
     );
     // An allowlist activity explicitly grants its baseline tools. Deny-mode
@@ -241,8 +250,12 @@ pub(super) fn prepare_provider_environment(
     // the global registry. Workspace selection is the separate logical
     // `ORBIT_WORKSPACE` selector below, not the linked-worktree cwd.
     // [ORB-10980] [ORB-11066] [ORB-11117]
-    let registry_locator_injected = if let Some(registry_root) = host.orbit_registry_root() {
-        dispatch_env.push((MCP_MANAGED_REGISTRY_ROOT_ENV.to_string(), registry_root));
+    let run_settings = host.run_settings();
+    let registry_locator_injected = if let Some(registry_root) = &run_settings.orbit_registry_root {
+        dispatch_env.push((
+            MCP_MANAGED_REGISTRY_ROOT_ENV.to_string(),
+            registry_root.clone(),
+        ));
         true
     } else {
         false
@@ -253,8 +266,8 @@ pub(super) fn prepare_provider_environment(
     // source-inspection invocation identity;
     // an explicit `--workspace` or tool-payload selector still wins and still
     // fails closed. [ORB-11117]
-    if let Some(workspace) = host.orbit_workspace_selector() {
-        dispatch_env.push((MCP_MANAGED_WORKSPACE_ENV.to_string(), workspace));
+    if let Some(workspace) = &run_settings.orbit_workspace_selector {
+        dispatch_env.push((MCP_MANAGED_WORKSPACE_ENV.to_string(), workspace.clone()));
     }
     // Canonical before the provider starts, so the Linux post-run guard's
     // scratch exemption cannot be redirected by the child.
@@ -287,23 +300,28 @@ pub(super) fn prepare_provider_environment(
             advisory_db_dir.display().to_string(),
         ));
     }
-    require_crew_env(&spec.crew_env, child_env)?;
+    require_crew_env(&host.process_env(), &spec.crew_env, child_env)?;
     require_claude_worker_credential(host, provider, child_env)?;
     if inspection.is_some() {
         // This invocation has no job-run authority. An outer managed process
         // may have passed its own run id through the allowlist.
-        child_env.retain(|(key, _)| key != "ORBIT_RUN_ID");
+        child_env.retain(|(key, _)| key != env_vars::ORBIT_RUN_ID);
     }
     if registry_locator_injected {
         // A host process may itself have been launched with an operator
         // `ORBIT_ROOT`. Do not reinterpret that pinned-data-root input as the
         // managed child's workspace root; the authoritative registry locator
         // above supersedes it for this execution envelope. [ORB-11066]
-        child_env.retain(|(key, _)| key != "ORBIT_ROOT");
+        child_env.retain(|(key, _)| key != env_vars::ORBIT_ROOT);
     }
     // The envelope allowlist forwards an outer run's activity and process
     // policy names; drop them, then stamp this activity's envelope.
     drop_inherited_policy_env(child_env);
+    // Task identity is reserved. The allowlist forwards an outer process's
+    // value, and `pass` or a crew `env` mapping can name `AGENT_TASK`; only a
+    // task-bound invocation stamps one (above), so any other value would bind
+    // an unbound or bundled activity to a task it does not own [ORB-29734].
+    child_env.retain(|(key, _)| !TASK_IDENTITY_ENV_VARS.contains(&key.as_str()));
     // Provider-pinned entries replace any same-named value the allowlist
     // forwarded, so an outer process cannot re-enable what the provider
     // disables for headless runs. [ORB-13664]
@@ -317,7 +335,7 @@ pub(super) fn prepare_provider_environment(
     default_python_cache_prefix(child_env, python_cache_directory.path());
     add_browser_kit_env(child_env);
     if host.worker_invocation().is_some() {
-        child_env.push(("ORBIT_WORKER_CONTEXT_REQUIRED".into(), "1".into()));
+        child_env.push((env_vars::ORBIT_WORKER_CONTEXT_REQUIRED.into(), "1".into()));
     }
     Ok(PreparedProviderEnvironment {
         scratch_dir,

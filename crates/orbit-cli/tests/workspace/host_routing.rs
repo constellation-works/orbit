@@ -5,22 +5,23 @@
 //! (`BR`) reached through the fake `ssh` (see `host_fleet`). Everything B
 //! reports — its workspace, its refusals — is what B's own binary answered.
 
+use orbit_core::application::task::{
+    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
+    TaskUpdateParams,
+};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::test_support::fixture_engine::RunLifecycle;
+use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+use orbit_core::test_support::fixture_engine::blocked_workflow_failure_update;
+use orbit_types::task::TaskArtifact;
+use orbit_types::task::TaskComplexity;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
-
-use chrono::{DateTime, SecondsFormat, Utc};
-use orbit_core::application::task::{
-    FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
-    TaskUpdateParams,
-};
-use orbit_core::{OrbitRuntime, TaskComplexity};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate, blocked_workflow_failure_update};
-use orbit_types::task::TaskArtifact;
-use serde_json::{Value, json};
 
 use crate::git_repo;
 use crate::host_fleet::{Fleet, Install};
@@ -141,6 +142,110 @@ impl Routed {
     }
 }
 
+/// A line-delimited MCP client over a spawned server's stdio.
+struct StdioClient {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    lines: Receiver<String>,
+    next_id: i64,
+}
+
+impl StdioClient {
+    fn spawn(fleet: &Fleet, args: &[&str]) -> Self {
+        let mut child = fleet
+            .process(&fleet.local.home, &fleet.local_repo, args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn MCP server");
+        let stdin = child.stdin.take().expect("server stdin");
+        let stdout = child.stdout.take().expect("server stdout");
+        let (sender, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut client = Self {
+            child,
+            stdin,
+            lines,
+            next_id: 0,
+        };
+        client.request(
+            "initialize",
+            json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "host-routing", "version": "0" },
+            }),
+        );
+        client.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        client
+    }
+
+    fn send(&mut self, message: &Value) {
+        let mut line = message.to_string();
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .expect("write to server");
+        self.stdin.flush().expect("flush server stdin");
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        loop {
+            let line = self
+                .lines
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|error| panic!("no answer to {method}: {error}"));
+            let Ok(response) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            if response["id"].as_i64() == Some(id) {
+                return response;
+            }
+        }
+    }
+
+    fn call(&mut self, name: &str, arguments: Value) -> Value {
+        let response = self.request(
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        );
+        response
+            .get("result")
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} returned no result: {response}"))
+    }
+
+    fn call_ok(&mut self, name: &str, arguments: Value) -> Value {
+        let result = self.call(name, arguments);
+        assert_eq!(result["isError"], false, "{name} failed: {result}");
+        result["structuredContent"].clone()
+    }
+
+    fn call_err(&mut self, name: &str, arguments: Value) -> Value {
+        let result = self.call(name, arguments);
+        assert_eq!(result["isError"], true, "{name} succeeded: {result}");
+        result["structuredContent"].clone()
+    }
+}
+
+impl Drop for StdioClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 fn parse(stdout: &[u8], args: &[&str]) -> Value {
     serde_json::from_slice(stdout).unwrap_or_else(|error| {
         panic!(
@@ -153,13 +258,12 @@ fn parse(stdout: &[u8], args: &[&str]) -> Value {
 // Setup and state probes use the owning public runtime; the routed CLI/MCP
 // calls below still exercise parsing, transport, output and refusals.
 fn owner_runtime(home: &Path, repo: &Path) -> OrbitRuntime {
-    orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(
-        orbit_core::runtime::OrbitRuntimeRoots {
-            global_root: home.join(".orbit"),
-            shared_root: repo.join(".orbit"),
-            local_root: repo.join(".orbit"),
-        },
-    )
+    orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
+        global_root: home.join(".orbit"),
+        shared_root: repo.join(".orbit"),
+        local_root: repo.join(".orbit"),
+    })
+    .map(orbit_core::composition::Opening::into_runtime)
     .expect("registered fixture owner runtime")
 }
 
@@ -296,7 +400,7 @@ fn task_show_projections_match_the_owning_host() {
 /// A run-blocked task with a recorded final-recovery decision. The decision
 /// does not replace the workflow-failure block `next_step` reads.
 fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_id: &str) {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             id,
             TaskAutomationUpdate {
@@ -334,10 +438,7 @@ fn block_with_final_recovery(runtime: &OrbitRuntime, repo: &Path, id: &str, run_
 }
 
 fn guidance_lines(id: &str, run_id: &str, at: &str) -> (String, String) {
-    let formatted = DateTime::parse_from_rfc3339(at)
-        .unwrap()
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(SecondsFormat::Secs, true);
+    let formatted = crate::short_time::short_utc_str(at);
     (
         format!(
             "Next: move the task back to backlog with `orbit task update {id} --status backlog` to run it again"
@@ -1480,110 +1581,6 @@ fn host_ssh_command_hint_quotes_metacharacters_and_roundtrips_posix_argv() {
     }
 }
 
-/// A line-delimited MCP client over a spawned server's stdio.
-struct StdioClient {
-    child: std::process::Child,
-    stdin: std::process::ChildStdin,
-    lines: Receiver<String>,
-    next_id: i64,
-}
-
-impl StdioClient {
-    fn spawn(fleet: &Fleet, args: &[&str]) -> Self {
-        let mut child = fleet
-            .process(&fleet.local.home, &fleet.local_repo, args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn MCP server");
-        let stdin = child.stdin.take().expect("server stdin");
-        let stdout = child.stdout.take().expect("server stdout");
-        let (sender, lines) = channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if sender.send(line).is_err() {
-                    break;
-                }
-            }
-        });
-        let mut client = Self {
-            child,
-            stdin,
-            lines,
-            next_id: 0,
-        };
-        client.request(
-            "initialize",
-            json!({
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": { "name": "host-routing", "version": "0" },
-            }),
-        );
-        client.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
-        client
-    }
-
-    fn send(&mut self, message: &Value) {
-        let mut line = message.to_string();
-        line.push('\n');
-        self.stdin
-            .write_all(line.as_bytes())
-            .expect("write to server");
-        self.stdin.flush().expect("flush server stdin");
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Value {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        loop {
-            let line = self
-                .lines
-                .recv_timeout(Duration::from_secs(60))
-                .unwrap_or_else(|error| panic!("no answer to {method}: {error}"));
-            let Ok(response) = serde_json::from_str::<Value>(line.trim()) else {
-                continue;
-            };
-            if response["id"].as_i64() == Some(id) {
-                return response;
-            }
-        }
-    }
-
-    fn call(&mut self, name: &str, arguments: Value) -> Value {
-        let response = self.request(
-            "tools/call",
-            json!({ "name": name, "arguments": arguments }),
-        );
-        response
-            .get("result")
-            .cloned()
-            .unwrap_or_else(|| panic!("{name} returned no result: {response}"))
-    }
-
-    fn call_ok(&mut self, name: &str, arguments: Value) -> Value {
-        let result = self.call(name, arguments);
-        assert_eq!(result["isError"], false, "{name} failed: {result}");
-        result["structuredContent"].clone()
-    }
-
-    fn call_err(&mut self, name: &str, arguments: Value) -> Value {
-        let result = self.call(name, arguments);
-        assert_eq!(result["isError"], true, "{name} succeeded: {result}");
-        result["structuredContent"].clone()
-    }
-}
-
-impl Drop for StdioClient {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 fn routed_tool_run_carries_the_declared_model_to_the_owner() {
     let routed = Routed::new();
     let selector = routed.bravo_selector();
@@ -1709,6 +1706,69 @@ fn routed_tool_run_carries_the_declared_model_to_the_owner() {
     assert_ne!(task.created_by.as_deref(), Some("claude"), "{added}");
 }
 
+fn routed_status_notes_use_owner_validation() {
+    let routed = Routed::new();
+    let id = &routed.remote_task;
+    let token = format!("ghp_{}", "a".repeat(36));
+    let note = format!("GITHUB_TOKEN={token}");
+    routed.json(&[
+        "task",
+        "update",
+        id,
+        "--host",
+        "bravo",
+        "--workspace",
+        "bravo-ws",
+        "--status",
+        "blocked",
+        "--note",
+        &note,
+        "--json",
+    ]);
+    let history = routed.remote_runtime.get_task_history(id).unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|event| event.note.as_deref() == Some("GITHUB_TOKEN=[REDACTED_SECRET]"))
+    );
+    for args in [
+        vec![
+            "task",
+            "update",
+            id,
+            "--host",
+            "bravo",
+            "--workspace",
+            "bravo-ws",
+            "--note",
+            "orphan",
+            "--json",
+        ],
+        vec![
+            "task",
+            "update",
+            id,
+            "--host",
+            "bravo",
+            "--workspace",
+            "bravo-ws",
+            "--status",
+            "blocked",
+            "--note",
+            "orphan",
+            "--json",
+        ],
+    ] {
+        let (_, message) = routed.refused(&args);
+        assert!(
+            message.contains(
+                "`note` requires a status change; use `comment` for free-form discussion"
+            ),
+            "{message}"
+        );
+    }
+}
+
 #[test]
 fn host_routing_contracts_0() {
     if crate::isolated_test::run_in_child("host_routing::host_routing_contracts_0") {
@@ -1758,6 +1818,10 @@ fn host_routing_contracts_1() {
         (
             "local_task_commands_refuse_remote_selection_without_delivering_or_mutating",
             local_task_commands_refuse_remote_selection_without_delivering_or_mutating as fn(),
+        ),
+        (
+            "routed_status_notes_use_owner_validation",
+            routed_status_notes_use_owner_validation as fn(),
         ),
         (
             "routed_task_update_refusals_offer_a_command_that_works",
@@ -1843,10 +1907,13 @@ fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
         .to_string(),
     )
     .unwrap();
-    let database = orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::new(
-        routed.bravo.home.join(".orbit"),
-        routed.bravo.repo().join(".orbit"),
-    ))
+    let database = orbit_config::resolved_audit_db_path(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::new(
+            routed.bravo.home.join(".orbit"),
+            routed.bravo.repo().join(".orbit"),
+        ),
+    )
     .unwrap();
     rusqlite::Connection::open(database)
         .unwrap()
@@ -1889,6 +1956,7 @@ fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
                 "explicit fields stay filtered: {result}"
             );
         } else {
+            assert_eq!(result["status"], "in-progress", "{result}");
             assert_eq!(result["cycle_routine_disabled"], true, "{result}");
             assert!(result["cycle_routine_name"].as_str().is_some(), "{result}");
             assert!(result["warning"].as_str().is_some(), "{result}");
@@ -1910,7 +1978,9 @@ fn routed_artifact_put_preserves_disabled_cycle_write_sidecars() {
     let mut mcp_input: Value = serde_json::from_str(&input).unwrap();
     mcp_input["workspace"] = json!(routed.bravo_selector());
     let mcp = client.call_ok("orbit_task_artifact", mcp_input);
+    assert_eq!(mcp["status"], "in-progress", "{mcp}");
     assert_eq!(mcp["cycle_routine_disabled"], true, "{mcp}");
+    assert!(mcp["cycle_routine_name"].as_str().is_some(), "{mcp}");
     assert!(
         mcp.get("description").is_some(),
         "MCP keeps the complete response: {mcp}"

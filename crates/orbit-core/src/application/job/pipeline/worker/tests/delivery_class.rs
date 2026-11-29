@@ -2,8 +2,6 @@
 //! chain, and a worker without a scope records nothing.
 
 use chrono::Utc;
-#[cfg(target_os = "linux")]
-use orbit_store::contracts::ResourceUsageStoreBackend;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRun, PipelineState};
 use serde_json::{Value, json};
@@ -96,7 +94,7 @@ fn admitted(
 /// that delivery's later runs; a new delivery sees the new tags.
 #[test]
 fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
-    if crate::application::tests::run_isolated_test(std::any::type_name_of_val(
+    if crate::application::tests::application::run_isolated_test(std::any::type_name_of_val(
         &class_is_captured_once_per_delivery_and_survives_tag_edits,
     )) {
         return;
@@ -105,9 +103,9 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
     let task = runtime
         .add_task(TaskAddParams {
             title: "Docs audit fixture".into(),
+            tags: tags(&["auto-task:docs-audit", "no-diff-expected"]),
             complexity: TaskComplexity::Medium,
             status: Some(TaskStatus::Backlog),
-            tags: tags(&["auto-task:docs-audit", "no-diff-expected"]),
             ..Default::default()
         })
         .expect("add task");
@@ -218,7 +216,7 @@ fn class_is_captured_once_per_delivery_and_survives_tag_edits() {
 #[cfg(target_os = "linux")]
 #[test]
 fn worker_without_a_scope_records_nothing_and_logs_nothing() {
-    if crate::application::tests::run_isolated_test(std::any::type_name_of_val(
+    if crate::application::tests::application::run_isolated_test(std::any::type_name_of_val(
         &worker_without_a_scope_records_nothing_and_logs_nothing,
     )) {
         return;
@@ -251,7 +249,10 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
     assert!(sampler.is_none());
     assert!(
         store
-            .run_resource_minutes(&workspace_id, &run.run_id)
+            .read()
+            .unwrap()
+            .resource_usage()
+            .run_minutes(&workspace_id, &run.run_id)
             .unwrap()
             .is_empty()
     );
@@ -280,7 +281,10 @@ fn worker_without_a_scope_records_nothing_and_logs_nothing() {
             .expect("a scoped delivery samples"),
     );
     let rows = store
-        .run_resource_minutes(&workspace_id, &run.run_id)
+        .read()
+        .unwrap()
+        .resource_usage()
+        .run_minutes(&workspace_id, &run.run_id)
         .unwrap();
     assert_eq!(rows.len(), 1, "{rows:#?}");
     assert_eq!(rows[0].memory_bytes, 3072);

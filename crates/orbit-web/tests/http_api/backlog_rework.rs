@@ -1,20 +1,25 @@
 //! Regression costs must be visible at the public forecast boundary.
 
-use super::backlog_forecast::{
-    ENDPOINT, backlog_task, completed, forecast_tick, history, prediction,
-};
-use super::support::{Fixture, isolated, json_ok};
 use chrono::{DateTime, Duration, Utc};
-use orbit_store::contracts::TaskHistoryUpdateParams;
+use orbit_core::test_support::fixture_store;
+use orbit_core::test_support::fixture_store::contract::TaskHistoryUpdateParams;
+use orbit_core::unit::backlog_forecast::{backlog_forecasts, record_backlog_forecast};
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task, TaskDecision,
     TaskEnvelopeV2, TaskEventRowV2, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
 };
 use serde_json::{Value, json};
 
+use super::backlog_forecast::{
+    ENDPOINT, backlog_task, completed, forecast_tick, history, prediction,
+};
+use super::support::{Fixture, isolated, json_ok};
+
+const WIDE: [&str; 3] = ["file:risky.rs", "file:risky-a.rs", "file:risky-b.rs"];
+
 fn bundle_path(fixture: &Fixture, id: &str) -> std::path::PathBuf {
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(
+    let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+        &fixture_store::maintenance::task_registry::task_registry_path(
             &fixture.runtime.global_root(),
         ),
     )
@@ -44,8 +49,8 @@ fn forget_completion(fixture: &Fixture, id: &str) {
 }
 
 pub(super) fn edit_task(fixture: &Fixture, id: &str, edit: impl FnOnce(&mut TaskEnvelopeV2)) {
-    let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-        &orbit_store::maintenance::task_registry::task_registry_path(
+    let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+        &fixture_store::maintenance::task_registry::task_registry_path(
             &fixture.runtime.global_root(),
         ),
     )
@@ -69,8 +74,6 @@ fn link(target: &str) -> TaskRelation {
         regression: None,
     }
 }
-
-const WIDE: [&str; 3] = ["file:risky.rs", "file:risky-a.rs", "file:risky-b.rs"];
 
 fn measured_history(fixture: &Fixture, lag: Duration, missing_usd: bool) {
     seeded_history(fixture, lag, missing_usd, false);
@@ -117,7 +120,7 @@ fn seeded_history(fixture: &Fixture, lag: Duration, missing_usd: bool, sized: bo
                             "UPDATE invocations SET provider_cost_usd = NULL WHERE job_run_id = ?1",
                             [format!("delivery-{fix}")],
                         )
-                        .map_err(|e| orbit_core::OrbitError::Store(e.to_string()))?;
+                        .map_err(|e| orbit_common::OrbitError::Store(e.to_string()))?;
                     Ok(())
                 })
                 .unwrap();
@@ -357,6 +360,8 @@ fn widened(fixture: &Fixture, id: &str, at: DateTime<Utc>, selectors: &[&str]) {
                     to_status: None,
                     operation_id: None,
                     decision: Some(TaskDecision::ContextFilesWidened(widening)),
+                    surface: None,
+                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -593,7 +598,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             let fixture = Fixture::new();
             measured_history(&fixture, Duration::hours(1), false);
             backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
-            let older = orbit_core::StoredBacklogForecast {
+            let older = fixture_store::contract::StoredBacklogForecast {
                 workspace_id: String::new(),
                 forecast_at: Utc::now() - Duration::minutes(100),
                 model_version: 13,
@@ -602,17 +607,14 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
                 tasks_json: "[]".into(),
             };
             assert!(
-                fixture
-                    .runtime
-                    .record_backlog_forecast(older.clone(), Duration::zero())
-                    .unwrap()
+                record_backlog_forecast(&fixture.runtime, older.clone(), Duration::zero()).unwrap()
             );
             let server = fixture.server(false);
             let live = json_ok(server.get(ENDPOINT));
             assert_eq!(live["served_from"], "live");
-            assert_eq!(live["model_version"], 23);
+            assert_eq!(live["model_version"], 24);
             assert_eq!(live["stored"]["recorded"], true);
-            let rows = fixture.runtime.backlog_forecasts(10).unwrap();
+            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
             assert_eq!(rows.len(), 2);
             assert_eq!(rows[1].result_json, older.result_json, "never rewritten");
             drop(server);
@@ -629,9 +631,9 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             );
             backlog_task(&fixture, "Origin", &["file:risky.rs"], &[], &[]);
             forecast_tick(&fixture, Utc::now() - Duration::minutes(5), false);
-            let rows = fixture.runtime.backlog_forecasts(10).unwrap();
+            let rows = backlog_forecasts(&fixture.runtime, 10).unwrap();
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].model_version, 23);
+            assert_eq!(rows[0].model_version, 24);
             let server = fixture.server(false);
             let stored = json_ok(server.get(ENDPOINT));
             assert_eq!(stored["served_from"], "stored");
@@ -648,13 +650,13 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
             assert_eq!(again["generated_at"], stored["generated_at"]);
             assert_eq!(again["inputs"], stored["inputs"]);
             assert_eq!(again["forecast"], stored["forecast"]);
-            assert_eq!(fixture.runtime.backlog_forecasts(10).unwrap(), rows);
+            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap(), rows);
 
             // A live refresh recovers the footprint from durable history and
             // keeps the hourly write rule.
             let refreshed = json_ok(server.get(&format!("{ENDPOINT}&refresh=1")));
             assert_eq!(refreshed["served_from"], "live");
-            assert_eq!(refreshed["model_version"], 23);
+            assert_eq!(refreshed["model_version"], 24);
             let support = &refreshed["inputs"]["regression_rework"];
             assert_eq!(support["recovered_footprints"], 1, "{support}");
             assert_eq!(support["missing_fix_history"], 0);
@@ -663,7 +665,7 @@ fn stored_forecasts_keep_their_assumptions_after_fix_metadata_changes() {
                 true
             );
             assert_eq!(refreshed["stored"]["recorded"], false);
-            assert_eq!(fixture.runtime.backlog_forecasts(10).unwrap(), rows);
+            assert_eq!(backlog_forecasts(&fixture.runtime, 10).unwrap(), rows);
         },
     );
 }
@@ -724,7 +726,7 @@ fn rework_calibration_waits_for_the_horizon_and_keeps_mature_snapshots() {
             let stored_tasks =
                 serde_json::json!([{"id": origin, "complexity": "medium", "forecast": {}}]);
             let predicted = serde_json::json!({"time_to_drain_hours": {"p50": 120, "p90": 120}, "usd": {"p50": 2, "p90": 2}, "regression_rework": {"followups": {"p50": 1, "p90": 1}, "work_hours": {"p50": 1, "p90": 1}, "usd": {"p50": 1, "p90": 1}}});
-            let row = |at, version| orbit_core::StoredBacklogForecast {
+            let row = |at, version| fixture_store::contract::StoredBacklogForecast {
                 workspace_id: String::new(),
                 forecast_at: at,
                 model_version: version,
@@ -733,25 +735,24 @@ fn rework_calibration_waits_for_the_horizon_and_keeps_mature_snapshots() {
                 tasks_json: stored_tasks.to_string(),
             };
             assert!(
-                fixture
-                    .runtime
-                    .record_backlog_forecast(row(snapshot, 9), Duration::zero())
+                record_backlog_forecast(&fixture.runtime, row(snapshot, 9), Duration::zero())
                     .unwrap()
             );
             // Push the mature row out of the recent-60 read.
             for hour in 0..65 {
-                fixture
-                    .runtime
-                    .record_backlog_forecast(
-                        row(now - Duration::days(4) + Duration::hours(hour), 1),
-                        Duration::zero(),
-                    )
-                    .unwrap();
-            }
-            fixture
-                .runtime
-                .record_backlog_forecast(row(now - Duration::hours(1), 9), Duration::zero())
+                record_backlog_forecast(
+                    &fixture.runtime,
+                    row(now - Duration::days(4) + Duration::hours(hour), 1),
+                    Duration::zero(),
+                )
                 .unwrap();
+            }
+            record_backlog_forecast(
+                &fixture.runtime,
+                row(now - Duration::hours(1), 9),
+                Duration::zero(),
+            )
+            .unwrap();
             let server = fixture.server(false);
             let forecast = json_ok(server.get(ENDPOINT));
             let calibration = &forecast["calibration"];

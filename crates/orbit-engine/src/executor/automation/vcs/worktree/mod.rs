@@ -3,6 +3,7 @@ mod dependency_delivery;
 mod gc;
 mod identity;
 mod integrate;
+mod local_base;
 mod merge;
 mod paths;
 mod reclaim;
@@ -10,6 +11,7 @@ mod registration;
 mod rescue;
 mod setup;
 
+pub use dependency_delivery::undelivered_dependency_for_admission;
 pub use identity::WORKTREE_IDENTITY_INPUT_KEYS;
 pub(in crate::executor::automation) use identity::WorktreeIdentity;
 use identity::require_run_id;
@@ -21,7 +23,7 @@ pub(super) use registration::{
 
 pub(in crate::executor::automation::vcs) use integrate::merge_remote_head_into_base;
 pub(in crate::executor::automation::vcs) use merge::{
-    checkout_holding_branch, ensure_clean_checkout,
+    checkout_holding_branch, ensure_base_checkout_ready, ensure_clean_checkout,
 };
 
 #[cfg(all(

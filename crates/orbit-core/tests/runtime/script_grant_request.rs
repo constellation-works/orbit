@@ -8,11 +8,12 @@
 
 use std::path::PathBuf;
 
-use orbit_core::OrbitRuntime;
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::application::task::{DecisionSubmitCaller, DecisionSubmitParams};
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::scripts::{self, ScriptGrantOptions, ScriptGrantState};
-use orbit_engine::{RuntimeHost, ScriptStepRequest, ScriptStepRun};
+use orbit_engine::Dispatch;
+use orbit_engine::{ScriptStepRequest, ScriptStepRun};
 use orbit_types::task::{DecisionGate, DecisionRequest};
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use orbit_types::workflow::activity_job::{ScriptGrantRequest, ScriptNetwork, script_refusal};
@@ -188,7 +189,7 @@ fn stored_script_grant_timeout_checks() {
         fx.runtime
             .sqlite_store()
             .unwrap()
-            .upsert_script_grant(&grant)
+            .write(|tx| tx.script_grant().put(&grant))
             .unwrap();
         scripts::record_script_grant_witness(
             &fx.runtime.global_root(),
@@ -258,8 +259,8 @@ fn stored_script_grant_timeout_checks() {
             code,
             message,
             record,
-        } = RuntimeHost::run_script_step(
-            &fx.runtime,
+        } = Dispatch::run_script_step(
+            &orbit_core::test_support::EngineHost::new(&fx.runtime),
             &ScriptStepRequest {
                 run_id: "stored-grant-timeout".to_string(),
                 step_id: "run".to_string(),
@@ -689,16 +690,26 @@ fn agents_and_plugin_callbacks_cannot_answer_or_grant() {
             Some("cli".to_string()),
         )
         .expect_err("an agent label is not a human");
-    assert!(!attributed.to_string().is_empty());
+    assert!(
+        attributed.to_string().contains("`codex` is automation"),
+        "{attributed}"
+    );
     // An agent, and a plugin callback the channel is not bound to, submitting
     // through the channel with a valid token.
-    for caller in [
-        DecisionSubmitCaller::Agent,
-        DecisionSubmitCaller::PluginCallback {
-            plugin: "rogue-plugin".to_string(),
-        },
+    for (caller, reason) in [
+        (
+            DecisionSubmitCaller::Agent,
+            "an agent session never answers for a human",
+        ),
+        (
+            DecisionSubmitCaller::PluginCallback {
+                plugin: "rogue-plugin".to_string(),
+            },
+            "is not bound to plugin `rogue-plugin`",
+        ),
     ] {
-        fx.runtime
+        let error = fx
+            .runtime
             .submit_decision_via_channel(DecisionSubmitParams {
                 channel: CHANNEL.to_string(),
                 request_id: request.id.clone(),
@@ -711,6 +722,7 @@ fn agents_and_plugin_callbacks_cannot_answer_or_grant() {
                 caller: caller.clone(),
             })
             .expect_err("only the bound channel relays a human answer");
+        assert!(error.to_string().contains(reason), "{error}");
     }
     assert!(
         fx.runtime.verified_script_grant(SCRIPT).unwrap().is_none(),

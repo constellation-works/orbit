@@ -1,5 +1,19 @@
-use std::collections::BTreeMap;
-use std::path::Path;
+// The key list is split at setting-family boundaries across `.rs` modules:
+// The CodeQL Rust extractor expands `macro_rules` only from `.rs`
+// sources, and `include!` of a non-`.rs` file is outside its source set.
+// `key_tail` retains `with_tail_keys!`; housekeeping and workflow fragments
+// preserve token order, and `key_head` defines the assembler.
+// The parent calls `assemble_config_settings!()` below so edition 2024
+// resolves the key tokens beside `define_config_settings!`, and the generated
+// items stay on `table::`.
+#[macro_use]
+mod workflow_key;
+#[macro_use]
+mod housekeeping_key;
+#[macro_use]
+mod key_tail;
+#[macro_use]
+mod key_head;
 
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModeEntry;
@@ -9,11 +23,13 @@ use orbit_types::workflow::{
     CODEX_PROVIDER_SANDBOX_MODES, DEFAULT_REVIEW_MINUTES, MissingSectionPolicy,
 };
 use serde_json::{Value as JsonValue, json};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::super::allowed::{PERCENT, each_of, format, integers, integers_from, one_of};
 use super::super::{
-    CODEX_APPROVAL_POLICIES, CONSTELLATION_DEFAULT_PROVIDER_ENV, ConfigAllowedValues,
-    ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, DEFAULT_WORKFLOW_BASE_BRANCH,
+    CODEX_APPROVAL_POLICIES, ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier,
+    ConfigSection, DEFAULT_WORKFLOW_BASE_BRANCH,
 };
 use super::resolve;
 use super::resolve::{
@@ -24,15 +40,17 @@ use super::resolve::{
     resolve_machine_id, resolve_machine_labels, resolve_machine_name, resolve_material_fields,
     resolve_mcp_role, resolve_mcp_toolsets, resolve_memory_limit,
     resolve_mid_run_steering_max_rounds, resolve_name_list, resolve_non_code_paths,
-    resolve_non_empty, resolve_non_reviewable_paths, resolve_optional_choice,
+    resolve_non_empty, resolve_non_reviewable_paths, resolve_notice_after, resolve_optional_choice,
     resolve_optional_non_empty, resolve_pr_body_template, resolve_reclaim, resolve_retention_days,
     resolve_task_prefix, resolve_task_tag_labels, resolve_task_type_labels, resolve_test_paths,
     resolve_text_template, resolve_unlocked_context_paths,
-    resolve_unlocked_path_validation_commands, resolve_worker_tasks_max,
+    resolve_unlocked_path_validation_commands, resolve_web_public_url, resolve_web_trusted_hosts,
+    resolve_web_trusted_logins, resolve_worker_tasks_max,
 };
+use super::snapshot::AdmissionOptions;
 use super::snapshot::AdmissionScope;
 use crate::crew_auto_effort::AutoEffortBand;
-use crate::crew_task_types::TaskTypeDefinition;
+use crate::crew_task_type::TaskTypeDefinition;
 use crate::lock_modes::RawLockModeEntry;
 use crate::memory_limit::MemoryLimit;
 use crate::operation;
@@ -52,17 +70,6 @@ macro_rules! define_config_settings {
             resolve: $resolve:expr $(,)?
         }
     ),+ $(,)?) => {
-        /// Fully admitted, defaulted view of every fixed configuration key.
-        #[derive(Debug, Clone)]
-        pub struct ConfigSnapshot {
-            /// Derived security invariant, shown by `config show` but not settable.
-            pub execution_env_inherit: bool,
-            $(
-                #[doc = $description]
-                pub $field: $resolved,
-            )+
-        }
-
         /// Every settable key, in declaration order.
         pub const CONFIG_KEY_REGISTRY: &[ConfigKeyDescriptor] = &[
             $(ConfigKeyDescriptor {
@@ -76,6 +83,17 @@ macro_rules! define_config_settings {
                 detail: define_config_settings!(@detail $($detail)?),
             },)+
         ];
+
+        /// Fully admitted, defaulted view of every fixed configuration key.
+        #[derive(Debug, Clone)]
+        pub struct ConfigSnapshot {
+            /// Derived security invariant, shown by `config show` but not settable.
+            pub execution_env_inherit: bool,
+            $(
+                #[doc = $description]
+                pub $field: $resolved,
+            )+
+        }
 
         impl ConfigSnapshot {
             /// Check only a supplied fixed key's raw type. Full staged-document
@@ -110,31 +128,33 @@ macro_rules! define_config_settings {
             }
 
             pub(crate) fn admit(
+                env_default: Option<&str>,
                 document: &toml::Value,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
             ) -> Result<Self, OrbitError> {
-                let env_default = std::env::var(CONSTELLATION_DEFAULT_PROVIDER_ENV).ok();
-                Self::admit_with_env(document, config_path, crews, env_default.as_deref(), true)
+                Self::admit_with_env(document, config_path, crews, env_default, true)
             }
 
             /// A file view validates explicit references without requiring a
             /// runtime default-crew selection from this single layer.
             pub(crate) fn admit_scoped(
+                env_default: Option<&str>,
                 document: &toml::Value,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
             ) -> Result<Self, OrbitError> {
-                let env_default = std::env::var(CONSTELLATION_DEFAULT_PROVIDER_ENV).ok();
                 Self::admit_internal(
                     document,
                     config_path,
                     crews,
-                    env_default.as_deref(),
-                    false,
-                    false,
-                    None,
-                    AdmissionScope::File,
+                    env_default,
+                    AdmissionOptions {
+                        require_default_crew: false,
+                        validate_auto_memory: false,
+                        global_memory_high_percent: None,
+                        scope: AdmissionScope::File,
+                    },
                 )
             }
 
@@ -150,31 +170,35 @@ macro_rules! define_config_settings {
                     config_path,
                     crews,
                     env_default,
-                    require_default_crew,
-                    true,
-                    None,
-                    AdmissionScope::Layered,
+                    AdmissionOptions {
+                        require_default_crew,
+                        validate_auto_memory: true,
+                        global_memory_high_percent: None,
+                        scope: AdmissionScope::Layered,
+                    },
                 )
             }
 
             /// Admit a merged layer using the global resource-throttle memory
             /// high-water mark for the host-wide auto-concurrency check.
             pub(crate) fn admit_with_global_memory_high(
+                env_default: Option<&str>,
                 document: &toml::Value,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
                 global_memory_high_percent: u8,
             ) -> Result<Self, OrbitError> {
-                let env_default = std::env::var(CONSTELLATION_DEFAULT_PROVIDER_ENV).ok();
                 Self::admit_internal(
                     document,
                     config_path,
                     crews,
-                    env_default.as_deref(),
-                    true,
-                    true,
-                    Some(global_memory_high_percent),
-                    AdmissionScope::Layered,
+                    env_default,
+                    AdmissionOptions {
+                        require_default_crew: true,
+                        validate_auto_memory: true,
+                        global_memory_high_percent: Some(global_memory_high_percent),
+                        scope: AdmissionScope::Layered,
+                    },
                 )
             }
 
@@ -182,35 +206,39 @@ macro_rules! define_config_settings {
             /// table is refused separately, so there is no host-wide memory
             /// threshold in this scoped view to compare against.
             pub(crate) fn admit_workspace(
+                env_default: Option<&str>,
                 document: &toml::Value,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
             ) -> Result<Self, OrbitError> {
-                let env_default = std::env::var(CONSTELLATION_DEFAULT_PROVIDER_ENV).ok();
                 Self::admit_internal(
                     document,
                     config_path,
                     crews,
-                    env_default.as_deref(),
-                    true,
-                    false,
-                    None,
-                    AdmissionScope::Layered,
+                    env_default,
+                    AdmissionOptions {
+                        require_default_crew: true,
+                        validate_auto_memory: false,
+                        global_memory_high_percent: None,
+                        scope: AdmissionScope::Layered,
+                    },
                 )
             }
 
             // Private, with a named wrapper per admission view above.
-            #[allow(clippy::too_many_arguments)]
             fn admit_internal(
                 document: &toml::Value,
                 config_path: &Path,
                 crews: &BTreeMap<String, Crew>,
                 env_default: Option<&str>,
-                require_default_crew: bool,
-                validate_auto_memory: bool,
-                global_memory_high_percent: Option<u8>,
-                scope: AdmissionScope,
+                options: AdmissionOptions,
             ) -> Result<Self, OrbitError> {
+                let AdmissionOptions {
+                    require_default_crew,
+                    validate_auto_memory,
+                    global_memory_high_percent,
+                    scope,
+                } = options;
                 $(let $field: $resolved = {
                     let raw_value: Option<$raw> = $crate::config_document::read_typed_config_value(document, $key, config_path)?;
                     resolve_at(($resolve)(raw_value), config_path)?
@@ -281,21 +309,5 @@ macro_rules! define_config_settings {
     (@detail $detail:literal) => { Some($detail) };
     (@detail) => { None };
 }
-
-// The key list is split at setting-family boundaries across `.rs` modules:
-// The CodeQL Rust extractor expands `macro_rules` only from `.rs`
-// sources, and `include!` of a non-`.rs` file is outside its source set.
-// `keys_tail` retains `with_tail_keys!`; housekeeping and workflow fragments
-// preserve token order, and `keys_head` defines the assembler.
-// The parent calls the assembler so edition 2024 resolves the key tokens here,
-// beside `define_config_settings!`, and the generated items stay on `table::`.
-#[macro_use]
-mod keys_workflow;
-#[macro_use]
-mod keys_housekeeping;
-#[macro_use]
-mod keys_tail;
-#[macro_use]
-mod keys_head;
 
 assemble_config_settings!();

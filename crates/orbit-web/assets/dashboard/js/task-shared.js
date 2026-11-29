@@ -5,6 +5,83 @@
 import { bindRunLink, clockStamp, el, formatDateTime, getRegisteredHosts, getWorkspace, hostWriteRefusal, isAggregateView, isHttpUrl, runHref, withHost, withWorkspace } from './common.js';
 
 export const $ = (id) => document.getElementById(id);
+// Breakpoint where the dashboard switches to the small-viewport phone layout
+// (bottom bar, two-line task rows, full-viewport open task). Mirrors the
+// `@media (max-width: 760px)` rules in shell.css, tasks.css and task-detail.css.
+export const PHONE_SHEET_QUERY = "(max-width: 760px)";
+
+export function isSmallViewport() {
+  try {
+    return typeof window.matchMedia === "function" && window.matchMedia(PHONE_SHEET_QUERY).matches;
+  } catch (_) {
+    return false;
+  }
+}
+
+// Read the side-pane floors from CSS custom properties on `#tasks-main` so the
+// stylesheet and script decide one-column vs side-by-side from one source.
+export function taskPaneFloors(main = $("tasks-main")) {
+  let listMin = 380;
+  let paneMin = 370;
+  let gap = 12;
+  try {
+    if (main && typeof window.getComputedStyle === "function") {
+      const style = window.getComputedStyle(main);
+      const parsedList = parseFloat(style.getPropertyValue("--task-list-min"));
+      const parsedPane = parseFloat(style.getPropertyValue("--task-pane-min"));
+      const parsedGap = parseFloat(style.getPropertyValue("--task-pane-gap"));
+      if (Number.isFinite(parsedList) && parsedList > 0) listMin = parsedList;
+      if (Number.isFinite(parsedPane) && parsedPane > 0) paneMin = parsedPane;
+      if (Number.isFinite(parsedGap) && parsedGap >= 0) gap = parsedGap;
+    }
+  } catch (_) {
+    /* keep measured defaults */
+  }
+  return { listMin, paneMin, gap };
+}
+
+// Content-box inline width of `#tasks-main` (falling back to `.main-col` while
+// another tab is active so resizes off Tasks still know the real room).
+export function tasksContentWidth(main = $("tasks-main")) {
+  if (!main) return 0;
+  const style = typeof window.getComputedStyle === "function" ? window.getComputedStyle(main) : null;
+  const padX = style ? (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0) : 40;
+  if (main.clientWidth > 0) return Math.max(0, main.clientWidth - padX);
+  const col = main.closest?.(".main-col");
+  if (col && col.clientWidth > 0) {
+    const maxWidth = style ? parseFloat(style.maxWidth) : NaN;
+    const outer = Number.isFinite(maxWidth) && maxWidth > 0 ? Math.min(col.clientWidth, maxWidth) : col.clientWidth;
+    return Math.max(0, outer - padX);
+  }
+  return 0;
+}
+
+// One shared decision for CSS (`.task-pane-covered`) and JS: true whenever the
+// viewport is small (<=760px) or the Tasks content width is narrower than
+// list minimum + resizer gap + pane minimum.
+export function syncTaskPaneCovered() {
+  const main = $("tasks-main");
+  let covered = isSmallViewport();
+  if (!covered && main) {
+    const width = tasksContentWidth(main);
+    if (width > 0) {
+      const { listMin, paneMin, gap } = taskPaneFloors(main);
+      covered = width < listMin + gap + paneMin;
+    }
+  }
+  if (main) main.classList.toggle("task-pane-covered", covered);
+  return covered;
+}
+
+export function isTaskPaneCovered() {
+  return syncTaskPaneCovered();
+}
+
+export function isTaskPaneVisible() {
+  const pane = $("task-detail-pane");
+  return Boolean(pane && !pane.hidden);
+}
+
 // Rows a Tasks section loads first and adds per "Show more" [ORB-24677].
 export const TASK_SECTION_STEP = 25;
 
@@ -32,6 +109,14 @@ export const taskState = {
   taskPageId: null,
   taskPageReturn: null,
   taskPageError: null,
+  // True when the current open task was opened while the list was covered
+  // (760px and below), so it stays shown across resizes (STD-07 R43). A task
+  // opened beside the list leaves this false, so narrowing hides the pane and
+  // keeps the row marked until widening shows it again.
+  paneOpenedCovered: false,
+  // `{ id, scrollTop }` remembered when opening a task while the list is
+  // covered, so Back or esc restores the list scroll position.
+  sheetReturn: null,
   listRestore: null,
   focusPaneTitle: false,
   // A status change folded the pane: focus goes back to the row it came from.
@@ -218,6 +303,10 @@ export function taskRunHref(task, runId) {
 
 export function bindTaskRunLink(link, task, runId) {
   return bindRunLink(link, runId, taskRunScope(task, runId));
+}
+
+export function taskDetailPath(task) {
+  return taskMutationPath(task, "?detail_candidate=true");
 }
 
 export function taskMutationPath(task, suffix = "") {

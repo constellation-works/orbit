@@ -1,12 +1,10 @@
-use std::path::Path;
-use std::path::PathBuf;
-
-use orbit_engine::RuntimeHost;
+use orbit_common::Env;
+use orbit_engine::HostEnvironment;
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE};
 use orbit_types::workflow::ExecutorSandboxKind;
-
-use crate::OrbitRuntime;
+use std::path::Path;
+use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 use super::provider_state::append_linux_provider_state_roots;
@@ -16,15 +14,18 @@ use super::runtime_grants::{
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::worktree::{active_worktree_root, recovery_checkout_root};
+use crate::OrbitRuntime;
 
 pub(crate) fn resolve_executor_sandbox(
     runtime: &OrbitRuntime,
+    env: &Env,
     provider: &str,
     fs_profile: Option<&str>,
     subprocess_cwd: Option<&Path>,
 ) -> Result<Option<ResolvedSandbox>, DispatchError> {
-    resolve_executor_sandbox_on(
+    resolve_executor_sandbox_on_with_env(
         runtime,
+        env,
         provider,
         fs_profile,
         subprocess_cwd,
@@ -34,6 +35,7 @@ pub(crate) fn resolve_executor_sandbox(
 
 /// [`resolve_executor_sandbox`] with the host OS injected, so the refusal of a
 /// sandbox kind the OS has no backend for can be exercised on any CI host.
+#[cfg(test)]
 pub(super) fn resolve_executor_sandbox_on(
     runtime: &OrbitRuntime,
     provider: &str,
@@ -41,6 +43,27 @@ pub(super) fn resolve_executor_sandbox_on(
     subprocess_cwd: Option<&Path>,
     host_os: &str,
 ) -> Result<Option<ResolvedSandbox>, DispatchError> {
+    resolve_executor_sandbox_on_with_env(
+        runtime,
+        runtime.execution_env_policy().process_env(),
+        provider,
+        fs_profile,
+        subprocess_cwd,
+        host_os,
+    )
+}
+
+fn resolve_executor_sandbox_on_with_env(
+    runtime: &OrbitRuntime,
+    env: &Env,
+    provider: &str,
+    fs_profile: Option<&str>,
+    subprocess_cwd: Option<&Path>,
+    host_os: &str,
+) -> Result<Option<ResolvedSandbox>, DispatchError> {
+    // Only the Linux sandbox reads provider state roots from the environment.
+    #[cfg(not(target_os = "linux"))]
+    let _ = env;
     let executor = runtime.get_executor_def(provider).map_err(|err| {
         DispatchError::CliInvocationFailed(format!(
             "load executor `{provider}` for sandbox resolution: {err}"
@@ -196,7 +219,7 @@ pub(super) fn resolve_executor_sandbox_on(
                     &mut resolved,
                     &mut runtime_write_authority,
                 )?;
-                append_linux_provider_state_roots(provider, &mut resolved)?;
+                append_linux_provider_state_roots(env, provider, &mut resolved)?;
                 // A worktree cwd absolutizes the versioned exceptions under
                 // that worktree. The registered checkout does not: the same
                 // carve-outs would grant its live host-clock stores. No grant
@@ -304,7 +327,7 @@ fn sandbox_unavailable_message(provider: &str, kind: ExecutorSandboxKind, host_o
 }
 
 /// Hide plugin state and the plugin secret store (design
-/// `docs/design/plugins/2_agent_call_broker.md` §6) and the clock credentials
+/// `docs/design/plugins/specs/agent-call-broker.md` §6) and the clock credentials
 /// file from the sandboxed process. Also hide authenticated SSH control
 /// sockets under the invoking user's home, independent of the runtime root.
 ///
@@ -322,8 +345,9 @@ pub(super) fn agent_sandbox_mask(
     runtime: &OrbitRuntime,
 ) -> Result<orbit_engine::SandboxMask, DispatchError> {
     let global_root = runtime.global_root();
-    let prepared = crate::runtime::plugin::sandbox_mask::prepare_agent_mask(&global_root)
-        .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
+    let prepared =
+        crate::runtime::plugin::sandbox_mask::prepare_agent_mask(runtime.env(), &global_root)
+            .map_err(|error| DispatchError::CliInvocationPermanent(error.to_string()))?;
     let global_root = global_root.canonicalize().map_err(|error| {
         DispatchError::CliInvocationPermanent(format!(
             "resolve the global root `{}` for the agent sandbox mask: {error}",
@@ -399,7 +423,9 @@ pub(super) fn codex_side_write_roots(
         return Ok(Vec::new());
     }
 
-    let config = RuntimeHost::agent_provider_config(runtime);
+    let config = HostEnvironment::agent_provider_config(
+        &crate::adapter::engine_host::EngineHost::new(runtime),
+    );
     let Some(raw_dirs) = config.get("writable_dirs_json") else {
         return Ok(Vec::new());
     };

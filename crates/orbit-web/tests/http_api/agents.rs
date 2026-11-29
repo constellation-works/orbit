@@ -3,21 +3,21 @@
 //! machine pulled another, a reviewer settled reviews and four regressions
 //! name their escapes.
 
-use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::application::agents::{AgentRole, Owner, Problem};
+use orbit_core::app::agent::{AgentRole, Owner, Problem};
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::{JobRun, JobRunState, TaskStatus};
+use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     DESCRIPTION_DOCUMENT, DefectSeverity, RegressionClassification, RegressionEscape,
     RegressionNature, SeveritySource, TASK_ARTIFACT_SCHEMA_VERSION, TASK_EVENTS_FILE_NAME,
     TaskComplexity, TaskEventRowV2, TaskOrigin, TaskRelation, TaskRelationType,
     task_fields_updated_note,
 };
+use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::fs;
+use std::io::Write as _;
+use std::path::PathBuf;
 
 use super::support::{Fixture, isolated, json_ok};
 
@@ -116,22 +116,13 @@ pub(super) fn sited_regression(
     )
 }
 
-pub(super) fn bundle_dir(root: &Path, task_id: &str) -> Option<PathBuf> {
-    for entry in fs::read_dir(root).ok()? {
-        let path = entry.ok()?.path();
-        if !path.is_dir() {
-            continue;
-        }
-        if path.file_name().is_some_and(|name| name == task_id)
-            && path.join(TASK_EVENTS_FILE_NAME).is_file()
-        {
-            return Some(path);
-        }
-        if let Some(found) = bundle_dir(&path, task_id) {
-            return Some(found);
-        }
-    }
-    None
+pub(super) fn bundle_dir(fixture: &Fixture, task_id: &str) -> PathBuf {
+    let partition = fixture.runtime.workspace_id().unwrap();
+    orbit_core::test_support::fixture_store::maintenance::task_registry::task_workspaces_dir(
+        &fixture.global,
+    )
+    .join(partition)
+    .join(task_id)
 }
 
 /// Append one history row to a disposable fixture task, as a lifecycle writer
@@ -145,8 +136,7 @@ pub(super) fn append(
     note: Option<&str>,
     to_status: Option<TaskStatus>,
 ) {
-    let dir = bundle_dir(fixture.path("").as_path(), task_id).expect("fixture task bundle");
-    let path = dir.join(TASK_EVENTS_FILE_NAME);
+    let path = bundle_dir(fixture, task_id).join(TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&path).unwrap().lines().count();
     let row = TaskEventRowV2 {
         schema_version: TASK_ARTIFACT_SCHEMA_VERSION,
@@ -159,6 +149,8 @@ pub(super) fn append(
         to_status,
         operation_id: None,
         decision: None,
+        surface: None,
+        caller: None,
     };
     let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
     writeln!(file, "{}", serde_json::to_string(&row).unwrap()).unwrap();
@@ -257,8 +249,8 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
     isolated(
         "agents::implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cost",
         || {
-            use orbit_core::InvocationInsertParams;
-            use orbit_core::application::agents::{AgentQuery, agent_detail, agent_scorecard};
+            use orbit_core::app::agent::{AgentQuery, agent_detail, agent_scorecard};
+            use orbit_core::test_support::fixture_store::InvocationInsertParams;
             use orbit_types::telemetry::InvocationTrace;
             let fixture = Fixture::new();
             let now = Utc::now();
@@ -318,19 +310,21 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
                                 .runtime
                                 .sqlite_store()
                                 .unwrap()
-                                .begin_agent_execution(
-                                    fixture.runtime.stores().jobs().workspace_id(),
-                                    &run,
-                                    "implement_one",
-                                    "codex",
-                                    Some(&model),
-                                    &orbit_types::telemetry::AgentExecutionIdentity {
-                                        crew: Some("crew".into()),
-                                        reasoning_effort: (index == 0).then_some(
-                                            orbit_types::identity::ReasoningEffort::High,
-                                        ),
-                                    },
-                                )
+                                .write(|tx| {
+                                    tx.invocation().insert_agent_execution(
+                                        fixture.runtime.stores().jobs().workspace_id(),
+                                        &run,
+                                        "implement_one",
+                                        "codex",
+                                        Some(&model),
+                                        &orbit_types::telemetry::AgentExecutionIdentity {
+                                            crew: Some("crew".into()),
+                                            reasoning_effort: (index == 0).then_some(
+                                                orbit_types::identity::ReasoningEffort::High,
+                                            ),
+                                        },
+                                    )
+                                })
                                 .unwrap(),
                         ),
                         job_run_id: run,
@@ -349,7 +343,7 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
                 ids.push(id);
             }
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
-            let facts = fixture.runtime.agent_scan().unwrap();
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let card = agent_scorecard(
                 &facts,
                 AgentRole::Implementers,
@@ -404,19 +398,21 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
                             .runtime
                             .sqlite_store()
                             .unwrap()
-                            .begin_agent_execution(
-                                fixture.runtime.stores().jobs().workspace_id(),
-                                "jrun-model-0",
-                                "implement_one",
-                                "codex",
-                                Some("model-0"),
-                                &orbit_types::telemetry::AgentExecutionIdentity {
-                                    crew: Some("crew".into()),
-                                    reasoning_effort: Some(
-                                        orbit_types::identity::ReasoningEffort::Xhigh,
-                                    ),
-                                },
-                            )
+                            .write(|tx| {
+                                tx.invocation().insert_agent_execution(
+                                    fixture.runtime.stores().jobs().workspace_id(),
+                                    "jrun-model-0",
+                                    "implement_one",
+                                    "codex",
+                                    Some("model-0"),
+                                    &orbit_types::telemetry::AgentExecutionIdentity {
+                                        crew: Some("crew".into()),
+                                        reasoning_effort: Some(
+                                            orbit_types::identity::ReasoningEffort::Xhigh,
+                                        ),
+                                    },
+                                )
+                            })
                             .unwrap(),
                     ),
                     job_run_id: "jrun-model-0".into(),
@@ -432,7 +428,7 @@ fn implementers_report_cost_duration_tiers_and_first_reviews_without_scoring_cos
                     },
                 })
                 .unwrap();
-            let next_facts = fixture.runtime.agent_scan().unwrap();
+            let next_facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let detail = agent_detail(
                 &next_facts,
                 AgentRole::Implementers,
@@ -485,8 +481,8 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
     isolated(
         "agents::implementers_report_cost_coverage_without_averaging_priced_attempts",
         || {
-            use orbit_core::InvocationInsertParams;
-            use orbit_core::application::agents::{AgentQuery, agent_detail, agent_scorecard};
+            use orbit_core::app::agent::{AgentQuery, agent_detail, agent_scorecard};
+            use orbit_core::test_support::fixture_store::InvocationInsertParams;
             use orbit_types::telemetry::InvocationTrace;
             let fixture = Fixture::new();
             let now = Utc::now();
@@ -619,7 +615,7 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
             priced_cost(&fixture, "jrun-zero", 0.0, &zero);
 
             let query = AgentQuery::parse(Some("30d"), Some(1)).unwrap();
-            let facts = fixture.runtime.agent_scan().unwrap();
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let card = agent_scorecard(
                 &facts,
                 AgentRole::Implementers,
@@ -708,7 +704,7 @@ fn implementers_report_cost_coverage_without_averaging_priced_attempts() {
                 unpriced_task.as_deref().unwrap(),
             );
             let next = agent_scorecard(
-                &fixture.runtime.agent_scan().unwrap(),
+                &orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap(),
                 AgentRole::Implementers,
                 &query,
                 std::time::Duration::ZERO,
@@ -745,8 +741,8 @@ fn implementer_counts_default_to_managed_tasks_and_show_interactive_work_per_cre
     isolated(
         "agents::implementer_counts_default_to_managed_tasks_and_show_interactive_work_per_crew",
         || {
-            use orbit_core::InvocationInsertParams;
-            use orbit_core::application::agents::{AgentQuery, agent_scorecard};
+            use orbit_core::app::agent::{AgentQuery, agent_scorecard};
+            use orbit_core::test_support::fixture_store::InvocationInsertParams;
             use orbit_types::telemetry::InvocationTrace;
             let fixture = Fixture::new();
             let now = Utc::now();
@@ -858,7 +854,7 @@ fn implementer_counts_default_to_managed_tasks_and_show_interactive_work_per_cre
                 Some(TaskStatus::InProgress),
             );
 
-            let facts = fixture.runtime.agent_scan().unwrap();
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let row = |execution: Option<&str>| {
                 let query = AgentQuery::parse(Some("30d"), Some(1))
                     .unwrap()
@@ -1237,16 +1233,15 @@ fn agent_scorecards_attribute_each_problem_once_and_serve_selections_from_one_sc
                 RegressionEscape::Nondeterministic,
             );
 
-            let query =
-                orbit_core::application::agents::AgentQuery::parse(Some("30d"), Some(1)).unwrap();
-            let before_no_test = fixture.runtime.agent_scan().unwrap();
-            let implemented_before = orbit_core::application::agents::agent_scorecard(
+            let query = orbit_core::app::agent::AgentQuery::parse(Some("30d"), Some(1)).unwrap();
+            let before_no_test = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
+            let implemented_before = orbit_core::app::agent::agent_scorecard(
                 &before_no_test,
                 AgentRole::Implementers,
                 &query,
                 std::time::Duration::ZERO,
             );
-            let strip_before = orbit_core::application::agents::agent_attribution(
+            let strip_before = orbit_core::app::agent::agent_attribution(
                 &before_no_test,
                 &query,
                 std::time::Duration::ZERO,
@@ -1260,7 +1255,7 @@ fn agent_scorecards_attribute_each_problem_once_and_serve_selections_from_one_sc
             );
 
             // The runtime API: one owner per problem.
-            let facts = fixture.runtime.agent_scan().unwrap();
+            let facts = orbit_core::app::agent::agent_scan(&fixture.runtime).unwrap();
             let owner_of = |task: &str, problem: Problem| -> Vec<(Owner, Option<String>)> {
                 facts
                     .charges()
@@ -1375,7 +1370,7 @@ fn agent_scorecards_attribute_each_problem_once_and_serve_selections_from_one_sc
                 "only the final run is credited"
             );
 
-            let implemented = orbit_core::application::agents::agent_scorecard(
+            let implemented = orbit_core::app::agent::agent_scorecard(
                 &facts,
                 AgentRole::Implementers,
                 &query,
@@ -1617,9 +1612,8 @@ fn count_windows_exclude_old_attempts_on_recently_commented_tasks() {
                         relations: vec![],
                     },
                 );
-                let path = bundle_dir(&fixture.path(""), &old)
-                    .unwrap()
-                    .join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
+                let path =
+                    bundle_dir(&fixture, &old).join(orbit_types::task::TASK_ENVELOPE_FILE_NAME);
                 let mut envelope: orbit_types::task::TaskEnvelopeV2 =
                     serde_yaml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
                 envelope.created_at = old_start - Duration::days(1);

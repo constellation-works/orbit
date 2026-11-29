@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::OrbitRuntime;
 use serde_json::{Value, json};
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
@@ -97,7 +97,7 @@ fn run_phase(root: &Path, phase: &str) {
 }
 
 fn seed_pilot_receipt(fx: &Fixture, task: &str) {
-    use orbit_store::contracts::{TaskArtifactUpdateParams, TaskHistoryUpdateParams};
+    use orbit_store::contract::{TaskArtifactUpdateParams, TaskHistoryUpdateParams};
     use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
     use orbit_types::task::{TaskArtifact, TaskComment};
     let registry = TaskRegistryStore::open(&task_registry_path(&fx.global)).unwrap();
@@ -195,6 +195,22 @@ fn fresh_processes_reuse_decision_proofs() {
                     .any(|request| request["id"] == spec["closed_request"]
                         && request["state"] == "answered")
             );
+            // The history listing is served from the closed projection: only
+            // the task with an open request is read again.
+            let history = counted(1, "closed history summary", || {
+                runtime
+                    .run_tool(
+                        "orbit.decision.list",
+                        json!({"state": "answered", "projection": "summary", "q": "closed option"}),
+                    )
+                    .unwrap()
+            });
+            assert_eq!(history["total"], 1, "{history}");
+            assert_eq!(
+                history["requests"][0]["id"], spec["closed_request"],
+                "{history}"
+            );
+            assert_eq!(history["requests"][0]["state"], "answered");
             let request = counted(1, "owner lookup", || {
                 runtime
                     .get_decision_request(spec["closed_request"].as_str().unwrap())

@@ -69,7 +69,7 @@ fn run_leaf(pair: &Pair, leaf: &str) -> Result<DispatchOutcome, orbit_engine::Di
     let audit_dir = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
     let audit = V2AuditWriter::with_disk_sinks(
         audit_dir.path(),
-        Arc::new(orbit_store::Store::open_in_memory().unwrap()),
+        orbit_store::Store::open_in_memory().unwrap(),
         "ws_test",
         leaf,
         "claude:fixture",
@@ -85,7 +85,7 @@ fn run_leaf(pair: &Pair, leaf: &str) -> Result<DispatchOutcome, orbit_engine::Di
         )
     };
     orbit_engine::activity_job::cli_runner::run_cli_backend(
-        &pair.follower,
+        &orbit_core::test_support::EngineHost::new(&pair.follower),
         &spec,
         "auth_fixture_leaf",
         leaf,
@@ -275,8 +275,7 @@ fn auth_probe_backoff_recovery_fixture(binary: &str) {
     assert!(recovery.recovered_at.is_some());
     assert_eq!(recovery.recovery_source.as_deref(), Some("auth_probe"));
     assert!(
-        pair.follower
-            .pull_drain_crew_window(&drain)
+        orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
             .unwrap()
             .unwrap()
             .auth_exclusions
@@ -361,11 +360,10 @@ fn only_declared_auth_exclusions_probe_and_timeout_keeps_them_excluded() {
             "{diagnostic}"
         );
         if expect_probe {
-            let window = pair
-                .follower
-                .pull_drain_crew_window(&drain)
-                .unwrap()
-                .unwrap();
+            let window =
+                orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
+                    .unwrap()
+                    .unwrap();
             assert_eq!(window.auth_exclusions.len(), 1);
             assert_eq!(window.auth_exclusions[0].attempts, 1);
             assert!(window.auth_exclusions[0].next_probe_at.unwrap() > Utc::now());

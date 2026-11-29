@@ -11,7 +11,8 @@ use std::path::Path;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{
     LIGHT_DELIVERY_TAGS, LightDeliveryDecision, LightDeliveryReplayKey,
     RecordedLightDeliveryDecision, Task, TaskHistoryEntry,
@@ -19,7 +20,44 @@ use orbit_types::task::{
 use orbit_types::workflow::handoff::HandoffCandidate;
 
 use crate::OrbitRuntime;
+use crate::application::contracts::EngineHostPort;
 use crate::application::task::TaskJobPort;
+
+impl OrbitRuntime {
+    /// This owner's light-delivery decisions for a claimed `task_id`'s
+    /// handed-off candidate, judged in its own checkout against its own
+    /// allow-list [ORB-16855]. A candidate that changes nothing, or a task
+    /// that carries neither tag, has none.
+    pub(crate) fn owner_light_delivery(
+        &self,
+        task_id: &str,
+        candidate: &HandoffCandidate,
+    ) -> Result<Vec<LightDeliveryDecision>, OrbitError> {
+        if candidate.candidate.commit == candidate.base.commit {
+            return Ok(Vec::new());
+        }
+        let tasks = [self.get_task(task_id)?];
+        let mut decisions = Vec::new();
+        for tag in LIGHT_DELIVERY_TAGS {
+            decisions.extend(light_delivery_decision(
+                self,
+                &self.paths().repo_root,
+                &candidate.base.commit,
+                &candidate.candidate.commit,
+                &tasks,
+                tag,
+            )?);
+        }
+        decisions.extend(review_skip_decisions(
+            self,
+            &self.paths().repo_root,
+            &candidate.base.commit,
+            &candidate.candidate.commit,
+            &tasks,
+        )?);
+        Ok(decisions)
+    }
+}
 
 /// This host's mapped review-skip decisions for the candidate `head` on
 /// `base`: one per `workflow.review_skip_tags` tag at least one of
@@ -43,7 +81,13 @@ pub(crate) fn review_skip_decisions(
             continue;
         }
         decisions.extend(orbit_engine::review_skip_decision(
-            runtime, workspace, base, head, &task_ids, tag, profile,
+            &runtime.engine_host(),
+            workspace,
+            base,
+            head,
+            &task_ids,
+            tag,
+            profile,
         )?);
     }
     Ok(decisions)
@@ -63,6 +107,7 @@ pub(crate) fn light_delivery_decision(
         return Ok(None);
     }
     let judgement = orbit_engine::judge_light_delivery(
+        runtime.env(),
         workspace,
         base,
         head,
@@ -105,14 +150,14 @@ pub(crate) fn record_light_delivery(
     task_ids: &[String],
     decision: &LightDeliveryDecision,
 ) -> Result<(), OrbitError> {
-    if runtime.worker_invocation().is_some() {
+    if runtime.stored().task().held_by_owner() {
         return Ok(());
     }
     for task_id in task_ids {
         if records_light_delivery(&runtime.get_task_history(task_id)?, decision) {
             continue;
         }
-        runtime.apply_task_automation_update(
+        runtime.engine_host().apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
                 append_history: vec![light_delivery_history_entry(decision)],
@@ -121,40 +166,4 @@ pub(crate) fn record_light_delivery(
         )?;
     }
     Ok(())
-}
-
-impl OrbitRuntime {
-    /// This owner's light-delivery decisions for a claimed `task_id`'s
-    /// handed-off candidate, judged in its own checkout against its own
-    /// allow-list [ORB-16855]. A candidate that changes nothing, or a task
-    /// that carries neither tag, has none.
-    pub(crate) fn owner_light_delivery(
-        &self,
-        task_id: &str,
-        candidate: &HandoffCandidate,
-    ) -> Result<Vec<LightDeliveryDecision>, OrbitError> {
-        if candidate.candidate.commit == candidate.base.commit {
-            return Ok(Vec::new());
-        }
-        let tasks = [self.get_task(task_id)?];
-        let mut decisions = Vec::new();
-        for tag in LIGHT_DELIVERY_TAGS {
-            decisions.extend(light_delivery_decision(
-                self,
-                &self.paths().repo_root,
-                &candidate.base.commit,
-                &candidate.candidate.commit,
-                &tasks,
-                tag,
-            )?);
-        }
-        decisions.extend(review_skip_decisions(
-            self,
-            &self.paths().repo_root,
-            &candidate.base.commit,
-            &candidate.candidate.commit,
-            &tasks,
-        )?);
-        Ok(decisions)
-    }
 }

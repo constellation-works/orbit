@@ -4,7 +4,7 @@
 //!
 //! `claim_validate` and `candidate_validate` share this runner, so they see the
 //! same shell, environment, timeout, output capture and failure text. The
-//! environment is [`RuntimeHost::validation_subprocess_environment`]: PATH
+//! environment is [`crate::HostEnvironment::validation_subprocess_environment`]: PATH
 //! and toolchain locators from the owner's login shell (or configuration)
 //! over the allowlisted agent environment. Which source decided PATH is
 //! recorded on every run.
@@ -69,7 +69,7 @@ use orbit_exec::{
     run_process_supervised,
 };
 use orbit_types::workflow::{
-    BaselineRedFailures, HOST_TEST_DEFERRED_PREFIX, HostEvidenceRefusal, HostSandboxCommand,
+    HOST_TEST_DEFERRED_PREFIX, HostEvidenceRefusal, HostSandboxCommand,
     RequiredValidationFailureKind, SEATBELT_DEFERRAL_PREFIX, VALIDATION_ENVIRONMENT_MARKER,
     judge_host_test_output,
 };
@@ -77,38 +77,26 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::context::{RuntimeHost, default_python_cache_prefix};
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment, default_python_cache_prefix};
 
 use super::super::base::claim::{failure_identities, normalize_output};
-use super::super::baseline::diagnostic;
 use super::super::build_output::bind_host_output;
 pub(in crate::executor::automation::vcs) use super::capture::capture;
+use crate::executor::automation::vcs::baseline::{diagnostic, hold_failures};
 
-/// The file a required command may write its [`ValidationSummary`] to.
-pub(crate) const VALIDATION_SUMMARY_ENV: &str = "ORBIT_VALIDATION_SUMMARY";
 /// A selection, as a candidate run's summary reported it, that the command
 /// must test instead of choosing its own.
-pub(crate) const VALIDATION_SELECTION_ENV: &str = "ORBIT_VALIDATION_SELECTION";
+pub(crate) use orbit_common::env_vars::ORBIT_VALIDATION_SELECTION as VALIDATION_SELECTION_ENV;
+/// The file a required command may write its [`ValidationSummary`] to.
+pub(crate) use orbit_common::env_vars::ORBIT_VALIDATION_SUMMARY as VALIDATION_SUMMARY_ENV;
+
 /// Ceiling for one required validation command. Long enough for a real
 /// repository check suite, short enough that a wedged command settles the
 /// step instead of holding it open indefinitely.
 pub(in crate::executor::automation::vcs) const VALIDATION_TIMEOUT_MS: u64 = 45 * 60 * 1000;
+
 /// Diagnostic messages carry summaries and artifact references, never logs.
 pub(in crate::executor::automation::vcs) const MAX_VALIDATION_MESSAGE_BYTES: usize = 16 * 1024;
-
-/// Bound a diagnostic field on a UTF-8 boundary, leaving room for evidence.
-pub(in crate::executor::automation::vcs) fn bounded_validation_text(
-    text: &str,
-    limit: usize,
-) -> String {
-    if text.len() <= limit {
-        return text.to_string();
-    }
-    format!(
-        "{}…",
-        &text[..floor_char_boundary(text, limit.saturating_sub(3))]
-    )
-}
 
 /// The line a failed run's captured output ends with, naming the `PATH` it
 /// ran under so a missing tool can be diagnosed.
@@ -228,16 +216,20 @@ impl RequiredCommandRun {
     ) -> OrbitError {
         let summary = self.failure_summary(candidate, baseline, logs);
         if let Some(cause) = &self.infrastructure_failure {
+            let cause = orbit_types::workflow::neutralize_control_plane_markers(cause);
             return OrbitError::Execution(format!(
                 "{VALIDATION_ENVIRONMENT_MARKER} {summary} Stopped: {}.{} The candidate was not \
                  judged.",
-                bounded_validation_text(cause, 1024),
+                bounded_validation_text(&cause, 1024),
                 self.first_failure
                     .as_deref()
-                    .map_or_else(String::new, |first| format!(
-                        " First failure before the stop: {}",
-                        bounded_validation_text(first, 1024)
-                    )),
+                    .map_or_else(String::new, |first| {
+                        let first = orbit_types::workflow::neutralize_control_plane_markers(first);
+                        format!(
+                            " First failure before the stop: {}",
+                            bounded_validation_text(&first, 1024)
+                        )
+                    }),
             ));
         }
         let Some(missing) = &self.missing_tool else {
@@ -245,6 +237,7 @@ impl RequiredCommandRun {
                 "{summary} The required validation did not pass."
             ));
         };
+        let evidence = orbit_types::workflow::neutralize_control_plane_markers(&missing.evidence);
         OrbitError::Execution(format!(
             "{VALIDATION_ENVIRONMENT_MARKER} {summary} {} the validation environment (source: {}, \
              Required validation PATH={}). The candidate was \
@@ -254,12 +247,15 @@ impl RequiredCommandRun {
                 || "a tool it runs is missing from".to_string(),
                 |tool| format!(
                     "required tool `{}` is missing from",
-                    bounded_validation_text(tool, 256)
+                    bounded_validation_text(
+                        &orbit_types::workflow::neutralize_control_plane_markers(tool),
+                        256
+                    )
                 )
             ),
             self.environment.source.as_str(),
             self.environment.path().unwrap_or("<unset>"),
-            bounded_validation_text(&missing.evidence, 1024),
+            bounded_validation_text(&evidence, 1024),
         ))
     }
 
@@ -271,18 +267,20 @@ impl RequiredCommandRun {
         baseline: &str,
         logs: &str,
     ) -> String {
-        let failures = BaselineRedFailures::new(self.failures.iter().cloned(), "")
+        let failures = hold_failures(self.failures.iter().cloned(), &self.output)
             .describe()
             .unwrap_or_else(|| "no failing test named".to_string());
+        let command = orbit_types::workflow::neutralize_control_plane_markers(&self.command);
+        let baseline = orbit_types::workflow::neutralize_control_plane_markers(baseline);
         format!(
             "required validation '{}' on candidate {} (exit {}{}; {}). {} Base verdict: {}",
-            bounded_validation_text(&self.command, 4096),
+            bounded_validation_text(&command, 4096),
             bounded_validation_text(candidate, 128),
             self.exit_code,
             if self.timed_out { ", timed out" } else { "" },
             failures,
             bounded_validation_text(logs, 2048),
-            bounded_validation_text(baseline, 2048),
+            bounded_validation_text(&baseline, 2048),
         )
     }
 
@@ -320,7 +318,10 @@ impl RequiredCommandRun {
         &self,
         candidate: &str,
     ) -> Option<OrbitError> {
+        // The notice is the command's own output: neutralize it so a quoted
+        // control-plane marker cannot classify this refusal.
         let notice = self.deferred_notice.as_ref().filter(|_| self.passed)?;
+        let notice = orbit_types::workflow::neutralize_control_plane_markers(notice);
         Some(OrbitError::Execution(format!(
             "{VALIDATION_ENVIRONMENT_MARKER} required validation '{}' exited zero on candidate \
              {candidate} but deferred a sandbox-confined path, so it never ran before delivery \
@@ -405,6 +406,20 @@ impl RequiredCommandRun {
     }
 }
 
+/// Bound a diagnostic field on a UTF-8 boundary, leaving room for evidence.
+pub(in crate::executor::automation::vcs) fn bounded_validation_text(
+    text: &str,
+    limit: usize,
+) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    format!(
+        "{}…",
+        &text[..floor_char_boundary(text, limit.saturating_sub(3))]
+    )
+}
+
 /// The recorded shape of a resolved validation environment: its source, PATH
 /// and login-shell outcome.
 pub(crate) fn environment_record(environment: &ValidationEnvironment) -> Value {
@@ -435,7 +450,9 @@ pub(crate) fn environment_record(environment: &ValidationEnvironment) -> Value {
 /// [`VALIDATION_TIMEOUT_MS`]).
 /// With configured output bindings, `workspace_path` must belong to a primary
 /// Git checkout for managed host output isolation.
-pub(in crate::executor::automation::vcs) fn run_required_command<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn run_required_command<
+    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     workspace_path: &Path,
     command: &str,
@@ -450,8 +467,9 @@ pub(in crate::executor::automation::vcs) fn run_required_command<H: RuntimeHost 
             "owner required validation contains an empty command".to_string(),
         ));
     }
+    let process_env = host.process_env();
     let mut environment = host.validation_subprocess_environment();
-    bind_host_output(&mut environment, workspace_path)?;
+    bind_host_output(&process_env, &mut environment, workspace_path)?;
     let validation_path = environment
         .path()
         .unwrap_or("<unset; /bin/sh uses its default search path>")
@@ -518,6 +536,7 @@ pub(in crate::executor::automation::vcs) fn run_required_command<H: RuntimeHost 
     ));
     let setup_ms = started.elapsed().as_millis();
     let supervised = run_process_supervised(
+        &process_env,
         &ExecRequest {
             program: "/bin/sh".to_string(),
             args: vec!["-c".to_string(), command.to_string()],
@@ -633,8 +652,8 @@ pub(in crate::executor::automation::vcs) fn run_required_command<H: RuntimeHost 
         network_retries: 0,
         network_evidence: None,
         summary,
-        diagnostic_fingerprint,
         failures,
+        diagnostic_fingerprint,
         timeout_ms,
         timing,
     })

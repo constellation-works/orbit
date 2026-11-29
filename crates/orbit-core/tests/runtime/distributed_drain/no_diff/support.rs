@@ -5,17 +5,27 @@
 //! `task_artifacts`.
 use super::super::claimed_review::ToOwner;
 use super::super::*;
+use orbit_engine::{Dispatch, ReviewGate, RunLifecycle};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::handoff::already_landed_scope;
 
 pub(crate) const CHECK: &str = "git diff --exit-code";
+
+/// The hosts a clean-leaf fixture runs on: the follower's extra config and
+/// each side's host OS, when the case pins one.
+pub(crate) struct FixtureHosts<'a> {
+    pub(crate) follower_config: &'a str,
+    pub(crate) owner_os: Option<orbit_types::task::HostOs>,
+    pub(crate) follower_os: Option<orbit_types::task::HostOs>,
+}
+
 pub(crate) fn engine_action(
     host: &OrbitRuntime,
     action: &str,
     input: &Value,
 ) -> Result<Value, OrbitError> {
     orbit_engine::execute_deterministic_action(
-        host,
+        &orbit_core::test_support::EngineHost::new(host),
         action,
         &json!({}),
         input,
@@ -54,10 +64,12 @@ impl GateOn {
 impl Gate {
     pub(crate) fn new() -> Self {
         let dir = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let script = dir.path().join("affected-gate.sh");
+        let runs = dir.path().join("affected-gate.runs");
         let gate = Self {
-            script: dir.path().join("affected-gate.sh"),
-            runs: dir.path().join("affected-gate.runs"),
             _dir: dir,
+            script,
+            runs,
         };
         gate.executes(3);
         gate
@@ -131,11 +143,14 @@ impl RedCheck {
 
     pub(crate) fn new() -> Self {
         let dir = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let script = dir.path().join("red-check.sh");
+        let passes = dir.path().join("passes");
+        let runs = dir.path().join("runs");
         let check = Self {
-            script: dir.path().join("red-check.sh"),
-            passes: dir.path().join("passes"),
-            runs: dir.path().join("runs"),
             _dir: dir,
+            script,
+            passes,
+            runs,
         };
         std::fs::write(
             &check.script,
@@ -338,9 +353,11 @@ impl CleanLeaf {
             },
             None,
             CHECK,
-            "",
-            None,
-            None,
+            FixtureHosts {
+                follower_config: "",
+                owner_os: None,
+                follower_os: None,
+            },
         )
     }
 
@@ -419,9 +436,11 @@ impl CleanLeaf {
             report.into(),
             gated,
             CHECK,
-            "",
-            None,
-            None,
+            FixtureHosts {
+                follower_config: "",
+                owner_os: None,
+                follower_os: None,
+            },
         )
     }
 
@@ -445,9 +464,11 @@ impl CleanLeaf {
             true.into(),
             None,
             &red.command(),
-            "",
-            owner,
-            follower,
+            FixtureHosts {
+                follower_config: "",
+                owner_os: owner,
+                follower_os: follower,
+            },
         )
     }
 
@@ -469,9 +490,11 @@ impl CleanLeaf {
             },
             Some(GateOn::Both),
             &check.command(),
-            "",
-            None,
-            None,
+            FixtureHosts {
+                follower_config: "",
+                owner_os: None,
+                follower_os: None,
+            },
         )
     }
 
@@ -487,15 +510,56 @@ impl CleanLeaf {
             true.into(),
             None,
             CHECK,
-            &replay.config(),
-            None,
-            None,
+            FixtureHosts {
+                follower_config: &replay.config(),
+                owner_os: None,
+                follower_os: None,
+            },
         );
         fixture.input["implementation"]["already_resolved"] = json!({"selectors": selectors});
         fixture
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// A claimed clean base whose already-resolved selectors are the only
+    /// verifier evidence; there is no artifact-backed `no-diff.json` route.
+    #[cfg(unix)]
+    pub(crate) fn resolved_without_report(replay: &Replay, selectors: &[&str]) -> Self {
+        let mut fixture = Self::build_requiring(
+            false,
+            "done",
+            &[],
+            false.into(),
+            None,
+            CHECK,
+            FixtureHosts {
+                follower_config: &replay.config(),
+                owner_os: None,
+                follower_os: None,
+            },
+        );
+        fixture.input["implementation"]["already_resolved"] = json!({"selectors": selectors});
+        fixture
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn resolved_without_required_commands(replay: &Replay, selectors: &[&str]) -> Self {
+        let mut fixture = Self::build_requiring(
+            false,
+            "done",
+            &[],
+            false.into(),
+            None,
+            "",
+            FixtureHosts {
+                follower_config: &replay.config(),
+                owner_os: None,
+                follower_os: None,
+            },
+        );
+        fixture.input["implementation"]["already_resolved"] = json!({"selectors": selectors});
+        fixture
+    }
+
     pub(crate) fn build_requiring(
         already_landed: bool,
         completion: &str,
@@ -503,13 +567,24 @@ impl CleanLeaf {
         evidence: EvidenceSeed<'_>,
         gated: Option<GateOn>,
         required: &str,
-        follower_config: &str,
-        owner_os: Option<orbit_types::task::HostOs>,
-        follower_os: Option<orbit_types::task::HostOs>,
+        hosts: FixtureHosts<'_>,
     ) -> Self {
+        let FixtureHosts {
+            follower_config,
+            owner_os,
+            follower_os,
+        } = hosts;
         let config = format!(
             "[workflow]\ndistributed_completion = \"{completion}\"\nrequired_validation_commands = [\"{required}\"]\n[review]\nbefore_pr = true\n[operation]\nreview_crew = \"sol\"\n"
         );
+        let config = if required.is_empty() {
+            config.replace(
+                "required_validation_commands = [\"\"]",
+                "required_validation_commands = []",
+            )
+        } else {
+            config
+        };
         let gate = gated.map(|_| Gate::new());
         let naming = |named: bool| match (&gate, named) {
             (Some(gate), true) => config.replace(
@@ -625,8 +700,16 @@ impl CleanLeaf {
             }),
         );
         let report = if already_landed {
-            let task = RuntimeHost::get_task(&fixture.bound, &fixture.task).unwrap();
-            let comments = RuntimeHost::get_task_comments(&fixture.bound, &fixture.task).unwrap();
+            let task = RunLifecycle::get_task(
+                &orbit_core::test_support::EngineHost::new(&fixture.bound),
+                &fixture.task,
+            )
+            .unwrap();
+            let comments = RunLifecycle::get_task_comments(
+                &orbit_core::test_support::EngineHost::new(&fixture.bound),
+                &fixture.task,
+            )
+            .unwrap();
             json!({
                 "schema_version": 1, "task_id": fixture.task, "run_id": fixture.leaf,
                 "tested_head": fixture.base, "covering_commit": fixture.base,
@@ -681,9 +764,11 @@ impl CleanLeaf {
     }
 
     pub(crate) fn assert_bulk_evidence_exceeds_ceiling(&self) {
-        let error = RuntimeHost::get_task_artifacts(&self.bound, &self.task).expect_err(
-            "ORB-16120: former bulk evidence read must overflow the unchanged MCP ceiling",
-        );
+        let error = RunLifecycle::get_task_artifacts(
+            &orbit_core::test_support::EngineHost::new(&self.bound),
+            &self.task,
+        )
+        .expect_err("ORB-16120: former bulk evidence read must overflow the unchanged MCP ceiling");
         assert!(error.to_string().contains("67108864"), "{error}");
         self.evidence_reads.lock().unwrap().clear();
     }
@@ -728,14 +813,14 @@ impl CleanLeaf {
     }
 
     pub(crate) fn attach(&self, path: &str, value: Value) {
-        self.bound
+        orbit_core::test_support::EngineHost::new(&self.bound)
             .attach_claim_validation_log(path, serde_json::to_vec(&value).unwrap())
             .unwrap();
     }
 
     pub(crate) fn action(&self, action: &str, input: &Value) -> Value {
         if action == "review_gate_admit" {
-            self.bound
+            orbit_core::test_support::EngineHost::new(&self.bound)
                 .run_deterministic(action, &json!({}), input, ToolContext::default())
                 .unwrap()
         } else {
@@ -750,7 +835,12 @@ impl CleanLeaf {
         assert!(
             matches!(
                 committed["decision"].as_str(),
-                Some("verified_no_diff" | "verified_already_landed" | "skipped_no_diff_expected")
+                Some(
+                    "verified_no_diff"
+                        | "verified_already_landed"
+                        | "verified_already_resolved"
+                        | "skipped_no_diff_expected"
+                )
             ),
             "{committed}"
         );
@@ -851,14 +941,21 @@ impl CleanLeaf {
         resume.record_step(2, JobRunState::Success, Some(committed), None);
         let audit = V2AuditWriter::with_disk_sinks(
             &self.pair.follower_repo.join(".orbit/tmp/pipeline-audit"),
-            self.bound.v2_audit_store().unwrap(),
+            self.bound.stores().host_store().clone(),
             self.bound.workspace_id().unwrap(),
             &self.leaf,
             "clean-leaf-fixture",
             Some(&self.pair.follower_repo),
         )
         .unwrap();
-        execute_job_with_resume(&job, input, &self.leaf, audit, &self.bound, Some(&resume))
+        execute_job_with_resume(
+            &job,
+            input,
+            &self.leaf,
+            audit,
+            &orbit_core::test_support::EngineHost::new(&self.bound),
+            Some(&resume),
+        )
     }
 
     pub(crate) fn settle(&self, handoff: &TaskHandoff) -> Result<Value, OrbitError> {
@@ -998,15 +1095,23 @@ pub(crate) fn admit(
         active: None,
         stall: None,
     };
-    let store = owner.automation_store().unwrap();
-    assert!(store.automation_initialize(&baseline).unwrap());
+    let store = owner.sqlite_store().unwrap();
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::initialize(tx, &baseline))
+            .unwrap()
+    );
     let mut admitted = baseline.clone();
     admitted.generation = 1;
     admitted.observed = attempt.batch.through_inclusive.clone();
     admitted.pending_commits = attempt.batch.commits.clone();
     admitted.pending = attempt.batch.deliveries.clone();
     admitted.active = Some(attempt.clone());
-    assert!(store.automation_commit(&baseline, &admitted, None).unwrap());
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &baseline, &admitted, None))
+            .unwrap()
+    );
 }
 /// The one file named `name` under `root`.
 pub(crate) fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
@@ -1095,7 +1200,11 @@ impl CleanLeaf {
 
     /// The commands the owner holds a passing log for.
     pub(crate) fn owner_validated_commands(&self, handoff: &TaskHandoff) -> Vec<String> {
-        let artifacts = RuntimeHost::get_task_artifacts(&self.pair.wire.owner, &self.task).unwrap();
+        let artifacts = RunLifecycle::get_task_artifacts(
+            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
+            &self.task,
+        )
+        .unwrap();
         handoff
             .validation
             .iter()
@@ -1118,7 +1227,11 @@ impl CleanLeaf {
             self.pair.admission(&self.leaf).settlement.is_none(),
             "a refused leaf records no handoff"
         );
-        let artifacts = RuntimeHost::get_task_artifacts(&self.pair.wire.owner, &self.task).unwrap();
+        let artifacts = RunLifecycle::get_task_artifacts(
+            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
+            &self.task,
+        )
+        .unwrap();
         let logs = artifacts
             .iter()
             .filter(|artifact| artifact.path.starts_with("validation/"))
@@ -1195,11 +1308,14 @@ impl Replay {
     pub(crate) fn new() -> Self {
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+        let bin = dir.path().join("bin");
+        let script = dir.path().join("replay.sh");
+        let runs = dir.path().join("replay.runs");
         let replay = Self {
-            bin: dir.path().join("bin"),
-            script: dir.path().join("replay.sh"),
-            runs: dir.path().join("replay.runs"),
             _dir: dir,
+            bin,
+            script,
+            runs,
         };
         std::fs::create_dir_all(&replay.bin).unwrap();
         let cargo = replay.bin.join("cargo");
@@ -1281,10 +1397,7 @@ impl CleanLeaf {
         &self,
         handoff: &TaskHandoff,
     ) -> orbit_types::workflow::handoff::AcceptedHandoff {
-        self.pair
-            .wire
-            .owner
-            .accepted_task_handoff(&handoff.claim_id)
+        orbit_core::app::review::accepted_task_handoff(&self.pair.wire.owner, &handoff.claim_id)
             .unwrap()
     }
 
@@ -1321,6 +1434,10 @@ impl CleanLeaf {
 
     /// Every artifact the owner holds for this leaf's task.
     pub(crate) fn owner_artifacts(&self) -> Vec<TaskArtifact> {
-        RuntimeHost::get_task_artifacts(&self.pair.wire.owner, &self.task).unwrap()
+        RunLifecycle::get_task_artifacts(
+            &orbit_core::test_support::EngineHost::new(&self.pair.wire.owner),
+            &self.task,
+        )
+        .unwrap()
     }
 }

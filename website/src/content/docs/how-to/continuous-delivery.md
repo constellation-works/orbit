@@ -29,7 +29,7 @@ The `task-pilot` routine ships enabled and pilots eligible new tasks on the
 [host scheduler clock](/how-to/recurring-work/). To pilot now:
 
 - **Agent:** ask your agent to pilot the proposed tasks.
-- **Dashboard:** in **Automation → Jobs**, click **Run ▸** on
+- **Dashboard:** in **Jobs › Catalogue**, click **Run ▸** on
   `task_pilot_pipeline`.
 - **CLI:**
 
@@ -242,6 +242,12 @@ A submitted run is not a delivered task; check the task itself.
 check fails or the branch conflicts with its base. It is off by default and
 never merges; add `--complete` to also merge and finish tasks.
 
+A later `--auto-fix` window can also repair a pull request from an earlier
+delivery that ended in `review`, once no run is watching that task. It does so
+when a required check fails or the branch conflicts, and only while the pull
+request still carries the commit that delivery published, or an Orbit-audited
+clean refresh of that commit. A commit moved some other way is left alone.
+
 ```bash
 orbit run auto --for 4h --auto-fix
 orbit run auto --for 4h --auto-fix --complete
@@ -331,7 +337,7 @@ admitted under. Other workspaces and jobs are untouched, and stopping twice
 does nothing. `--stop` cannot be combined with the flags that start a drain.
 
 **Cancel work in flight.** Cancel each child you want to abandon: open it in
-**Jobs** and click **cancel**, or:
+**Jobs** and click **Cancel**, or:
 
 ```bash
 orbit run trace "$AUTO_RUN_ID"                  # find the child run IDs
@@ -431,7 +437,7 @@ on the decision card until you dismiss it or it expires.
 
 A run stuck `pending` with no live worker still holds its task reservations.
 Cancel it in **Jobs** or with `orbit run cancel "$RUN_ID" --confirm`. The
-[stuck job runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/stuck-job-runs.md)
+[stuck job runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md)
 explains how to tell a stuck run from a slow one.
 
 ### Repair a cancelled owner-local published PR
@@ -478,7 +484,7 @@ claim, add its `claim_token` as a top-level field in both requests.
 
 The new run continues the saved candidate, reruns your required validation,
 and stops at `review` with auto-fix off. The
-[stuck job runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/stuck-job-runs.md)
+[stuck job runs runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md)
 covers refusals and edge cases.
 
 ## 8. Clean up and keep the record
@@ -504,3 +510,52 @@ A delivery window changes a lot of task state. To snapshot it somewhere you
 can restore from, see [Publish and restore tasks](/how-to/task-publication/).
 To operate across hosts, see
 [federated MCP setup](/how-to/mcp-integration/#register-the-federated-mux).
+
+## Standing drain
+
+A standing drain can keep an authorized backlog moving without someone
+restarting each window. It is opt-in: `workflow.standing_drain.enabled` defaults
+to `false`, and enabling it is an operator decision. When enabled, the owner
+host's clock may submit one bounded drain on each tick. A replica never submits
+keeper drains.
+
+### Start and pause drain intent
+
+A hand start records the workspace's drain intent as `on`: run `orbit run auto`,
+click **Drain → Start** in the dashboard, or call MCP `orbit.workflow` `auto`.
+A hand stop records it as `paused`: run `orbit run auto --stop` or click
+**Stop** in the dashboard. The keeper does not resume a pause; start a drain by
+hand to set intent back to `on`. If no one has started a drain, intent is `off`
+and the keeper leaves it alone. A window ending or a drain crashing leaves
+intent `on`.
+
+### What the keeper submits
+
+On each owner clock tick, the keeper submits only when it is enabled, intent is
+`on`, `backlog` or `proposed` work is waiting, no drain is pending or running,
+the newest drain is not held, the minimum interval has passed since that drain
+ended, and the crash breaker is closed. The drain still uses the normal
+admission rules. Its window and options come from these settings, not from the
+last hand-started drain:
+
+| Key | Default | Effect |
+|---|---|---|
+| `workflow.standing_drain.enabled` | `false` | Lets the owner's clock submit bounded drains. Enabling it is an operator decision. |
+| `workflow.standing_drain.window` | `"24h"` | Length of each drain window (`1m`–`24h`). |
+| `workflow.standing_drain.concurrency` | unset | Worker limit (`1`–`64`); unset uses the drain default of 5. |
+| `workflow.standing_drain.complete` | `false` | Marks shipped tasks `done`, like `orbit run auto --complete`. |
+| `workflow.standing_drain.approve_proposed` | `false` | Lets the drain approve `proposed` tasks that pass the task pilot. Enabling it is an operator decision. |
+| `workflow.standing_drain.auto_fix` | `false` | Lets the drain repair failed checks and conflicts on its pull requests. |
+| `workflow.standing_drain.min_resubmit_interval` | `"10m"` | Minimum time after the newest drain ends before another submission (`1m`–`24h`). |
+| `workflow.standing_drain.max_failed_resubmits` | `3` | Failure threshold for the crash breaker (`1`–`100`). |
+
+### Recover an open crash breaker
+
+The breaker opens when this many keeper drains fail or are interrupted within
+one hour of each other. Upgrade interruptions do not count. Once open, it stays
+open even after the failures are older than an hour; a person must start a
+drain by hand to close it. Check `orbit run readiness` and the owner's
+`standing-drain` row in `orbit doctor` for the keeper and breaker state. Resolve
+the failure, then start a drain by hand. `orbit attention` reports
+`drain_breaker_open` while the breaker is open, and `drain_paused` when the
+keeper is enabled, work waits, and intent has been paused for over 12 hours.

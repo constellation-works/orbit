@@ -8,12 +8,14 @@ use std::path::Path;
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::resident::{
-    ResidentChannelCaller, ResidentControlAction, ResidentControlParams,
+use orbit_core::app::resident::{
+    self, ResidentChannelCaller, ResidentControlAction, ResidentControlParams,
 };
 use orbit_core::application::task::{AgentDecisionRaise, TaskAddParams, TaskUpdateParams};
-use orbit_core::{ActorIdentity, OrbitRuntime};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::runtime::context::ActorIdentity;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::{
     DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, DecisionRiskTier, TaskArtifact,
     TaskComment, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
@@ -130,12 +132,9 @@ fn human_write_undoes_checkpoint_action_once() {
         run_id: "jrun-live".into(),
         expires_at: Utc::now() + Duration::hours(1),
     };
-    runtime
-        .set_resident_live_cycle(&id, None, Some(&live))
-        .unwrap();
+    resident::set_resident_live_cycle(&runtime, &id, None, Some(&live)).unwrap();
     let key = format!("resident:{id}:rcy-live:1");
-    runtime
-        .append_resident_checkpoint(
+    resident::append_resident_checkpoint(&runtime,
             &id,
             json!({"kind": "resident.checkpoint", "schema": 1, "mandate": id,
                 "cycle": "rcy-live", "run_id": "jrun-live", "crew": "sol",
@@ -153,9 +152,7 @@ fn human_write_undoes_checkpoint_action_once() {
             None,
         )
         .unwrap();
-    runtime
-        .set_resident_live_cycle(&id, Some("rcy-live"), None)
-        .unwrap();
+    resident::set_resident_live_cycle(&runtime, &id, Some("rcy-live"), None).unwrap();
 
     let before = metrics(&runtime, json!({"mandate": id}));
     assert_eq!(before["mandates"][0]["reversals"]["total"], 2, "{before}");
@@ -312,7 +309,7 @@ fn closed_interactive_baseline_bounds_related_task_events_to_active_span() {
         "During the baseline?",
     );
 
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &baseline_id,
             TaskAutomationUpdate {
@@ -711,7 +708,7 @@ fn baseline_reads_references_in_another_workspace() {
 }
 
 fn append_history(runtime: &OrbitRuntime, task_id: &str, entries: Vec<TaskHistoryEntry>) {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -729,7 +726,7 @@ fn append_comment(
     by: &str,
     message: &str,
 ) {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .apply_task_automation_update(
             task_id,
             TaskAutomationUpdate {
@@ -769,6 +766,8 @@ fn seed_cycle_grant(runtime: &OrbitRuntime, mandate_id: &str, at: DateTime<Utc>,
             to_status: None,
             operation_id: None,
             decision: None,
+            surface: None,
+            caller: None,
         }],
     );
 }
@@ -792,6 +791,8 @@ fn seed_stop(runtime: &OrbitRuntime, mandate_id: &str, at: DateTime<Utc>) {
             to_status: None,
             operation_id: None,
             decision: None,
+            surface: None,
+            caller: None,
         }],
     );
 }
@@ -935,7 +936,7 @@ fn ended_mandate_bounds_active_days_by_its_end() {
     // Assignment closed via Review 6d ago (activated 8d ago -> 2 active days).
     let (closed_id, _) = mandate_with_watched(&runtime);
     seed_cycle_grant(&runtime, &closed_id, now - Duration::days(8), "rcy-rev");
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &closed_id,
             TaskAutomationUpdate {
@@ -949,6 +950,8 @@ fn ended_mandate_bounds_active_days_by_its_end() {
                     to_status: Some(TaskStatus::Review),
                     operation_id: None,
                     decision: None,
+                    surface: None,
+                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -1037,18 +1040,18 @@ fn interventions_and_escalations_outside_active_span_are_excluded() {
             "human:daniel".into(),
         )
         .unwrap();
-    runtime
-        .control_resident(
-            &ResidentChannelCaller::default(),
-            ResidentControlParams {
-                task_id: live_id.clone(),
-                action: ResidentControlAction::Stop,
-                reason: "done".into(),
-                status_request: false,
-                by_session: None,
-            },
-        )
-        .unwrap();
+    resident::control_resident(
+        &runtime,
+        &ResidentChannelCaller::default(),
+        ResidentControlParams {
+            task_id: live_id.clone(),
+            action: ResidentControlAction::Stop,
+            reason: "done".into(),
+            status_request: false,
+            by_session: None,
+        },
+    )
+    .unwrap();
     runtime
         .update_task_as_human(
             &live_watched,
@@ -1174,18 +1177,18 @@ fn custom_human_actor_control_counts_but_agent_and_system_controls_do_not() {
 }
 
 fn resident_control_write(runtime: &OrbitRuntime, task_id: &str, action: ResidentControlAction) {
-    runtime
-        .control_resident(
-            &ResidentChannelCaller::default(),
-            ResidentControlParams {
-                task_id: task_id.into(),
-                action,
-                reason: "manual check".into(),
-                status_request: false,
-                by_session: None,
-            },
-        )
-        .unwrap();
+    resident::control_resident(
+        runtime,
+        &ResidentChannelCaller::default(),
+        ResidentControlParams {
+            task_id: task_id.into(),
+            action,
+            reason: "manual check".into(),
+            status_request: false,
+            by_session: None,
+        },
+    )
+    .unwrap();
 }
 
 /// The entry the clock writes when a mandate deadline passes, inside the
@@ -1209,6 +1212,8 @@ fn seed_clock_stop(runtime: &OrbitRuntime, mandate_id: &str, at: DateTime<Utc>) 
             to_status: None,
             operation_id: None,
             decision: None,
+            surface: None,
+            caller: None,
         }],
     );
 }
@@ -1331,18 +1336,18 @@ fn escalation_buckets_sum_to_count_and_per_human_day_uses_window_days() {
         "Expired?",
     );
 
-    runtime
-        .control_resident(
-            &ResidentChannelCaller::default(),
-            ResidentControlParams {
-                task_id: mandate_id,
-                action: ResidentControlAction::Stop,
-                reason: "done".into(),
-                status_request: false,
-                by_session: None,
-            },
-        )
-        .unwrap();
+    resident::control_resident(
+        &runtime,
+        &ResidentChannelCaller::default(),
+        ResidentControlParams {
+            task_id: mandate_id,
+            action: ResidentControlAction::Stop,
+            reason: "done".into(),
+            status_request: false,
+            by_session: None,
+        },
+    )
+    .unwrap();
 
     let report = metrics(&runtime, json!({"since": "21d"}));
     let window_days = report["window"]["days"].as_f64().unwrap();

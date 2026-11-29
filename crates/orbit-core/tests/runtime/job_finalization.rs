@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::Utc;
-use orbit_core::OrbitRuntime;
-use orbit_store::contracts::JobRunStoreBackend;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_types::workflow::{JobRun, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -15,7 +15,7 @@ use tempfile::TempDir;
 struct Fixture {
     _root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
     job: PathBuf,
     database: PathBuf,
 }
@@ -53,13 +53,14 @@ impl Fixture {
         )
         .unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
-        let database = orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::new(
-            &global, &workspace,
-        ))
+        let database = orbit_config::resolved_audit_db_path(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(&global, &workspace),
+        )
         .unwrap();
         Self {
             _root: root,
@@ -211,7 +212,8 @@ fn successful_runs_stay_successful_when_final_summary_writes_fail() {
 }
 
 fn incomplete_step_diagnostics_survive_without_making_resume_skip_the_step() {
-    use orbit_engine::RuntimeHost;
+    use orbit_engine::Recovery;
+
     let fixture = Fixture::new(false);
     let run = fixture.queued(json!({}));
     let state = PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({}));
@@ -223,8 +225,7 @@ fn incomplete_step_diagnostics_survive_without_making_resume_skip_the_step() {
         "conflicting_paths": ["file.txt"],
         "conflicting_files": [{"path": "file.txt", "deterministically_resolvable": false}],
     });
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .checkpoint_step_diagnostic(&run.run_id, "sync_base", &diagnostic)
         .unwrap();
     let persisted = fixture.jobs.read_run_state(&run.run_id).unwrap().unwrap();

@@ -5,9 +5,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
-use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, LANDING_COMPLETED_EVENT, LandingCompletedNote,
+};
 
-use crate::context::{PrConfig, RuntimeHost};
+use crate::context::{PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
 
 use super::super::delivery_marker::commits_matching;
 use super::super::git::git_output;
@@ -15,7 +17,9 @@ use super::message::{RegressionLandedCommit, RegressionLandedCommits};
 
 /// Best-effort: a target that cannot be resolved is simply absent, which
 /// omits its `Fixes:` line and never fails the commit.
-pub(super) fn resolve_regression_landed_commits<H: RuntimeHost + ?Sized>(
+pub(super) fn resolve_regression_landed_commits<
+    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     workspace: &Path,
     tasks: &[Task],
@@ -41,7 +45,7 @@ pub(super) fn resolve_regression_landed_commits<H: RuntimeHost + ?Sized>(
     landed
 }
 
-fn resolve_one<H: RuntimeHost + ?Sized>(
+fn resolve_one<H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     target: &str,
@@ -50,26 +54,26 @@ fn resolve_one<H: RuntimeHost + ?Sized>(
         .get_task_history(target)
         .ok()
         .and_then(|history| landed_commit_from_history(&history))
-        && let Some(subject) = commit_subject(workspace, &sha)
+        && let Some(subject) = commit_subject(&host.process_env(), workspace, &sha)
     {
         return Some(RegressionLandedCommit { sha, subject });
     }
     let marker = format!("[{target}]");
     // This fallback requires the marker in the commit's own subject, beyond
     // the subject/body/trailer ownership used for dependency delivery.
-    commits_matching(workspace, &marker, &["HEAD"], None)
+    commits_matching(&host.process_env(), workspace, &marker, &["HEAD"], None)
         .ok()?
         .into_iter()
         .find_map(|sha| {
-            let subject = commit_subject(workspace, &sha)?;
+            let subject = commit_subject(&host.process_env(), workspace, &sha)?;
             subject
                 .contains(&marker)
                 .then_some(RegressionLandedCommit { sha, subject })
         })
 }
 
-fn commit_subject(workspace: &Path, sha: &str) -> Option<String> {
-    let subject = git_output(workspace, &["show", "-s", "--format=%s", sha]).ok()?;
+fn commit_subject(process_env: &orbit_common::Env, workspace: &Path, sha: &str) -> Option<String> {
+    let subject = git_output(process_env, workspace, &["show", "-s", "--format=%s", sha]).ok()?;
     let subject = subject.trim().to_string();
     (!subject.is_empty()).then_some(subject)
 }
@@ -79,17 +83,9 @@ fn commit_subject(workspace: &Path, sha: &str) -> Option<String> {
 /// note records a pull-request merge commit.
 fn landed_commit_from_history(history: &[TaskHistoryEntry]) -> Option<String> {
     history.iter().rev().find_map(|entry| {
-        if entry.event == "landing_completed" {
-            let note: serde_json::Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
-            return note
-                .pointer("/delivery/merge_commit")
-                .and_then(serde_json::Value::as_str)
-                .or_else(|| {
-                    (note["delivery"] == "local_candidate"
-                        || note["reconciled"] == "local_target_contains_candidate")
-                        .then(|| note["candidate"].as_str())
-                        .flatten()
-                })
+        if entry.event == LANDING_COMPLETED_EVENT {
+            return LandingCompletedNote::from_history_entry(entry)?
+                .landed_commit()
                 .map(ToOwned::to_owned);
         }
         if entry.to_status != Some(TaskStatus::Done) {
@@ -111,10 +107,16 @@ fn pull_request_delivery(note: &str) -> Option<&str> {
     (commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)
 }
 
+/// The full merge commit of a settlement note written for a pull request merged
+/// outside Orbit (`... outside Orbit`) or settled by owner decision (`... by
+/// owner decision`), as the core parser reads both.
 fn settled_merge_commit(note: &str) -> Option<&str> {
     let landed = note.strip_prefix("settled from pull request #")?;
     let (_, merged) = landed.split_once(", merged into ")?;
-    let (_, commit) = merged.strip_suffix(" outside Orbit")?.rsplit_once(" as ")?;
+    let merged = merged
+        .strip_suffix(" outside Orbit")
+        .or_else(|| merged.strip_suffix(" by owner decision"))?;
+    let (_, commit) = merged.rsplit_once(" as ")?;
     let commit = commit.trim();
     (commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(commit)
 }

@@ -1,6 +1,6 @@
 //! Owner readiness must distinguish its local OS refusal from a follower's lock wait.
 use super::*;
-use orbit_store::contracts::{AdmissionCrewCapability, ExecutorCapability};
+use orbit_store::contract::{AdmissionCrewCapability, ExecutorCapability};
 
 fn mixed_host_lock_readiness() {
     let (_root, owner) = runtime_on(HostOs::Linux, POOL);
@@ -33,7 +33,7 @@ fn mixed_host_lock_readiness() {
         )
         .unwrap();
     let waiting = owner.get_task(&waiting.id).unwrap();
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
     );
@@ -70,9 +70,14 @@ fn mixed_host_lock_readiness() {
                 (chrono::Utc::now() - chrono::Duration::seconds(age)).to_rfc3339()]).unwrap();
     };
     let read = || {
-        owner
-            .workspace_auto_readiness(std::slice::from_ref(&waiting.id), None, 50, &[])
-            .unwrap()["tasks"][0]
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(
+            &owner,
+            std::slice::from_ref(&waiting.id),
+            None,
+            50,
+            &[],
+        )
+        .unwrap()["tasks"][0]
             .clone()
     };
     let missing = read();

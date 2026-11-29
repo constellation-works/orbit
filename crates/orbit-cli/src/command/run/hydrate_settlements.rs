@@ -3,30 +3,39 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use clap::Args;
-use orbit_core::application::distributed::{
-    FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest,
-};
-use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_common::OrbitError;
+use orbit_core::Core;
+use orbit_core::app::run::{Command, exec};
+use orbit_core::app::run::{FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest};
 use orbit_mcp::federated::FederatedMcpHost;
 use orbit_mcp::{McpHost, McpSessionAuthority};
-use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
 
-use crate::command::host_route::caller_authority;
-use crate::command::{Block, CommandOut, Execute, Payload};
+use crate::command::{Block, CommandOut, Payload};
 use crate::parse::parse_since;
 
 #[derive(Args)]
 #[command(
-    after_help = "Operator-only; run it on the owner. Reads each selected settled claim's leaf \
-run record from its follower and keeps it as the claim's immutable `hydrated` evidence; \
-`orbit run settlements --no-reconcile` then reports it as run_evidence.\n\
-Outcomes, claim matching, paging and the JSON shape: installed Orbit skill \
-`references/setup/distributed-drain-owner-surface.md`.\n\
-Examples:\n  orbit run settlements-hydrate --follower-workspace orbit --limit 10\n  \
-orbit run settlements-hydrate --follower-workspace orbit --limit 10 --after <claim-id>\n  \
-orbit run settlements-hydrate --follower-workspace orbit --task <task-id> --recheck --json"
+    after_help = "Operator-only; run it on the owner. Keeps each selected settled claim's \
+                  leaf run as that claim's immutable `hydrated` evidence.\n\n\
+                  Examples:\n  \
+                  orbit run settlements-hydrate --follower-workspace orbit --limit 10\n  \
+                  orbit run settlements-hydrate --follower-workspace orbit --task <task-id> \
+                  --recheck --json",
+    after_long_help = "Operator-only; run it on the owner. Reads each selected settled claim's \
+                       leaf run record from its follower and keeps it as the claim's immutable \
+                       `hydrated` evidence. `orbit run settlements --no-reconcile` then reports \
+                       it as run_evidence. The result is immutable evidence; no claim, task \
+                       or run changes.\n\n\
+                       Outcomes, claim matching, paging and the JSON shape: installed Orbit \
+                       skill `references/setup/distributed-drain-owner-surface.md`.\n\n\
+                       Examples:\n  \
+                       orbit run settlements-hydrate --follower-workspace orbit --limit 10\n  \
+                       orbit run settlements-hydrate --follower-workspace orbit --limit 10 \
+                       --after <claim-id>\n  \
+                       orbit run settlements-hydrate --follower-workspace orbit --task <task-id> \
+                       --recheck --json"
 )]
 pub struct RunHydrateSettlementsArgs {
     /// The workspace on each follower where its leaves ran, by name or `ws_*`
@@ -65,44 +74,33 @@ pub struct RunHydrateSettlementsArgs {
     pub after: Option<String>,
 }
 
-impl Execute for RunHydrateSettlementsArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        if caller_authority() != McpSessionAuthority::Operator {
-            return Err(OrbitError::CapabilityRefused(
-                "hydrating settlement evidence reads follower run records and requires the \
-                 operator; an agent or managed scan reads `orbit run settlements --no-reconcile` \
-                 instead"
-                    .into(),
-            ));
-        }
-        let global_root = runtime.global_root();
-        let caller = match inspect_machine_identity(&global_root)? {
-            MachineIdentityState::Present(identity) => identity.id,
-            MachineIdentityState::Absent => {
-                return Err(OrbitError::InvalidInput(
-                    "this machine has no [machine] identity yet; run `orbit init` first".into(),
-                ));
-            }
-        };
-        let request = LeafHydrationRequest {
-            claim_id: self.claim,
-            task_id: self.task,
-            machine: self.machine,
-            since: self.since.as_deref().map(parse_since).transpose()?,
-            recheck: self.recheck,
-            limit: self.limit,
-            after_claim_id: self.after,
-        };
-        let observer = OperatorRunObserver {
-            global_root,
-            caller,
-            workspace: self.follower_workspace,
-            client: RefCell::new(None),
-            selectors: RefCell::new(HashMap::new()),
-        };
-        let report = runtime.hydrate_leaf_run_evidence(&request, &observer)?;
+impl RunHydrateSettlementsArgs {
+    pub(super) fn execute(self, core: &Core) -> CommandOut {
+        let report = exec(
+            core,
+            Command::hydrate(move |global_root, caller| {
+                let request = LeafHydrationRequest {
+                    claim_id: self.claim,
+                    task_id: self.task,
+                    machine: self.machine,
+                    since: self.since.as_deref().map(parse_since).transpose()?,
+                    recheck: self.recheck,
+                    limit: self.limit,
+                    after_claim_id: self.after,
+                };
+                let observer = OperatorRunObserver {
+                    global_root,
+                    caller,
+                    workspace: self.follower_workspace,
+                    client: RefCell::new(None),
+                    selectors: RefCell::new(HashMap::new()),
+                };
+                Ok((request, observer))
+            }),
+        )?
+        .value;
 
-        use crate::output::table::{Column, Table};
+        use crate::output::common::table::{Column, Table};
         let mut table = Table::new(vec![
             Column::new("TASK").fixed(),
             Column::new("MACHINE").fixed(),
@@ -128,10 +126,6 @@ impl Execute for RunHydrateSettlementsArgs {
         });
         Ok(Payload::blocks(doc, vec![Block::table(table)]).into())
     }
-}
-
-fn outcome_label(outcome: LeafHydrationOutcome) -> String {
-    orbit_common::protocol::serde_string_label(&outcome).unwrap_or_default()
 }
 
 /// The operator's own read of a follower's run records: the existing
@@ -176,4 +170,8 @@ impl FollowerRunObserver for OperatorRunObserver {
             ToolSessionContext::default(),
         )
     }
+}
+
+fn outcome_label(outcome: LeafHydrationOutcome) -> String {
+    orbit_common::protocol::serde_string_label(&outcome).unwrap_or_default()
 }

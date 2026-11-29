@@ -1,0 +1,242 @@
+[
+  {
+    "identifier": "generate",
+    "doc": "docs/design/auto-tasks/1_overview.md",
+    "reason": "This historical reference names the unrelated orbit auto-task command renamed by ORB-10446, not the removed runtime test module helper."
+  },
+  {
+    "identifier": "generate",
+    "doc": "docs/design/auto-tasks/2_design.md",
+    "reason": "This historical reference names the unrelated orbit auto-task command renamed by ORB-10446, not the removed runtime test module helper."
+  },
+  {
+    "identifier": "NoticeStoreBackend",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "The architecture-restructure design doc names the removed NoticeStoreBackend trait as the before-state example replaced by snapshot.notice()."
+  },
+  {
+    "identifier": "codebase_task_facts",
+    "doc": "docs/design/context-index/2_design.md",
+    "reason": "Names the SQLite table codebase_task_facts (retained as store schema v96), not the removed CodebaseFactsStoreBackend::codebase_task_facts trait method."
+  },
+  {
+    "identifier": "codebase_task_facts",
+    "doc": "docs/design/path-leases/2_design.md",
+    "reason": "Names the SQLite table codebase_task_facts (retained as store schema v96), not the removed CodebaseFactsStoreBackend::codebase_task_facts trait method."
+  },
+  {
+    "identifier": "codebase_task_facts",
+    "doc": "docs/design/user-interface/2_design.md",
+    "reason": "Names the SQLite table codebase_task_facts (retained as store schema v96), not the removed CodebaseFactsStoreBackend::codebase_task_facts trait method."
+  },
+  {
+    "identifier": "admission_forecasts",
+    "doc": "docs/design/auditability/specs/redaction-retention.md",
+    "reason": "Names the `admission_forecasts` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "admission_forecasts",
+    "doc": "docs/design/auto-concurrency/2_design.md",
+    "reason": "Names the `admission_forecasts` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "admission_forecasts",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
+    "reason": "Names the `admission_forecasts` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "crew_memory_events",
+    "doc": "docs/design/crew-memory/2_design.md",
+    "reason": "Names the `crew_memory_events` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "crew_memory_revisions",
+    "doc": "docs/design/crew-memory/1_overview.md",
+    "reason": "Names the `crew_memory_revisions` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "crew_memory_revisions",
+    "doc": "docs/design/crew-memory/2_design.md",
+    "reason": "Names the `crew_memory_revisions` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "experiment_assignments",
+    "doc": "docs/design/auditability/2_design.md",
+    "reason": "Names the `experiment_assignments` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "experiment_assignments",
+    "doc": "docs/design/experiments/2_design.md",
+    "reason": "Names the `experiment_assignments` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "host_resource_minutes",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-storage.md",
+    "reason": "Names the `host_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "host_resource_minutes",
+    "doc": "docs/design/auditability/specs/redaction-retention.md",
+    "reason": "Names the `host_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "host_resource_minutes",
+    "doc": "docs/design/auto-concurrency/2_design.md",
+    "reason": "Names the `host_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "host_resource_minutes",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
+    "reason": "Names the `host_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "host_resource_minutes",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-storage.md",
+    "reason": "Names the `host_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "run_resource_minutes",
+    "doc": "crates/orbit-core/assets/skills/orbit-setup/references/maintenance-storage.md",
+    "reason": "Names the `run_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "run_resource_minutes",
+    "doc": "docs/design/auditability/specs/redaction-retention.md",
+    "reason": "Names the `run_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "run_resource_minutes",
+    "doc": "docs/design/auto-concurrency/2_design.md",
+    "reason": "Names the `run_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "run_resource_minutes",
+    "doc": "docs/design/auto-concurrency/specs/completion-wait-credit.md",
+    "reason": "Names the `run_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "run_resource_minutes",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
+    "reason": "Names the `run_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "run_resource_minutes",
+    "doc": "plugin/skills/orbit-setup/references/maintenance-storage.md",
+    "reason": "Names the `run_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
+  },
+  {
+    "identifier": "routine_breakers",
+    "doc": "docs/design/operator-attention/specs/attention-item.md",
+    "reason": "Names the unchanged SQLite table, rather than the removed Store method."
+  },
+  {
+    "identifier": "routine_breakers",
+    "doc": "docs/design/routines/2_design.md",
+    "reason": "Names the unchanged SQLite table, rather than the removed Store method."
+  },
+  {
+    "identifier": "routine_pauses",
+    "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
+    "reason": "Names the unchanged state_distributions JSON field in the performance snapshot."
+  },
+  {
+    "identifier": "audit_events",
+    "doc": "docs/design/activity-job/2_design.md",
+    "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
+  },
+  {
+    "identifier": "audit_events",
+    "doc": "docs/design/auditability/specs/actor-identity.md",
+    "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
+  },
+  {
+    "identifier": "audit_events",
+    "doc": "docs/design/auditability/specs/self-reported-actor.md",
+    "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
+  },
+  {
+    "identifier": "audit_events",
+    "doc": "docs/design/owner-failover/2_design.md",
+    "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
+  },
+  {
+    "identifier": "audit_events",
+    "doc": "docs/runbooks/RB-01-audit-trail.md",
+    "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
+  },
+  {
+    "identifier": "audit_events",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
+    "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
+  },
+  {
+    "identifier": "ApplicationPort",
+    "doc": "docs/design/architecture-restructure/1_overview.md",
+    "reason": "The architecture-restructure overview names the removed ApplicationPort trait as the before-state its problem table measured and in the task that deleted it."
+  },
+  {
+    "identifier": "ApplicationPort",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "The architecture-restructure design doc names the removed ApplicationPort trait as the before-state of the runtime section and in the record of its deletion."
+  },
+  {
+    "identifier": "ApplicationPort",
+    "doc": "docs/design/architecture-restructure/3_vision.md",
+    "reason": "The architecture-restructure vision names the removed ApplicationPort trait in the open question the deleting task answered."
+  },
+  {
+    "identifier": "from_kernel_ref",
+    "doc": "docs/design/architecture-restructure/1_overview.md",
+    "reason": "The architecture-restructure overview names the removed from_kernel_ref cast as the before-state its problem table measured."
+  },
+  {
+    "identifier": "from_kernel_ref",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "The architecture-restructure design doc names the removed from_kernel_ref cast as the before-state of the runtime section and in the record of its deletion."
+  },
+  {
+    "identifier": "remote_command",
+    "doc": "docs/architecture/orbit-core.md",
+    "reason": "Names the new `app::remote_command` module (`crates/orbit-core/src/app/remote_command/`) added in ORB-28971, rather than the removed `app::run::Command::remote_command` constructor."
+  },
+  {
+    "identifier": "remote_command",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "Names the new `app::remote_command` module (`crates/orbit-core/src/app/remote_command/`) added in ORB-28971, rather than the removed `app::run::Command::remote_command` constructor."
+  },
+  {
+    "identifier": "contention",
+    "doc": "docs/architecture/orbit-cli.md",
+    "reason": "Names the `orbit task locks contention` CLI subcommand (`TaskInvocation::Contention`), not the removed `app::run` constructor `Command::contention`."
+  },
+  {
+    "identifier": "contention",
+    "doc": "docs/design/architecture-restructure/2_design.md",
+    "reason": "Names the removed `app::run` constructor `Command::contention` as the before-state in the placement table, and the `orbit task locks contention` CLI command it became in ORB-28987 (`Command::Contention` in `app::task`)."
+  },
+  {
+    "identifier": "contention",
+    "doc": "docs/agents/records/qa/cli-command-evidence.md",
+    "reason": "Names the `orbit task locks contention` CLI subcommand, not the removed `app::run` constructor `Command::contention`."
+  },
+  {
+    "identifier": "contention",
+    "doc": "website/src/content/docs/concepts/tasks.md",
+    "reason": "Names the `orbit task locks contention` CLI subcommand, not the removed `app::run` constructor `Command::contention`."
+  },
+  {
+    "identifier": "contention",
+    "doc": "website/src/content/docs/how-to/continuous-delivery.md",
+    "reason": "Names the `orbit task locks contention` CLI subcommand, not the removed `app::run` constructor `Command::contention`."
+  },
+  {
+    "identifier": "contention",
+    "doc": "website/src/content/docs/reference/cli.md",
+    "reason": "Names the `orbit task locks contention` CLI subcommand, not the removed `app::run` constructor `Command::contention`."
+  },
+  {
+    "identifier": "host_local",
+    "doc": "docs/runbooks/RB-07-distributed-drain.md",
+    "reason": "Names the `host_local` field of a requeue answer, not the removed routine list zone-conversion helper."
+  }
+]

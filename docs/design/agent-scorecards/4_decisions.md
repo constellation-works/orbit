@@ -1,7 +1,8 @@
 ---
 title: Agent Scorecards — Decisions
 owner: claude
-last_updated: 2026-11-15
+created_date: 2026-10-18
+updated_date: 2026-11-15
 last_validated: 2026-11-08
 status: Draft
 feature: agent-scorecards
@@ -9,7 +10,7 @@ doc_role: decisions
 type: design
 summary: Standing rules for agent scorecards; one owner per problem, cost shown but never scored, reviewers scored on accuracy, escaped regressions scored against expected size.
 tags: [agent-scorecards, dashboard, analytics]
-paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-core/src/application/codebase/pilot/**"]
+paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-core/src/app/codebase/pilot/**"]
 related_features: [user-interface, review-gate]
 related_artifacts: []
 ---

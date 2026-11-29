@@ -1,7 +1,8 @@
 ---
 title: Operations as Data — Decisions
 owner: claude
-last_updated: 2026-11-14
+created_date: 2026-07-26
+updated_date: 2026-11-28
 last_validated: 2026-11-04
 status: Accepted
 feature: operations-as-data
@@ -16,7 +17,7 @@ related_artifacts: [ORB-10358, ORB-10453, ORB-10478, ORB-12563, ORB-12582, ORB-1
 
 # Operations as Data — Decisions
 
-> **Retired learning clauses:** [ORB-10736] / [Remove the native project-learning subsystem](../project-learnings/4_decisions.md#remove-the-native-project-learning-subsystem) removed the native
+> **Retired learning clauses:** [ORB-10736] / [Remove the native project-learning subsystem](../_archived/project-learnings/4_decisions.md#remove-the-native-project-learning-subsystem) removed the native
 > project-learning CLI and tool operations. Learning-specific examples in
 > earlier entries are retained as historical context only.
 
@@ -250,7 +251,7 @@ operator discovery and governed by the operator capability, like
 Requeuing a blocked task supersedes its recorded escalation and preserves the
 publication its failure handoff made; the next run still re-authenticates that
 publication before adopting it, as described in
-[stuck job runs](../../runbooks/stuck-job-runs.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
+[stuck job runs](../../runbooks/RB-18-stuck-job-runs.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
 
 Current surface addition (2026-11-22): `orbit.task.resume_delivery` is
 advertised through `orbit.task.recover` in the task-repair toolset. Its
@@ -392,7 +393,7 @@ The dashboard chokepoint (`authorized_caller`) resolved its caller with `CallerE
 ## A governed row may be an identification floor, not only an operator gate
 
 **Recorded:** 2026-09-20 · [ORB-12582] · **Implemented** in [ORB-12582]
-**Paths:** `crates/orbit-common/src/governance/authorization/mod.rs`, `crates/orbit-core/src/application/distributed/probe.rs`, `crates/orbit-core/src/runtime/authorization.rs`, `crates/orbit-tools/src/builtin/orbit/tests/authorization.rs`, `crates/orbit-cli/tests/tool/tool_list.rs`
+**Paths:** `crates/orbit-common/src/governance/authorization/mod.rs`, `crates/orbit-core/src/unit/distributed/probe.rs`, `crates/orbit-core/src/runtime/authorization.rs`, `crates/orbit-tools/src/builtin/orbit/tests/authorization.rs`, `crates/orbit-cli/tests/tool/tool_list.rs`
 
 ### Context
 
@@ -537,7 +538,7 @@ drift the tool entry does not.
 ## Migrated CLI verbs execute through the tool path
 
 **Recorded:** 2026-10-12 · accepted from the 2026-10-12 design review; first applied by [ORB-15935] · **Implemented** for auto-task in [ORB-15935], the task reads in [ORB-15937] and the task writes in [ORB-15938]; no workflow-run CLI verb migrates ([ORB-15941])
-**Paths:** `crates/orbit-cli/src/command/friction.rs`, `crates/orbit-cli/src/command/auto_task/command.rs`, `crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs`, `crates/orbit-common/src/governance/authorization/catalog/application.rs`, `crates/orbit-common/src/governance/authorization/catalog/operations.rs` and `crates/orbit-common/src/governance/authorization/catalog/types.rs` (anchors repaired in [ORB-21745]), `crates/orbit-cli/src/command/task/operation.rs`, `crates/orbit-core/src/adapter/tool_host/task/write.rs`
+**Paths:** `crates/orbit-cli/src/command/friction.rs`, `crates/orbit-cli/src/command/auto_task/command.rs`, `crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs`, `crates/orbit-common/src/governance/authorization/catalog/application.rs`, `crates/orbit-common/src/governance/authorization/catalog/operations.rs` and `crates/orbit-common/src/governance/authorization/catalog/types.rs` (anchors repaired in [ORB-21745]), `crates/orbit-cli/src/command/task/operation.rs`, `crates/orbit-core/src/app/task/write.rs`
 
 ### Context
 

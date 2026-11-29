@@ -2,6 +2,7 @@
 
 use super::*;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_engine::Dispatch;
 use orbit_types::task::TaskStatus;
 
 const CRITERION: &str = "Scan the authoritative workspace tool audit strictly after the completed predecessor's cursor; preserve that cursor if its evidence cannot be read.";
@@ -168,7 +169,7 @@ fn owner_evidence_applied_after_selection_is_rechecked_before_claim() {
     let drain = pair.start_drain();
     let pass = orbit_core::test_support::with_pull_admission_checkpoint(
         move || {
-            let output = owner
+            let output = orbit_core::test_support::EngineHost::new(&owner)
                 .run_deterministic(
                     "apply_task_pilot_results",
                     &json!({}),

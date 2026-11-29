@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::OrbitRuntime;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, Layer};
@@ -209,9 +209,15 @@ fn tasks_titled(runtime: &OrbitRuntime, title: &str) -> Vec<String> {
 }
 
 fn audit_rows(runtime: &OrbitRuntime) -> Vec<orbit_types::telemetry::AuditEvent> {
-    runtime
-        .list_audit_events(None, Some("orbit.task.add".to_string()), None, None, 20)
-        .expect("list audit rows")
+    orbit_core::app::audit::list_audit_events(
+        runtime,
+        None,
+        Some("orbit.task.add".to_string()),
+        None,
+        None,
+        20,
+    )
+    .expect("list audit rows")
 }
 
 fn test_runtime() -> (TempDir, OrbitRuntime, PathBuf, PathBuf) {
@@ -224,10 +230,10 @@ fn test_runtime() -> (TempDir, OrbitRuntime, PathBuf, PathBuf) {
     std::fs::create_dir_all(&workspace_root).expect("workspace root");
     let runtime =
         OrbitRuntime::from_roots(&global_root, &workspace_root).expect("build test runtime");
-    let database = orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::new(
-        &global_root,
-        &workspace_root,
-    ))
+    let database = orbit_config::resolved_audit_db_path(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::new(&global_root, &workspace_root),
+    )
     .expect("audit database path");
     (root, runtime, repo_root, database)
 }

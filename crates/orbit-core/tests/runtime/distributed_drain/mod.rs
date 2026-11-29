@@ -19,47 +19,14 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![allow(missing_docs)]
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-
-use chrono::Utc;
-use orbit_common::OrbitError;
-use orbit_common::security::release::sha256_hex;
-use orbit_core::OrbitRuntime;
-use orbit_core::application::routines::{
-    DiscoveredWorkspaces, RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions,
-    run_sweep_at_with_providers,
-};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::{
-    ClaimEvidence, ClaimInvocation, ClaimMutation, ClaimRun, HandoffObservation, JobRunStepParams,
-    JobRunStoreBackend, LocalPullAdmission, LocalPullMutation, LocalPullPhase, SettlementRefusal,
-};
-use orbit_tools::{DrainOwnerTransport, OwnerCoordinator, ToolContext};
-use orbit_types::task::TaskArtifact;
-use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
-use orbit_types::workflow::automation::SourceRevision;
-use orbit_types::workflow::handoff::{
-    HandoffArtifactRef, HandoffCandidate, HandoffDelivery, HandoffReview, HandoffReviewDisposition,
-    HandoffValidationLog, TaskHandoff,
-};
-use orbit_types::workflow::{
-    ExecutorDef, ExecutorType, FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome,
-    FinalRecoveryDecision, FinalRecoveryKey, JobRunState, JobTargetType, PipelineState,
-    ReviewTiming,
-};
-use orbit_types::workspace::{Workspace, WorkspaceStatus};
-use serde_json::{Value, json};
-use tempfile::TempDir;
-
 mod admission;
 mod allow_crew;
 #[cfg(unix)]
 mod auth_recovery;
 mod auto_concurrency;
 mod before_landing;
+
+mod before_landing_repair;
 mod before_pr;
 mod browser_kit;
 mod cancel;
@@ -94,6 +61,8 @@ mod no_diff;
 mod ordering;
 #[cfg(unix)]
 mod orphaned_supervisor;
+
+mod os_requirement;
 mod owner_busy;
 mod owner_gates;
 mod partial_candidate;
@@ -118,6 +87,42 @@ mod window_extension;
 mod worker_exit_settlement;
 mod worktree_gc;
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use chrono::Utc;
+use orbit_common::OrbitError;
+use orbit_common::security::release::sha256_hex;
+use orbit_core::app::routine::{
+    DiscoveredWorkspaces, RoutineMachineIdentity, RoutineWorkspaceProvider, SweepOptions,
+};
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::HostEnvironment;
+use orbit_store::contract::{
+    ClaimEvidence, ClaimInvocation, ClaimMutation, ClaimRun, HandoffObservation, JobRunStepParams,
+    LocalPullAdmission, LocalPullMutation, LocalPullPhase, SettlementRefusal,
+};
+use orbit_tools::{DrainOwnerTransport, OwnerCoordinator, ToolContext};
+use orbit_types::task::TaskArtifact;
+use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
+use orbit_types::workflow::automation::SourceRevision;
+use orbit_types::workflow::handoff::{
+    HandoffArtifactRef, HandoffCandidate, HandoffDelivery, HandoffReview, HandoffReviewDisposition,
+    HandoffValidationLog, TaskHandoff,
+};
+use orbit_types::workflow::{
+    ExecutorDef, ExecutorType, FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome,
+    FinalRecoveryDecision, FinalRecoveryKey, JobRunState, JobTargetType, PipelineState,
+    ReviewTiming,
+};
+use orbit_types::workspace::{Workspace, WorkspaceStatus};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
 const OWNER: &str = "hm_owner";
 const FOLLOWER: &str = "hm_follower";
 const LEAF_JOB: &str = "task_claimed_pr_pipeline";
@@ -133,13 +138,8 @@ fn evaluate_landing(
     orbit_core::test_support::with_delivery_source_clock(
         move || now,
         || {
-            orbit_core::application::automation::evaluate_auto_task(
-                runtime,
-                definition,
-                false,
-                Utc::now(),
-            )
-            .unwrap()
+            orbit_core::app::automation::evaluate_auto_task(runtime, definition, false, Utc::now())
+                .unwrap()
         },
     )
 }
@@ -315,8 +315,13 @@ impl Wire {
             light_delivery: Vec::new(),
         };
         let request = format!("handoff:{}", handoff.claim_id);
-        self.owner
-            .accept_task_handoff(&context, &request, handoff, observation)?;
+        orbit_core::app::review::accept_task_handoff(
+            &self.owner,
+            &context,
+            &request,
+            handoff,
+            observation,
+        )?;
         Ok(())
     }
 
@@ -428,14 +433,15 @@ impl DrainOwnerTransport for Wire {
             effective_capabilities: BTreeSet::from([McpCapability::Agent]),
             ..ToolSessionContext::default()
         };
-        let mut answer = self.owner.run_tool_with_context(
-            name,
-            input,
-            ToolContext {
-                session_context: session,
-                ..ToolContext::default()
-            },
-        )?;
+        let mut answer = orbit_core::test_support::EngineHost::new(&self.owner)
+            .run_tool_with_context(
+                name,
+                input,
+                ToolContext {
+                    session_context: session,
+                    ..ToolContext::default()
+                },
+            )?;
         if name == "orbit.drain.probe"
             && let Some(revision) = *self.protocol.lock().unwrap()
         {
@@ -533,7 +539,7 @@ struct Pair {
     owner_repo: PathBuf,
     follower: OrbitRuntime,
     follower_repo: PathBuf,
-    follower_jobs: Arc<dyn JobRunStoreBackend>,
+    follower_jobs: Arc<JobRuns>,
     destination: Value,
     tasks: Vec<String>,
 }
@@ -784,7 +790,7 @@ impl Pair {
         let follower = follower
             .with_coordination_write_owner(Some(OWNER.into()))
             .with_drain_owner_transport(wire.clone());
-        let follower_jobs = orbit_store::compose::workspace_job_run_store(
+        let follower_jobs = orbit_core::runtime::JobRuns::shared(
             follower.sqlite_store().unwrap(),
             follower.workspace_id().unwrap(),
         );
@@ -917,7 +923,7 @@ impl Pair {
         for (key, value) in overrides.as_object().expect("override object") {
             input[key] = value.clone();
         }
-        self.follower
+        orbit_core::test_support::EngineHost::new(&self.follower)
             .run_deterministic("pull_refill", &json!({}), &input, ToolContext::default())
             .expect("a pass reports its errors instead of failing the drain")
     }
@@ -1063,9 +1069,7 @@ impl Pair {
     }
 
     fn owner_claims(&self) -> Vec<Value> {
-        self.wire
-            .owner
-            .inspect_distributed_claims()
+        orbit_core::unit::distributed::inspect_distributed_claims(&self.wire.owner)
             .expect("owner claims")
     }
 

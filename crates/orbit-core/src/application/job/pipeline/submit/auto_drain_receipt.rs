@@ -1,6 +1,10 @@
 use super::super::*;
 use crate::application::job::{JobAutoConcurrencyPort, JobDrainPort, ReviewAdmissionHook};
 
+/// Default `max_active_leaf_runs` ceiling when neither the run input nor the
+/// drain job definition's `default_input` records one.
+const DEFAULT_AUTO_DRAIN_CONCURRENCY: u32 = 5;
+
 /// One workspace auto-drain submission: the window and the authority this
 /// drain carries for every pass.
 ///
@@ -71,17 +75,19 @@ impl OrbitRuntime {
 
         match (source, profile) {
             (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Cli) => {
-                auto_concurrency = self.captured_auto_concurrency(&invoke.run_id)?;
+                auto_concurrency = crate::app::port::JobAutoConcurrency(self)
+                    .captured_auto_concurrency(&invoke.run_id)?;
             }
             (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Tool) => {
-                review = self
+                review = crate::app::port::JobReview(self)
                     .captured_review_admission(&invoke.run_id)?
                     .as_ref()
                     .map_or(
                         Value::Null,
                         crate::application::contracts::review_layer_json,
                     );
-                auto_concurrency = self.captured_auto_concurrency(&invoke.run_id)?;
+                auto_concurrency = crate::app::port::JobAutoConcurrency(self)
+                    .captured_auto_concurrency(&invoke.run_id)?;
                 let run = self.show_job_run_observed(&invoke.run_id)?;
                 completion = recorded_auto_drain_completion(&run);
                 approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
@@ -93,8 +99,9 @@ impl OrbitRuntime {
                 completion = recorded_auto_drain_completion(&run);
                 approve_proposed = recorded_auto_drain_flag(&run, "approve_proposed");
                 auto_fix = recorded_auto_drain_flag(&run, "auto_fix");
-                auto_concurrency = self.captured_auto_concurrency(&invoke.run_id)?;
-                review = self
+                auto_concurrency = crate::app::port::JobAutoConcurrency(self)
+                    .captured_auto_concurrency(&invoke.run_id)?;
+                review = crate::app::port::JobReview(self)
                     .captured_review_admission(&invoke.run_id)?
                     .as_ref()
                     .map_or(
@@ -119,7 +126,8 @@ impl OrbitRuntime {
         let mut warnings = notices.warnings();
         if matches!(source, AutoDrainSubmissionSource::Pull { .. }) {
             // [ORB-15622] A replica whose gates drifted from the owner's.
-            warnings.extend(self.drain_pull_gate_drift(&invoke.run_id)?);
+            warnings
+                .extend(crate::app::port::JobDrain(self).drain_pull_gate_drift(&invoke.run_id)?);
         }
         let notes = notices.notes();
         Ok(AutoDrainSubmissionReceipt {
@@ -160,10 +168,6 @@ impl OrbitRuntime {
             .unwrap_or_else(|| json!(DEFAULT_AUTO_DRAIN_CONCURRENCY)))
     }
 }
-
-/// Default `max_active_leaf_runs` ceiling when neither the run input nor the
-/// drain job definition's `default_input` records one.
-const DEFAULT_AUTO_DRAIN_CONCURRENCY: u32 = 5;
 
 /// Whether an `auto` submission started a local owner drain or a replica's
 /// pull drain.
@@ -216,7 +220,7 @@ impl AutoDrainSubmissionReceipt {
     }
 
     /// Submission warnings in display order, including pull gate drift
-    /// after standard [`SubmissionNotices`] warnings on a pull start.
+    /// after standard `SubmissionNotices` warnings on a pull start.
     #[must_use]
     pub fn warnings(&self) -> &[String] {
         &self.warnings

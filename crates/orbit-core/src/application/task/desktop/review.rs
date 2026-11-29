@@ -279,6 +279,7 @@ impl OrbitRuntime {
             ));
         }
         orbit_engine::verify_merged_base_refresh(
+            self.env(),
             &self.paths().repo_root,
             &orbit_engine::MergedBaseRefresh {
                 published_head: &proof.head,
@@ -291,7 +292,10 @@ impl OrbitRuntime {
         )
         .err()
         .map(|error| {
-            format!("{error}; a merged head with other changes needs a review reconciliation")
+            format!(
+                "{error}; for a stopped local delivery, an operator must verify the merged head, \
+                 review and validation evidence and use the explicit task completion transition"
+            )
         })
     }
 
@@ -317,7 +321,11 @@ impl OrbitRuntime {
         if pull_request.head == accepted.handoff.candidate.candidate.commit {
             return Ok(None);
         }
-        self.merged_head_reconciliation_refusal(task, accepted, pull_request)
+        crate::app::port::TaskReview(self).merged_head_reconciliation_refusal(
+            task,
+            accepted,
+            pull_request,
+        )
     }
 }
 

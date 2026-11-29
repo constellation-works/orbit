@@ -2,11 +2,11 @@
 //  terminal run state older than a cutoff go in short batches, everything
 //  else stays.
 
-const CHILD: &str = "ORBIT_STORE_RETENTION_CHILD";
-
 /// Run `test` again in a child process rooted in a fresh directory, or return
 /// that directory when already inside the child.
 fn store_retention_isolated(test: &str, timeout: Duration) -> Option<std::path::PathBuf> {
+    const CHILD: &str = "ORBIT_STORE_RETENTION_CHILD";
+
     if std::env::var(CHILD).as_deref() == Ok(test) {
         return Some(std::env::current_dir().unwrap());
     }
@@ -91,14 +91,13 @@ fn blob_reference_scan_stops_at_its_initial_high_water_mark() {
     let at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
     insert_run_audit(&store, "initial", at, 2_000);
     let mut visited = 0;
-    store
-        .visit_blob_reference_text(None, &mut |_| {
-            if visited == 0 {
-                insert_run_audit(&store, "arriving", at, 1);
-            }
-            visited += 1;
-        })
-        .unwrap();
+    orbit_store::visit_blob_reference_text(&store, None, &mut |_| {
+        if visited == 0 {
+            insert_run_audit(&store, "arriving", at, 1);
+        }
+        visited += 1;
+    })
+    .unwrap();
     assert_eq!(
         visited, 2_000,
         "a GC scan must not chase new audit traffic past its initial end (ORB-24645)"
@@ -163,12 +162,18 @@ fn audit_retention_removes_only_rows_past_the_cutoff() {
     insert_run_audit(&store, "ws_b", cutoff - TimeDelta::days(30), 40);
 
     let command = store
-        .audit_retention_selection(AuditRetentionTable::Command, workspace_only("ws_a"), cutoff)
+        .read()
+        .unwrap()
+        .retention()
+        .audit_selection(AuditRetentionTable::Command, workspace_only("ws_a"), cutoff)
         .unwrap();
     assert_eq!(command.rows, 4);
     assert!(command.bytes > 0);
     let run = store
-        .audit_retention_selection(AuditRetentionTable::Run, workspace_only("ws_a"), cutoff)
+        .read()
+        .unwrap()
+        .retention()
+        .audit_selection(AuditRetentionTable::Run, workspace_only("ws_a"), cutoff)
         .unwrap();
     assert_eq!(
         run.rows, 250,
@@ -182,23 +187,27 @@ fn audit_retention_removes_only_rows_past_the_cutoff() {
 
     let (removed, _) = drain(|| {
         store
-            .prune_audit_retention_batch(
-                AuditRetentionTable::Command,
-                workspace_only("ws_a"),
-                cutoff,
-                3,
-            )
+            .write(|tx| {
+                tx.retention().delete_audit_batch(
+                    AuditRetentionTable::Command,
+                    workspace_only("ws_a"),
+                    cutoff,
+                    3,
+                )
+            })
             .unwrap()
     });
     assert_eq!(removed, 4);
     let (removed, _) = drain(|| {
         store
-            .prune_audit_retention_batch(
-                AuditRetentionTable::Run,
-                workspace_only("ws_a"),
-                cutoff,
-                64,
-            )
+            .write(|tx| {
+                tx.retention().delete_audit_batch(
+                    AuditRetentionTable::Run,
+                    workspace_only("ws_a"),
+                    cutoff,
+                    64,
+                )
+            })
             .unwrap()
     });
     assert_eq!(removed, 250);
@@ -239,134 +248,21 @@ fn audit_retention_removes_only_rows_past_the_cutoff() {
     for table in [AuditRetentionTable::Command, AuditRetentionTable::Run] {
         assert_eq!(
             store
-                .audit_retention_selection(table, workspace_only("ws_a"), cutoff)
+                .read()
+                .unwrap()
+                .retention()
+                .audit_selection(table, workspace_only("ws_a"), cutoff)
                 .unwrap(),
             RetentionSelection::default()
         );
     }
-    let space = store.store_space().unwrap();
+    let space = store.read().unwrap().retention().space().unwrap();
     assert!(space.page_size > 0 && space.page_count > 0);
     assert!(
         space.freelist_pages > 0,
         "deleted rows leave reusable pages"
     );
 }
-
-#[test]
-fn run_retention_drops_terminal_state_and_keeps_runs_and_steps() {
-    const TEST: &str = "run_retention_drops_terminal_state_and_keeps_runs_and_steps";
-    let Some(root) = store_retention_isolated(TEST, Duration::from_secs(60)) else {
-        return;
-    };
-    let store = Store::open(&root.join("orbit.db")).unwrap();
-    let jobs = workspace_job_run_store(store.clone(), "ws_a");
-    let cutoff = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
-    let old = cutoff - TimeDelta::days(10);
-
-    let mut runs = Vec::new();
-    for (name, state, finished) in [
-        ("old-success", Some(JobRunState::Success), old),
-        ("old-failed", Some(JobRunState::Failed), old),
-        ("old-held", Some(JobRunState::Held), old),
-        ("old-running", None, old),
-        (
-            "fresh-success",
-            Some(JobRunState::Success),
-            cutoff + TimeDelta::days(1),
-        ),
-    ] {
-        let run = jobs.insert_job_run(name, 1, old, None, None).unwrap();
-        let state_doc = PipelineState::new(
-            run.run_id.clone(),
-            run.job_id.clone(),
-            json!({ "payload": "x".repeat(4096) }),
-        );
-        assert!(jobs.initialize_run_state(&run.run_id, &state_doc).unwrap());
-        jobs.mark_job_run_running(&run.run_id, old, std::process::id())
-            .unwrap();
-        jobs.complete_job_run_step(
-            &run.run_id,
-            &JobRunStepParams {
-                lock_wait_ms: None,
-                step_index: 0,
-                target_type: JobTargetType::Activity,
-                target_id: "implement".into(),
-                started_at: old,
-                finished_at: finished,
-                duration_ms: Some(1),
-                exit_code: Some(0),
-                agent_response_json: Some(json!({ "summary": "done" })),
-                state: JobRunState::Success,
-                error_code: None,
-                error_message: None,
-            },
-        )
-        .unwrap();
-        if let Some(state) = state {
-            jobs.finalize_job_run(&run.run_id, state, finished, Some(1))
-                .unwrap();
-        }
-        runs.push((name, run.run_id));
-    }
-    let other = workspace_job_run_store(store.clone(), "ws_b");
-    let foreign = other.insert_job_run("foreign", 1, old, None, None).unwrap();
-    other
-        .initialize_run_state(
-            &foreign.run_id,
-            &PipelineState::new(foreign.run_id.clone(), "foreign".into(), json!({})),
-        )
-        .unwrap();
-    other
-        .mark_job_run_running(&foreign.run_id, old, std::process::id())
-        .unwrap();
-    other
-        .finalize_job_run(&foreign.run_id, JobRunState::Success, old, Some(1))
-        .unwrap();
-
-    let plan = store
-        .run_state_retention_selection(workspace_only("ws_a"), cutoff)
-        .unwrap();
-    assert_eq!(plan.rows, 2, "old success and old failed only");
-    assert!(plan.bytes >= 2 * 4096);
-    assert_eq!(count(&store, "SELECT COUNT(*) FROM job_run_states"), 6);
-
-    let archived_at = Utc::now();
-    let (archived, _) = drain(|| {
-        store
-            .archive_run_states_batch(workspace_only("ws_a"), cutoff, archived_at, 1)
-            .unwrap()
-    });
-    assert_eq!(archived, 2);
-
-    for (name, run_id) in &runs {
-        let run = jobs.get_job_run(run_id).unwrap().expect("run row kept");
-        assert_eq!(run.steps.len(), 1, "{name} keeps its steps");
-        let state = jobs.read_run_state(run_id).unwrap();
-        let archived = count(
-            &store,
-            &format!(
-                "SELECT COUNT(*) FROM job_runs WHERE run_id = '{run_id}' AND archived_at IS NOT NULL"
-            ),
-        );
-        if matches!(*name, "old-success" | "old-failed") {
-            assert!(state.is_none(), "{name} pipeline state dropped");
-            assert_eq!(archived, 1, "{name} stamped archived");
-        } else {
-            assert!(state.is_some(), "{name} pipeline state kept");
-            assert_eq!(archived, 0, "{name} untouched");
-        }
-    }
-    assert!(other.read_run_state(&foreign.run_id).unwrap().is_some());
-    assert_eq!(
-        store
-            .run_state_retention_selection(workspace_only("ws_a"), cutoff)
-            .unwrap(),
-        RetentionSelection::default()
-    );
-}
-
-/// The retention batch size the runtime applies.
-const BATCH_ROWS: usize = 1_000;
 
 #[test]
 fn million_row_run_audit_prunes_in_sub_second_batches() {
@@ -386,12 +282,14 @@ fn million_row_run_audit_prunes_in_sub_second_batches() {
 
     let (removed, slowest) = drain(|| {
         store
-            .prune_audit_retention_batch(
-                AuditRetentionTable::Run,
-                workspace_only("ws_a"),
-                cutoff,
-                BATCH_ROWS,
-            )
+            .write(|tx| {
+                tx.retention().delete_audit_batch(
+                    AuditRetentionTable::Run,
+                    workspace_only("ws_a"),
+                    cutoff,
+                    BATCH_ROWS,
+                )
+            })
             .unwrap()
     });
     assert_eq!(removed, 50_000);
@@ -503,7 +401,10 @@ fn journal_retention_removes_old_applied_rows_and_keeps_unsettled_and_newest() {
     }
     assert_eq!(
         store
-            .distinct_workspace_ids(RetentionIdSource::CommitJournal)
+            .read()
+            .unwrap()
+            .retention()
+            .workspace_ids(RetentionIdSource::CommitJournal)
             .unwrap()
             .len(),
         3
@@ -514,7 +415,12 @@ fn journal_retention_removes_old_applied_rows_and_keeps_unsettled_and_newest() {
         legacy_ids: Some(&legacy),
     };
 
-    let plan = store.journal_retention_candidates(scope, cutoff).unwrap();
+    let plan = store
+        .read()
+        .unwrap()
+        .retention()
+        .journal_candidates(scope, cutoff)
+        .unwrap();
     assert_eq!(
         plan.journal_ids,
         ["a-t4-1", "a-t1-1", "a-t3-1", "a-t1-2", "a-t3-2", "old-t1-1"],
@@ -531,20 +437,28 @@ fn journal_retention_removes_old_applied_rows_and_keeps_unsettled_and_newest() {
     let (removed, _) = drain(|| {
         batches
             .next()
-            .map(|batch| store.delete_applied_journal_rows(batch).unwrap())
+            .map(|batch| {
+                store
+                    .write(|tx| tx.retention().delete_applied_journal_rows(batch))
+                    .unwrap()
+            })
             .unwrap_or(0)
     });
     assert_eq!(removed, 6);
     assert_eq!(
         store
-            .delete_applied_journal_rows(&plan.journal_ids)
+            .write(|tx| tx
+                .retention()
+                .delete_applied_journal_rows(&plan.journal_ids))
             .unwrap(),
         0,
         "a repeated batch deletes nothing"
     );
     assert_eq!(
         store
-            .delete_applied_journal_rows(&["a-t4-committed".to_string()])
+            .write(|tx| tx
+                .retention()
+                .delete_applied_journal_rows(&["a-t4-committed".to_string()]))
             .unwrap(),
         0,
         "a batch never deletes a row that is not applied"
@@ -569,7 +483,12 @@ fn journal_retention_removes_old_applied_rows_and_keeps_unsettled_and_newest() {
         ]
     );
     assert_eq!(
-        store.journal_retention_candidates(scope, cutoff).unwrap(),
+        store
+            .read()
+            .unwrap()
+            .retention()
+            .journal_candidates(scope, cutoff)
+            .unwrap(),
         JournalRetentionCandidates::default()
     );
 }
@@ -629,7 +548,10 @@ fn forty_thousand_row_journal_selects_once_and_deletes_in_short_batches() {
 
     let started = thread_cpu_time();
     let plan = store
-        .journal_retention_candidates(workspace_only("ws_a"), cutoff)
+        .read()
+        .unwrap()
+        .retention()
+        .journal_candidates(workspace_only("ws_a"), cutoff)
         .unwrap();
     let selection = thread_cpu_time() - started;
     assert_eq!(plan.journal_ids.len(), expected);
@@ -642,7 +564,11 @@ fn forty_thousand_row_journal_selects_once_and_deletes_in_short_batches() {
     let (removed, slowest) = drain(|| {
         batches
             .next()
-            .map(|batch| store.delete_applied_journal_rows(batch).unwrap())
+            .map(|batch| {
+                store
+                    .write(|tx| tx.retention().delete_applied_journal_rows(batch))
+                    .unwrap()
+            })
             .unwrap_or(0)
     });
     assert_eq!(removed, expected);
@@ -668,7 +594,10 @@ fn forty_thousand_row_journal_selects_once_and_deletes_in_short_batches() {
     );
     assert!(
         store
-            .journal_retention_candidates(workspace_only("ws_a"), cutoff)
+            .read()
+            .unwrap()
+            .retention()
+            .journal_candidates(workspace_only("ws_a"), cutoff)
             .unwrap()
             .journal_ids
             .is_empty()

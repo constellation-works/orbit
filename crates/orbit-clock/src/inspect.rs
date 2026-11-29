@@ -8,12 +8,11 @@
 //! stops firing silently, so `orbit update` and `orbit clock repair` rewrite it
 //! to the running binary instead of waiting for an operator to notice.
 
+use orbit_common::OrbitError;
+use orbit_common::process::run_bounded_capped;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-
-use orbit_common::OrbitError;
-use orbit_common::process::run_bounded_capped;
 
 use super::manager::ClockPlatform;
 use super::program::{
@@ -198,7 +197,7 @@ impl ClockUnitInspection {
 
 /// Inspect the installed clock unit on this host against the running binary.
 pub fn inspect_clock_unit() -> Result<ClockUnitInspection, OrbitError> {
-    let home = orbit_common::fs::path::home_dir()?;
+    let home = orbit_common::fs::path::home_dir(&orbit_common::Env::capture())?;
     let running = RunningBinary::current()?;
     Ok(inspect_clock_unit_at(
         &home,

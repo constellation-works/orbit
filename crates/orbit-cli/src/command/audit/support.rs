@@ -1,9 +1,19 @@
-use orbit_core::AuditEvent;
+use orbit_types::telemetry::AuditEvent;
 use orbit_types::telemetry::audit_event_base_json;
 use serde_json::{Value, json};
 
-use crate::output::color::{Domain, cell};
-use crate::output::table::{Column, Table};
+use crate::output::common::color::{Domain, cell};
+use crate::output::common::table::{Column, Table};
+use crate::output::common::timestamp::short_utc;
+
+/// Which columns the caller filtered on, so a column the filter made
+/// informationally uniform still stays on screen.
+#[derive(Clone, Copy, Default)]
+pub(super) struct AuditListFilters {
+    pub(super) status: bool,
+    pub(super) role: bool,
+    pub(super) tool: bool,
+}
 
 pub(super) fn audit_event_to_json(event: &AuditEvent) -> Value {
     let mut value = audit_event_base_json(event);
@@ -25,15 +35,6 @@ pub(super) fn audit_tool_filter(tool: Option<String>) -> Option<String> {
         Some((_, action)) => action.operation.to_string(),
         None => tool,
     })
-}
-
-/// Which columns the caller filtered on, so a column the filter made
-/// informationally uniform still stays on screen.
-#[derive(Clone, Copy, Default)]
-pub(super) struct AuditListFilters {
-    pub(super) status: bool,
-    pub(super) role: bool,
-    pub(super) tool: bool,
 }
 
 /// The audit log's list view.
@@ -59,7 +60,7 @@ pub(super) fn audit_event_table(events: &[AuditEvent], filters: AuditListFilters
     for event in events {
         let status = event.status.to_string();
         table.add_row(vec![
-            comfy_table::Cell::new(event.timestamp.format("%Y-%m-%dT%H:%M:%S").to_string()),
+            comfy_table::Cell::new(short_utc(event.timestamp)),
             cell(&status, Domain::AuditStatus),
             comfy_table::Cell::new(&event.role),
             comfy_table::Cell::new(&event.command),

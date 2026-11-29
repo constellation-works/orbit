@@ -31,15 +31,15 @@ use serde_json::Value;
 
 use super::TaskRow;
 use crate::application::contracts::{
-    AutoEffortSubject, CreationCrewAssignment, CrewCandidate, CrewPoolDraw, InspectionPool,
-    OwnerSourceIdentityRefusal, RetryKey,
+    AutoEffortSubject, ConflictSourceRepairRoute, CreationCrewAssignment, CrewCandidate,
+    CrewPoolDraw, InspectionPool, OwnerSourceIdentityRefusal, RetryKey,
 };
 
 /// The crew pools an admitting pipeline captured, as task code names them.
 pub(in crate::application::task) type CrewPools = <crate::OrbitRuntime as TaskJobPort>::CrewPools;
 
 /// What a task's newest delivery run says about merging its pull request.
-pub(in crate::application) enum DeliveryCompletion {
+pub(crate) enum DeliveryCompletion {
     /// A delivery run is still live; it finishes the task itself.
     Live,
     /// No delivery run authorised completion: there is none, or the newest
@@ -65,7 +65,7 @@ pub(in crate::application) enum DeliveryCompletion {
 
 /// The authenticated identity of the pull request a task's own native run
 /// published, as review and settlement compare it with the forge.
-pub(in crate::application) struct NativePublicationIdentity {
+pub(crate) struct NativePublicationIdentity {
     /// The published head branch.
     pub(in crate::application) branch: String,
     /// The published head commit.
@@ -80,7 +80,7 @@ pub(in crate::application) struct NativePublicationIdentity {
 
 /// The job-dispatch and crew-pool operations task code calls, implemented
 /// by `job`.
-pub(in crate::application) trait TaskJobPort {
+pub(crate) trait TaskJobPort {
     /// The crew pools an admitting pipeline captured. Task code passes them
     /// through without reading them; `job` owns their shape.
     type CrewPools;
@@ -173,6 +173,13 @@ pub(in crate::application) trait TaskJobPort {
     /// binds, so the next admission would refuse it.
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError>;
 
+    /// Observational counterpart of [`Self::unbound_publication`] over `history`.
+    fn observe_unbound_publication(
+        &self,
+        task: &Task,
+        history: &[TaskHistoryEntry],
+    ) -> Result<bool, OrbitError>;
+
     /// Local precondition check for requeuing `task` onto the `[BLOCKED]`
     /// failure-handoff PR its stopped run published. Contacts neither remotes
     /// nor the forge; `Err` carries the refusal a requeue reports.
@@ -182,6 +189,13 @@ pub(in crate::application) trait TaskJobPort {
     /// pipeline publication of its stopped run. Contacts neither remotes nor
     /// the forge; `Err` carries the refusal a requeue reports.
     fn check_escalated_publication_requeue(&self, task: &Task) -> Result<(), OrbitError>;
+
+    /// The run `task`'s candidate-preserving next step resumes: its newest
+    /// delivery, stopped `held` on a read-only forge observation, an exact
+    /// owner-local single-task execution of `task` with no discard since it
+    /// started. Reads local records only; `None` when any prerequisite is
+    /// unproven.
+    fn held_forge_observation_resume(&self, task: &Task) -> Result<Option<String>, OrbitError>;
 
     /// The validation gates this process holds a candidate to: a claimed
     /// leaf's captured owner gates, else this host's configuration.
@@ -253,6 +267,13 @@ pub(in crate::application) trait TaskJobPort {
         task: &Task,
     ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError>;
 
+    /// Observational counterpart of [`Self::failure_handoff_preservation`] over `history`.
+    fn observe_failure_handoff_preservation(
+        &self,
+        task: &Task,
+        history: &[TaskHistoryEntry],
+    ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError>;
+
     /// The authenticated preservation record for the pull request `task`'s
     /// escalated run published through its own pipeline steps and its
     /// failure handoff kept, and the binding its next run resumes.
@@ -261,12 +282,34 @@ pub(in crate::application) trait TaskJobPort {
         task: &Task,
     ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError>;
 
+    /// Observational counterpart of [`Self::escalated_publication_preservation`] over `history`.
+    fn observe_escalated_publication_preservation(
+        &self,
+        task: &Task,
+        history: &[TaskHistoryEntry],
+    ) -> Result<(TaskHistoryEntry, SourceRepairBinding), OrbitError>;
+
+    /// How explicit source repair can resolve a conflicting pipeline
+    /// publication from `task`'s current status and source run state.
+    fn conflict_source_repair_route(
+        &self,
+        task: &Task,
+    ) -> Result<ConflictSourceRepairRoute, OrbitError>;
+
     /// The preservation record to append for `entry`, or `None` when an
     /// identical record is already on `task`.
     fn preservation_append(
         &self,
         task: &Task,
         entry: TaskHistoryEntry,
+    ) -> Result<Option<TaskHistoryEntry>, OrbitError>;
+
+    /// Observational counterpart of [`Self::preservation_append`] over `history`.
+    fn observe_preservation_append(
+        &self,
+        task: &Task,
+        entry: TaskHistoryEntry,
+        history: &[TaskHistoryEntry],
     ) -> Result<Option<TaskHistoryEntry>, OrbitError>;
 
     /// The default crew for an inspection-requiring activity at `tier` when
@@ -350,6 +393,15 @@ pub(in crate::application) trait TaskJobPort {
         &self,
         task: &Task,
     ) -> Result<Option<NativePublicationIdentity>, OrbitError>;
+
+    /// The PR a final-recovery requeue preserved from the task's bound owner run.
+    fn preserved_owner_settlement_pr(&self, task: &Task) -> Result<Option<u64>, OrbitError>;
+
+    /// The stopped owner run's stored publication revision, if no delivery superseded it.
+    fn current_publication_run_digest(
+        &self,
+        task: &Task,
+    ) -> Result<Option<blake3::Hash>, OrbitError>;
 
     /// The enabled members of `purpose`'s `workflow.purpose_crews` pool,
     /// with the draw's source. With `inspection`, only members whose provider

@@ -1,8 +1,5 @@
 //! Child Job submission: blocking `invoke_and_wait` and non-blocking `invoke_detached`.
 
-use crate::application::job::{
-    JobRunCancelOutcome, PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus,
-};
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_tools::ToolContext;
@@ -13,7 +10,15 @@ use serde_json::Value;
 use super::super::child_dispatch;
 use crate::OrbitRuntime;
 use crate::application::job::pipeline_actions::{gate_admission_stop, wait_success_status};
+use crate::application::job::{
+    JobRunCancelOutcome, PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus,
+};
 use crate::application::job::{kept_candidate, kept_clause};
+
+/// A child the wait's expiry cancelled, with the candidate it kept.
+struct CancelledChild {
+    candidate: Option<Value>,
+}
 
 /// Submit a child v2 Job, link it durably, then block on its terminal state.
 ///
@@ -279,11 +284,6 @@ fn child_is_live(runtime: &OrbitRuntime, child_run_id: &str) -> bool {
             true
         }
     }
-}
-
-/// A child the wait's expiry cancelled, with the candidate it kept.
-struct CancelledChild {
-    candidate: Option<Value>,
 }
 
 /// Settle a child the wait did not see finish, so the parent never ends with

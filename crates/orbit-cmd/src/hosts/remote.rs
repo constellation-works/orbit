@@ -3,36 +3,37 @@
 //! closed and is never attributed to the entry.
 
 use orbit_common::{HostRegistryCode, OrbitError};
+use orbit_core::app::host::{
+    HostProbeError, HostRow, HostWorkspace, entry_row, local_binary_version,
+    local_protocol_fingerprint,
+};
 use orbit_registry::hosts::HostEntry;
 use orbit_types::workspace::Workspace;
 
-use super::probe::{
-    self, LiveHost, error_class, error_detail, local_binary_version, local_protocol_fingerprint,
-};
-use super::{HostProbeError, HostRow, HostWorkspace};
+use super::probe::{self, LiveHost, error_class, error_detail};
 
 pub(super) fn remote_row(target: &HostEntry, caller_machine_id: &str, probe: bool) -> HostRow {
-    let mut row = HostRow {
-        name: target.name.clone(),
-        machine_id: target.machine_id.clone(),
-        ssh: Some(target.ssh.clone()),
-        task_prefix: Some(target.task_prefix.clone()),
-        local: false,
-        legacy: false,
-        reachable: None,
-        error: None,
-        binary_version: None,
-        protocol_fingerprint: None,
-        host_os: target.host_os.map(|os| os.as_str().to_string()),
-        skew: false,
-        skew_fields: Vec::new(),
-        workspaces: Vec::new(),
-    };
+    remote_row_with_probe(target, probe, || {
+        probe::probe_ssh(&target.ssh, caller_machine_id)
+    })
+}
+
+pub(super) fn doctor_row(target: &HostEntry, caller_machine_id: &str) -> HostRow {
+    remote_row_with_probe(target, true, || {
+        probe::doctor_probe_ssh(&target.ssh, caller_machine_id)
+    })
+}
+
+fn remote_row_with_probe(
+    target: &HostEntry,
+    probe: bool,
+    live_probe: impl FnOnce() -> Result<LiveHost, OrbitError>,
+) -> HostRow {
+    let mut row = entry_row(target);
     if !probe {
         return row;
     }
-    let live = probe::probe_ssh(&target.ssh, caller_machine_id)
-        .and_then(|live| verify_identity(target, live));
+    let live = live_probe().and_then(|live| verify_identity(target, live));
     match live {
         Ok(live) => {
             row.reachable = Some(true);
@@ -48,6 +49,9 @@ pub(super) fn remote_row(target: &HostEntry, caller_machine_id: &str, probe: boo
                 .iter()
                 .map(|workspace| remote_workspace(workspace, &target.machine_id))
                 .collect();
+        }
+        Err(OrbitError::UnreachableDestination(_)) if row.offline.is_some() => {
+            row.reachable = Some(false);
         }
         Err(error) => {
             // An identity mismatch did answer; it is listed as reachable, but

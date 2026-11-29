@@ -1,0 +1,163 @@
+//! Port bindings between apps and lower modules.
+//!
+//! This is the one file that names both the lower module owning a port trait
+//! and the higher app implementing it. Each binding exposes the implementor
+//! under its port name and asserts at compile time that it satisfies the trait.
+
+use crate::app::automation::{AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort};
+use crate::app::resident::ResidentRoutineStatusPort;
+use crate::app::review::{
+    ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
+};
+use crate::app::{agent, codebase};
+use crate::application::job::{
+    JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
+    JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
+};
+use crate::application::tag_instructions::TagInstructionExperimentPort;
+use crate::application::task::{
+    TaskAutomationPort, TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort,
+    TaskExperimentPort, TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort,
+    TaskSweepFilingPort, TaskWorkspaceAutoPort,
+};
+use crate::unit::distributed::{
+    DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
+};
+use crate::unit::landing;
+
+pub(crate) use super::auto_task::{
+    AutomationPort as AutomationAutoTask, DistributedPort as DistributedAutoTask,
+    JobPort as JobAutoTask,
+};
+pub(crate) use super::automation::{JobPort as JobAutomation, TaskPort as TaskAutomation};
+pub(crate) use super::evolution::TaskPort as TaskEvolution;
+pub(crate) use super::experiment::{
+    DistributedPort as DistributedExperiment, JobPort as JobExperiment,
+    TagInstructionPort as TagInstructionExperiment, TaskPort as TaskExperiment,
+};
+pub(crate) use super::notice::TaskPort as TaskNotice;
+pub(crate) use super::notice::{
+    NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
+};
+pub(crate) use super::plugin::TaskPort as TaskPluginApply;
+pub(crate) use super::resident::TaskPort as TaskResident;
+pub(crate) use super::review::{
+    AutomationPort as AutomationReview, JobPort as JobReview, TaskPort as TaskReview,
+};
+pub(crate) use super::routine::ResidentRoutineStatus;
+pub(crate) use crate::unit::admission::{
+    DistributedPort as DistributedAdmission, JobPort as JobAdmission,
+};
+pub(crate) use crate::unit::distributed::{
+    JobPort as JobDrain, ReviewPort as ReviewDistributed, TaskPort as TaskDistributed,
+};
+pub(crate) use crate::unit::landing::ReviewPort as ReviewLandingDispatch;
+pub(crate) use crate::unit::pull_drain::JobPort as JobPullSettlement;
+pub(crate) use crate::unit::sweep_filing::TaskPort as TaskSweepFiling;
+pub(crate) use crate::unit::workspace_auto::{
+    AutomationPort as AutomationBoard, DrainLeafPort as JobDrainLeaf,
+    JobPort as JobAutoConcurrency, TaskPort as TaskWorkspaceAuto,
+};
+
+const _: () = {
+    const fn binds_distributed_admission<T: DistributedAdmissionPort>() {}
+    const fn binds_job_admission<T: JobAdmissionPort>() {}
+
+    binds_distributed_admission::<DistributedAdmission<'_>>();
+    binds_job_admission::<JobAdmission<'_>>();
+};
+
+const _: () = {
+    const fn binds_task_automation<T: TaskAutomationPort>() {}
+    const fn binds_task_distributed<T: TaskDistributedPort>() {}
+    const fn binds_task_evolution<T: TaskEvolutionPort>() {}
+    const fn binds_task_notice<T: TaskNoticePort>() {}
+    const fn binds_task_plugin_apply<T: TaskPluginApplyPort>() {}
+    const fn binds_task_resident<T: TaskResidentPort>() {}
+    const fn binds_task_review<T: TaskReviewPort>() {}
+    const fn binds_task_sweep_filing<T: TaskSweepFilingPort>() {}
+    const fn binds_task_workspace_auto<T: TaskWorkspaceAutoPort>() {}
+
+    binds_task_automation::<TaskAutomation<'_>>();
+    binds_task_distributed::<TaskDistributed<'_>>();
+    binds_task_evolution::<TaskEvolution<'_>>();
+    binds_task_notice::<TaskNotice<'_>>();
+    binds_task_plugin_apply::<TaskPluginApply<'_>>();
+    binds_task_resident::<TaskResident<'_>>();
+    binds_task_review::<TaskReview<'_>>();
+    binds_task_sweep_filing::<TaskSweepFiling<'_>>();
+    binds_task_workspace_auto::<TaskWorkspaceAuto<'_>>();
+};
+
+const _: () = {
+    const fn binds_automation_board<T: AutomationBoardPort>() {}
+    const fn binds_automation_review<T: AutomationReviewPort>() {}
+    const fn binds_job_auto_concurrency<T: JobAutoConcurrencyPort>() {}
+    const fn binds_job_automation<T: JobAutomationPort>() {}
+    const fn binds_job_drain<T: JobDrainPort>() {}
+    const fn binds_job_drain_leaf<T: JobDrainLeafPort>() {}
+    const fn binds_job_pull_settlement<T: JobPullSettlementPort>() {}
+    const fn binds_job_review<T: ReviewAdmissionHook>() {}
+    const fn binds_review_distributed<T: ReviewDistributedPort>() {}
+
+    binds_automation_board::<AutomationBoard<'_>>();
+    binds_automation_review::<AutomationReview<'_>>();
+    binds_job_auto_concurrency::<JobAutoConcurrency<'_>>();
+    binds_job_automation::<JobAutomation<'_>>();
+    binds_job_drain::<JobDrain<'_>>();
+    binds_job_drain_leaf::<JobDrainLeaf<'_>>();
+    binds_job_pull_settlement::<JobPullSettlement<'_>>();
+    binds_job_review::<JobReview<'_>>();
+    binds_review_distributed::<ReviewDistributed<'_>>();
+};
+
+const _: () = {
+    const fn binds_distributed_experiment<T: DistributedExperimentPort>() {}
+    const fn binds_job_experiment<T: JobExperimentPort>() {}
+    const fn binds_tag_instruction_experiment<T: TagInstructionExperimentPort>() {}
+    const fn binds_task_experiment<T: TaskExperimentPort>() {}
+
+    binds_distributed_experiment::<DistributedExperiment<'_>>();
+    binds_job_experiment::<JobExperiment<'_>>();
+    binds_tag_instruction_experiment::<TagInstructionExperiment<'_>>();
+    binds_task_experiment::<TaskExperiment<'_>>();
+};
+
+const _: () = {
+    const fn binds_automation_auto_task<T: AutomationAutoTaskPort>() {}
+    const fn binds_distributed_auto_task<T: DistributedAutoTaskPort>() {}
+    const fn binds_job_auto_task<T: JobAutoTaskPort>() {}
+
+    binds_automation_auto_task::<AutomationAutoTask<'_>>();
+    binds_distributed_auto_task::<DistributedAutoTask<'_>>();
+    binds_job_auto_task::<JobAutoTask<'_>>();
+};
+
+// Compile-time proof that each bound implementor satisfies its port trait.
+const _: for<'a> fn(&'a TaskCorpus<'a>) -> &'a dyn TaskCorpusPort = |port| port;
+
+const _: for<'a> fn(&'a TaskCodebase<'a>) -> &'a dyn TaskCodebasePort = |port| port;
+
+const _: for<'a> fn(&'a ReviewCandidateSize<'a>) -> &'a dyn ReviewCandidateSizePort = |port| port;
+
+impl ResidentRoutineStatusPort for ResidentRoutineStatus<'_> {
+    fn disabled_resident_cycle_routine_name(&self) -> Option<String> {
+        self.disabled_cycle_routine_name()
+    }
+}
+
+impl ReviewLandingDispatchPort for ReviewLandingDispatch<'_> {
+    fn dispatch_recorded_landing_authority(&self) {
+        landing::dispatch_recorded_authority(self.0);
+    }
+}
+
+/// Binds `task`'s [`TaskCorpusPort`] to `app::agent`'s implementation.
+pub(crate) type TaskCorpus<'a> = agent::TaskPort<'a>;
+
+/// Binds `task`'s [`TaskCodebasePort`] to `app::codebase`'s implementation.
+pub(crate) type TaskCodebase<'a> = codebase::TaskPort<'a>;
+
+/// Binds `review`'s [`ReviewCandidateSizePort`] to `app::codebase`'s
+/// implementation.
+pub(crate) type ReviewCandidateSize<'a> = codebase::ReviewPort<'a>;

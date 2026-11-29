@@ -3,31 +3,36 @@
 //! OpenSSH's `-L` argv contract whose forward lands on B's real port.
 //! Tunnel lifecycle (single flight, dead child, idle) is in the unit tests.
 
+use chrono::{SecondsFormat, Utc};
+use orbit_common::process::ancestry::process_start_key;
+use orbit_common::test_fixtures::TEST_CODEX_MODEL;
+use orbit_core::adapter::command::{PluginAddOptions, PluginEnableOptions};
+use orbit_core::app::plugin;
+use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_types::plugin::{MAX_PAGE_FILES, MAX_PAGE_NAME_BYTES};
+use orbit_types::task::TaskArtifact;
+use orbit_types::task::TaskStatus;
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workflow::JobRunState;
+use reqwest::blocking::Response;
+use serde_json::{Value, json};
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use chrono::{SecondsFormat, Utc};
-use orbit_common::test_fixtures::TEST_CODEX_MODEL;
-use orbit_core::AuditEventStatus;
-use orbit_core::JobRunState;
-use orbit_core::TaskStatus;
-use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_types::task::TaskArtifact;
-use reqwest::blocking::Response;
-use serde_json::{Value, json};
-
 use super::audit::row as audit_row;
 use super::support::{Fixture, Server, error_code, isolated, json_ok, walk_audit_pages};
 
 const WS: &str = "?workspace=ws_http_fixture";
-/// A spawn first waits out the attach budget, longer than the default client timeout.
+/// A spawn first waits out the attach budget, so a request that owns one uses
+/// this explicit bound rather than the shared fixture deadline.
 const SLOW_REQUEST: Duration = Duration::from_secs(40);
 
 /// The stub's directory, config and call log. Dropping it kills every stub it
@@ -67,13 +72,6 @@ impl StubSsh {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
-
-    fn pids(&self) -> Vec<i64> {
-        self.calls()
-            .iter()
-            .map(|call| call["pid"].as_i64().unwrap())
-            .collect()
-    }
 }
 
 impl Drop for StubSsh {
@@ -89,19 +87,88 @@ impl Drop for StubSsh {
                 );
             }
         }
-        for pid in self.pids() {
-            // SAFETY: signalling a pid this test's stub recorded.
-            unsafe {
-                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        for call in self.calls() {
+            // Only a process that still has its logged start key is the stub
+            // this fixture started; a reaped pid may now belong to another process.
+            let Some(pid) = call["pid"].as_i64() else {
+                continue;
+            };
+            if alive(&call) {
+                // SAFETY: the logged start key still matches, so this pid is the stub.
+                unsafe {
+                    libc::kill(pid as libc::pid_t, libc::SIGKILL);
+                }
             }
         }
     }
 }
 
-/// `kill(pid, 0)`: true while the process exists, including as a zombie.
-fn alive(pid: i64) -> bool {
-    // SAFETY: signal 0 only checks existence.
-    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+/// Whether the process logged in `call` is still that process, including as
+/// a zombie. The pid and the kernel start key must both match: a pid alone
+/// can be reaped and reused. A call without a start key (no `/proc`) never
+/// matches, so teardown signals nothing and the stub's own watchdog ends it.
+fn alive(call: &Value) -> bool {
+    let (Some(pid), Some(starttime)) = (call["pid"].as_u64(), call["starttime"].as_u64()) else {
+        return false;
+    };
+    let Ok(pid) = u32::try_from(pid) else {
+        return false;
+    };
+    process_start_key(pid).is_some_and(|key| key.starttime == starttime)
+}
+
+/// Teardown signals a logged stub only while its start key still matches. A
+/// record whose pid now holds a process with another start key, as after a
+/// stub was reaped and its pid reused, is left alone; the matching sentinel
+/// is killed. Both sentinels are children this test starts, and each is
+/// killed and reaped on drop.
+#[test]
+fn teardown_signals_only_a_logged_stub_whose_start_key_still_matches() {
+    struct Sentinel(Child);
+    impl Drop for Sentinel {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let spawn_sentinel = || Sentinel(Command::new("sleep").arg("60").spawn().unwrap());
+    let mut owned = spawn_sentinel();
+    let mut reused = spawn_sentinel();
+    let owned_record = |child: &Sentinel| {
+        let pid = child.0.id();
+        json!({"pid": pid, "starttime": process_start_key(pid).unwrap().starttime})
+    };
+    let logged = owned_record(&owned);
+    let mut stale = owned_record(&reused);
+    stale["starttime"] = json!(stale["starttime"].as_u64().unwrap() + 1);
+    let stub = StubSsh::new(json!({}));
+    let mut log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(stub.dir.path().join("calls.jsonl"))
+        .unwrap();
+    writeln!(log, "{logged}").unwrap();
+    writeln!(log, "{stale}").unwrap();
+    drop(log);
+    assert!(
+        alive(&logged),
+        "the logged sentinel matches its own start key"
+    );
+    assert!(
+        !alive(&stale),
+        "a pid holding another start key is not the logged stub"
+    );
+
+    drop(stub);
+    wait_until(
+        "teardown to kill the logged stub",
+        Duration::from_secs(10),
+        || owned.0.try_wait().unwrap().is_some(),
+    );
+    assert!(
+        reused.0.try_wait().unwrap().is_none(),
+        "teardown must not signal a process whose start key differs from the log"
+    );
 }
 
 /// Startup and reaping are liveness guards, so allow the same scheduling
@@ -730,9 +797,9 @@ fn forward_failures_are_typed_and_bounded() {
                 "host_identity_mismatch",
             );
             assert_eq!(mismatch["host"], "imposter");
-            let imposter = stub.pids()[before];
+            let imposter = stub.calls()[before].clone();
             wait_until("the mismatched tunnel's ssh to exit", SLOW_REQUEST, || {
-                !alive(imposter)
+                !alive(&imposter)
             });
 
             error_code(
@@ -873,10 +940,7 @@ fn foreign_listener_scenario(preoccupied: bool) {
                     );
                 }
                 for call in &stub.calls()[before..] {
-                    assert!(
-                        !alive(call["pid"].as_i64().unwrap()),
-                        "{host}: every refused child is reaped"
-                    );
+                    assert!(!alive(call), "{host}: every refused child is reaped");
                     assert_eq!(call["mode"], "attach", "{host}: no remote command starts");
                 }
                 assert_eq!(
@@ -1067,22 +1131,25 @@ fn a_spawned_remote_is_operator_matched_and_stopped_on_shutdown() {
                 );
                 for call in &calls[..successful_attach_index] {
                     assert!(
-                        !alive(call["pid"].as_i64().unwrap()),
+                        !alive(call),
                         "each failed allocation's child is reaped before handoff"
                     );
                 }
-                let pids = stub.pids();
+                let pids = stub.calls();
                 assert!(
-                    !alive(pids[successful_attach_index]),
+                    !alive(&pids[successful_attach_index]),
                     "the successful attach probe is reaped before spawn handoff"
                 );
                 assert!(
-                    alive(pids[spawn_index]),
+                    alive(&pids[spawn_index]),
                     "only the owned spawn child serves the verified tunnel"
                 );
                 assert!(a_server.terminate().success());
-                for pid in pids {
-                    assert!(!alive(pid), "graceful shutdown stops every owned ssh child");
+                for call in &pids {
+                    assert!(
+                        !alive(call),
+                        "graceful shutdown stops every owned ssh child"
+                    );
                 }
             }
         },
@@ -1189,19 +1256,16 @@ fn a_spawn_bind_collision_reallocates_on_a_fresh_port() {
             for call in &calls {
                 if call["pid"] != final_spawn["pid"] {
                     assert!(
-                        !alive(call["pid"].as_i64().unwrap()),
+                        !alive(call),
                         "every failed child and the successful attach probe are reaped: {call:?}"
                     );
                 }
             }
-            assert!(
-                alive(final_spawn["pid"].as_i64().unwrap()),
-                "the final spawn serves the tunnel"
-            );
+            assert!(alive(final_spawn), "the final spawn serves the tunnel");
             assert!(a_server.terminate().success());
             for call in &calls {
                 assert!(
-                    !alive(call["pid"].as_i64().unwrap()),
+                    !alive(call),
                     "graceful shutdown stops every owned ssh child"
                 );
             }
@@ -1239,9 +1303,11 @@ fn forwarded_audit_cursor_walks_the_remote_window_page_by_page() {
                         AuditEventStatus::Success,
                     )
                 };
-                b.runtime
-                    .record_audit_event(&audit_row(&id, Some(tool), status))
-                    .unwrap();
+                orbit_core::app::audit::record_audit_event(
+                    &b.runtime,
+                    &audit_row(&id, Some(tool), status),
+                )
+                .unwrap();
                 seeded.push((id, status));
             }
             let b_server = b.server(false);
@@ -1353,13 +1419,15 @@ fn forwarded_audit_cursor_survives_a_capped_short_page() {
             let b = Fixture::host("hostb", "HB");
             // More rows than one scan examines, none matching the needle.
             for index in 0..10_001 {
-                b.runtime
-                    .record_audit_event(&audit_row(
+                orbit_core::app::audit::record_audit_event(
+                    &b.runtime,
+                    &audit_row(
                         &format!("bulk-{index}"),
                         Some("orbit.task.show"),
                         AuditEventStatus::Success,
-                    ))
-                    .unwrap();
+                    ),
+                )
+                .unwrap();
             }
             let b_server = b.server(false);
             let a = Fixture::new();
@@ -1409,6 +1477,607 @@ fn run_detail_on_an_unreachable_holding_host_names_the_host_and_reason() {
             let message = dead["error"].as_str().unwrap();
             assert!(message.contains("deadhost"), "names the host: {dead}");
             assert!(message.contains("exit 255"), "says why: {dead}");
+        },
+    );
+}
+
+/// The serving dashboard decides what a forwarded response may do in a
+/// browser. A remote that sends active content with no protective headers, or
+/// with permissive ones, gets it delivered as a sandboxed download; inert
+/// types keep their own media type. The fixtures are inert bytes.
+#[test]
+fn forwarded_active_content_is_isolated_by_the_serving_dashboard() {
+    isolated(
+        "host_forward::forwarded_active_content_is_isolated_by_the_serving_dashboard",
+        || {
+            let b = Fixture::host("hostb", "HB");
+            let b_server = b.server(false);
+            let identity = json_ok(b_server.get("/api/hosts?probe=false")).to_string();
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let remote_port = listener.local_addr().unwrap().port();
+            thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    if stream
+                        .set_read_timeout(Some(Duration::from_secs(10)))
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let Ok(clone) = stream.try_clone() else {
+                        continue;
+                    };
+                    let mut reader = BufReader::new(clone);
+                    let mut first = String::new();
+                    if !matches!(reader.read_line(&mut first), Ok(1..)) {
+                        continue;
+                    }
+                    loop {
+                        let mut line = String::new();
+                        match reader.read_line(&mut line) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                        if line == "\r\n" || line.is_empty() {
+                            break;
+                        }
+                    }
+                    let path = first.split_whitespace().nth(1).unwrap_or_default();
+                    let path = path.split('?').next().unwrap_or_default();
+                    let (headers, body): (&str, &str) = match path {
+                        "/healthz" => ("", ""),
+                        "/api/hosts" => ("Content-Type: application/json\r\n", identity.as_str()),
+                        // Active types the remote declares inline with a
+                        // permissive or absent policy.
+                        "/api/html" => {
+                            ("Content-Type: text/html; charset=utf-8\r\n", "<p>inert</p>")
+                        }
+                        "/api/html-inline" => (
+                            "Content-Type: TEXT/HTML\r\nContent-Disposition: inline\r\nContent-Security-Policy: default-src *\r\n",
+                            "<p>inert</p>",
+                        ),
+                        "/api/svg" => (
+                            "Content-Type: image/svg+xml\r\nContent-Disposition: inline\r\n",
+                            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+                        ),
+                        "/api/xhtml" => ("Content-Type: application/xhtml+xml\r\n", "<html/>"),
+                        "/api/untyped" => ("", "inert"),
+                        // Inert types keep their own media type.
+                        "/api/json" => (
+                            "Content-Type: application/json; charset=utf-8\r\n",
+                            "{\"ok\":true}",
+                        ),
+                        "/api/text" => ("Content-Type: text/plain\r\n", "inert"),
+                        "/api/download" => (
+                            "Content-Type: application/octet-stream\r\nContent-Disposition: attachment\r\n",
+                            "inert",
+                        ),
+                        _ => ("Content-Type: application/json\r\n", "{}"),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                }
+            });
+            let a = Fixture::new();
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port, "spawn": null}}));
+            let a_server = a.server_with_path(false, stub.bin());
+
+            for route in ["html", "html-inline", "svg", "xhtml", "untyped"] {
+                let response = a_server.get(&format!("/api/on/hostb/{route}{WS}"));
+                assert_eq!(response.status(), 200, "{route}");
+                let headers = response.headers().clone();
+                assert_eq!(
+                    headers["content-type"], "application/octet-stream",
+                    "{route} is not rendered"
+                );
+                assert_eq!(headers["content-disposition"], "attachment", "{route}");
+                assert_eq!(
+                    headers["content-security-policy"], "sandbox; default-src 'none'",
+                    "{route}: the local policy replaces the remote's"
+                );
+                assert_eq!(headers["x-content-type-options"], "nosniff", "{route}");
+                assert_eq!(headers.get_all("content-type").iter().count(), 1);
+                assert_eq!(headers.get_all("content-disposition").iter().count(), 1);
+                assert!(!response.bytes().unwrap().is_empty(), "{route} body intact");
+            }
+
+            for (route, content_type, disposition) in [
+                ("json", "application/json; charset=utf-8", None),
+                ("text", "text/plain", None),
+                ("download", "application/octet-stream", Some("attachment")),
+            ] {
+                let response = a_server.get(&format!("/api/on/hostb/{route}{WS}"));
+                assert_eq!(response.status(), 200, "{route}");
+                let headers = response.headers();
+                assert_eq!(headers["content-type"], content_type, "{route}");
+                assert_eq!(
+                    headers
+                        .get("content-disposition")
+                        .map(|v| v.to_str().unwrap()),
+                    disposition,
+                    "{route}"
+                );
+                assert_eq!(
+                    headers["content-security-policy"], "sandbox; default-src 'none'",
+                    "{route}"
+                );
+            }
+        },
+    );
+}
+
+/// A remote dashboard that answers `/healthz`, `/api/hosts` with `identity`
+/// and each path in `routes` with its `(status, headers, body)`; anything
+/// else is a 404. Returns its port.
+fn serve_routes(identity: String, routes: Vec<(String, (u16, String, String))>) -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            if stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .is_err()
+            {
+                continue;
+            }
+            let Ok(clone) = stream.try_clone() else {
+                continue;
+            };
+            let mut reader = BufReader::new(clone);
+            let mut first = String::new();
+            if !matches!(reader.read_line(&mut first), Ok(1..)) {
+                continue;
+            }
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            let path = first.split_whitespace().nth(1).unwrap_or_default();
+            let path = path.split('?').next().unwrap_or_default();
+            let (status, headers, body) = match path {
+                "/healthz" => (200, String::new(), String::new()),
+                "/api/hosts" => (
+                    200,
+                    "Content-Type: application/json\r\n".to_string(),
+                    identity.clone(),
+                ),
+                _ => routes
+                    .iter()
+                    .find(|(route, _)| route == path)
+                    .map(|(_, answer)| answer.clone())
+                    .unwrap_or((404, String::new(), String::new())),
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    port
+}
+
+fn b64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// Parts JSON as a remote's parts route returns it.
+fn remote_parts(
+    kit: Value,
+    markup: &[u8],
+    scripts: &[(&str, &[u8])],
+    styles: &[(&str, &[u8])],
+) -> String {
+    let files = |files: &[(&str, &[u8])]| -> Vec<Value> {
+        files
+            .iter()
+            .map(|(name, bytes)| json!({"name": name, "content": b64(bytes)}))
+            .collect()
+    };
+    json!({
+        "encoding": "base64",
+        "kit": kit,
+        "markup": b64(markup),
+        "scripts": files(scripts),
+        "styles": files(styles),
+    })
+    .to_string()
+}
+
+fn get_frame(server: &super::support::Server, path: &str) -> Response {
+    server
+        .request("GET", path)
+        .header("sec-fetch-site", "same-origin")
+        .header("sec-fetch-dest", "iframe")
+        .header("sec-fetch-mode", "navigate")
+        .send()
+        .unwrap()
+}
+
+/// Every `script` element's content, in document order.
+fn script_elements(body: &str) -> Vec<&str> {
+    let mut contents = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("<script") {
+        let open_end = start + rest[start..].find('>').unwrap() + 1;
+        let close = open_end + rest[open_end..].find("</script>").unwrap();
+        contents.push(&rest[open_end..close]);
+        rest = &rest[close + "</script>".len()..];
+    }
+    contents
+}
+
+/// Another host's page is written by this dashboard from the parts that
+/// host returns, with this dashboard's kit, policy and per-script hashes; a
+/// remote's own policy is ignored, and parts that fail a refusal a local
+/// page's files get return a diagnostic and no document (plugin-pages
+/// design §5). Coverage admitted by the owner's exception in
+/// `docs/design/plugin-pages/4_decisions.md`.
+#[test]
+fn a_remote_page_is_written_here_from_its_checked_parts() {
+    isolated(
+        "host_forward::a_remote_page_is_written_here_from_its_checked_parts",
+        || {
+            use sha2::{Digest, Sha256};
+            const MARKUP: &[u8] = b"<main id=\"remote\">Remote &amp; page</main>";
+            const APP_JS: &[u8] = b"window.remoteApp = 1;";
+            const MOD_MJS: &[u8] = b"export const remoteModule = 1;";
+            const APP_CSS: &[u8] = b"main { color: red; }";
+            let json_headers =
+                "Content-Type: application/json\r\nContent-Security-Policy: default-src *\r\n"
+                    .to_string();
+            let big = vec![b'a'; 2 * 1024 * 1024 + 1];
+            let cases: Vec<(&str, String, &str)> = vec![
+                (
+                    "markup-script",
+                    remote_parts(json!(null), b"<main><SCRIPT>x()</SCRIPT></main>", &[], &[]),
+                    "`<script` element",
+                ),
+                (
+                    "markup-link",
+                    remote_parts(json!(null), b"<link rel=stylesheet href=x>", &[], &[]),
+                    "`<link` element",
+                ),
+                (
+                    "script-end",
+                    remote_parts(json!(null), MARKUP, &[("a.js", b"x='</Script>'")], &[]),
+                    "contains `</script`",
+                ),
+                (
+                    "script-comment",
+                    remote_parts(json!(null), MARKUP, &[("a.js", b"x='<!--'")], &[]),
+                    "contains `<!--`",
+                ),
+                (
+                    "style-end",
+                    remote_parts(json!(null), MARKUP, &[], &[("a.css", b"x{}</style>")]),
+                    "contains `</style`",
+                ),
+                (
+                    "script-name",
+                    remote_parts(json!(null), MARKUP, &[("a.txt", APP_JS)], &[]),
+                    "script 'a.txt' does not end in `.js` or `.mjs`",
+                ),
+                (
+                    "style-name",
+                    remote_parts(json!(null), MARKUP, &[], &[("a.scss", APP_CSS)]),
+                    "style 'a.scss' does not end in `.css`",
+                ),
+                (
+                    "too-large",
+                    remote_parts(json!(null), &big, &[], &[]),
+                    "at most 2097152 bytes",
+                ),
+                (
+                    "unknown-kit",
+                    remote_parts(json!(2), MARKUP, &[], &[]),
+                    "kit version 2, which this dashboard does not know",
+                ),
+            ];
+            let b = Fixture::host("hostb", "HB");
+            let b_server = b.server(false);
+            let identity = json_ok(b_server.get("/api/hosts?probe=false")).to_string();
+            let mut routes = vec![(
+                "/api/plugins/remote/pages/overview/parts".to_string(),
+                (
+                    200,
+                    json_headers.clone(),
+                    remote_parts(
+                        json!(1),
+                        MARKUP,
+                        &[("app.js", APP_JS), ("mod.mjs", MOD_MJS)],
+                        &[("app.css", APP_CSS)],
+                    ),
+                ),
+            )];
+            for (page, parts, _) in &cases {
+                routes.push((
+                    format!("/api/plugins/remote/pages/{page}/parts"),
+                    (200, json_headers.clone(), parts.clone()),
+                ));
+            }
+            let remote_port = serve_routes(identity, routes);
+            let a = Fixture::new();
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port, "spawn": null}}));
+            let a_server = a.server_with_path(false, stub.bin());
+            let page = |id: &str| format!("/api/on/hostb/plugins/remote/pages/{id}/{WS}");
+
+            let response = get_frame(&a_server, &page("overview"));
+            assert_eq!(response.status(), 200);
+            let headers = response.headers().clone();
+            assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+            assert_eq!(headers["x-content-type-options"], "nosniff");
+            assert_eq!(headers["cache-control"], "no-store");
+            assert_eq!(headers.get_all("content-security-policy").iter().count(), 1);
+            let policy = headers["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .to_string();
+            let body = response.text().unwrap();
+            let scripts = script_elements(&body);
+            assert_eq!(
+                scripts.len(),
+                3,
+                "this dashboard's kit, then the remote's scripts: {body}"
+            );
+            assert!(scripts[0].contains("Orbit plugin-page kit, bridge version 1"));
+            assert_eq!(scripts[1].as_bytes(), APP_JS);
+            assert_eq!(scripts[2].as_bytes(), MOD_MJS);
+            assert!(body.contains("<script type=\"module\">export const remoteModule"));
+            assert!(body.contains("<style>main { color: red; }</style>"));
+            assert!(body.contains(std::str::from_utf8(MARKUP).unwrap()));
+            let hashes: Vec<String> = scripts
+                .iter()
+                .map(|script| format!("'sha256-{}'", b64(&Sha256::digest(script.as_bytes()))))
+                .collect();
+            assert_eq!(
+                policy,
+                format!(
+                    "sandbox allow-scripts; default-src 'none'; script-src {}; style-src \
+                     'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; \
+                     frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; \
+                     frame-ancestors 'self'",
+                    hashes.join(" ")
+                ),
+                "this dashboard's policy, never the remote's `default-src *`"
+            );
+
+            // The document gate applies here before anything is forwarded.
+            let response = a_server.get(&page("overview"));
+            assert_eq!(response.status(), 403);
+            assert_eq!(
+                response.headers()["content-security-policy"],
+                "sandbox; default-src 'none'"
+            );
+            assert_eq!(response.json::<Value>().unwrap()["code"], "frame_required");
+
+            // The parts route itself is ordinary relayed data.
+            let response = a_server.get(&format!(
+                "/api/on/hostb/plugins/remote/pages/overview/parts{WS}"
+            ));
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.headers()["content-type"], "application/json");
+            assert_eq!(
+                response.headers()["content-security-policy"],
+                "sandbox; default-src 'none'"
+            );
+
+            // A remote refusal (here an unknown page) is relayed as it is.
+            let response = get_frame(&a_server, &page("unknown"));
+            assert_eq!(response.status(), 404);
+            assert_eq!(
+                response.headers()["content-security-policy"],
+                "sandbox; default-src 'none'"
+            );
+
+            for (id, _, reason) in &cases {
+                let response = get_frame(&a_server, &page(id));
+                assert_eq!(response.status(), 502, "{id}");
+                let headers = response.headers().clone();
+                assert_eq!(headers["content-type"], "application/json", "{id}");
+                assert_eq!(
+                    headers["content-security-policy"], "sandbox; default-src 'none'",
+                    "{id}"
+                );
+                let text = response.text().unwrap();
+                assert!(!text.contains("<!doctype"), "{id}: no document: {text}");
+                let payload: Value = serde_json::from_str(&text).unwrap();
+                assert_eq!(payload["code"], "page_refused", "{id}");
+                let message = payload["error"].as_str().unwrap();
+                assert!(message.contains(reason), "{id}: {message}");
+                assert!(message.contains("on host 'hostb'"), "{id}: {message}");
+            }
+        },
+    );
+}
+
+/// Install an active plugin page on `fixture` with 2,000 distinct 199-byte
+/// style paths of 1,000 bytes each (2,000,036 content bytes <= 2 MiB, while its
+/// serialized `/parts` JSON exceeds the former 3,058,348-byte cap).
+fn install_many_style_page(fixture: &Fixture, namespace: &str) {
+    let source = fixture.path(&format!("source-{namespace}/.orbit-plugin"));
+    let backend = source.join("bin/backend.sh");
+    fs::create_dir_all(backend.parent().unwrap()).unwrap();
+    fs::write(
+        &backend,
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"ok\":true,\"output\":{}}\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&backend, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let page_root = source.join("web/overview");
+    let styles_dir = page_root.join("styles");
+    fs::create_dir_all(&styles_dir).unwrap();
+    fs::write(
+        page_root.join("index.html"),
+        "<main id=\"many\">Many files</main>",
+    )
+    .unwrap();
+
+    let style_body = format!("/* {} */\n", "a".repeat(993));
+    assert_eq!(style_body.len(), 1_000);
+    let mut style_names = Vec::with_capacity(2_000);
+    for index in 0..2_000 {
+        let name = format!("styles/{index:0188}.css");
+        assert_eq!(name.len(), 199);
+        fs::write(page_root.join(&name), &style_body).unwrap();
+        style_names.push(name);
+    }
+    let styles_yaml = style_names
+        .iter()
+        .map(|name| format!("          - {name}\n"))
+        .collect::<String>();
+    fs::write(
+        source.join("plugin.yaml"),
+        format!(
+            "schemaVersion: 2\nkind: Plugin\nmetadata:\n  name: {namespace}\n  version: 0.1.0\n  \
+             description: Many-file page fixture.\nspec:\n  backend:\n    type: exec\n    \
+             command: bin/backend.sh\n    sandbox: none\n  tools:\n    - name: status\n      \
+             description: Read status.\n      execution_kind: read_only\n      \
+             mcp_scope: workspace\n  web:\n    pages:\n      - id: overview\n        \
+             title: Overview\n        root: web/overview\n        styles:\n{styles_yaml}"
+        ),
+    )
+    .unwrap();
+    plugin::add_plugin(
+        &fixture.runtime,
+        source.to_str().unwrap(),
+        &PluginAddOptions::default(),
+    )
+    .unwrap();
+    plugin::enable_plugin(
+        &fixture.runtime,
+        namespace,
+        &PluginEnableOptions {
+            grants: vec!["unsandboxed".into()],
+            force: false,
+        },
+    )
+    .unwrap();
+}
+
+/// ORB-29869: an active locally valid page with 2,000 style files whose
+/// serialized parts JSON exceeds the former 3,058,348-byte allowance renders
+/// through a remote host, while untrusted parts responses remain bounded.
+#[test]
+fn a_valid_remote_page_with_many_files_exceeding_former_allowance_renders() {
+    isolated(
+        "host_forward::a_valid_remote_page_with_many_files_exceeding_former_allowance_renders",
+        || {
+            const FORMER_REMOTE_PARTS_LIMIT_BYTES: usize = 3_058_348;
+
+            let b = Fixture::host("hostb", "HB");
+            install_many_style_page(&b, "many");
+            let b_server = b.server(false);
+            let direct_parts =
+                b_server.get(&format!("/api/plugins/many/pages/overview/parts?{WS}"));
+            assert_eq!(direct_parts.status(), 200);
+            let direct_parts_bytes = direct_parts.bytes().unwrap();
+            assert!(
+                direct_parts_bytes.len() > FORMER_REMOTE_PARTS_LIMIT_BYTES,
+                "active valid bundle parts ({} bytes) must exceed former allowance ({FORMER_REMOTE_PARTS_LIMIT_BYTES})",
+                direct_parts_bytes.len()
+            );
+
+            let a = Fixture::new();
+            write_hosts(&a, &[("hostb", &b.machine_id(), "hostb-ssh", "HB")]);
+            let stub =
+                StubSsh::new(json!({"hostb-ssh": {"attach": port(&b_server), "spawn": null}}));
+            let a_server = a.server_with_path(false, stub.bin());
+            let response = get_frame(
+                &a_server,
+                &format!("/api/on/hostb/plugins/many/pages/overview/?{WS}"),
+            );
+            assert_eq!(response.status(), 200);
+            assert_eq!(
+                response.headers()["content-type"],
+                "text/html; charset=utf-8"
+            );
+            let body = response.text().unwrap();
+            assert!(body.contains("<main id=\"many\">Many files</main>"));
+            assert_eq!(body.matches("<style>").count(), 2_000);
+            drop(a_server);
+            drop(b_server);
+
+            // Untrusted remote responses exceeding file count, name bytes, or the
+            // transport cap remain refused with `page_refused`.
+            let identity =
+                json!({"hosts": [{"local": true, "machine_id": b.machine_id()}]}).to_string();
+            let too_many_files: Vec<(String, &[u8])> = (0..=MAX_PAGE_FILES)
+                .map(|index| (format!("s{index}.css"), b"".as_slice()))
+                .collect();
+            let too_many_refs: Vec<(&str, &[u8])> = too_many_files
+                .iter()
+                .map(|(name, bytes)| (name.as_str(), *bytes))
+                .collect();
+            let name_len = 2_625;
+            let name_count = MAX_PAGE_NAME_BYTES / name_len + 1;
+            let long_names: Vec<(String, &[u8])> = (0..name_count)
+                .map(|index| {
+                    (
+                        format!("styles/{index:0width$}.css", width = name_len - 11),
+                        b"".as_slice(),
+                    )
+                })
+                .collect();
+            let long_name_refs: Vec<(&str, &[u8])> = long_names
+                .iter()
+                .map(|(name, bytes)| (name.as_str(), *bytes))
+                .collect();
+            let cases = [
+                (
+                    "too-many-files",
+                    remote_parts(json!(null), b"<main/>", &[], &too_many_refs),
+                    format!("at most {MAX_PAGE_FILES} files"),
+                ),
+                (
+                    "names-too-large",
+                    remote_parts(json!(null), b"<main/>", &[], &long_name_refs),
+                    format!("at most {MAX_PAGE_NAME_BYTES} bytes"),
+                ),
+                (
+                    "over-transport-limit",
+                    " ".repeat(6 * 1024 * 1024),
+                    "could not be read whole within".to_string(),
+                ),
+            ];
+            let json_headers = "Content-Type: application/json\r\n".to_string();
+            let routes: Vec<(String, (u16, String, String))> = cases
+                .iter()
+                .map(|(id, payload, _)| {
+                    (
+                        format!("/api/plugins/remote/pages/{id}/parts"),
+                        (200, json_headers.clone(), payload.clone()),
+                    )
+                })
+                .collect();
+            let remote_port = serve_routes(identity, routes);
+            let stub = StubSsh::new(json!({"hostb-ssh": {"attach": remote_port, "spawn": null}}));
+            let a_server = a.server_with_path(false, stub.bin());
+            for (id, _, expected) in &cases {
+                let response = get_frame(
+                    &a_server,
+                    &format!("/api/on/hostb/plugins/remote/pages/{id}/?{WS}"),
+                );
+                assert_eq!(response.status(), 502, "{id}");
+                let payload = response.json::<Value>().unwrap();
+                assert_eq!(payload["code"], "page_refused", "{id}: {payload}");
+                let message = payload["error"].as_str().unwrap();
+                assert!(message.contains(expected), "{id}: {message}");
+            }
         },
     );
 }

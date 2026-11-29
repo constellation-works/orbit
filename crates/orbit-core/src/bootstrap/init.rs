@@ -1,31 +1,31 @@
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{create_dir_symlink, create_private_dir_all, remove_path_if_exists};
+use orbit_config::{ConfigRoots, ConfigSeed, seed_default_config, seed_workspace_review};
+use orbit_store::compose::{global_executor_def_store, global_policy_def_store};
+use orbit_store::friction_taxonomy;
+use orbit_types::workflow::ShipMode;
+use orbit_types::workspace::{DEFAULT_BASE_BRANCH, WorkspacePaths};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use orbit_common::OrbitError;
-use orbit_store::compose::{global_executor_def_store, global_policy_def_store};
-use orbit_store::friction_store;
-use orbit_types::workflow::ShipMode;
-use orbit_types::workspace::{DEFAULT_BASE_BRANCH, WorkspacePaths};
-
-use crate::application::executor::seed_default_executors;
-use crate::application::job::seed_default_jobs;
-use crate::application::managed_assets::MANAGED_ASSET_MANIFEST_FILE;
-use crate::application::routines::seed::RoutineSeedIdentity;
-use crate::application::skill::{
+use crate::app::routine::RoutineSeedIdentity;
+use crate::app::skill::{
     default_skill_ids, is_default_skill_tree_for_root, seed_default_skills, skill_link_roots,
 };
-use crate::application::workspace_product_profile::ProductProfile;
-use crate::application::workspace_sync::{self, ManagedArtifactOutcome};
+use crate::app::workspace::{
+    ManagedArtifactOutcome, ProductProfile, WorkspacePreset, reconcile_workspace_catalog_copies,
+    reconcile_workspace_managed_artifacts,
+};
+use crate::application::executor::seed_default_executors;
+use crate::application::job::seed_default_jobs;
 use crate::bootstrap::activity::seed_default_activities;
 use crate::bootstrap::global_defaults::{
     global_defaults_are_current, record_global_defaults_reconciled,
 };
 use crate::bootstrap::policy::seed_default_policies;
-use orbit_common::fs::io::{create_dir_symlink, create_private_dir_all, remove_path_if_exists};
-
 use crate::runtime::resolve_global_root;
-use orbit_config::{ConfigRoots, ConfigSeed, seed_default_config, seed_workspace_review};
+use crate::unit::managed_asset::MANAGED_ASSET_MANIFEST_FILE;
 
 #[derive(Debug, Clone)]
 pub struct InitResult {
@@ -82,7 +82,25 @@ pub struct InitOptions {
     /// A validated preset (`orbit workspace init --preset`) whose seeding
     /// policy and config keys are written into the workspace config before its
     /// defaults are reconciled, so the policy governs this very seed.
-    pub workspace_preset: Option<crate::application::workspace_preset::WorkspacePreset>,
+    pub workspace_preset: Option<WorkspacePreset>,
+}
+
+#[derive(Debug, Clone)]
+struct InitTarget {
+    orbit_root: PathBuf,
+    skills_links_roots: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LinkResult {
+    pub linked_count: usize,
+    pub roots: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UnlinkResult {
+    pub removed_count: usize,
+    pub cleaned_dirs: Vec<PathBuf>,
 }
 
 /// Ensures both global and workspace roots are bootstrapped.
@@ -126,8 +144,7 @@ pub(crate) fn ensure_orbit_root_initialized(
 /// Refresh legacy catalog copies even when a registered checkout opens
 /// directly through composition, bypassing implicit global initialization.
 pub(crate) fn refresh_workspace_catalog_copies_on_open(global_root: &Path, workspace_root: &Path) {
-    let copies =
-        workspace_sync::reconcile_workspace_catalog_copies(global_root, workspace_root, false);
+    let copies = reconcile_workspace_catalog_copies(global_root, workspace_root, false);
     match copies {
         Ok(report) => {
             for warning in report.warnings {
@@ -185,7 +202,7 @@ pub fn init_global(
 ) -> Result<InitResult, OrbitError> {
     let global_root = match root_override {
         Some(root) => root.to_path_buf(),
-        None => resolve_global_root()?,
+        None => resolve_global_root(&crate::runtime::process_env())?,
     };
     init_workspace_at_root(
         &global_root,
@@ -209,12 +226,10 @@ pub fn init_workspace_at_root(
     let workspace_global_root = if options.global_only {
         None
     } else {
-        Some(
-            options
-                .global_root_override
-                .clone()
-                .map_or_else(resolve_global_root, Ok::<PathBuf, OrbitError>)?,
-        )
+        Some(options.global_root_override.clone().map_or_else(
+            || resolve_global_root(&crate::runtime::process_env()),
+            Ok::<PathBuf, OrbitError>,
+        )?)
     };
     ProductProfile::Orbit.validate_roots(&[&orbit_root])?;
     if let Some(global_root) = workspace_global_root.as_deref() {
@@ -281,9 +296,8 @@ pub fn init_workspace_at_root(
             // shipped sandbox and wipe an operator `spec.sandbox: off`.
             // `--force` still resets them by deleting the root first.
             let refreshed_default_executors =
-                seed_default_executors(executor_store.as_ref(), options.force)?;
-            let refreshed_default_policies =
-                seed_default_policies(policy_store.as_ref(), overwrite)?;
+                seed_default_executors(&executor_store, options.force)?;
+            let refreshed_default_policies = seed_default_policies(&policy_store, overwrite)?;
             let activity_reconciliation =
                 seed_default_activities(&layout.activities_dir, overwrite)?;
             let job_reconciliation = seed_default_jobs(&layout.jobs_dir, overwrite)?;
@@ -314,7 +328,11 @@ pub fn init_workspace_at_root(
             refreshed_skill_files = global_result.refreshed_skill_files;
             created_skills_symlink = global_result.created_skills_symlink;
             if let Some(ship_mode) = options.workspace_ship_mode {
-                seed_workspace_review(&ConfigRoots::new(&global_root, &orbit_root), ship_mode)?;
+                seed_workspace_review(
+                    &orbit_common::Env::capture(),
+                    &ConfigRoots::new(&global_root, &orbit_root),
+                    ship_mode,
+                )?;
             }
             // After the review seed, which carries the security policy into a
             // first workspace layer; before reconciliation, which reads the
@@ -331,7 +349,7 @@ pub fn init_workspace_at_root(
             // Machine identity is owned by higher-level composition and
             // injected; Core never resolves it or falls back to an OS hostname.
             {
-                let reconciliation = workspace_sync::reconcile_workspace_managed_artifacts(
+                let reconciliation = reconcile_workspace_managed_artifacts(
                     &global_root,
                     &orbit_root,
                     options.routine_seed_identity.as_ref(),
@@ -391,7 +409,7 @@ pub fn init_workspace_at_root(
     };
 
     if !options.global_only {
-        friction_store::ensure_default_tag_taxonomy(&orbit_root.join("frictions"))?;
+        friction_taxonomy::ensure_default_tag_taxonomy(&orbit_root.join("frictions"))?;
     }
     // Every globally scoped default has now landed, so later runtime opens may
     // skip the reconciliation pass until this binary's asset set changes. The
@@ -421,12 +439,6 @@ pub fn init_workspace_at_root(
 
 pub(crate) fn global_skills_dir(global_root: &Path) -> PathBuf {
     global_root.join("skills")
-}
-
-#[derive(Debug, Clone)]
-struct InitTarget {
-    orbit_root: PathBuf,
-    skills_links_roots: Vec<PathBuf>,
 }
 
 fn resolve_init_target_from_root(orbit_root: &Path) -> InitTarget {
@@ -733,20 +745,6 @@ fn reap_stale_skill_links(
         changed = true;
     }
     Ok(changed)
-}
-
-// --- Public link/unlink API ---
-
-#[derive(Debug, Clone)]
-pub struct LinkResult {
-    pub linked_count: usize,
-    pub roots: Vec<PathBuf>,
-}
-
-#[derive(Debug, Clone)]
-pub struct UnlinkResult {
-    pub removed_count: usize,
-    pub cleaned_dirs: Vec<PathBuf>,
 }
 
 /// The task prefix a global root's task store has already minted ids under,

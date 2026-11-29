@@ -1,0 +1,167 @@
+---
+title: Host onboarding — Design
+owner: claude
+created_date: 2026-11-29
+updated_date: 2026-11-29
+last_validated: 2026-11-29
+status: Accepted
+feature: host-onboarding
+doc_role: design
+type: design
+summary: The membership view, the replica readiness report, the register action run by the target host through the host forward, and the authority, audit and credential boundary of each.
+tags: [host-onboarding, dashboard, host-registry]
+paths: ["crates/orbit-web/**", "crates/orbit-core/src/app/**", "crates/orbit-cli/src/command/workspace/**"]
+related_features: [host-registry, remote-access, distributed-drain, user-interface]
+related_artifacts: [ORB-30319]
+---
+
+# Host onboarding — Design
+
+Daniel approved this design on 2026-11-29; nothing in it is built yet. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+
+The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
+
+## 1. What exists today
+
+- **Registration is a command-line operation with no network step.** `orbit workspace init --role replica --owner <machine-id>` writes the workspace and checkout rows in this host's registry, binds the checkout in its coordination store and seeds `.orbit/`. It never contacts the owner. Its logic lives in the command-line crate, so no other surface can call it.
+- **The dashboard reads workspaces and cannot register one.** `/api/workspaces` is a `GET`.
+- **The Fleet view knows each host's workspaces.** `GET /api/hosts` returns, for each reachable host, its workspaces with `role` and `owner_machine_id`. The view shows them per host, in a dialog. Nothing shows them across hosts.
+- **One dashboard can act on another host's dashboard.** `/api/on/<host>/<path>` forwards a request to that host's own `orbit web serve` through an SSH local forward. An unsafe method needs the serving dashboard's operator session. The remote answers from its own stores under its own gates. Each tunnel checks the remote's `machine_id` first ([host forward](../remote-access/specs/host-forward.md)).
+- **The dashboard can already start a pull drain.** `POST /api/workflows/auto` with a `pull` selector submits it through the replica's pull path, as `orbit run auto --pull` does.
+- **Readiness is spread over several commands.** `orbit doctor` has the rows `hosts`, `forge-remote`, `provider-auth`, `clock-unit` and three `pull-*` rows. The owner probe (`orbit.drain.probe`) says whether the owner admits this replica. `orbit run auto --pull` runs that probe before it submits. Doctor cannot be run against another host from the command line, but `/api/doctor` can be read through the forward.
+
+## 2. The membership view
+
+The Fleet view gains a table: one row per workspace, one column per registered host, the serving host included.
+
+| Cell | Meaning |
+|---|---|
+| `owner` | This host owns the workspace |
+| `replica` | This host has a checkout registered as a replica of the owner in this row |
+| `not registered` | The host answered and has no checkout of this workspace |
+| `unknown` | The host did not answer, with its connection error |
+
+- **Source.** The rows of `GET /api/hosts`. The view is a second rendering of data the Fleet view already loads, so step 1 changes no stored state.
+- **A replica cell shows its readiness** when opened ([section 3](#3-the-replica-readiness-report)).
+- **A `not registered` cell shows the command to run on that host,** complete with the owner's id, base branch and ship mode: `orbit workspace init --role replica --owner <id> --base-branch <b> --ship-mode <m>`, to be run in the checkout. The host's workspace row gains `base_branch` and `ship_mode` so the command needs nothing copied by hand. From step 3 the cell also opens the register form.
+- **A row with two `owner` cells, or a replica naming an owner that is not in the row,** is marked as a conflict. The view reports it and offers no action.
+
+## 3. The replica readiness report
+
+One read answers "can this replica pull work": `GET /api/workspaces/<id>/replica-readiness` on the replica, and `orbit workspace readiness [--json]` for the same report at a terminal. The serving dashboard reads it through the forward.
+
+Each row is produced by a check that exists today. The report adds no check of its own.
+
+| Row | Produced by | Passes when |
+|---|---|---|
+| `registered` | the registry | the checkout is a replica and names an owner |
+| `owner-host` | doctor's `hosts` row | this host has a host entry for the owner, reaches it, and matches its protocol |
+| `owner-probe` | `orbit.drain.probe` | the owner admits this replica |
+| `forge` | doctor's `forge-remote` row | a workspace that delivers by pull request has a Git remote naming a network host |
+| `providers` | doctor's `provider-auth` rows | no provider account is excluded from the pull drain after a login failure; says nothing before the first drain |
+| `clock` | doctor's `clock-unit` row | the scheduler unit is installed, matches this binary and is armed, so pending settlements retry |
+| `pull` | doctor's `pull-gates`, `pull-protocol` and `pull-settlements` rows | the last pull drain matched the owner's protocol and validation commands and owes no delivery; skipped before the first one |
+| `drain` | the fleet drains read | informational: whether a pull window is live |
+
+Asked of a checkout that is not a replica, the read answers with a typed refusal naming the checkout's role.
+
+Each row carries `state` (`pass`, `warn`, `fail` or `skipped`), the check's own message, and `fix`: the exact command, when one exists. The operator runs fixes that touch credentials or system units ([section 6](#6-credentials-and-what-runs-on-another-host)).
+
+## 4. The register action
+
+### One operation, two surfaces
+
+The body of `orbit workspace init` for a replica moves from the command-line crate into `orbit-core` as one operation. The command calls it and keeps its flags, output and exit codes. The dashboard calls the same operation through a new route. There is no second implementation of validation or writes, as with the host commands.
+
+### The route
+
+`POST /api/workspaces` on the host that will hold the replica:
+
+| Field | Meaning |
+|---|---|
+| `root` | Absolute path of an existing checkout on this host |
+| `owner` | The owner's `machine_id` |
+| `workspace` | The workspace id, name, base branch and ship mode, as the owner records them |
+| `owner_ssh` | Optional. The SSH target this host uses to reach the owner, when it has no host entry for the owner yet ([section 5](#5-the-owners-host-entry)) |
+| `dry_run` | Validate and report; write nothing |
+
+- **Only a replica.** The route refuses `role: owner`. Creating a workspace stays a command-line act.
+- **Validation before any write.** `root` exists and is a git work tree; its `origin` matches the workspace's remote; the path is not registered already; the owner is not this host. A checkout with no `origin` is refused here, though the command line allows it, because the dashboard has nothing else to tell a wrong directory from a right one.
+- **Same registration twice is not an error.** A request identical to the existing registration answers with it and writes nothing. Any other request against a registered path is refused. The route has no `force`.
+- **`.gitignore`.** The operation adds `.orbit/` to the checkout's `.gitignore` when it is not ignored, as the command does. `dry_run` says whether it will, since that leaves a tracked file modified.
+- **The optional extras stay with the command.** MCP client config, agent rules, the browser kit and presets write into the checkout or install software. The flow offers none of them.
+
+### From the serving dashboard
+
+The form opens from a `not registered` cell with the host and the workspace fixed. The operator gives the checkout path, prefilled with the owner's checkout path under this host's home directory. The dashboard then sends:
+
+1. `POST /api/on/<target>/workspaces` with `dry_run`, and shows what it will write.
+2. The same request without `dry_run`, on the operator's confirmation.
+3. `GET /api/on/<target>/workspaces/<id>/replica-readiness`, and shows the report.
+
+When the target is the serving host itself, the same requests go to the local router with no tunnel, as the forward already does.
+
+## 5. The owner's host entry
+
+A replica pulls from its owner over SSH, so it needs its own host entry for the owner. The forward refuses every `hosts…` path: host-file management stays on the serving host. Without an exception the flow would end at "now open a terminal on the target and run `orbit host add`".
+
+This design makes one narrow exception, inside the register operation only ([decisions](4_decisions.md#the-register-action-may-add-the-owners-host-entry)):
+
+- **Add only.** When the target has no entry for the owner and the request carries `owner_ssh`, the operation runs the existing `orbit host add` operation on the target. It never renames or removes an entry, and the forward's refusal of `hosts…` paths is unchanged.
+- **Only the owner.** `host add` probes the SSH target and learns its `machine_id`. The operation keeps the entry only when that id equals the request's `owner`. Any other answer is refused and nothing is written.
+- **It proves the path the replica will use.** The probe runs from the target with the target's SSH identity, which is the connection a pull drain needs.
+- **Without `owner_ssh`,** the registration still succeeds, and the readiness report's `owner-host` row fails with the command to run.
+
+## 6. Credentials and what runs on another host
+
+- **No command is sent over SSH.** The serving dashboard sends HTTP requests to the target's own dashboard through the forward's tunnel. The target's Orbit decides what each request does.
+- **What can be written on the target:** the registry rows, coordination binding and `.orbit/` seed of one named checkout; at most one `.gitignore` line in it; at most one host entry, for the owner. In step 4, one pull drain start, which the dashboard can already send. Nothing else, and no path outside the named checkout.
+- **No credential is created, copied or stored.** The tunnel uses the serving host's SSH identity in batch mode, so a host that needs a prompt is unreachable and is reported as such. The owner probe uses the target's SSH identity. Orbit writes no key, no `authorized_keys` line and no SSH config.
+- **The flow reports and never repairs** what is the operator's: SSH access, the Orbit binary and its version on the target, provider logins, and the scheduler unit. Each appears as a failing row with its command, as far as a check exists today.
+
+## 7. Authority and audit
+
+- **The operator session, nothing less.** Registering is a new governed dashboard operation, `workspace.register`, allowed to the operator capability only. A dashboard served without `--operator` answers 403 before reading the body, and the view shows the form read-only.
+- **Two gates on a forwarded registration.** The serving dashboard requires `host.forward` before any SSH process starts. The target requires `workspace.register` on its own session, which has the operator capability only when the forward spawned it for an operator session.
+- **Audited where the write happens.** The route runs the operation through the app execution path, which writes a `dashboard.operations` row on the target. A refused request is recorded as denied. The row names the caller the serving dashboard forwarded, the workspace, the checkout path, the owner, and whether a host entry was added.
+- **The host entry is part of that record.** Dashboard host edits authorize themselves today and write no audit row. The entry this flow adds is recorded in the registration's row whether or not that gap is closed.
+- **Starting the drain is its own governed operation,** as it is today, with its own record.
+
+## 8. Build order and verification
+
+Each step lands alone and is useful without the next.
+
+1. **Membership view** [ORB-30349]. The table, the conflict mark, and the command in `not registered` cells.
+2. **Readiness report** [ORB-30350]. The operation, the route, `orbit workspace readiness`, and the report in replica cells.
+3. **Register action** [ORB-30351]. The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form.
+4. **Start pulling** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.
+
+Verification:
+
+- **Parity.** `orbit workspace init --role replica` writes the same registry rows, binding and `.orbit/` content before and after the move, and its JSON is unchanged.
+- **Refusals write nothing.** A wrong path, a mismatched remote, an owner equal to this host, a registered path with different values, and a non-operator session each leave the registry and the host file untouched.
+- **The host entry.** An `owner_ssh` that answers with another `machine_id` adds no entry.
+- **Readiness rows.** Each row's state equals the state of the check it names, for a passing and a failing case.
+- **Audit.** An accepted and a denied registration each write one row on the target.
+
+## 9. Concerns & Honest Limitations
+
+- **The operator session's reach grows.** The forward already lets an operator session act as operator on every host the serving host's SSH identity can reach. That now includes registering a checkout and adding one host entry there.
+- **The view is the serving host's view.** It shows the hosts in this host's host file. A replica on a host this one has not registered is invisible, and an owner still keeps no list of its replicas.
+- **Orbit must already be installed and reachable.** A new machine still needs Orbit, SSH access and provider logins set up by hand before the flow can start.
+- **The checkout must already exist.** The flow clones nothing. The one onboarding this design is drawn from had a checkout in place; a clone would need the target's git credentials and a decision on where repositories live.
+- **The path is typed by the operator.** The remote check catches a wrong repository, not a second checkout of the right one, such as a worktree.
+- **It registers and does not undo.** Removing a replica, re-pointing it at another owner, and anything needing `--force` stay with the command line.
+- **A missing provider login shows late.** Doctor reports a provider account only after a pull drain has excluded it, so the `providers` row is empty until the first drain has run.
+- **Readiness is not correctness.** A replica can pass every row and still build differently from the owner, with another compiler version for instance. The `pull` row sees drift in the validation gates and nothing below them.
+- **The scheduler unit is not installed by the flow.** It is a system change on the target, shown as a row with its command.
+
+## Task References
+
+- [ORB-30319] — Designed host onboarding from the dashboard.
+- [ORB-30349] — Builds step 1, the membership view.
+- [ORB-30350] — Builds step 2, the replica readiness report.
+- [ORB-30351] — Builds step 3, the register action.
+- [ORB-30352] — Builds step 4, the control that starts pulling.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

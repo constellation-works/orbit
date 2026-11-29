@@ -8,10 +8,10 @@ use orbit_types::plugin::PLUGIN_DIR_NAME;
 
 use super::plugin_fixture::PluginFixture;
 use crate::scenarios::Outcome;
-use orbit_core::OrbitRuntime;
-use orbit_core::application::plugin::{
+use orbit_core::app::plugin::{
     PluginAddOptions, PluginTestOptions, PluginTestReport, install_plugin, test_plugin_dir,
 };
+use orbit_core::runtime::OrbitRuntime;
 
 /// The libtest test these scenario rows run inside. A nested Seatbelt lane
 /// refuses the plugin backend's own sandbox, so both rows defer under this
@@ -35,7 +35,7 @@ fn nested_seatbelt_skip() -> Option<Outcome> {
     if std::env::var("ORBIT_TEST_FORCE_SEATBELT_REFUSAL").as_deref() == Ok("1") {
         orbit_exec::force_seatbelt_refusal_for_test();
     }
-    if orbit_exec::macos_sandbox_test_guard(SCENARIO_TABLE) {
+    if orbit_exec::macos_sandbox_test_guard(&orbit_common::Env::capture(), SCENARIO_TABLE) {
         None
     } else {
         Some(Outcome::Unavailable(

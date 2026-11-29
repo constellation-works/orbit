@@ -12,10 +12,9 @@
 //! last had no participant. A newcomer is compatible with the envelope when
 //! no migration either side lacks would break the other's reads or writes.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
-
-use serde::{Deserialize, Serialize};
 
 /// One state ledger, as a binary compiled it. The default is a binary that
 /// knows no migration of the ledger.

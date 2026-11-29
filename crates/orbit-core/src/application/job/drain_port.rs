@@ -5,9 +5,9 @@
 //! under a host provider hold, and cancel, stop and worker execution settle
 //! the pull admissions a run carries. `distributed` and `pull_drain` own
 //! those rules, and both also drive job runs, so a direct call from here
-//! would close a cycle. These ports are the way in: `distributed` and
-//! `pull_drain` implement them on [`OrbitRuntime`](crate::OrbitRuntime), so
-//! composing the runtime binds them.
+//! would close a cycle. These ports are the way in: `unit::distributed` and
+//! `unit::pull_drain` implement them on runtime-backed adapters bound in
+//! `app::port`.
 //!
 //! [ORB-17939] `review`'s handoff console and `automation`'s pilot
 //! reservations read the owner's commit boundary, and the console the
@@ -17,7 +17,7 @@
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::TaskCommitBoundary;
-use orbit_store::contracts::{AdmissionReceipt, DrainLeafOccupancy, LocalPullAdmission};
+use orbit_store::contract::{AdmissionReceipt, DrainLeafOccupancy, LocalPullAdmission};
 use orbit_types::workflow::{JobRun, ResourceThrottle};
 
 use crate::application::contracts::{
@@ -28,7 +28,7 @@ use crate::application::contracts::{
 /// Drain admission and owner coordination reads job code calls,
 /// implemented by `distributed`. `review` and `automation` call its owner
 /// reads too.
-pub(in crate::application) trait JobDrainPort {
+pub(crate) trait JobDrainPort {
     /// Admit an operator's explicit `entry_point` invocation over
     /// `task_ids`, or refuse it the way the shared drain entry decision
     /// does.
@@ -100,7 +100,7 @@ pub(in crate::application) trait JobDrainPort {
 }
 
 /// Pull settlement job run surfaces carry, implemented by `pull_drain`.
-pub(in crate::application) trait JobPullSettlementPort {
+pub(crate) trait JobPullSettlementPort {
     /// After an operator's reconciling run read, settle with the owner every
     /// admission an interrupted drain or leaf left that nothing else will
     /// carry.
@@ -121,6 +121,11 @@ pub(in crate::application) trait JobPullSettlementPort {
     /// Deliver claimed leaf `run_id`'s recorded settlement; `None` when the
     /// run is not a claimed leaf or its admission no longer holds a slot.
     fn deliver_leaf_settlement(&self, run_id: &str) -> Option<PullSettlementEntry>;
+
+    /// Run terminalization's settlement step: record terminal claimed leaf
+    /// `run_id`'s settlement, and deliver it from the leaf's own bound worker.
+    /// Best effort, so a run always reaches its terminal state.
+    fn settle_terminalized_leaf(&self, run_id: &str, diagnostic: Option<(&str, &str)>);
 
     /// Retry, from the leaf's own worker, a settlement claimed leaf `run_id`
     /// recorded but did not deliver.

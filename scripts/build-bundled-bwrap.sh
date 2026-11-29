@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the static Bubblewrap that Orbit bundles for Linux hosts whose own
-# bwrap is missing or lacks descriptor-backed bind mounts (docs/runbooks/linux-sandbox.md).
+# bwrap is missing or lacks descriptor-backed bind mounts (docs/runbooks/RB-11-linux-sandbox.md).
 #
 # Usage: scripts/build-bundled-bwrap.sh <output-dir>
 #

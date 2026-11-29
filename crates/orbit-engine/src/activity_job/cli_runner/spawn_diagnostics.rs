@@ -14,6 +14,10 @@ use orbit_types::workflow::activity_job::Provider;
 
 use super::super::dispatcher::ResolvedSandbox;
 
+/// Text `sandbox-exec` writes when the kernel refuses to apply the compiled
+/// profile at all. It is the wrapper's own failure, not the confined program's.
+const MACOS_SANDBOX_APPLY_FAILURE_MARKER: &str = "sandbox_apply: Operation not permitted";
+
 /// Turn a child-reported EROFS into a policy-owned denial when the failing
 /// program included the attempted path in stderr. This runs after the real
 /// Bubblewrap child exits, so it covers the production invocation boundary
@@ -98,10 +102,6 @@ fn keychain_auth_failure_marker(provider: &str) -> Option<&'static str> {
     }
 }
 
-/// Text `sandbox-exec` writes when the kernel refuses to apply the compiled
-/// profile at all. It is the wrapper's own failure, not the confined program's.
-const MACOS_SANDBOX_APPLY_FAILURE_MARKER: &str = "sandbox_apply: Operation not permitted";
-
 /// Name a `sandbox-exec` wrapper that could not apply Orbit's profile.
 ///
 /// Darwin reports this as exit 71 (`EX_OSERR`) with
@@ -181,12 +181,12 @@ pub(super) fn copilot_model_unavailable_diagnostic(
 /// no amount of re-logging in outside the sandbox will clear. [ORB-10931]
 /// [ORB-12261]
 pub(super) fn macos_keychain_auth_diagnostic(
+    home: Option<&std::ffi::OsStr>,
     provider: &str,
     sandbox: Option<&ResolvedSandbox>,
     output: &str,
 ) -> Option<String> {
-    let home = std::env::var_os("HOME");
-    macos_keychain_auth_diagnostic_with(provider, sandbox, output, home.as_deref())
+    macos_keychain_auth_diagnostic_with(provider, sandbox, output, home)
 }
 
 /// Test-friendly variant: callers pass HOME explicitly instead of reading

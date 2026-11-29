@@ -4,31 +4,33 @@
 //! `final_recovery`) all arrive in the tool's JSON. Two things are added here
 //! for the human reader: the workspace the task was read from, and the status
 //! of each relation target, a presentation lookup the tool's `relations`
-//! projection does not carry.
+//! projection does not carry. Both arrive with the answer, as does the run
+//! that owns the task.
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use orbit_cmd::task_owner::bound_workspace_identity;
-use orbit_core::{OrbitError, OrbitRuntime};
-use orbit_types::task::{GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskComment, TaskHistoryEntry};
+use orbit_cmd::task_owner::WorkspaceIdentity;
+use orbit_common::OrbitError;
+use orbit_core::app::task::{Outcome, Shown};
+use orbit_types::task::{
+    GITHUB_PR_EXTERNAL_REF_SYSTEM, NO_DRAIN_TAG, TaskComment, TaskHistoryEntry,
+    history_note_summary,
+};
+use orbit_types::workflow::JobRun;
 use serde_json::{Map, Value};
 
 use super::output::{
-    format_task_history_event, format_task_show_timestamp, is_human_visible_history_event,
-    parse_timestamp, warn_unresolved_crew,
+    format_task_history_event, is_human_visible_history_event, warn_unresolved_crew,
 };
 use super::support::attach_bound_workspace_identity;
 use crate::command::{Block, CommandOut, Payload};
-use crate::output::color::{Domain, bold, dimmed, text};
+use crate::output::common::color::{Domain, bold, dimmed, text};
+use crate::output::common::timestamp::{short_utc, short_utc_str};
 
-pub(super) fn render(
-    runtime: &OrbitRuntime,
-    input: &Map<String, Value>,
-    value: Value,
-) -> CommandOut {
+pub(super) fn render(input: &Map<String, Value>, outcome: Outcome) -> CommandOut {
     match input.get("fields").map(strings) {
         Some(fields) => {
+            let value = outcome.into_answer()?;
             // The tool's `fields` projection keys even one field; the CLI
             // keeps its bare single-field JSON, so unwrap that one key
             // before rendering either surface.
@@ -36,14 +38,20 @@ pub(super) fn render(
             let text = fields_text(&value, &fields)?;
             Ok(Payload::blocks(value, vec![Block::prose(text)]).into())
         }
-        None => record(runtime, input, value),
+        None => record(input, *outcome.into_shown()?),
     }
 }
 
 /// The full record. The task may have been reached through the global
 /// registry rather than the cwd, so it names where it was read from.
-fn record(runtime: &OrbitRuntime, input: &Map<String, Value>, value: Value) -> CommandOut {
-    let owner = bound_workspace_identity(runtime);
+fn record(input: &Map<String, Value>, shown: Shown) -> CommandOut {
+    let Shown {
+        answer: value,
+        workspace,
+        relation_statuses: status_by_id,
+        run,
+    } = shown;
+    let owner = workspace.map(|(id, name)| WorkspaceIdentity { id, name });
     let mut doc = attach_bound_workspace_identity(
         "orbit.task.show",
         &Value::Object(input.clone()),
@@ -66,6 +74,9 @@ fn record(runtime: &OrbitRuntime, input: &Map<String, Value>, value: Value) -> C
     let list = |key: &str| task.get(key).map(strings).unwrap_or_default();
     let mut out = String::new();
     let _ = writeln!(out, "{} {}", bold("ID:"), field("id").unwrap_or_default());
+    if let Some(url) = field("url") {
+        let _ = writeln!(out, "{} {url}", bold("URL:"));
+    }
     if let Some(owner) = &owner {
         let _ = writeln!(out, "{} {}", bold("Workspace:"), owner.label());
     }
@@ -84,7 +95,7 @@ fn record(runtime: &OrbitRuntime, input: &Map<String, Value>, value: Value) -> C
         bold("Status:"),
         text(field("status").unwrap_or_default(), Domain::TaskStatus)
     );
-    if let Some(run) = run_summary(runtime, task) {
+    if let Some(run) = run_summary(run, task) {
         let _ = writeln!(out, "{run}");
     }
     let pr = pr_summary(task);
@@ -130,12 +141,6 @@ fn record(runtime: &OrbitRuntime, input: &Map<String, Value>, value: Value) -> C
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
     if !relations.is_empty() {
-        let targets = relations
-            .iter()
-            .filter_map(|relation| relation.get("target").and_then(Value::as_str))
-            .map(ToOwned::to_owned)
-            .collect::<BTreeSet<_>>();
-        let status_by_id = runtime.task_status_index_for(&targets)?;
         let _ = writeln!(out, "{}", bold("Relations:"));
         for relation in relations {
             let target = relation
@@ -204,6 +209,11 @@ fn record(runtime: &OrbitRuntime, input: &Map<String, Value>, value: Value) -> C
     let tags = list("tags");
     if !tags.is_empty() {
         let _ = writeln!(out, "{} {}", bold("Tags:"), tags.join(", "));
+    }
+    if let Some(hold) = task.get("hold").and_then(hold_text) {
+        let _ = writeln!(out, "{} {hold}", bold("Hold:"));
+    } else if tags.contains(&NO_DRAIN_TAG) {
+        let _ = writeln!(out, "{} No hold recorded", bold("Hold:"));
     }
     if let Some(os) = task.get("os_requirement").filter(|value| value.is_object()) {
         let invalid = os.get("invalid").map(strings).unwrap_or_default();
@@ -295,6 +305,7 @@ fn record(runtime: &OrbitRuntime, input: &Map<String, Value>, value: Value) -> C
             let _ = writeln!(out, "  {}", comment_line(comment));
         }
     }
+    out.push_str(&pilot_notes_block(task.get("pilot_notes")));
     let context_files = list("context_files");
     if !context_files.is_empty() {
         let _ = writeln!(out, "{} {}", bold("Context:"), context_files.join(", "));
@@ -396,30 +407,12 @@ fn record(runtime: &OrbitRuntime, input: &Map<String, Value>, value: Value) -> C
     Ok(Payload::blocks(doc, vec![Block::prose(out)]).into())
 }
 
-/// The operator-facing run summary belongs only on active and review tasks.
-/// The observed read avoids reconciling or changing a stale run while showing a task.
-fn run_summary(runtime: &OrbitRuntime, task: &Map<String, Value>) -> Option<String> {
-    let status = task.get("status").and_then(Value::as_str)?;
-    if !matches!(status, "in-progress" | "in_progress" | "review") {
-        return None;
-    }
-    let run_id = task
-        .get("job_run_id")
-        .and_then(Value::as_str)
-        .filter(|run_id| !run_id.is_empty())?;
-
-    let run = match runtime.show_job_run_observed(run_id) {
-        Ok(run) => Some(run),
-        Err(error) => {
-            tracing::warn!(
-                target: "orbit.cli.task",
-                %run_id,
-                %error,
-                "task run state could not be read"
-            );
-            None
-        }
-    };
+/// The operator-facing run summary belongs only on active and review tasks,
+/// which is when the answer carries the run. A run that could not be read
+/// shows as unknown.
+fn run_summary(run: Option<Option<JobRun>>, task: &Map<String, Value>) -> Option<String> {
+    let run = run?;
+    let run_id = task.get("job_run_id").and_then(Value::as_str)?;
     let state = run
         .as_ref()
         .map(|run| format!("{:?}", run.state).to_ascii_lowercase())
@@ -552,6 +545,11 @@ fn write_field(value: &Value, field: &str, text: &mut String) -> Result<(), Orbi
                 text.push_str(&readiness);
             }
         }
+        "hold" => {
+            if let Some(hold) = hold_text(value) {
+                text.push_str(&hold);
+            }
+        }
         "artifacts" => {
             for (index, artifact) in value
                 .as_array()
@@ -574,6 +572,17 @@ fn write_field(value: &Value, field: &str, text: &mut String) -> Result<(), Orbi
         },
     }
     Ok(())
+}
+
+fn hold_text(value: &Value) -> Option<String> {
+    let field = |name| value.get(name)?.as_str();
+    Some(format!(
+        "{} — release when {} (set by {} at {})",
+        field("reason")?,
+        field("until")?,
+        field("set_by")?,
+        field("set_at")?,
+    ))
 }
 
 /// The human readiness readout of a `proposed` or `backlog` task: `ready` or
@@ -623,84 +632,70 @@ fn artifact_label(artifact: &Value) -> String {
     format!("{} ({}, {size} bytes)", part("path"), part("media_type"))
 }
 
+/// The `Pilot notes:` block under the pilot's summary: one label and its text
+/// per note, empty when the assessment has none. A note is a model's text, so
+/// control characters other than newline and tab never reach the terminal.
+fn pilot_notes_block(notes: Option<&Value>) -> String {
+    let mut out = String::new();
+    let notes = notes
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if notes.is_empty() {
+        return out;
+    }
+    let _ = writeln!(out, "{}", bold("Pilot notes:"));
+    for note in notes {
+        let part = |key: &str| note.get(key).and_then(Value::as_str).unwrap_or_default();
+        let text: String = part("text")
+            .chars()
+            .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+            .collect();
+        let mut lines = text.lines();
+        let _ = writeln!(
+            out,
+            "  - {}: {}",
+            part("label"),
+            lines.next().unwrap_or_default()
+        );
+        for line in lines {
+            let _ = writeln!(out, "    {line}");
+        }
+    }
+    out
+}
+
 fn comment_line(comment: &TaskComment) -> String {
     format!(
         "{} {}: {}",
-        dimmed(&format!("[{}]", format_task_show_timestamp(comment.at))),
+        dimmed(&format!("[{}]", short_utc(comment.at))),
         comment.by,
         super::pilot_comment::comment_presentation(comment)
     )
 }
 
 fn history_line(entry: &TaskHistoryEntry) -> String {
-    let stamp = dimmed(&format!("[{}]", format_task_show_timestamp(entry.at)));
+    let stamp = dimmed(&format!("[{}]", short_utc(entry.at)));
+    let provenance = match (entry.surface, entry.caller.as_deref()) {
+        (Some(surface), Some(caller)) => format!(" [{surface} · {caller}]"),
+        (Some(surface), None) => format!(" [{surface}]"),
+        (None, Some(caller)) => format!(" [{caller}]"),
+        (None, None) => String::new(),
+    };
     match &entry.note {
         Some(note) => {
             let summary = history_note_summary(note);
             format!(
-                "{stamp} {}: {} ({summary})",
+                "{stamp} {}{provenance}: {} ({summary})",
                 entry.by,
                 format_task_history_event(entry)
             )
         }
-        None => format!("{stamp} {}: {}", entry.by, format_task_history_event(entry)),
+        None => format!(
+            "{stamp} {}{provenance}: {}",
+            entry.by,
+            format_task_history_event(entry)
+        ),
     }
-}
-
-// Only human-oriented fields are eligible: arbitrary scalar fields can contain
-// ledger keys, identifiers or hashes. `classification` and `attempts` are the
-// retry-exhaustion fields the docs name, shown with their labels. The original
-// note remains in JSON output.
-fn history_note_summary(note: &str) -> String {
-    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(note) else {
-        return note.to_owned();
-    };
-    let words = |key: &str| {
-        object
-            .get(key)
-            .and_then(Value::as_str)
-            .map(history_text_words)
-            .filter(|value| !value.is_empty())
-    };
-    let mut parts: Vec<String> = ["summary", "tool", "phase", "ref", "outcome", "status"]
-        .iter()
-        .copied()
-        .filter_map(words)
-        .collect();
-    parts.extend(words("classification").map(|value| format!("classification={value}")));
-    parts.extend(
-        object
-            .get("attempts")
-            .and_then(Value::as_u64)
-            .map(|attempts| format!("attempts={attempts}")),
-    );
-    let summary = if parts.is_empty() {
-        "structured note".to_owned()
-    } else {
-        parts.join(" · ")
-    };
-    let mut chars = summary.chars();
-    let prefix: String = chars.by_ref().take(75).collect();
-    if chars.next().is_some() {
-        format!("{prefix}…")
-    } else {
-        prefix
-    }
-}
-
-/// Keeps the words of a note field that are not digests or long hex identifiers.
-fn history_text_words(value: &str) -> String {
-    value
-        .split_whitespace()
-        .filter(|word| {
-            let lower = word.to_ascii_lowercase();
-            !lower.contains("sha256")
-                && !word
-                    .split(|c: char| !c.is_ascii_hexdigit())
-                    .any(|part| part.len() >= 32)
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// The words after `Next:` on a task show. Local and routed text both use this.
@@ -795,7 +790,7 @@ fn sidecar<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Result<Vec<
 }
 
 fn timestamp(value: &str) -> String {
-    parse_timestamp(value).map_or_else(|| value.to_string(), format_task_show_timestamp)
+    short_utc_str(value)
 }
 
 fn strings(value: &Value) -> Vec<&str> {

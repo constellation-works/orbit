@@ -1,5 +1,6 @@
 //! Digesting the running executable image, and verifying it is the installed one.
 
+use orbit_types::identity::lower_hex;
 use std::fs::File;
 use std::io::Read;
 #[cfg(target_os = "macos")]
@@ -7,8 +8,6 @@ use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::SystemTime;
-
-use orbit_types::identity::lower_hex;
 // Every command whose generation root lacks a cached digest hashes its whole
 // executable, and a debug build is about 200 MB. sha2 0.11 detects the SHA-2
 // instructions at run time on both x86 and aarch64; 0.10 hashed in software on
@@ -20,6 +19,10 @@ use super::image_digest;
 use super::paths::{IMAGE_DIGEST_CACHE, validated_generation_record_path};
 use super::refusal;
 use crate::{OrbitError, UpgradeAdmissionRefusalKind};
+
+/// The digest [`process_digest`] hashed to record under a generation root
+/// that did not exist yet, and the cache path it belongs at.
+static UNREMEMBERED: Mutex<Option<(PathBuf, image_digest::Unremembered)>> = Mutex::new(None);
 
 /// SHA-256 of the executable bytes, including checkout builds with equal versions.
 pub fn executable_generation(path: &Path) -> Result<String, OrbitError> {
@@ -44,13 +47,9 @@ fn hash_executable(mut file: File) -> Result<String, OrbitError> {
 }
 
 /// Digest the running inode, even after its installed path has been replaced.
-pub fn process_generation() -> Result<&'static str, OrbitError> {
-    process_digest(None, false)
+pub fn process_generation(env: &crate::Env) -> Result<&'static str, OrbitError> {
+    process_digest(env, None, false)
 }
-
-/// The digest [`process_digest`] hashed to record under a generation root
-/// that did not exist yet, and the cache path it belongs at.
-static UNREMEMBERED: Mutex<Option<(PathBuf, image_digest::Unremembered)>> = Mutex::new(None);
 
 /// [`process_generation`], answered from the digest cache under `cache_root`
 /// for as long as the running image's file identity is unchanged (see
@@ -59,6 +58,7 @@ static UNREMEMBERED: Mutex<Option<(PathBuf, image_digest::Unremembered)>> = Mute
 /// root defers the write to [`remember_process_digest`]. Whichever call runs
 /// first fixes the process's digest; later calls return it.
 pub(super) fn process_digest(
+    env: &crate::Env,
     cache_root: Option<&Path>,
     record: bool,
 ) -> Result<&'static str, OrbitError> {
@@ -91,6 +91,7 @@ pub(super) fn process_digest(
                     |file| {
                         image_digest::shared_test_digest(
                             image_name.as_deref(),
+                            shared_test_digest_dir(env),
                             file,
                             hash_executable,
                         )
@@ -209,4 +210,15 @@ fn macho_uuid(mut commands: &[u8]) -> Result<[u8; 16], OrbitError> {
         UpgradeAdmissionRefusalKind::Other,
         "missing or invalid Mach-O image UUID",
     ))
+}
+
+fn shared_test_digest_dir(_env: &crate::Env) -> Option<&std::ffi::OsStr> {
+    #[cfg(debug_assertions)]
+    {
+        _env.orbit_test_shared_image_digests()
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
 }

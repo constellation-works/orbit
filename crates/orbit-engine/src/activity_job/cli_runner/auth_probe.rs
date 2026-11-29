@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use orbit_agent::{Agent, AgentConfig, AgentRequest};
-use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
+use orbit_common::security::child_env::{MCP_MANAGED_BINDING_ENV_VARS, TASK_IDENTITY_ENV_VARS};
 use orbit_types::identity::CrewEnvVar;
 use orbit_types::workflow::{AuthProbe, AuthProbeSuccess};
 
@@ -14,7 +14,9 @@ use super::spawn::{SpawnError, prepare_sandbox_for_dispatch};
 use super::supervisor::{
     SpawnTraceContext, SpawnWithTimeoutRequest, spawn_for_supervision, spawn_with_timeout,
 };
-use crate::{DispatchError, RuntimeHost};
+use crate::{
+    Dispatch, DispatchError, HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 /// The recovery verdict, without provider output or credential values.
 pub struct AuthProbeOutcome {
@@ -27,7 +29,7 @@ pub struct AuthProbeOutcome {
 /// applying the host's env allowlist and the crew overlay. Cache/keychain
 /// labels describe the fallback; Orbit does not read credentials.
 pub fn auth_credential_source(
-    host: &dyn RuntimeHost,
+    host: &(impl HostEnvironment + ?Sized),
     provider: &str,
     crew_env: &[CrewEnvVar],
 ) -> String {
@@ -57,8 +59,10 @@ fn credential_source(provider: &str, env: &[(String, String)]) -> String {
 /// Run a declared probe with the leaf launcher, cleared allowlisted environment
 /// (with the probed crew's `env` overlay), sandbox and process-tree timeout.
 /// No activity tools or broker are granted.
-pub fn run_auth_probe(
-    host: &dyn RuntimeHost,
+pub fn run_auth_probe<
+    H: Dispatch + HostEnvironment + RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+>(
+    host: &H,
     provider: &str,
     crew_env: &[CrewEnvVar],
     probe: &AuthProbe,
@@ -74,8 +78,9 @@ pub fn run_auth_probe(
         ));
     }
     let executor = host.resolve_cli_executor(provider)?;
-    let program = resolve_provider_launcher(provider, &executor.command, Some(cwd))
-        .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
+    let program =
+        resolve_provider_launcher(&host.process_env(), provider, &executor.command, Some(cwd))
+            .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
     let resolved = host.resolve_executor_sandbox(provider, None, Some(cwd))?;
     let prepared = prepare_sandbox_for_dispatch(resolved.as_ref())
         .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
@@ -111,7 +116,7 @@ pub fn run_auth_probe(
     env.retain(|(key, _)| {
         !MCP_MANAGED_BINDING_ENV_VARS.contains(&key.as_str())
             && !key.starts_with("ORBIT_ACTIVITY_")
-            && !["ORBIT_TASK_ID", "ORBIT_ACTIVE_TASK_ID"].contains(&key.as_str())
+            && !TASK_IDENTITY_ENV_VARS.contains(&key.as_str())
     });
     env.retain(|(key, _)| !invocation.fixed_env.iter().any(|(fixed, _)| key == fixed));
     env.extend(
@@ -120,10 +125,12 @@ pub fn run_auth_probe(
             .iter()
             .map(|(key, value)| ((*key).into(), (*value).into())),
     );
-    let tool_env = orbit_tool_env(&env)
+    let process_env = host.process_env();
+    let tool_env = orbit_tool_env(&process_env, &env)
         .map_err(|error| DispatchError::CliInvocationPermanent(error.message))?;
     env.extend(tool_env);
     let mut spawned = spawn_for_supervision(
+        &process_env,
         &program,
         &probe.args,
         &env,
@@ -148,27 +155,30 @@ pub fn run_auth_probe(
         return Err(DispatchError::CliInvocationPermanent(error.to_string()));
     }
     let cwd_text = cwd.display().to_string();
-    let (stdout, _, exit, _, timed_out, _) = spawn_with_timeout(SpawnWithTimeoutRequest {
-        program: &program,
-        args: &probe.args,
-        stdin_bytes: probe.stdin.as_bytes(),
-        env: &env,
-        cwd: Some(cwd),
-        timeout: Duration::from_secs(probe.timeout_seconds),
-        sandbox: prepared.effective,
-        trace: SpawnTraceContext {
-            provider,
-            job_run_id: run_id,
-            task_id: None,
-            cwd: Some(&cwd_text),
+    let (stdout, _, exit, _, timed_out, _) = spawn_with_timeout(
+        &process_env,
+        SpawnWithTimeoutRequest {
+            program: &program,
+            args: &probe.args,
+            stdin_bytes: probe.stdin.as_bytes(),
+            env: &env,
+            cwd: Some(cwd),
+            timeout: Duration::from_secs(probe.timeout_seconds),
+            sandbox: prepared.effective,
+            trace: SpawnTraceContext {
+                provider,
+                job_run_id: run_id,
+                task_id: None,
+                cwd: Some(&cwd_text),
+            },
+            output_capture_limit: Some(16 * 1024),
+            on_spawn: None,
+            on_progress: None,
+            stopped_descendants: None,
+            spawned_child: Some(spawned),
+            stall_window: host.run_settings().agent_stall_window,
         },
-        output_capture_limit: Some(16 * 1024),
-        on_spawn: None,
-        on_progress: None,
-        stopped_descendants: None,
-        spawned_child: Some(spawned),
-        stall_window: host.agent_stall_window(),
-    })
+    )
     .map_err(|SpawnError { message, .. }| DispatchError::CliInvocationPermanent(message))?;
     if let Some(guard) = guard {
         // The probe is given no scratch directory, so nothing is exempt.

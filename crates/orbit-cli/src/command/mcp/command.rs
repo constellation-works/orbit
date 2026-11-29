@@ -1,15 +1,26 @@
+use std::ffi::OsStr;
 use std::path::Path;
 
 use clap::{Args, Subcommand, ValueEnum};
+use orbit_common::Env;
+use orbit_common::OrbitError;
 use orbit_common::security::child_env::ACTIVITY_MCP_TOOLSETS_ENV;
-use orbit_core::{OrbitError, OrbitRuntime};
 use orbit_mcp::{McpSessionAuthority, RemoteProxyArgs};
 use orbit_types::tool::{McpRole, McpToolset, McpToolsetSelection};
 
-use crate::command::{CommandOut, CommandOutput, Execute};
+use crate::command::{CommandOut, CommandOutput};
+use crate::entry::resolved::Resolved;
 
 use super::listen::ListenArgs;
 use super::setup::{InitArgs, RemoveArgs};
+
+/// Contract detail behind the `orbit mcp serve` flags lives in the installed
+/// Orbit skill; help keeps the safety rule and a pointer to it.
+const SERVE_CONTRACT_HELP: &str = "\
+Omit `--operator` for any server an agent launches: without it a session holds agent \
+capability only.\n\
+Mode, authority, workspace binding, attribution, role and toolset rules: installed Orbit \
+skill `references/tool-surface-mcp-serve.md` (Serving MCP).";
 
 #[derive(Args)]
 #[command(
@@ -20,12 +31,6 @@ use super::setup::{InitArgs, RemoveArgs};
 pub struct McpCommand {
     #[command(subcommand)]
     pub command: McpSubcommand,
-}
-
-impl Execute for McpCommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        self.command.execute(runtime)
-    }
 }
 
 #[derive(Subcommand)]
@@ -66,21 +71,6 @@ pub enum McpSubcommand {
     Listen(ListenArgs),
 }
 
-impl Execute for McpSubcommand {
-    fn execute(self, _runtime: &OrbitRuntime) -> CommandOut {
-        match self {
-            // All MCP subcommands are dispatched runtime-free by the operation
-            // registry (`RuntimeNeed::Forbidden`, `dispatch_mcp`) before runtime
-            // initialization. They reach this path only if invoked indirectly
-            // (currently never), so use the same runtime-less call chain for safety.
-            Self::Init(args) => args.execute_without_runtime(None),
-            Self::Remove(args) => args.execute_without_runtime(None),
-            Self::Serve(args) => args.execute_without_runtime(None),
-            Self::Listen(args) => args.execute_without_runtime(None, None),
-        }
-    }
-}
-
 /// Which side of the wire this invocation is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ServeMode {
@@ -91,14 +81,6 @@ pub enum ServeMode {
     /// host registered with `orbit host add`.
     Federated,
 }
-
-/// Contract detail behind the `orbit mcp serve` flags lives in the installed
-/// Orbit skill; help keeps the safety rule and a pointer to it.
-const SERVE_CONTRACT_HELP: &str = "\
-Omit `--operator` for any server an agent launches: without it a session holds agent \
-capability only.\n\
-Mode, authority, workspace binding, attribution, role and toolset rules: installed Orbit \
-skill `references/tool-surface-mcp-serve.md` (Serving MCP).";
 
 #[derive(Args)]
 #[command(
@@ -151,18 +133,26 @@ pub struct ServeArgs {
 }
 
 impl ServeArgs {
-    pub fn execute_without_runtime(self, root_override: Option<&Path>) -> CommandOut {
+    pub fn execute_without_runtime(
+        self,
+        root_override: Option<&Path>,
+        env: &Env,
+        resolved: &Resolved,
+    ) -> CommandOut {
         if matches!(self.mode, Some(ServeMode::Remote))
             && (root_override.is_some()
-                || std::env::var("ORBIT_ROOT").is_ok_and(|value| !value.trim().is_empty()))
+                || env
+                    .orbit_root()
+                    .and_then(OsStr::to_str)
+                    .is_some_and(|value| !value.trim().is_empty()))
         {
             return Err(OrbitError::InvalidInput(
                 "orbit mcp serve --mode remote cannot apply a local Orbit data root override (--root or ORBIT_ROOT); configure the Orbit root on the SSH destination instead"
                     .to_string(),
             ));
         }
-        let global_root = orbit_core::runtime::resolve_generation_root(root_override)?;
-        let worker = orbit_core::OrbitRuntime::current_worker_invocation(&global_root)?;
+        let global_root = resolved.generation_root()?.to_path_buf();
+        let worker = resolved.worker_binding_in_generation_root(env)?.cloned();
         if worker.is_some()
             && (self.operator
                 || self.internal_drain
@@ -193,6 +183,7 @@ impl ServeArgs {
                         &global_root,
                         self.role.as_deref().or(self.operator.then_some("operator")),
                         self.toolset.as_deref(),
+                        env,
                     )?,
                 })?
             }
@@ -207,12 +198,15 @@ impl ServeArgs {
                     &global_root,
                     self.role.as_deref().or(self.operator.then_some("operator")),
                     self.toolset.as_deref(),
+                    env,
                 )?;
                 super::server::serve_mcp_federated_stdio(
                     global_root,
                     self.orchestrator,
                     requested_authority(self.operator),
                     toolsets,
+                    worker,
+                    env,
                 )?
             }
             None => {
@@ -229,20 +223,26 @@ impl ServeArgs {
                         &global_root,
                         self.role.as_deref().or(self.operator.then_some("operator")),
                         self.toolset.as_deref(),
+                        env,
                     )?
                 };
                 super::server::serve_mcp_stdio(
-                    global_root,
-                    self.remote_caller_machine_id,
-                    requested_authority(self.operator),
-                    self.workspace
-                        .or_else(orbit_core::runtime::managed_workspace_selector_from_env),
-                    self.orchestrator,
+                    super::server::McpServerConfig {
+                        global_root,
+                        remote_caller_machine_id: self.remote_caller_machine_id,
+                        authority: requested_authority(self.operator),
+                        bound_workspace: self
+                            .workspace
+                            .or_else(|| resolved.managed_workspace().map(ToOwned::to_owned)),
+                        bound_orchestrator: self.orchestrator,
+                        toolsets,
+                        worker_invocation: worker,
+                    },
                     super::server::StdioLaunch {
                         internal_drain: self.internal_drain,
                         worker_host: self.worker_host,
                     },
-                    toolsets,
+                    env,
                 )?
             }
         }
@@ -262,12 +262,14 @@ pub(super) fn resolve_mcp_toolsets(
     global_root: &Path,
     role_flag: Option<&str>,
     toolset_flag: Option<&str>,
+    env: &Env,
 ) -> Result<McpToolsetSelection, OrbitError> {
-    let Some(stamped) = std::env::var(ACTIVITY_MCP_TOOLSETS_ENV)
-        .ok()
+    let Some(stamped) = env
+        .orbit_activity_mcp_toolsets()
+        .and_then(OsStr::to_str)
         .filter(|value| !value.trim().is_empty())
     else {
-        return configured_mcp_toolsets(global_root, role_flag, toolset_flag);
+        return configured_mcp_toolsets(global_root, role_flag, toolset_flag, env);
     };
     let selection = McpToolsetSelection::default_only();
     match selection.clone().with_stamped_names(stamped.split(',')) {
@@ -302,6 +304,7 @@ fn configured_mcp_toolsets(
     global_root: &Path,
     role_flag: Option<&str>,
     toolset_flag: Option<&str>,
+    env: &Env,
 ) -> Result<McpToolsetSelection, OrbitError> {
     let flagged_role = role_flag
         .map(|role| {
@@ -313,9 +316,10 @@ fn configured_mcp_toolsets(
     let config = if flagged_role.is_some() && flagged_toolsets.is_some() {
         None
     } else {
-        match orbit_config::ResolvedConfig::load(&orbit_config::ConfigRoots::global_only(
-            global_root,
-        )) {
+        match orbit_config::ResolvedConfig::load(
+            env,
+            &orbit_config::ConfigRoots::global_only(global_root),
+        ) {
             Ok(config) => Some(config.snapshot),
             Err(error) => {
                 tracing::warn!(

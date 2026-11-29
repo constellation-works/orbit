@@ -1,8 +1,9 @@
 //! The public response: ordering, delta cursor and limit, applied once by the
 //! outermost responder (one host's local call, or the federated aggregator
 //! after it merged every destination's candidate set).
-use super::cursor;
+
 use chrono::{DateTime, Utc};
+use orbit_types::identity::AcknowledgedHost;
 use orbit_types::tool::{
     AttentionCounts, AttentionCursor, AttentionCursorStatus, AttentionDegraded, AttentionEnvelope,
     AttentionHostStatus, AttentionItem,
@@ -10,8 +11,33 @@ use orbit_types::tool::{
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::cursor;
+
 /// The cap on hashes one cursor carries; older entries beyond it are dropped.
 const CURSOR_SEEN_CAP: usize = 1000;
+
+/// Everything a public response is built from: the complete merged candidate
+/// set, the sources that could not be read, and the echoed filters.
+pub struct AttentionPageInput {
+    /// Echoed filters with resolved workspaces; never the cursor.
+    pub filters: Value,
+    /// Every post-filter candidate, in any order.
+    pub items: Vec<AttentionItem>,
+    /// Sources and destinations that could not be read completely.
+    pub degraded: Vec<AttentionDegraded>,
+    /// Per-host reachability, present when more than the local host was in scope.
+    pub hosts: Vec<AttentionHostStatus>,
+    /// Registered peers skipped with an active offline acknowledgement.
+    pub acknowledged: Vec<AcknowledgedHost>,
+}
+
+/// Cursor parameters of the outermost responder.
+pub struct AttentionPageCursor<'a> {
+    /// The caller's `since` token, if any.
+    pub since: Option<&'a str>,
+    /// Public response limit.
+    pub limit: usize,
+}
 
 /// Severity descending, then `since` ascending (`null` last), then `id`.
 pub fn attention_order(items: &mut [AttentionItem]) {
@@ -28,32 +54,11 @@ pub fn attention_order(items: &mut [AttentionItem]) {
     });
 }
 
-/// Everything a public response is built from: the complete merged candidate
-/// set, the sources that could not be read, and the echoed filters.
-pub struct AttentionPageInput {
-    /// Echoed filters with resolved workspaces; never the cursor.
-    pub filters: Value,
-    /// Every post-filter candidate, in any order.
-    pub items: Vec<AttentionItem>,
-    /// Sources and destinations that could not be read completely.
-    pub degraded: Vec<AttentionDegraded>,
-    /// Per-host reachability, present when more than the local host was in scope.
-    pub hosts: Vec<AttentionHostStatus>,
-}
-
-/// Cursor parameters of the outermost responder.
-pub struct AttentionPageCursor<'a> {
-    /// The caller's `since` token, if any.
-    pub since: Option<&'a str>,
-    /// Public response limit.
-    pub limit: usize,
-}
-
 /// Order the candidates, select the delta against `since`, cut the public
 /// limit and mint the next cursor.
 ///
-/// When any source was degraded the next cursor also carries every hash the
-/// caller's cursor held, so items from a source that comes back are not
+/// When a source was degraded or skipped as acknowledged offline, the next
+/// cursor carries the caller's hashes so a returning source's items are not
 /// re-injected (attention-cursor rule 4).
 pub fn attention_public_page(
     input: AttentionPageInput,
@@ -65,6 +70,7 @@ pub fn attention_public_page(
         mut items,
         degraded,
         hosts,
+        acknowledged,
     } = input;
     attention_order(&mut items);
     let issued = now.timestamp().max(0) as u64;
@@ -95,7 +101,7 @@ pub fn attention_public_page(
             next_seen.push(hash);
         }
     }
-    if !degraded.is_empty() {
+    if !degraded.is_empty() || !acknowledged.is_empty() {
         for hash in &seen {
             if kept.insert(*hash) {
                 next_seen.push(*hash);
@@ -145,6 +151,7 @@ pub fn attention_public_page(
         },
         items: returned,
         hosts,
+        acknowledged,
         degraded,
         message,
     }

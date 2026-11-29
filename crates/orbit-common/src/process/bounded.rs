@@ -20,6 +20,10 @@ use super::supervisor::{
 };
 use crate::OrbitError;
 
+// Preserve the existing bounded-boundary fault fixtures on the shared loop.
+#[cfg(all(test, unix))]
+pub(super) use super::supervisor::seam::{SupervisionFailure, with_supervision_failure};
+
 /// How long a SIGTERM may take before the group is SIGKILL'd.
 const TERM_GRACE: Duration = Duration::from_millis(200);
 /// After the child is gone, keep pulling pipes only this long, and never past
@@ -35,6 +39,41 @@ pub struct CapturedOutput {
     pub stdout: Vec<u8>,
     /// What the child wrote to stderr, up to the retention limit.
     pub stderr: Vec<u8>,
+}
+
+/// Why a bounded run produced no output.
+#[derive(Debug)]
+pub enum BoundedRunError {
+    /// The OS refused to start the child. The error keeps its
+    /// [`io::ErrorKind`], so a caller can retry `ExecutableFileBusy` or tell
+    /// "program missing" from "permission denied".
+    Spawn(io::Error),
+    /// The child started, then waiting or output capture failed, or the deadline
+    /// elapsed ([`OrbitError::ProcessTimeout`]).
+    Run(OrbitError),
+}
+
+impl From<BoundedRunError> for OrbitError {
+    fn from(error: BoundedRunError) -> Self {
+        match error {
+            BoundedRunError::Spawn(error) => OrbitError::Execution(error.to_string()),
+            BoundedRunError::Run(error) => error,
+        }
+    }
+}
+
+/// Keep a prefix while continuing to read all later output.
+struct PrefixSink(BoundedOutputCapture);
+
+impl OutputSink for PrefixSink {
+    fn push(&mut self, bytes: &[u8]) -> SinkVerdict {
+        self.0.push(bytes);
+        SinkVerdict::Continue
+    }
+
+    fn finish(self: Box<Self>) -> Vec<u8> {
+        self.0.into_bytes()
+    }
 }
 
 /// Spawn `command` and wait at most `deadline`.
@@ -76,27 +115,6 @@ pub fn run_bounded_capped(
     output_limit: usize,
 ) -> Result<CapturedOutput, OrbitError> {
     run_bounded_capped_typed(command, deadline, output_limit).map_err(OrbitError::from)
-}
-
-/// Why a bounded run produced no output.
-#[derive(Debug)]
-pub enum BoundedRunError {
-    /// The OS refused to start the child. The error keeps its
-    /// [`io::ErrorKind`], so a caller can retry `ExecutableFileBusy` or tell
-    /// "program missing" from "permission denied".
-    Spawn(io::Error),
-    /// The child started, then waiting or output capture failed, or the deadline
-    /// elapsed ([`OrbitError::ProcessTimeout`]).
-    Run(OrbitError),
-}
-
-impl From<BoundedRunError> for OrbitError {
-    fn from(error: BoundedRunError) -> Self {
-        match error {
-            BoundedRunError::Spawn(error) => OrbitError::Execution(error.to_string()),
-            BoundedRunError::Run(error) => error,
-        }
-    }
 }
 
 /// [`run_bounded_capped`] that reports a failed spawn as its [`io::Error`].
@@ -190,20 +208,6 @@ fn run_with_completion(
     })
 }
 
-/// Keep a prefix while continuing to read all later output.
-struct PrefixSink(BoundedOutputCapture);
-
-impl OutputSink for PrefixSink {
-    fn push(&mut self, bytes: &[u8]) -> SinkVerdict {
-        self.0.push(bytes);
-        SinkVerdict::Continue
-    }
-
-    fn finish(self: Box<Self>) -> Vec<u8> {
-        self.0.into_bytes()
-    }
-}
-
 #[cfg(unix)]
 pub(crate) fn isolate_process_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;
@@ -212,7 +216,3 @@ pub(crate) fn isolate_process_group(command: &mut Command) {
 
 #[cfg(not(unix))]
 pub(crate) fn isolate_process_group(_command: &mut Command) {}
-
-// Preserve the existing bounded-boundary fault fixtures on the shared loop.
-#[cfg(all(test, unix))]
-pub(super) use super::supervisor::seam::{SupervisionFailure, with_supervision_failure};

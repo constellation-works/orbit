@@ -32,6 +32,14 @@ use serde_json::{Value, json};
 
 use super::{NO_DIFF_EXPECTED_TAG, Task, TaskComplexity, TaskStatus};
 
+/// The tag an operator adds to waive a backlog task's readiness gaps, so
+/// automatic drain selection admits it like ordinary ready work.
+pub const READINESS_WAIVED_TAG: &str = "readiness-waived";
+
+const CONTEXT_FILES_FIX: &str = "add context files, run the task pilot, or tag no-diff-expected";
+
+const COMPLEXITY_FIX: &str = "set --complexity, or run the task pilot";
+
 /// The lifecycle stage readiness is judged against. Only `proposed` and
 /// `backlog` tasks wait on preparation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,116 +136,6 @@ impl ReadinessGap {
     }
 }
 
-/// The tag an operator adds to waive a backlog task's readiness gaps, so
-/// automatic drain selection admits it like ordinary ready work.
-pub const READINESS_WAIVED_TAG: &str = "readiness-waived";
-
-/// Whether `tags` carry the operator's readiness waiver.
-pub fn waives_readiness(tags: &[String]) -> bool {
-    tags.iter().any(|tag| tag == READINESS_WAIVED_TAG)
-}
-
-/// The gaps an operator can waive at `stage`: every backlog gap, no proposed
-/// one. Host and crew waits are not readiness gaps, so never waivable.
-pub fn is_waivable(stage: ReadinessStage, _code: ReadinessGapCode) -> bool {
-    stage == ReadinessStage::Backlog
-}
-
-const CONTEXT_FILES_FIX: &str =
-    "add context files, run the task pilot, or tag no-diff-expected if no diff is expected";
-
-/// Whether a task declares no footprint: no `context_files`, and no
-/// [`NO_DIFF_EXPECTED_TAG`] saying it edits nothing. Such a task holds no
-/// file lock, so it can conflict with any concurrent work.
-pub fn declares_no_footprint(tags: &[String], context_files: &[String]) -> bool {
-    context_files.is_empty() && !tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG)
-}
-
-/// Whether multi-slot admission applies the unknown-footprint rule to a
-/// task: it declares no footprint ([`declares_no_footprint`]) and no operator
-/// waived that rule ([`READINESS_WAIVED_TAG`]). A waived task holds no file
-/// lock and reserves nothing, so it waits for no pilot or exclusive slot and
-/// holds no whole tree while it runs.
-pub fn footprint_rule_applies(tags: &[String], context_files: &[String]) -> bool {
-    declares_no_footprint(tags, context_files) && !waives_readiness(tags)
-}
-const COMPLEXITY_FIX: &str = "set --complexity, or let the task pilot assess it";
-
-/// The gaps of a task at `stage`, in the order drain approval reports them:
-/// missing context files, then unassessed complexity.
-///
-/// A [`NO_DIFF_EXPECTED_TAG`] task has none: it has no modification targets to
-/// declare or size. Otherwise a task needs context selectors (blocking when
-/// proposed; advisory in the backlog, where a multi-slot drain holds the task
-/// for a footprint rather than refusing it) and an assessed complexity
-/// (blocking at both stages).
-pub fn readiness_gaps(
-    stage: ReadinessStage,
-    tags: &[String],
-    context_files: &[String],
-    complexity: Option<TaskComplexity>,
-) -> Vec<ReadinessGap> {
-    let mut gaps = Vec::new();
-    if tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG) {
-        return gaps;
-    }
-    let waived = stage == ReadinessStage::Backlog && waives_readiness(tags);
-    if declares_no_footprint(tags, context_files) {
-        gaps.push(match (stage, waived) {
-            (ReadinessStage::Proposed, _) => ReadinessGap {
-                code: ReadinessGapCode::MissingContextFiles,
-                severity: ReadinessSeverity::Blocking,
-                message: "No context files are declared, so a drain will not auto-approve it.",
-                fix: CONTEXT_FILES_FIX,
-                waived: false,
-            },
-            (ReadinessStage::Backlog, false) => ReadinessGap {
-                code: ReadinessGapCode::MissingContextFiles,
-                severity: ReadinessSeverity::Advisory,
-                message: "No context files are declared, so it holds no file lock and can \
-                          conflict with concurrent work; a multi-slot drain waits for the task \
-                          pilot to prepare it, then runs it only alone.",
-                fix: CONTEXT_FILES_FIX,
-                waived: false,
-            },
-            (ReadinessStage::Backlog, true) => ReadinessGap {
-                code: ReadinessGapCode::MissingContextFiles,
-                severity: ReadinessSeverity::Advisory,
-                message: "No context files are declared and an operator waived the footprint \
-                          rule, so it holds no file lock and a drain may run it beside \
-                          concurrent work it can conflict with.",
-                fix: CONTEXT_FILES_FIX,
-                waived: true,
-            },
-        });
-    }
-    if !complexity.is_some_and(TaskComplexity::is_assessed) {
-        gaps.push(ReadinessGap {
-            code: ReadinessGapCode::UnassessedComplexity,
-            severity: if waived {
-                ReadinessSeverity::Advisory
-            } else {
-                ReadinessSeverity::Blocking
-            },
-            message: match (stage, waived) {
-                (ReadinessStage::Proposed, _) => {
-                    "Complexity is unassessed, so a drain will not auto-approve it."
-                }
-                (ReadinessStage::Backlog, false) => {
-                    "Complexity is unassessed, so automation will not admit it."
-                }
-                (ReadinessStage::Backlog, true) => {
-                    "Complexity is unassessed and an operator waived the gate, so automation \
-                     admits it with its configured or default crew."
-                }
-            },
-            fix: COMPLEXITY_FIX,
-            waived,
-        });
-    }
-    gaps
-}
-
 /// A `proposed` or `backlog` task's readiness.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskReadiness {
@@ -279,6 +177,107 @@ impl TaskReadiness {
         }
         value
     }
+}
+
+/// Whether `tags` carry the operator's readiness waiver.
+pub fn waives_readiness(tags: &[String]) -> bool {
+    tags.iter().any(|tag| tag == READINESS_WAIVED_TAG)
+}
+
+/// The gaps an operator can waive at `stage`: every backlog gap, no proposed
+/// one. Host and crew waits are not readiness gaps, so never waivable.
+pub fn is_waivable(stage: ReadinessStage, _code: ReadinessGapCode) -> bool {
+    stage == ReadinessStage::Backlog
+}
+
+/// Whether a task declares no footprint: no `context_files`, and no
+/// [`NO_DIFF_EXPECTED_TAG`] saying it edits nothing. Such a task holds no
+/// file lock, so it can conflict with any concurrent work.
+pub fn declares_no_footprint(tags: &[String], context_files: &[String]) -> bool {
+    context_files.is_empty() && !tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG)
+}
+
+/// Whether multi-slot admission applies the unknown-footprint rule to a
+/// task: it declares no footprint ([`declares_no_footprint`]) and no operator
+/// waived that rule ([`READINESS_WAIVED_TAG`]). A waived task holds no file
+/// lock and reserves nothing, so it waits for no pilot or exclusive slot and
+/// holds no whole tree while it runs.
+pub fn footprint_rule_applies(tags: &[String], context_files: &[String]) -> bool {
+    declares_no_footprint(tags, context_files) && !waives_readiness(tags)
+}
+
+/// The gaps of a task at `stage`, in the order drain approval reports them:
+/// missing context files, then unassessed complexity.
+///
+/// A [`NO_DIFF_EXPECTED_TAG`] task has none: it has no modification targets to
+/// declare or size. Otherwise a task needs context selectors (blocking when
+/// proposed; advisory in the backlog, where a multi-slot drain holds the task
+/// for a footprint rather than refusing it) and an assessed complexity
+/// (blocking at both stages).
+pub fn readiness_gaps(
+    stage: ReadinessStage,
+    tags: &[String],
+    context_files: &[String],
+    complexity: Option<TaskComplexity>,
+) -> Vec<ReadinessGap> {
+    let mut gaps = Vec::new();
+    if tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG) {
+        return gaps;
+    }
+    let waived = stage == ReadinessStage::Backlog && waives_readiness(tags);
+    if declares_no_footprint(tags, context_files) {
+        gaps.push(match (stage, waived) {
+            (ReadinessStage::Proposed, _) => ReadinessGap {
+                code: ReadinessGapCode::MissingContextFiles,
+                severity: ReadinessSeverity::Blocking,
+                message: "No context files, so a drain won't auto-approve it.",
+                fix: CONTEXT_FILES_FIX,
+                waived: false,
+            },
+            (ReadinessStage::Backlog, false) => ReadinessGap {
+                code: ReadinessGapCode::MissingContextFiles,
+                severity: ReadinessSeverity::Advisory,
+                message: "No context files, so no file lock: it can conflict with concurrent \
+                          work. A multi-slot drain holds it for the task pilot, then runs it \
+                          alone.",
+                fix: CONTEXT_FILES_FIX,
+                waived: false,
+            },
+            (ReadinessStage::Backlog, true) => ReadinessGap {
+                code: ReadinessGapCode::MissingContextFiles,
+                severity: ReadinessSeverity::Advisory,
+                message: "No context files and a waived footprint rule: it holds no file lock, \
+                          so a drain may run it beside work it can conflict with.",
+                fix: CONTEXT_FILES_FIX,
+                waived: true,
+            },
+        });
+    }
+    if !complexity.is_some_and(TaskComplexity::is_assessed) {
+        gaps.push(ReadinessGap {
+            code: ReadinessGapCode::UnassessedComplexity,
+            severity: if waived {
+                ReadinessSeverity::Advisory
+            } else {
+                ReadinessSeverity::Blocking
+            },
+            message: match (stage, waived) {
+                (ReadinessStage::Proposed, _) => {
+                    "Complexity unassessed, so a drain won't auto-approve it."
+                }
+                (ReadinessStage::Backlog, false) => {
+                    "Complexity unassessed, so automation won't admit it."
+                }
+                (ReadinessStage::Backlog, true) => {
+                    "Complexity unassessed and waived: automation admits it with its \
+                     configured or default crew."
+                }
+            },
+            fix: COMPLEXITY_FIX,
+            waived,
+        });
+    }
+    gaps
 }
 
 /// The task's readiness, or `None` for a status other than `proposed` or

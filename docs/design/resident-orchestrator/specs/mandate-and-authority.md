@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: the resident mandate artifact, the operator-only authority record, grant requests through a resident_authority decision, and free narrowing"
-last_validated: 2026-11-05
+last_validated: 2026-11-27
 title: Spec — Mandate and authority
 owner: claude
 status: Draft
@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec, security]
 related_features: [resident-orchestrator, human-decision-channel, granted-tools]
 related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834]
-last_updated: 2026-11-22
+last_updated: 2026-11-27
 ---
 
 # Spec: Mandate and authority
@@ -29,8 +29,13 @@ being able to delegate power.
 
 ## Mandate artifact
 
-`resident/mandate.json`, written with `orbit.task.artifact` action `put` (or `orbit task update
---artifact`). Attaching a valid mandate to a resident assignment also updates its task crew to the mandate crew, including on later edits. Dashboard creation copies the exit criteria to the task and uses a shortened goal for a blank title. `orbit resident grant` never writes it, except to shorten its `deadline` (see
+`resident/mandate.json` can be attached with `orbit.task.artifact` action `put`,
+`orbit task artifact put`, or `orbit task update --artifact 'resident/mandate.json=<JSON>'`.
+Attaching a valid mandate to a resident assignment updates its task crew, including on later
+edits. An active mandate moves a proposed or backlog assignment to `in-progress`. When the
+workspace's cycle routine is disabled, the attachment still succeeds and the task write's
+`warnings` names the routine. Dashboard creation copies the exit criteria to the task and
+uses a shortened goal for a blank title. `orbit resident grant` never writes it, except to shorten its `deadline` (see
 [Narrowing](#narrowing)). Schema version 1:
 
 ```json
@@ -68,7 +73,9 @@ at once, and `orbit resident show` reports both records beside the effective one
 
 A non-ended mandate is not due (`orbit resident show` state `invalid`, with the reason) when the
 task is not tagged `resident`, the artifact is missing or fails validation, its `crew` is not a
-configured crew, or its control history is unreadable. Its other states are `active`, `paused`, `taken_over`,
+configured crew, or its control history is unreadable. Adding the `resident` tag without a valid
+`resident/mandate.json` warns on task writes, and `orbit.resident.list` and dashboard cards omit
+those tasks [ORB-27745]. Its other states are `active`, `paused`, `taken_over`,
 `handed_off` (the assignment is in `review`) and `ended` (the assignment is done, archived or
 rejected, or the mandate was stopped). An ended or invalid mandate's effective authority is empty.
 
@@ -93,7 +100,8 @@ the history is already the task's append-only audit trail. Folded, it reads:
 }
 ```
 
-Rights: `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`, `recover`. Unknown rights are refused, not ignored.
+Rights include `dispatch`, `promote`, `merge`, `plugin_upgrade`, `refresh`,
+`recover`, `promote_held` and `answer_triage`. Unknown rights are refused.
 Releases, tags, publishing, host changes, config edits and secrets are not rights; they are not
 grantable to a resident in v1.
 
@@ -101,27 +109,37 @@ grantable to a resident in v1.
 
 | Right | Tools the cycle may call (writes in the mandate's own workspace) |
 |---|---|
-| none | read tools, `orbit.workflow` action `auto` with `mode: "status"` (drain readiness read); `orbit.task.add` filed `proposed` (or with no status); `orbit.task.update` without a status (edits, comments); `orbit.task.artifact` action `put`; `orbit.friction` action `add` (own workspace only) and `update` (without `rehome_to` or `move`, in any covered workspace); `orbit.evolution.add`; `orbit.decision` action `raise`; `orbit.notice.post`; `orbit.notice.close` for notices posted by the mandate's own cycles in its own workspace; and `orbit.resident.checkpoint`, including the `handoff` outcome that has finalize move the assignment to `review` |
+| none | read tools, `orbit.attention` runtime reads in covered workspaces [ORB-25254], `orbit.workflow` action `auto` with `mode: "status"` (drain readiness read [ORB-26832]); `orbit.task.add` filed `proposed` (or with no status); `orbit.task.update` without a status (edits, comments); `orbit.task.artifact` action `put`; `orbit.friction` action `add` (own workspace only) and `update` (without `rehome_to` or `move`, in any covered workspace [ORB-26833]); `orbit.evolution.add`; `orbit.decision` action `raise`; `orbit.notice.post`; `orbit.notice.close` for notices posted by the mandate's own cycles in its own workspace; and `orbit.resident.checkpoint`, including the `handoff` outcome that has finalize move the assignment to `review` |
 | `dispatch` | `orbit.pipeline.invoke`, `orbit.run.auto`/`ship`/`resume`, `orbit.task.recover` action `requeue`/`repilot`, drain pull and claim bind/settle, `orbit.task.update` to `in-progress` |
-| `promote` | `orbit.task.update` to `backlog`, `orbit.task.add` filed `backlog` |
+| `promote` | `orbit.task.update` to `backlog` for ordinary proposals and other backlog moves, `orbit.task.add` filed `backlog` |
+| `promote_held` | `orbit.task.update` to `backlog` for eligible `no-auto-approve` proposals with a current clean pilot |
 | `merge` | `orbit.workflow` action `land`, `orbit.task.update` to `done` (refused while the task has an open pull request) |
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
-| `refresh` | `orbit.workflow` action `refresh` (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
-| `recover` | `orbit.task.recover` action `resume_delivery` (start a review-only source repair for a stopped failed or held delivery) |
+| `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
+| `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The tool stays inactive for every other agent |
+| `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset) |
 
-The mapping lives in core's tool host beside the dispatch table (`resident_guard`), and core's cycle
+A held proposal must be a bug, refactor or chore with a current pilot
+assessment free of holds and warnings. The `breaking-change`, `design` and
+`no-drain` tags exclude it. A resident cannot remove the opt-out or take
+the proposal directly to `in-progress`. The approval and its comment
+commit together, with the pilot assessment ID and the action key that
+identifies the cycle grant.
+
+The mapping lives in core's tool host beside the dispatch table (`resident_guard`) [ORB-21244], and core's cycle
 guard applies it to every builtin tool call a `resident_cycle_pipeline` run makes; the run is
-identified from the trusted managed-run binding, never from input. Reads always pass. A write
+identified from the trusted managed-run binding, never from input, and exercising a resident right on an operator-only operation requires the run's authenticated resident broker [ORB-26169]. Reads always pass. A write
 without this run's live cycle is refused as `resident_cycle_stale`; a right-gated write without the
 right as `resident_right_refused` (naming the observe-only cause when a maintenance notice or a
 passed deadline emptied the rights); a `workspace` or `workspaces` input that resolves outside the
 granted workspaces and the assignment's own as `resident_scope_refused`; and any other write as
-`resident_tool_refused`. `orbit.task.lint` without `restore_pruned` is a read. With
+`resident_tool_refused`. The current deadline is checked on every right-gated write, including for
+an already admitted cycle; a checkpoint remains available for handoff. `orbit.task.lint` without `restore_pruned` is a read. With
 `restore_pruned: true`, both named-task restoration and the no-id sweep are refused: no resident
 right grants context maintenance. This applies to the native `orbit task lint --restore-pruned`
 route too; MCP and `orbit tool run` do not expose lint. Outside a resident cycle, operator
 restoration is unchanged. Other refused writes include `orbit.task.update` with `approve` or `force`, other status
-targets, `orbit.friction` action `update` carrying `rehome_to` or `move` (whatever rights are granted: moving a friction between workspaces stays with the operator and the curation pass), `orbit.resident.grant`, decision answers and administration,
+targets, `orbit.friction` action `update` carrying `rehome_to` or `move` (whatever rights are granted: moving a friction between workspaces stays with the operator and the curation pass), `orbit.resident.grant`, decision answers (except an `answer_triage` answer) and administration,
 `orbit.command.exec`, desktop writes and every write on another noun. Operator-only tools stay
 operator-only, because their capability check runs before the guard, so `orbit.run.auto`/`resume`,
 `orbit.pipeline.invoke`, drain control actions (`orbit.workflow` action `auto` with `mode: "start"`/`"stop"`/`"resize"`) and recovery actions outside the rights described here are refused as `capability_denied`
@@ -154,19 +172,37 @@ credentials.
 
 `orbit.task.recover` action `resume_delivery` goes through the authenticated cycle
 broker. It accepts a blocked task and the exact failed or held delivery run, in the
-mandate's own workspace or another covered workspace on the same host. It records
+mandate's own workspace or another covered workspace on the same host. It also
+accepts a task still in `review` when that stopped run's published pull request
+conflicts with its base: the forge must report the conflict on exactly the
+authenticated published head. A review task whose pull request does not conflict,
+or whose head moved, stays refused. It records
 the action key on the home mandate and uses that key for the source-repair
-reservation. The recovery leaf adopts the authenticated published candidate on the
-current base with a fresh review and validation admission. The workspace must
-require before-PR or before-landing review. Security tasks and publications
-requiring separate operator rework consent stay with the operator. A changed head must pass
-those gates and branch protection before a separate `land` call under `merge`.
+reservation. The workspace must require before-PR or before-landing review.
+Security tasks and publications requiring separate operator rework consent stay
+with the operator. The recovery leaf adopts the authenticated published candidate
+on the current base and makes all source changes the preserved work needs. It
+submits that candidate to the normal PR pipeline with `completion: "review"` and
+hands off at review. The pipeline runs fresh validation and review where their
+normal gates apply; light-delivery exemptions may make either gate not applicable.
+A changed head must meet its applicable landing gates and branch protection before
+a separate `land` call under `merge`.
 
-An open decision permits recovery only if it came from final recovery, carries no
-human action, and every answer explicitly declares routine or reversible risk.
-The action never answers the request or applies its options. Claim recovery, review
-reset and reconciliation, handoff retry and revocation, decision answers, and general
-source-repair submission and reconciliation retain operator authority. There is one
+A run that already had permission to complete can stop on a host-authenticated GitHub
+core quota hold while the task remains in review. After the reset, `resume_delivery`
+requires fresh capacity for the same credential, the exact unchanged publication and
+settled review, and no open decision. The resumed run reuses the publication and
+review checkpoints and applies the usual completion and landing checks.
+
+For source repair, an open decision permits recovery only if it is a `block_triage`
+request raised by final recovery, has at least one answer, requires no human action,
+and both the request and every answer have routine or reversible risk. No answer
+may have an archive, reject or land action, even if its risk is reversible.
+The source-repair action never answers the request or applies its options. A
+resident granted `answer_triage` may answer this qualifying request with its
+recommended answer. Claim recovery, review reset and reconciliation, handoff retry
+and revocation, other decision answers, and general source-repair submission and
+reconciliation retain operator authority. There is one
 attempted recovery per cycle, one resident reservation per task per rolling 24 hours
 across all mandates, and a 120-minute shared deadline for the leaf's agent activities.
 Ordinary source-repair and review budgets still apply.
@@ -209,13 +245,20 @@ ledger.
 `orbit.resident.control pause|stop` ([ORB-21245]), and a deadline shortened in the mandate are
 narrowing. `--deadline` must be earlier than the current deadline (or set the first one); it
 rewrites the mandate's `deadline` in the same update and records the new deadline in `narrowed[]`.
-A later deadline is refused there; extend a deadline by editing the mandate. Any caller that can write the
-assignment may narrow, including the resident's own cycle. Narrowing takes effect for cycle
-execution at the next cycle boundary, and each narrowing is recorded in `narrowed[]` with its
-caller. Pause and stop prevent a new cycle from starting. A live cycle keeps its frozen grant,
-completes, checkpoints (or receives a synthesized checkpoint from `resident_finalize`), and exits at
-the next cycle boundary, within at most one agent budget. A stop then hands the assignment to
+A later deadline is refused there; extend a deadline by editing the mandate. Any caller that can write
+the assignment may narrow, including the resident's own cycle, and each narrowing is recorded in
+`narrowed[]` with its caller.
+
+Removing a right, dropping a workspace, pausing and stopping take effect for cycle execution at the
+next cycle boundary. Pause and stop prevent a new cycle from starting. A live cycle keeps its frozen
+grant, completes, checkpoints (or receives a synthesized checkpoint from `resident_finalize`), and
+exits at the next cycle boundary, within at most one agent budget. A stop then hands the assignment to
 `review`.
+
+A shortened deadline does not wait for the boundary. A live cycle's next right-gated write reads the
+mandate's current deadline, so once that deadline has passed the write is refused as
+`resident_right_refused`, naming the deadline, while the cycle's checkpoint stays available for
+handoff.
 
 ## Failure modes
 
@@ -236,9 +279,12 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21242].
 - [ORB-21242] — implements the mandate record, grants, grant requests and narrowing
 - [ORB-21244] — the cycle that maps rights to tools
 - [ORB-21245] — `orbit.resident.control` and relay
+- [ORB-25254] — let live resident cycles read runtime attention for covered workspaces
+- [ORB-26169] — required the run's authenticated resident broker for right-gated exemptions on operator-only operations
 - [ORB-26832] — admit `orbit.workflow.auto` action `status` (drain readiness read) for live resident cycles in covered workspaces without operator capability
 - [ORB-26833] — admit `orbit.friction` action `update` (without `rehome_to` or `move`) in covered workspaces without a granted right
 - [ORB-26834] — add the `refresh` right and `orbit.workflow` action `refresh` to merge a base branch tip into a held or review delivery pull request head and re-run required checks without re-review
+- [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery.
+- [ORB-27745] — warned on `resident`-tagged task writes without a valid `resident/mandate.json` and omitted them from `orbit.resident.list`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
-- [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery.

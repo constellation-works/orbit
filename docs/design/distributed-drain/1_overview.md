@@ -1,7 +1,8 @@
 ---
 title: Distributed Drain — Overview
 owner: claude
-last_updated: 2026-11-16
+created_date: 2026-09-18
+updated_date: 2026-11-16
 last_validated: 2026-11-16
 status: Draft
 stage: shipped
@@ -11,7 +12,7 @@ doc_role: overview
 type: design
 summary: Run the workspace drain on more than one host against one owner store — followers pull one task at a time from the owner's ready queue over federated MCP, validate where they built, and land through the owner.
 tags: [distributed-drain, multi-host, pull, federated-mcp]
-paths: ["crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml", "crates/orbit-core/assets/activities/classify_workspace_auto_tasks.yaml", "crates/orbit-store/src/repository/task/coordination/admission/**", "crates/orbit-core/src/application/automation/ownership.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-mcp/**"]
+paths: ["crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml", "crates/orbit-core/assets/activities/classify_workspace_auto_tasks.yaml", "crates/orbit-store/src/boundary/coordination/admission/**", "crates/orbit-core/src/app/automation/ownership.rs", "crates/orbit-cmd/src/registry/runtime/mod.rs", "crates/orbit-mcp/**"]
 related_features: [distributed-drain, federated-mcp, host-registry, activity-job, state-compatibility, task-migration, automation-triggers]
 related_artifacts: [ORB-12488, ORB-12490, ORB-12491, ORB-12492, ORB-12495, ORB-12500, ORB-12516, ORB-12528, ORB-12616, ORB-12617, ORB-13625, ORB-13639, ORB-13642, ORB-13649, ORB-13663, ORB-13664, ORB-13992, ORB-13908, ORB-24042]
 ---
@@ -38,7 +39,7 @@ reassignment; recovery is deliberate and merge completion requires explicit auth
 
 Both of the operator's hosts saturate at roughly ten concurrent `task_auto_pipeline` runs on the
 Orbit repository, and the ceiling is Cargo, not the agent. The build budget
-([runbooks/build-budget.md](../../runbooks/build-budget.md)) bounds heavy phases per host; it
+([runbooks/RB-02-build-budget.md](../../runbooks/RB-02-build-budget.md)) bounds heavy phases per host; it
 cannot create capacity. Buying a larger machine was rejected as premature. Hosted cloud sessions
 were evaluated and rejected for v1: no completion signal, no reach to the owner store, no Orbit
 envelope or audit trail, and concurrency that is a plan rate limit rather than a capacity that
@@ -122,17 +123,17 @@ externally merged handoff reconciliation; both are present in the current checko
 | Concern | Where | Task | Status |
 |---------|-------|------|--------|
 | Contract: ready queue, `orbit.task.pull`, refusals, invariants | [specs/task-pull.md](./specs/task-pull.md) | [ORB-12488] | done |
-| Transactional ready selection on the owner | [crates/orbit-store/src/repository/task/coordination/admission/admit.rs](../../../crates/orbit-store/src/repository/task/coordination/admission/admit.rs) (`admit_locked`); [2_design.md §2](./2_design.md#2-the-ready-queue-and-orbittaskpull) | [ORB-12528] | done |
-| Request receipt + claim + reservation + status in one transaction | `TaskCommitBoundary::admit_task` in [crates/orbit-store/src/repository/task/coordination/admission/admit.rs](../../../crates/orbit-store/src/repository/task/coordination/admission/admit.rs) | [ORB-12528] | done |
+| Transactional ready selection on the owner | [crates/orbit-store/src/boundary/coordination/admission/admit.rs](../../../crates/orbit-store/src/boundary/coordination/admission/admit.rs) (`admit_locked`); [2_design.md §2](./2_design.md#2-the-ready-queue-and-orbittaskpull) | [ORB-12528] | done |
+| Request receipt + claim + reservation + status in one transaction | `TaskCommitBoundary::admit_task` in [crates/orbit-store/src/boundary/coordination/admission/admit.rs](../../../crates/orbit-store/src/boundary/coordination/admission/admit.rs) | [ORB-12528] | done |
 | Pull-mode drain loop (`orbit run auto --pull`), owner pull/bind/settle tools, routed follower peer | [workspace_pull_pipeline.yaml](../../../crates/orbit-core/assets/jobs/workspace_pull_pipeline.yaml) | [ORB-13625] | done |
 | Claimed leaf dispatch, binding, and terminal settlement | [task_claimed_pr_pipeline.yaml](../../../crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml), [task_claimed_local_pipeline.yaml](../../../crates/orbit-core/assets/jobs/task_claimed_local_pipeline.yaml); claimed-leaf ids `TASK_CLAIMED_PR_PIPELINE_JOB`, `TASK_CLAIMED_LOCAL_PIPELINE_JOB` and `CLAIMED_DELIVERY_LEAF_JOBS` owned by [crates/orbit-types/src/workflow/job.rs](../../../crates/orbit-types/src/workflow/job.rs) | [ORB-12616], [ORB-13642], [ORB-13663], [ORB-24042] | done |
 | Replica task reads and coordination writes route to the owner | [crates/orbit-cmd/src/registry/runtime/selection.rs](../../../crates/orbit-cmd/src/registry/runtime/selection.rs), [crates/orbit-core/src/adapter/tool_host/worker_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/worker_tools.rs), [crates/orbit-mcp](../../../crates/orbit-mcp) | [ORB-13625], [ORB-13649] | done |
 | Manual claim inspection and recovery | `orbit.drain.claims` listing; dashboard `claim.recover`; CLI `orbit task recover-claim`; [2_design.md §3.1](./2_design.md#31-attempt-ownership-and-recovery) | [ORB-12495], [ORB-12516], [ORB-19071] | done |
-| Durable handoff and authorized landing consumer | [crates/orbit-core/src/application/landing/mod.rs](../../../crates/orbit-core/src/application/landing/mod.rs), [task_landing_pipeline.yaml](../../../crates/orbit-core/assets/jobs/task_landing_pipeline.yaml); [2_design.md §3.2](./2_design.md#32-durable-review-and-landing-handoff) | [ORB-12497], [ORB-12499] | done |
+| Durable handoff and authorized landing consumer | [crates/orbit-core/src/unit/landing/mod.rs](../../../crates/orbit-core/src/unit/landing/mod.rs), [task_landing_pipeline.yaml](../../../crates/orbit-core/assets/jobs/task_landing_pipeline.yaml); [2_design.md §3.2](./2_design.md#32-durable-review-and-landing-handoff) | [ORB-12497], [ORB-12499] | done |
 | Review-only handoff approval and revocation | dashboard `handoff.approve` / `handoff.revoke`; CLI `orbit task revoke-handoff`; [2_design.md §3.2](./2_design.md#32-durable-review-and-landing-handoff) | [ORB-12516], [ORB-19071] | done |
-| Non-pruning selector storage/projection and frozen footprints | `declared_context_files` in [crates/orbit-runtime/src/task/mod.rs](../../../crates/orbit-runtime/src/task/mod.rs); [2_design.md §2](./2_design.md#2-the-ready-queue-and-orbittaskpull) | [ORB-12490] | done |
-| Refuse pulls from callers that cannot run the review timing the owner captured, and require typed handoff evidence | `admission_refusal` in [refusal.rs](../../../crates/orbit-store/src/repository/task/coordination/admission/refusal.rs); [2_design.md §3.2](./2_design.md#32-durable-review-and-landing-handoff) | [ORB-13908], [ORB-14849], [ORB-15192] | done |
-| Claim-aware capacity accounting and interrupted-run recovery | [leaf_occupancy.rs](../../../crates/orbit-core/src/application/admission/leaf_occupancy.rs); [2_design.md §3](./2_design.md#3-pull-mode-drain-and-the-pulled-leaf-pipeline) | [ORB-12617] | done |
+| Non-pruning selector storage/projection and frozen footprints | `declared_context_files` in [crates/orbit-runtime/src/base/path/declared_context.rs](../../../crates/orbit-runtime/src/base/path/declared_context.rs); [2_design.md §2](./2_design.md#2-the-ready-queue-and-orbittaskpull) | [ORB-12490] | done |
+| Refuse pulls from callers that cannot run the review timing the owner captured, and require typed handoff evidence | `admission_refusal` in [refusal.rs](../../../crates/orbit-store/src/boundary/coordination/admission/refusal.rs); [2_design.md §3.2](./2_design.md#32-durable-review-and-landing-handoff) | [ORB-13908], [ORB-14849], [ORB-15192] | done |
+| Claim-aware capacity accounting and interrupted-run recovery | [leaf_occupancy.rs](../../../crates/orbit-core/src/unit/admission/leaf_occupancy.rs); [2_design.md §3](./2_design.md#3-pull-mode-drain-and-the-pulled-leaf-pipeline) | [ORB-12617] | done |
 | Mixed admission and end-to-end acceptance fixtures | [2_design.md §8](./2_design.md#8-required-validation-scenarios) | [ORB-12617] | done |
 | Full fault-matrix closing audit | [2_design.md §8](./2_design.md#8-required-validation-scenarios) | [ORB-12501] | deferred by owner; archived |
 | Admission receipt compaction and storage accounting | [2_design.md §2](./2_design.md#2-the-ready-queue-and-orbittaskpull); [specs/task-pull.md](./specs/task-pull.md#internal-storage-accounting); `orbit doctor admission-receipts` | [ORB-19424] | done |
@@ -145,7 +146,7 @@ externally merged handoff reconciliation; both are present in the current checko
 | Followers pull; the owner never places | [4_decisions.md](./4_decisions.md#followers-pull-the-owner-never-places) | [ORB-12488] | recorded |
 | Requests identify admissions and claims identify attempts | [4_decisions.md](./4_decisions.md#requests-identify-admissions-and-claims-identify-attempts) | [ORB-12488] | recorded |
 | Owner ordering does not require a materialized queue | [4_decisions.md](./4_decisions.md#owner-ordering-does-not-require-a-materialized-queue) | [ORB-12488] | recorded |
-| Scarcity-aware admission order: work only the requester can run leads its band | `census_dispatch_order` in [census.rs](../../../crates/orbit-store/src/contracts/task/coordination/census.rs); [specs/task-pull.md](./specs/task-pull.md#executor-census-and-affinity); [4_decisions.md](./4_decisions.md#admission-prefers-work-only-the-requesting-executor-can-run) | [ORB-17304] | done |
+| Scarcity-aware admission order: work only the requester can run leads its band | `census_dispatch_order` in [census.rs](../../../crates/orbit-store/src/contract/task/coordination/census.rs); [specs/task-pull.md](./specs/task-pull.md#executor-census-and-affinity); [4_decisions.md](./4_decisions.md#admission-prefers-work-only-the-requesting-executor-can-run) | [ORB-17304] | done |
 | Inherited-check waits and externally merged handoff reconciliation | [2_design.md §3.2](./2_design.md#32-durable-review-and-landing-handoff) | [ORB-19393] | done |
 | Landing consumes durable evidence and explicit completion authority | [4_decisions.md](./4_decisions.md#landing-consumes-durable-evidence-and-explicit-completion-authority) | [ORB-12488] | recorded |
 | Owner is the always-on host | [4_decisions.md](./4_decisions.md#the-owner-is-the-always-on-host-that-followers-can-reach) | [ORB-12488] | recorded |

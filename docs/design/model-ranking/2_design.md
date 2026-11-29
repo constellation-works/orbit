@@ -1,7 +1,8 @@
 ---
 title: Model Ranking — Design
 owner: claude
-last_updated: 2026-11-16
+created_date: 2026-11-08
+updated_date: 2026-11-16
 last_validated: 2026-11-11
 status: Accepted
 feature: model-ranking
@@ -9,7 +10,7 @@ doc_role: design
 type: design
 summary: "Design: per-model implementer ranking from six attributed measures, each compared with the same-mix fleet expectation and divided by a frozen noise scale, shrunk, bootstrapped into tie bands and ordered by score within a band, with cost used for exact score ties."
 tags: [model-ranking, agent-scorecards]
-paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents.rs", "crates/orbit-types/src/workflow/final_recovery.rs", "crates/orbit-engine/src/executor/automation/vcs/checks/**"]
+paths: ["crates/orbit-core/src/application/agents/**", "crates/orbit-web/src/api/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-types/src/workflow/final_recovery.rs", "crates/orbit-engine/src/executor/automation/vcs/checks/**"]
 related_features: [agent-scorecards, task-pilot, granted-tools]
 related_artifacts: [ORB-23297, ORB-23066, ORB-23277, ORB-21789, ORB-17779]
 ---
@@ -281,8 +282,8 @@ and the task's typed history decision, and decisions recorded before R1 read `un
 An agent answer without both is malformed and escalates as `unknown`. Orbit records the
 provider Orbit observed for the judging agent as `fault_judged_by`, never from the agent's
 answer; it is `null` when no provider was observed. The packet strips model, provider and crew keys from its
-evidence and masks the run's crew and model names. The audit is the disabled-by-default
-`recovery-fault-audit` auto-task. It samples through the blind `final_recovery` task field
+evidence and masks the run's crew and model names. The audit is the `recovery-fault-audit`
+auto-task, demoted from the shipped defaults by ORB-27816; a workspace that keeps its copy runs it. It samples through the blind `final_recovery` task field
 and skips decisions judged by its own family. Until R2 records seasons, every decision
 counts in `season-0`.
 

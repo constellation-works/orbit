@@ -1,3 +1,5 @@
+//! Top-level CLI subcommand argument definitions and dispatch handlers; imports `output`, `parse`, `plugin_cli`, and workspace domain/composition crates.
+
 pub mod agents;
 pub mod application;
 pub mod attention;
@@ -8,6 +10,9 @@ pub mod browser_kit;
 pub mod clock;
 pub mod codebase;
 pub mod config;
+
+pub(crate) mod confirmation;
+
 pub mod decision;
 pub mod doctor;
 pub mod evolution;
@@ -24,9 +29,8 @@ pub mod mcp;
 pub mod migrate;
 pub mod notice;
 pub mod operation;
-pub mod resident;
-pub use operation::args as operation_args;
 pub mod plugin;
+pub mod resident;
 pub mod routine;
 pub mod run;
 pub mod script;
@@ -39,36 +43,33 @@ pub mod update;
 pub mod web;
 pub mod workspace;
 
+pub(crate) use confirmation::require_confirmation;
+pub use operation::args as operation_args;
+
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_common::OrbitError;
+use orbit_core::Core;
 
 // Re-exported so a command file imports its return type from the module that
 // defines the trait, rather than reaching into `output` for half of it.
-pub use crate::output::payload::{Block, CommandOutput, Payload};
+pub use crate::output::common::payload::{Block, CommandOutput, Payload};
 
 /// What every command body returns: the records it produced, or
 /// [`CommandOutput::Silent`] when its effect was its output.
 ///
 /// A command never writes a record to stdout and never inspects the sink;
-/// `output::render` projects this into the resolved mode
+/// `output::common::render` projects this into the resolved mode
 /// (`docs/design/terminal-interface/specs/output-modes.md` §3, ADR-0306).
 pub type CommandOut = Result<CommandOutput, OrbitError>;
 
-pub trait Execute {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut;
-}
-
-/// Require the standard non-interactive confirmation flag before an
-/// irreversible CLI operation proceeds.
-pub(crate) fn require_confirmation(confirm: bool, action: &str) -> Result<(), OrbitError> {
-    if confirm {
-        return Ok(());
-    }
-    Err(OrbitError::InvalidInput(format!(
-        "{action} is irreversible; pass --confirm to proceed"
-    )))
+/// A command body that runs through an app's one `exec`
+/// (`orbit_core::app::<subject>::exec`). It is handed the opaque [`Core`]
+/// instead of the runtime, and `exec` authorizes and audits the command, so
+/// the entry's own authorization and audit guard leave it alone.
+pub trait ExecuteCore {
+    fn execute(self, core: &Core) -> CommandOut;
 }
 
 // Grouped `--help` sections come from the row tables in `help.rs`, attached in `entry/discover.rs`.

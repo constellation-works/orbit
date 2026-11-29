@@ -5,11 +5,10 @@
     reason = "limiter fixtures panic when the window or budget cannot be built instead of hiding a setup bug"
 )]
 
-use std::net::{IpAddr, Ipv4Addr};
-use std::time::{Duration, Instant};
-
 use chrono::Utc;
 use orbit_auth::limiter::{KeyedLimiter, LimitKey};
+use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, Instant};
 
 #[test]
 fn active_budgets_survive_key_churn_and_a_flood_coalesces_into_one_window() {

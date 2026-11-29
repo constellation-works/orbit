@@ -1,7 +1,8 @@
 ---
 title: Operations as Data — Overview
 owner: claude
-last_updated: 2026-11-04
+created_date: 2026-07-26
+updated_date: 2026-11-26
 last_validated: 2026-11-04
 status: Accepted
 stage: building
@@ -11,7 +12,7 @@ doc_role: overview
 type: design
 summary: One spec per operation drives the CLI, MCP, and runtime adapters; dashboard routes remain separately wired. Kernel v2 serves friction, auto-task, drain, workspace claim, task, workflow-run, search, codebase operations, agent scorecards, resident checkpoint and evolution.
 tags: [operations-as-data, architecture, adr-0209]
-paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-tools/src/builtin/orbit/codebase.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-core/src/adapter/tool_host/workflow_tools.rs", "crates/orbit-core/src/adapter/tool_host/codebase_tools.rs", "crates/orbit-core/src/application/codebase/**", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-tools/src/builtin/orbit/agents.rs", "crates/orbit-cli/src/command/agents.rs", "crates/orbit-core/src/adapter/tool_host/agents_tools.rs"]
+paths: ["crates/orbit-common/src/governance/operation/**", "crates/orbit-common/src/governance/drain.rs", "crates/orbit-common/src/governance/workspace_claim.rs", "crates/orbit-common/src/governance/friction/**", "crates/orbit-common/src/governance/auto_task/**", "crates/orbit-common/src/governance/codebase.rs", "crates/orbit-tools/src/builtin/orbit/operation.rs", "crates/orbit-tools/src/builtin/orbit/auto_task.rs", "crates/orbit-tools/src/builtin/orbit/codebase.rs", "crates/orbit-cli/src/command/operation/args.rs", "crates/orbit-cli/src/command/auto_task/**", "crates/orbit-cli/src/command/codebase.rs", "crates/orbit-common/src/governance/task/**", "crates/orbit-cli/src/command/task/operation.rs", "crates/orbit-common/src/governance/workflow.rs", "crates/orbit-tools/src/builtin/orbit/workflow.rs", "crates/orbit-core/src/adapter/tool_host/workflow_tools.rs", "crates/orbit-core/src/adapter/tool_host/codebase_tools.rs", "crates/orbit-core/src/app/codebase/**", "crates/orbit-common/src/governance/search.rs", "crates/orbit-common/src/governance/agents.rs", "crates/orbit-tools/src/builtin/orbit/agents.rs", "crates/orbit-cli/src/command/agents/**", "crates/orbit-core/src/adapter/tool_host/agents_tools.rs"]
 related_features: [operations-as-data, orbit-core]
 related_artifacts: [ORB-10358, ORB-15932, ORB-15933, ORB-15935, ORB-15936, ORB-15937, ORB-15938, ORB-15940, ORB-15941, ORB-15942, ORB-16787, ORB-16957, ORB-23582, ORB-21243, ORB-21248]
 ---
@@ -67,7 +68,7 @@ of [2_design.md](./2_design.md) is marked **Implemented** or **Planned**.
 
 The cost was per operation and paid up to four times. Adding `orbit.friction.foo`
 meant: a `Tool` impl in `orbit-tools` with a hand-written `ToolSchema`, a clap
-`Args` struct plus an `Execute` impl in `orbit-cli` that rebuilt the same JSON by
+`Args` struct plus an `ExecuteCore` impl in `orbit-cli` that rebuilt the same JSON by
 hand, a route and an input map in `orbit-web`, a variant in
 `OrbitBuiltinAction`, a dispatch arm in `orbit-core`, and an arm in the CLI's
 audit-metadata match. Six of those seven edits carried no information the other
@@ -130,16 +131,16 @@ and again in the tool handler.
 | Task guarded modes (bounded `show`/`list`, versioned `show` snapshot), keyed on `TaskVerb` | [crates/orbit-tools/src/builtin/orbit/task/operation.rs](../../../crates/orbit-tools/src/builtin/orbit/task/operation.rs) | [ORB-15937] |
 | Workflow guarded modes (managed-run refusals, bounded run reads, auto `status`), keyed on `WorkflowVerb` | [crates/orbit-tools/src/builtin/orbit/workflow.rs](../../../crates/orbit-tools/src/builtin/orbit/workflow.rs) | [ORB-15941] |
 | CLI adapter: generic clap impls for `Invocation<V>`, tool input | [crates/orbit-cli/src/command/operation/args.rs](../../../crates/orbit-cli/src/command/operation/args.rs) | [ORB-10358], [ORB-15932] |
-| Friction CLI surface tables (request shaping, renderers) | [crates/orbit-cli/src/command/friction.rs](../../../crates/orbit-cli/src/command/friction.rs) | [ORB-10358], [ORB-15932] |
+| Friction CLI surface tables (request shaping, renderers) | [crates/orbit-cli/src/command/friction/command.rs](../../../crates/orbit-cli/src/command/friction/command.rs) | [ORB-10358], [ORB-15932] |
 | Auto-task CLI surface tables (flag composition, renderers) | [crates/orbit-cli/src/command/auto_task/](../../../crates/orbit-cli/src/command/auto_task/) | [ORB-15935] |
 | Task CLI surface tables (request shaping, renderers) | [crates/orbit-cli/src/command/task/operation.rs](../../../crates/orbit-cli/src/command/task/operation.rs) | [ORB-15937] |
 | CLI audit metadata and runtime need (`registry_operation`; `task_operation` adds task-owner binding and `lint`'s read-only runtime) | [crates/orbit-cli/src/command/operation/spec.rs](../../../crates/orbit-cli/src/command/operation/spec.rs) | [ORB-15932], [ORB-15937] |
 | Web handlers over registry field names | [crates/orbit-web/src/api/frictions.rs](../../../crates/orbit-web/src/api/frictions.rs) | [ORB-10358] |
-| Handler table, keyed on `FrictionVerb` | [crates/orbit-core/src/adapter/tool_host/friction_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/friction_tools.rs) | [ORB-10358] |
+| Handler table, keyed on `FrictionVerb` (the friction app; `adapter/tool_host/friction_tools.rs` is its tool entry) | [crates/orbit-core/src/app/friction/mod.rs](../../../crates/orbit-core/src/app/friction/mod.rs) | [ORB-10358], [ORB-28396] |
 | Handler table, keyed on `AutoTaskVerb` | [crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/auto_task_tools.rs) | [ORB-15935] |
 | Handler table, keyed on `DrainVerb` | [crates/orbit-core/src/adapter/tool_host/drain_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/drain_tools.rs) | [ORB-15936] |
 | Handler table, keyed on `WorkspaceClaimVerb` | [crates/orbit-core/src/adapter/tool_host/workspace_claim_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/workspace_claim_tools.rs) | [ORB-15936] |
-| Handler table, keyed on `TaskVerb` | [crates/orbit-core/src/adapter/tool_host/task/operation.rs](../../../crates/orbit-core/src/adapter/tool_host/task/operation.rs) | [ORB-15937] |
+| Handler table, keyed on `TaskVerb` (the task app; `adapter/tool_host/task/mod.rs` is its tool entry) | [crates/orbit-core/src/app/task/operation.rs](../../../crates/orbit-core/src/app/task/operation.rs) | [ORB-15937], [ORB-28397] |
 | Handler table, keyed on `WorkflowVerb` | [crates/orbit-core/src/adapter/tool_host/workflow_tools.rs](../../../crates/orbit-core/src/adapter/tool_host/workflow_tools.rs) | [ORB-15941] |
 | Builtin ID routing, declared by `OperationSpec::id_route` or `Tool::declared_id_route` and resolved from registered definitions | [crates/orbit-tools/src/mcp/rules.rs](../../../crates/orbit-tools/src/mcp/rules.rs) | [ORB-15937] |
 | Redaction policy, derived from each parameter's `redact` class | [crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs](../../../crates/orbit-core/src/adapter/tool_host/artifact_redaction/policy.rs) | [ORB-15932] |

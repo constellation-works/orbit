@@ -14,7 +14,7 @@
 //! cannot be started, redirected or impersonated by editing a run's input.
 
 use orbit_common::OrbitError;
-use orbit_store::contracts::{ExecutionClaim, LocalPullAdmission, LocalPullPhase};
+use orbit_store::contract::{ExecutionClaim, LocalPullAdmission, LocalPullPhase};
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::{
     HostValidationGates, JobRunState, ValidationGateSource, ValidationGates,
@@ -22,10 +22,6 @@ use orbit_types::workflow::{
 
 use crate::OrbitRuntime;
 use crate::application::job::JobExperimentPort;
-
-fn refused(message: impl Into<String>) -> OrbitError {
-    OrbitError::PolicyDenied(message.into())
-}
 
 /// One claimed leaf's admission, already checked against the trusted binding.
 pub(crate) struct ClaimedLeaf {
@@ -75,7 +71,7 @@ impl OrbitRuntime {
     /// configuration and warns, since that copy may have drifted from the
     /// owner's. Every other run applies this host's configuration.
     pub(crate) fn host_validation_gates(&self) -> HostValidationGates {
-        if self.worker_invocation().is_none() {
+        if !self.role().is_worker() {
             return HostValidationGates::local(self.local_validation_gates());
         }
         let owner = self.current_claimed_leaf().map(|leaf| leaf.owner_gates());
@@ -143,7 +139,7 @@ impl OrbitRuntime {
         run_id: &str,
         admission: LocalPullAdmission,
     ) -> Result<ClaimedLeaf, OrbitError> {
-        let binding = self.worker_invocation().cloned().ok_or_else(|| {
+        let binding = self.claim_binding().ok_or_else(|| {
             refused(
                 "claimed leaves require the internal handoff execution adapter; generic pipeline \
                  execution is unavailable without a trusted worker binding",
@@ -155,7 +151,7 @@ impl OrbitRuntime {
             .as_ref()
             .and_then(|receipt| receipt.claim.clone())
             .ok_or_else(|| refused("claimed leaf has no admitted claim"))?;
-        self.validate_job_experiment_capture(
+        crate::app::port::JobExperiment(self).validate_job_experiment_capture(
             admission
                 .receipt
                 .as_ref()
@@ -199,9 +195,16 @@ impl OrbitRuntime {
         })
     }
 
+    /// The claim this process is bound to, when it is a claimed worker.
+    fn claim_binding(&self) -> Option<WorkerInvocation> {
+        self.run()
+            .claim_owner()
+            .map(|owner| owner.binding().clone())
+    }
+
     /// The claimed leaf this process is executing, resolved from its binding.
     pub(crate) fn current_claimed_leaf(&self) -> Result<ClaimedLeaf, OrbitError> {
-        let binding = self.worker_invocation().cloned().ok_or_else(|| {
+        let binding = self.claim_binding().ok_or_else(|| {
             refused("claimed execution requires a trusted worker binding; none resolved")
         })?;
         let run_id = binding.bound_run_id.clone();
@@ -223,10 +226,7 @@ impl OrbitRuntime {
     /// Each refusal leads with a reason token: `not_claimed_leaf`,
     /// `claim_unbound` or `claim_not_live`.
     pub(crate) fn live_claimed_leaf(&self, run_id: &str) -> Result<ClaimedLeaf, OrbitError> {
-        if self
-            .worker_invocation()
-            .is_none_or(|binding| binding.bound_run_id != run_id)
-        {
+        if self.role().claimed_run() != Some(run_id) {
             return Err(refused(
                 "not_claimed_leaf: the run is not the claimed leaf bound to this task",
             ));
@@ -281,4 +281,8 @@ impl OrbitRuntime {
         }
         Ok(leaf)
     }
+}
+
+fn refused(message: impl Into<String>) -> OrbitError {
+    OrbitError::PolicyDenied(message.into())
 }

@@ -9,12 +9,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::recovery_fixture::{Fixture, fixture};
-use orbit_core::OrbitError;
+use orbit_common::OrbitError;
 use orbit_core::application::task::RecheckKind;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, MergedPullRequest, PullRequestBlockers, TaskPrForge,
 };
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate, blocked_workflow_failure_update};
+use orbit_engine::RunLifecycle;
+use orbit_engine::{TaskAutomationUpdate, blocked_workflow_failure_update};
 use orbit_types::task::{TaskDecision, TaskHistoryEntry};
 use orbit_types::workflow::{PR_AUTO_FIX_BASE_RED_EVENT, PrAutoFixBaseRed};
 use serde_json::json;
@@ -172,8 +173,8 @@ fn record_base_red(fx: &Fixture, task: &str, head: &str, storage: BaseRedStorage
         ),
         BaseRedStorage::LegacyMinimal => (json!({"failed_head": head, "reason": "base_red"}), None),
     };
-    RuntimeHost::apply_task_automation_update(
-        &fx.runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         task,
         TaskAutomationUpdate {
             append_history: vec![TaskHistoryEntry {
@@ -185,6 +186,8 @@ fn record_base_red(fx: &Fixture, task: &str, head: &str, storage: BaseRedStorage
                 to_status: None,
                 operation_id: None,
                 decision,
+                surface: None,
+                caller: None,
             }],
             ..Default::default()
         },
@@ -199,8 +202,8 @@ fn run_blocks(fx: &Fixture, task: &str, base_red_head: Option<&str>, storage: Ba
     if let Some(head) = base_red_head {
         record_base_red(fx, task, head, storage);
     }
-    RuntimeHost::apply_task_automation_update(
-        &fx.runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         task,
         blocked_workflow_failure_update(
             "task_delivery_pipeline",

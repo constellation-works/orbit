@@ -1,11 +1,13 @@
+use orbit_common::security::redaction::redact_all;
+use orbit_common::{OrbitError, ProviderReadThrottle};
+use orbit_exec::{ExecRequest, NoSandbox, run_process_kill_at_once};
+use serde_json::{Value, json};
+
 use super::super::StreamedLog;
 use super::super::log_cache::LogCacheKey;
 use super::super::throttle::{check_read_result, throttle_of};
 use super::{read::*, selection::*, stream::*};
-use orbit_common::security::redaction::redact_all;
-use orbit_common::{OrbitError, ProviderReadThrottle};
-use orbit_exec::{ExecRequest, NoSandbox, run_process};
-use serde_json::{Value, json};
+
 /// One job whose own log may stand in for an empty run-scoped read.
 struct FallbackJob {
     id: u64,
@@ -40,6 +42,22 @@ enum JobLogFailure {
     Read(OrbitError),
 }
 
+/// Why the fallback found no job to read, already rendered, and the provider
+/// throttle behind it when one answered.
+struct FallbackGap {
+    reason: String,
+    throttle: Option<Box<ProviderReadThrottle>>,
+}
+
+impl From<String> for FallbackGap {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            throttle: None,
+        }
+    }
+}
+
 /// One verified fallback job's whole log (`request` is its unguarded job-log
 /// read, admitted only when the log is actually downloaded), served from the
 /// log cache when a current status request shows the job completed for this
@@ -54,6 +72,7 @@ enum JobLogFailure {
 /// the bytes differ, and so does the excerpt shape. A cache hit charges no
 /// job-log admission, since no job-log request is made.
 fn fallback_job_log(
+    env: &orbit_common::Env,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     job: &FallbackJob,
@@ -65,22 +84,30 @@ fn fallback_job_log(
     let selection = requests.selection.clone();
     let admit = || guard(request).map_err(JobLogFailure::Admission);
     let plain = || {
-        stream_bounded_log(&admit()?, bounds, shape, LABEL, selection.clone())
+        stream_bounded_log(env, &admit()?, bounds, shape, LABEL, selection.clone())
             .map_err(JobLogFailure::Read)
     };
     let Some(cache) = &requests.cache else {
         return plain();
     };
     let job_id = job.id.to_string();
-    let Some(source) = completed_job_source(requests, &job_id, guard) else {
+    let Some(source) = completed_job_source(env, requests, &job_id, guard) else {
         return plain();
     };
     let key = LogCacheKey::job_api(&source, &requests.run_id, &job_id);
     if let Some(cached) = cache.get(&key) {
         return Ok(replay_cached_log(bounds, shape, selection, &cached));
     }
-    let read = stream_log_source(&admit()?, bounds, shape, LABEL, selection.clone(), true)
-        .map_err(JobLogFailure::Read)?;
+    let read = stream_log_source(
+        env,
+        &admit()?,
+        bounds,
+        shape,
+        LABEL,
+        selection.clone(),
+        true,
+    )
+    .map_err(JobLogFailure::Read)?;
     Ok(store_completed_log(
         &key, cache, bounds, shape, selection, read,
     ))
@@ -89,6 +116,7 @@ fn fallback_job_log(
 /// Read per-job logs until one yields text, keeping the empty run-scoped read
 /// as the result when none does.
 pub(super) fn recover_from_job_logs(
+    env: &orbit_common::Env,
     requests: &RunLogRequests,
     bounds: LogReadBounds,
     empty: StreamedLog,
@@ -111,7 +139,7 @@ pub(super) fn recover_from_job_logs(
         Some(primary) => format!("{primary}; job log recovery failed: {reason}"),
         None => reason,
     };
-    let jobs = match fallback_jobs(requests, cached_run_view, guard) {
+    let jobs = match fallback_jobs(env, requests, cached_run_view, guard) {
         Ok(jobs) => jobs,
         Err(gap) => {
             return unrecovered(
@@ -127,6 +155,7 @@ pub(super) fn recover_from_job_logs(
     let mut throttle = None;
     for job in jobs.iter().take(bounds.max_fallback_jobs) {
         match fallback_job_log(
+            env,
             requests,
             bounds,
             job,
@@ -192,6 +221,7 @@ pub(super) fn recover_from_job_logs(
 /// already holds an equivalent, freshly projected payload — identity is still
 /// verified against it exactly as it would be against a freshly fetched one.
 fn fallback_jobs(
+    env: &orbit_common::Env,
     requests: &RunLogRequests,
     cached_run_view: Option<&Value>,
     guard: &dyn Fn(&ExecRequest) -> Result<ExecRequest, OrbitError>,
@@ -206,9 +236,10 @@ fn fallback_jobs(
             })?;
             let deadline =
                 crate::github_quota::gh_request_deadline(&request, std::time::Instant::now());
-            let result = run_process(&request, &NoSandbox)
+            // Budgeted: the child is killed at its deadline, even under SIGTERM.
+            let result = run_process_kill_at_once(env, &request, &NoSandbox)
                 .map_err(|error| format!("gh run view could not run: {error}"))?;
-            crate::github_quota::observe_gh_result_by_deadline(&request, &result, deadline);
+            crate::github_quota::observe_gh_result_by_deadline(env, &request, &result, deadline);
             check_read_result(&result, "gh run view").map_err(|error| FallbackGap {
                 reason: error.to_string(),
                 throttle: throttle_of(&error).map(Box::new),
@@ -275,22 +306,6 @@ fn fallback_jobs(
         }));
     }
     Ok(jobs)
-}
-
-/// Why the fallback found no job to read, already rendered, and the provider
-/// throttle behind it when one answered.
-struct FallbackGap {
-    reason: String,
-    throttle: Option<Box<ProviderReadThrottle>>,
-}
-
-impl From<String> for FallbackGap {
-    fn from(reason: String) -> Self {
-        Self {
-            reason,
-            throttle: None,
-        }
-    }
 }
 
 /// Read one job array out of a projected run view, keeping only jobs this

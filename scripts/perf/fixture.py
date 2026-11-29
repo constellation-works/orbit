@@ -15,7 +15,7 @@ refusing when they still disagree. `restore` verifies every digest in
 `snapshot-manifest.json` before it lays out a disposable `HOME` and workspace
 root. `prepare` brings a restored root to the state a live host running
 `<orbit>` is in: it converges the managed defaults and re-records the task
-envelope proofs with that binary. See docs/runbooks/perf-timing-protocol.md.
+envelope proofs with that binary. See docs/runbooks/RB-13-perf-timing-protocol.md.
 """
 
 from __future__ import annotations
@@ -1146,7 +1146,7 @@ def restore_root(snapshot: Path, into: Path, manifest: dict | None = None) -> di
         manifest = verify_snapshot(snapshot)
     common.require_absent_or_empty(into)
     common.disk_gate(into)
-    into.mkdir(parents=True)
+    into.mkdir(parents=True, exist_ok=True)
     try:
         return _populate_root(snapshot, into, manifest)
     except BaseException:

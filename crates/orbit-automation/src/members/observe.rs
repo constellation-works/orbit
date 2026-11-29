@@ -1,9 +1,10 @@
 //! Fold observation pages into the bounded member working set.
 
-use super::{MemberHost, MemberPage};
-use crate::AutomationError;
 use orbit_types::workflow::automation::members::*;
 use std::collections::{BTreeSet, HashMap};
+
+use super::{MemberHost, MemberPage};
+use crate::AutomationError;
 
 pub(super) use orbit_types::workflow::automation::members::MEMBER_CAPACITY as CAPACITY;
 

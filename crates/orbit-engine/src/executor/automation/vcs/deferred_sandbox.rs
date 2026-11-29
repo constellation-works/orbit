@@ -5,12 +5,12 @@
 //! [`accept_implementer_deferral`] runs at the implement step boundary. The
 //! implementer names only the validation summary its gate wrote; Orbit derives
 //! the [`DeferredSandboxValidation`] from it, checks it against the gates this
-//! host names ([`RuntimeHost::validation_gates`]: on a claimed leaf, the
+//! host names ([`crate::HostEnvironment::validation_gates`]: on a claimed leaf, the
 //! owner's gates its claim captured [ORB-15622]) and the step's pinned base,
 //! and runs each deferring sandbox's probe in the implementer's lane itself
 //! [ORB-15516]: one per kind the notices name, all of which must refuse
 //! [ORB-15692]. Whether the step is claimed and the host's OS
-//! ([`RuntimeHost::host_os`]) decide which kinds it may defer. The derived
+//! ([`crate::RunSettings::host_os`]) decide which kinds it may defer. The derived
 //! record replaces the handoff in the step's output, and an owner run keeps
 //! it on the task as [`DEFERRED_SANDBOX_ARTIFACT`]: a resumed candidate skips
 //! the implementer, so the obligation must outlive the run that created it.
@@ -32,7 +32,7 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
-use crate::context::RuntimeHost;
+use crate::context::{Dispatch, HostEnvironment, ReviewGate, RunLifecycle};
 
 /// The checkout directory a handed-off gate summary must be in: the
 /// implementer's scratch.
@@ -65,7 +65,9 @@ pub(super) fn with_replays(mut commands: Vec<String>, replays: &[String]) -> Vec
 /// the gate summary it names and, on an owner run, keep it on the task.
 /// `Ok(Some)` is the derived record, which replaces the handoff in the step's
 /// output; `Err` is the step's failure message.
-pub(crate) fn accept_implementer_deferral<H: RuntimeHost + ?Sized>(
+pub(crate) fn accept_implementer_deferral<
+    H: Dispatch + HostEnvironment + ReviewGate + RunLifecycle + ?Sized,
+>(
     host: &H,
     run_id: &str,
     input: &Value,
@@ -76,10 +78,11 @@ pub(crate) fn accept_implementer_deferral<H: RuntimeHost + ?Sized>(
         format!(
             "{CONTRACT_REFUSAL_MARKER}: `deferred_sandbox_validation` \
              {reason}. Hand off only `{{\"summary\": \"<path>\"}}` for a passing \
-             affected-test gate whose sole gap is deferral notices of sandboxes the lane \
-             refuses: Bubblewrap `DEFERRED: bubblewrap unavailable:` notices on Linux, \
-             Seatbelt `SKIP: sandbox-exec cannot apply a profile:` notices on macOS, and \
-             `DEFERRED: ps denied:` notices on a macOS claimed leaf; otherwise fix the gate \
+             affected-test gate whose sole gap is deferral notices for sandboxes the agent \
+             lane cannot nest: Bubblewrap `DEFERRED: agent lane sandbox cannot nest Bubblewrap:` \
+             notices on Linux, which the Linux owner runs natively as host sandbox tests; \
+             Seatbelt `SKIP: sandbox-exec cannot apply a profile:` notices on macOS; and \
+             `DEFERRED: ps denied:` notices on a macOS claimed leaf. Otherwise fix the gate \
              or report the validation blocker."
         )
     })?;
@@ -106,7 +109,7 @@ pub(crate) fn accept_implementer_deferral<H: RuntimeHost + ?Sized>(
 
 /// The record the handoff's gate summary and Orbit's own probe derive, or
 /// `None` when the implementer deferred nothing.
-fn derive<H: RuntimeHost + ?Sized>(
+fn derive<H: Dispatch + HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     output: &Value,
@@ -132,7 +135,7 @@ fn derive<H: RuntimeHost + ?Sized>(
     })?;
     let deferring = DeferralLane {
         claimed: input.get("claimed").and_then(Value::as_bool) == Some(true),
-        os: host.host_os(),
+        os: host.run_settings().host_os,
     };
     let pending = handoff
         .derive(
@@ -181,7 +184,7 @@ fn read_summary(checkout: &Path, path: &str) -> Result<Vec<u8>, String> {
 
 /// Write the task's [`DEFERRED_SANDBOX_ARTIFACT`], or clear one an earlier
 /// implementation left when this one deferred nothing.
-fn keep<H: RuntimeHost + ?Sized>(
+fn keep<H: ReviewGate + RunLifecycle + ?Sized>(
     host: &H,
     run_id: &str,
     task_id: &str,
@@ -202,7 +205,7 @@ fn keep<H: RuntimeHost + ?Sized>(
 }
 
 /// The task's kept record artifact, if it has one.
-fn kept<H: RuntimeHost + ?Sized>(
+fn kept<H: RunLifecycle + ?Sized>(
     host: &H,
     task_id: &str,
 ) -> Result<Option<DeferredSandboxArtifact>, OrbitError> {
@@ -223,7 +226,7 @@ fn kept<H: RuntimeHost + ?Sized>(
 
 /// The commands an owner's validation replays for `task_ids`: each task's
 /// kept deferral.
-pub(super) fn deferred_replays<H: RuntimeHost + ?Sized>(
+pub(super) fn deferred_replays<H: RunLifecycle + HostEnvironment + ?Sized>(
     host: &H,
     task_ids: &[String],
 ) -> Result<Vec<String>, OrbitError> {
@@ -239,7 +242,7 @@ pub(super) fn deferred_replays<H: RuntimeHost + ?Sized>(
 
 /// The command a claimed leaf's validation replays: this attempt's
 /// implementer output, handed in as `implementation`.
-pub(super) fn claimed_deferred_replays<H: RuntimeHost + ?Sized>(
+pub(super) fn claimed_deferred_replays<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<Vec<String>, OrbitError> {

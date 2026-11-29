@@ -1,7 +1,10 @@
 //! Sandbox launch, environment and scratch lifecycle for a script attempt.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use orbit_common::{Env, env_vars};
 
 use orbit_common::security::redaction::{
     argv_redactor, redact_all_and_home, redact_secret_values_text,
@@ -20,6 +23,16 @@ use crate::application::job::pipeline::USER_BUS_LOCATOR_ENV_VARS;
 use super::step::{Refusal, refuse};
 /// The timeout a step gets when neither the step nor the manifest sets one.
 const DEFAULT_SCRIPT_TIMEOUT_SECONDS: u64 = 600;
+
+/// The names [`script_env_with_env`] sets itself; a grant's `env_pass` never
+/// replaces them.
+const SCRIPT_FIXED_ENV: [&str; 5] = [
+    env_vars::PATH,
+    env_vars::HOME,
+    env_vars::TMPDIR,
+    env_vars::LANG,
+    env_vars::TZ,
+];
 
 /// The step's scratch directory under the workspace state, removed after
 /// the attempt.
@@ -66,21 +79,8 @@ impl ScriptScratch {
     }
 }
 
-pub(super) fn path_segment(value: &str) -> String {
-    value
-        .chars()
-        .take(128)
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 pub(super) struct RunPlan<'a> {
+    pub(super) env: &'a Env,
     pub(super) request: &'a ScriptStepRequest,
     pub(super) snapshot: &'a ScriptSnapshot,
     pub(super) grant: &'a ScriptGrant,
@@ -99,8 +99,40 @@ pub(super) struct RunPlan<'a> {
     pub(super) record: &'a mut ScriptExecutionRecord,
 }
 
+/// The granted `env_pass` variables this process holds, and the granted
+/// names it does not.
+pub(super) struct ScriptPassedEnv {
+    vars: Vec<(String, String)>,
+    pub(super) unset: Vec<String>,
+}
+
+impl ScriptPassedEnv {
+    pub(super) fn names(&self) -> Vec<String> {
+        self.vars.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    fn values(&self) -> Vec<String> {
+        self.vars.iter().map(|(_, value)| value.clone()).collect()
+    }
+}
+
+pub(super) fn path_segment(value: &str) -> String {
+    value
+        .chars()
+        .take(128)
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal> {
     let RunPlan {
+        env: process_env,
         request,
         snapshot,
         grant,
@@ -165,7 +197,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         .map(|argument| redact_secret_values_text(&argv_redactor().apply_str(argument), &secrets))
         .collect();
 
-    let mut env = script_env(request, asset.digest.as_str(), grant, &mount);
+    let mut env = script_env_with_env(process_env, request, asset.digest.as_str(), grant, &mount);
     env.extend(passed.vars);
     let mut readable: Vec<PathBuf> = grant
         .interpreter_paths
@@ -174,7 +206,7 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         .cloned()
         .collect();
     readable.extend(grant.read_roots.iter().cloned());
-    let home = std::env::var_os("HOME");
+    let home = process_env.home();
     let timeout_seconds = request
         .timeout_seconds
         .or(asset.spec.requests.timeout_seconds)
@@ -182,26 +214,29 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
         .min(grant.limits.timeout_max_seconds)
         .max(1);
 
-    let run = orbit_exec::run_script_sandboxed(ScriptSandboxRequest {
-        sandbox: ScriptSandboxSpec {
-            cwd,
-            cwd_writable,
-            scratch,
-            readable: &readable,
-            writable: &grant.write_roots,
-            masked,
-            home: home.as_deref(),
-            inputs,
-            network,
+    let run = orbit_exec::run_script_sandboxed(
+        process_env,
+        ScriptSandboxRequest {
+            sandbox: ScriptSandboxSpec {
+                cwd,
+                cwd_writable,
+                scratch,
+                readable: &readable,
+                writable: &grant.write_roots,
+                masked,
+                home,
+                inputs,
+                network,
+            },
+            argv: &argv,
+            env: &env,
+            launcher,
+            launcher_env,
+            stdin,
+            timeout: Duration::from_secs(timeout_seconds),
+            scratch_cap_bytes: grant.limits.scratch_max_bytes,
         },
-        argv: &argv,
-        env: &env,
-        launcher,
-        launcher_env,
-        stdin,
-        timeout: Duration::from_secs(timeout_seconds),
-        scratch_cap_bytes: grant.limits.scratch_max_bytes,
-    })
+    )
     .map_err(|error| {
         refuse(
             script_refusal::SANDBOX_UNAVAILABLE,
@@ -245,47 +280,36 @@ pub(super) fn run_in_scratch(plan: RunPlan<'_>) -> Result<ScriptStepRan, Refusal
 /// The environment of the scope launcher (`systemd-run --user`) and the
 /// sandbox wrapper it execs, composed from this process's environment.
 ///
-/// The user-bus locators are admitted here, and only here: without them the
-/// launcher cannot reach the user manager (jrun-20261101-0131-t1, every
-/// contained script step exiting 1 in ~2 ms). They never reach the script,
-/// whose environment is exactly [`script_env`]; the wrapper clears its
-/// environment and sets only that inside the sandbox.
-pub(super) fn script_launcher_env() -> Vec<(String, String)> {
-    orbit_common::security::child_env::allowlisted_child_env(&[], &USER_BUS_LOCATOR_ENV_VARS)
+/// The user-bus locators in [`USER_BUS_LOCATOR_ENV_VARS`] are admitted into this
+/// launcher's environment so it can reach the user manager. The script's
+/// environment is composed separately in [`run_in_scratch`]: it starts with
+/// [`script_env_with_env`] and adds explicitly granted `env_pass` variables.
+/// User-bus locators do not reach the script by default, but can be passed when
+/// explicitly granted. The wrapper clears its environment and sets this
+/// composed script environment inside the sandbox.
+pub(super) fn script_launcher_env(env: &Env) -> Vec<(String, String)> {
+    orbit_common::security::child_env::allowlisted_child_env(env, &[], &USER_BUS_LOCATOR_ENV_VARS)
 }
 
 /// Snapshot-driven form of [`script_launcher_env`], so a test states the
-/// ambient environment it is reasoning about.
+/// parent environment it is reasoning about.
 #[cfg(test)]
-pub(crate) fn script_launcher_env_from(parent: &[(String, String)]) -> Vec<(String, String)> {
+pub(crate) fn script_launcher_env_from(
+    env: &Env,
+    parent: &[(String, String)],
+) -> Vec<(String, String)> {
     orbit_common::security::child_env::allowlisted_child_env_from(
+        env,
         parent,
         &[],
         &USER_BUS_LOCATOR_ENV_VARS,
     )
 }
 
-/// The granted `env_pass` variables this process holds, and the granted
-/// names it does not.
-pub(super) struct ScriptPassedEnv {
-    vars: Vec<(String, String)>,
-    pub(super) unset: Vec<String>,
-}
-
-impl ScriptPassedEnv {
-    pub(super) fn names(&self) -> Vec<String> {
-        self.vars.iter().map(|(name, _)| name.clone()).collect()
-    }
-
-    fn values(&self) -> Vec<String> {
-        self.vars.iter().map(|(_, value)| value.clone()).collect()
-    }
-}
-
 /// The variables a grant passes into the script (§3 Environment), read from
 /// `parent`. Only names the grant lists are copied, and a name the parent
 /// does not hold (or holds empty) is unset, never an empty string. An
-/// `ORBIT_*` name or one [`script_env`] fixes (`PATH`, `HOME`, …) is never
+/// `ORBIT_*` name or one [`script_env_with_env`] fixes (`PATH`, `HOME`, …) is never
 /// copied, so a grant cannot carry Orbit authority or override the profile's
 /// own values.
 pub(super) fn script_passed_env(
@@ -315,15 +339,25 @@ pub(super) fn script_passed_env(
     passed
 }
 
-/// The names [`script_env`] sets itself; a grant's `env_pass` never
-/// replaces them.
-const SCRIPT_FIXED_ENV: [&str; 5] = ["PATH", "HOME", "TMPDIR", "LANG", "TZ"];
+/// Test wrapper around [`script_env_with_env`] using this process's environment.
+#[cfg(test)]
+pub(crate) fn script_env(
+    env: &Env,
+    request: &ScriptStepRequest,
+    digest: &str,
+    grant: &ScriptGrant,
+    mount: &Path,
+) -> Vec<(String, String)> {
+    script_env_with_env(env, request, digest, grant, mount)
+}
 
 /// The script's fixed environment (§3): fixed values and the step context.
 /// The granted `env_pass` variables ([`script_passed_env`]) are added to it.
-/// `mount` is where the script sees its scratch directory
+/// `env` is this process's environment (only `TZ` is read from it, falling
+/// back to `UTC`); `mount` is where the script sees its scratch directory
 /// ([`orbit_exec::script_scratch_path_in_sandbox`]).
-pub(crate) fn script_env(
+pub(super) fn script_env_with_env(
+    env: &Env,
     request: &ScriptStepRequest,
     digest: &str,
     grant: &ScriptGrant,
@@ -339,13 +373,22 @@ pub(crate) fn script_env(
     path_dirs.extend(["/usr/bin".to_string(), "/bin".to_string()]);
     path_dirs.dedup();
     vec![
-        ("PATH".into(), path_dirs.join(":")),
-        ("HOME".into(), mount.join("home").display().to_string()),
-        ("TMPDIR".into(), mount.join("tmp").display().to_string()),
-        ("LANG".into(), "C.UTF-8".into()),
+        (env_vars::PATH.into(), path_dirs.join(":")),
         (
-            "TZ".into(),
-            std::env::var("TZ").unwrap_or_else(|_| "UTC".to_string()),
+            env_vars::HOME.into(),
+            mount.join("home").display().to_string(),
+        ),
+        (
+            env_vars::TMPDIR.into(),
+            mount.join("tmp").display().to_string(),
+        ),
+        (env_vars::LANG.into(), "C.UTF-8".into()),
+        (
+            env_vars::TZ.into(),
+            env.tz()
+                .and_then(OsStr::to_str)
+                .unwrap_or("UTC")
+                .to_string(),
         ),
         ("ORBIT_SCRIPT_NAME".into(), request.script.clone()),
         ("ORBIT_SCRIPT_DIGEST".into(), digest.to_string()),

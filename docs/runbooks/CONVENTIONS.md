@@ -24,7 +24,7 @@ Create or extend a runbook when the reader needs to do one of these things:
 - verify that a runtime surface is healthy; or
 - build, validate, or release Orbit.
 
-Keep reference material in [`CONFIG.md`](../CONFIG.md), implementation rationale under
+Keep reference material in [configuration reference](../config/README.md), implementation rationale under
 [`docs/design/`](../design/), and reusable code shapes under
 [`docs/design-patterns/`](../design-patterns/). Host inventories, credentials, ports, unit
 enablement, and machine-specific sync topology belong in a private operations knowledge base.
@@ -32,16 +32,19 @@ enablement, and machine-specific sync topology belong in a private operations kn
 ## 2. Files and frontmatter
 
 - Use one operator goal or tightly coupled failure mode per file.
-- Name files with lowercase hyphenated nouns or actions, such as
-  `database-recovery.md` or `health-checks.md`.
+- Follow STD-09@5 §R28 for runbooks: name each file `RB-<nn>-<slug>.md`,
+  where `nn` is the next free two-digit number and `slug` is lowercase kebab-case.
+  Never reuse a number, even after a runbook is removed. Set the frontmatter `id`
+  to the filename stem, for example `RB-25-example-procedure`.
 - Do not create a `README.md`; [`../INDEX.md`](../INDEX.md#runbooks) is the generated index.
-- `CONVENTIONS.md` is the only uppercase filename in this directory.
+- `CONVENTIONS.md` is the authoring guide, not a runbook.
 
 Runbooks keep the existing YAML header as ordinary Markdown metadata. `type` and
-`summary` make the generated index useful; the remaining fields are optional.
+`summary` make the generated index useful; `id` matches the filename stem. The remaining fields are optional.
 
 ```yaml
 ---
+id: RB-25-example-procedure
 type: runbook
 summary: One-line retrieval hook naming the operator goal or symptom.
 tags: [operations, recovery]

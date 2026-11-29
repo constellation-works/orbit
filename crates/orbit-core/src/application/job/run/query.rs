@@ -3,7 +3,7 @@
 
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_store::InvocationQuery;
-use orbit_store::contracts::JobRunQuery;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::workflow::JobRun;
 
 use crate::OrbitRuntime;
@@ -48,7 +48,7 @@ impl OrbitRuntime {
         let run = self.show_job_run_without_drain_leaf_settlement(run_id)?;
         // [ORB-23198] A drain's leaf can end after the drain's last admission
         // pass; this reconciling read records it terminal on the dispatch.
-        self.record_finished_drain_leaves(&run);
+        crate::app::port::JobDrainLeaf(self).record_finished_drain_leaves(&run);
         Ok(run)
     }
 
@@ -91,10 +91,10 @@ impl OrbitRuntime {
             })?
             .into_iter()
             .map(|record| ActivityInvocationEvidence {
+                execution: record.execution,
                 activity_id: record.activity_id,
                 provider: record.provider.unwrap_or(record.agent),
                 model: record.model,
-                execution: record.execution,
             })
             .collect())
     }
@@ -195,7 +195,8 @@ impl OrbitRuntime {
     }
 }
 
-fn job_run_query(params: JobRunListParams) -> JobRunQuery {
+/// The store query for a run-list page, with steps hydrated.
+pub(crate) fn job_run_query(params: JobRunListParams) -> JobRunQuery {
     JobRunQuery {
         job_id: params.job_id,
         task_id: params.task_id,

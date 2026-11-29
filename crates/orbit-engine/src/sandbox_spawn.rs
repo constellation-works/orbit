@@ -1,3 +1,5 @@
+//! Sandboxed child-process spawn and permanent/transient spawn failure classification; imports `context`, `orbit-common`, `orbit-exec`, and `orbit-types`.
+
 #[cfg(any(test, feature = "test-support"))]
 use std::cell::Cell;
 use std::path::Path;
@@ -10,7 +12,7 @@ use orbit_common::process::OwnedChild;
 #[cfg(any(test, feature = "test-support"))]
 use orbit_exec::bwrap_program_for_audit;
 use orbit_exec::{
-    BwrapProbeOutcome, LinuxBwrapMask, LinuxBwrapMountAuthority, LinuxBwrapPlan,
+    BwrapProbeOutcome, LinuxBwrapCommand, LinuxBwrapMask, LinuxBwrapMountAuthority, LinuxBwrapPlan,
     LinuxBwrapPostRunGuard, LinuxBwrapSpawnRequest, MacosSandboxSpawnRequest,
     UnsatisfiedWriteGrant, append_macos_file_mask, append_macos_subpath_mask,
     compile_linux_bwrap_argv_with_authority, compile_macos_sandbox_profile,
@@ -21,9 +23,20 @@ use orbit_types::workflow::ExecutorSandboxKind;
 
 use crate::context::dispatch_contract::ResolvedSandbox;
 
-pub(crate) const CODEX_CA_CERTIFICATE_ENV: &str = "CODEX_CA_CERTIFICATE";
-pub(crate) const SSL_CERT_FILE_ENV: &str = "SSL_CERT_FILE";
+pub(crate) use orbit_common::env_vars::CODEX_CA_CERTIFICATE as CODEX_CA_CERTIFICATE_ENV;
+pub(crate) use orbit_common::env_vars::SSL_CERT_FILE as SSL_CERT_FILE_ENV;
+
 const DEFAULT_MACOS_CA_CERTIFICATE: &str = "/etc/ssl/cert.pem";
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static BWRAP_PROBE_FORCED_UNAVAILABLE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static POST_RUN_GUARD_WITHOUT_USER_NAMESPACE: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Typed spawn failure with a retryability classification (ORB-10006).
 ///
@@ -51,6 +64,60 @@ pub(crate) struct SandboxDispatchMetadata {
 pub(crate) struct PreparedSandbox<'a> {
     pub(crate) effective: Option<&'a ResolvedSandbox>,
     pub(crate) metadata: SandboxDispatchMetadata,
+}
+
+impl SpawnError {
+    pub(crate) fn transient(message: String) -> Self {
+        Self {
+            permanent: false,
+            message,
+        }
+    }
+
+    pub(crate) fn permanent(message: String) -> Self {
+        Self {
+            permanent: true,
+            message,
+        }
+    }
+
+    /// Classify an OS spawn error. `NotFound` (ENOENT) and
+    /// `PermissionDenied` (EACCES) are deterministic; resource-exhaustion
+    /// signals (EAGAIN, ENOMEM, EMFILE, ENFILE, ...) and anything
+    /// unrecognized stay transient — conservative in the direction of
+    /// preserving retries.
+    pub(crate) fn from_spawn_io(program: &str, err: &std::io::Error) -> Self {
+        let message = format!("failed to spawn `{program}`: {err}");
+        match err.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
+                Self::permanent(message)
+            }
+            _ => Self::transient(message),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct SpawnedChild {
+    /// Drops before the mount plan, including when unwinding.
+    pub(crate) child: OwnedChild,
+    /// Linux mount-source descriptors retained until the provider exits.
+    ///
+    /// Closing a duplicate SQLite database descriptor can release this
+    /// process's POSIX locks even while the host lease connection remains
+    /// open, so the complete plan shares the sandboxed child's lifetime.
+    pub(crate) _linux_mount_plan: Option<LinuxBwrapPlan>,
+}
+
+impl SpawnedChild {
+    /// The post-run write-policy snapshot the Linux plan took while compiling
+    /// its deny mounts — after grant preparation, before the child ran. Only
+    /// a managed Bubblewrap launch carries one.
+    pub(crate) fn take_linux_post_run_guard(&mut self) -> Option<LinuxBwrapPostRunGuard> {
+        self._linux_mount_plan
+            .as_mut()
+            .and_then(LinuxBwrapPlan::take_post_run_guard)
+    }
 }
 
 /// Resolve availability before provider argv construction. This ordering is
@@ -124,7 +191,7 @@ pub(crate) fn prepare_sandbox_for_dispatch(
 }
 
 fn linux_bwrap_probe_for_dispatch() -> BwrapProbeOutcome {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(probe) = probe_overriding_user_namespace_refusal() {
         return probe;
     }
@@ -133,11 +200,6 @@ fn linux_bwrap_probe_for_dispatch() -> BwrapProbeOutcome {
         return probe;
     }
     probe_bwrap()
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static BWRAP_PROBE_FORCED_UNAVAILABLE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Run `operation` with the Linux Bubblewrap capability probe reporting
@@ -209,61 +271,8 @@ fn prepare_linux_sandbox_for_dispatch_with_probe<'a>(
     }
 }
 
-impl SpawnError {
-    pub(crate) fn transient(message: String) -> Self {
-        Self {
-            permanent: false,
-            message,
-        }
-    }
-
-    pub(crate) fn permanent(message: String) -> Self {
-        Self {
-            permanent: true,
-            message,
-        }
-    }
-
-    /// Classify an OS spawn error. `NotFound` (ENOENT) and
-    /// `PermissionDenied` (EACCES) are deterministic; resource-exhaustion
-    /// signals (EAGAIN, ENOMEM, EMFILE, ENFILE, ...) and anything
-    /// unrecognized stay transient — conservative in the direction of
-    /// preserving retries.
-    pub(crate) fn from_spawn_io(program: &str, err: &std::io::Error) -> Self {
-        let message = format!("failed to spawn `{program}`: {err}");
-        match err.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-                Self::permanent(message)
-            }
-            _ => Self::transient(message),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct SpawnedChild {
-    /// Drops before the mount plan, including when unwinding.
-    pub(crate) child: OwnedChild,
-    /// Linux mount-source descriptors retained until the provider exits.
-    ///
-    /// Closing a duplicate SQLite database descriptor can release this
-    /// process's POSIX locks even while the host lease connection remains
-    /// open, so the complete plan shares the sandboxed child's lifetime.
-    pub(crate) _linux_mount_plan: Option<LinuxBwrapPlan>,
-}
-
-impl SpawnedChild {
-    /// The post-run write-policy snapshot the Linux plan took while compiling
-    /// its deny mounts — after grant preparation, before the child ran. Only
-    /// a managed Bubblewrap launch carries one.
-    pub(crate) fn take_linux_post_run_guard(&mut self) -> Option<LinuxBwrapPostRunGuard> {
-        self._linux_mount_plan
-            .as_mut()
-            .and_then(LinuxBwrapPlan::take_post_run_guard)
-    }
-}
-
 pub(crate) fn spawn_child_with_optional_sandbox(
+    process_env: &orbit_common::Env,
     program: &str,
     args: &[String],
     env: &[(String, String)],
@@ -273,10 +282,10 @@ pub(crate) fn spawn_child_with_optional_sandbox(
 ) -> Result<SpawnedChild, SpawnError> {
     match sandbox {
         Some(sb) if sb.kind == ExecutorSandboxKind::MacosSandboxExec => {
-            spawn_macos_sandboxed(program, args, env, cwd, sb, provider)
+            spawn_macos_sandboxed(process_env, program, args, env, cwd, sb, provider)
         }
         Some(sb) if sb.kind == ExecutorSandboxKind::LinuxBwrap => {
-            spawn_linux_bwrap(program, args, env, cwd, sb)
+            spawn_linux_bwrap(process_env, program, args, env, cwd, sb)
         }
         Some(sb) => Err(SpawnError::permanent(format!(
             "unsupported sandbox backend `{}`",
@@ -299,6 +308,7 @@ pub(crate) fn spawn_child_with_optional_sandbox(
 /// disposable. Creating one grants nothing new: the effective profile already
 /// decided the path is writable.
 fn spawn_linux_bwrap(
+    process_env: &orbit_common::Env,
     program: &str,
     args: &[String],
     env: &[(String, String)],
@@ -320,11 +330,14 @@ fn spawn_linux_bwrap(
     let authority = linux_bwrap_mount_authority(sandbox);
     let mask = linux_bwrap_mask(sandbox);
     let plan = compile_linux_bwrap_argv_with_authority(
+        process_env,
         &sandbox.fs_profile,
-        program,
-        args,
-        cwd,
-        sandbox.managed_worktree,
+        &LinuxBwrapCommand {
+            program,
+            args,
+            cwd,
+            managed_worktree: sandbox.managed_worktree,
+        },
         authority,
         mask.as_ref(),
     )
@@ -334,7 +347,7 @@ fn spawn_linux_bwrap(
     // Test builds can keep this compiled guard and exec the provider bare
     // when the host refuses the user namespace `bwrap` needs. Production
     // always reaches `spawn_under_linux_bwrap` below.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if post_run_guard_without_user_namespace() {
         let mut spawned = spawn_bare(program, args, env, cwd)?;
         spawned._linux_mount_plan = Some(plan);
@@ -463,6 +476,7 @@ fn spawn_bare(
 }
 
 fn spawn_macos_sandboxed(
+    process_env: &orbit_common::Env,
     program: &str,
     args: &[String],
     env: &[(String, String)],
@@ -492,8 +506,9 @@ fn spawn_macos_sandboxed(
     // `provider` reaches the compiler because the credential denylist has a
     // provider-scoped exception: the confined CLI's own credential store.
     // See `orbit_exec::macos_login_keychain_access`. [ORB-10929] [ORB-12261]
-    let mut profile_text = compile_macos_sandbox_profile(&sandbox.fs_profile, provider)
-        .map_err(|err| SpawnError::permanent(err.to_string()))?;
+    let mut profile_text =
+        compile_macos_sandbox_profile(process_env, &sandbox.fs_profile, provider)
+            .map_err(|err| SpawnError::permanent(err.to_string()))?;
     // Last, so the host's mask outranks every allow compiled above.
     if let Some(mask) = &sandbox.mask {
         append_macos_subpath_mask(&mut profile_text, &mask.targets);
@@ -618,17 +633,12 @@ fn validate_ca_certificate_path(
     Ok(())
 }
 
-#[cfg(test)]
-thread_local! {
-    static POST_RUN_GUARD_WITHOUT_USER_NAMESPACE: Cell<bool> = const { Cell::new(false) };
-}
-
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn post_run_guard_without_user_namespace() -> bool {
     POST_RUN_GUARD_WITHOUT_USER_NAMESPACE.with(Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn probe_overriding_user_namespace_refusal() -> Option<BwrapProbeOutcome> {
     post_run_guard_without_user_namespace().then(|| BwrapProbeOutcome {
         available: true,
@@ -648,9 +658,9 @@ fn probe_overriding_user_namespace_refusal() -> Option<BwrapProbeOutcome> {
 /// never reaches provider exit and the guard cannot be observed. This seam
 /// exists only in test builds: dispatch still snapshots the real deny rules,
 /// then execs the provider bare. Production probes and spawns Bubblewrap.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[cfg(target_os = "linux")]
-pub(crate) fn with_post_run_guard_without_user_namespace<T>(body: impl FnOnce() -> T) -> T {
+pub fn with_post_run_guard_without_user_namespace<T>(body: impl FnOnce() -> T) -> T {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {

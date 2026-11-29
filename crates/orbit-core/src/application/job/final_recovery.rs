@@ -62,7 +62,7 @@ fn admit(
     run_id: &str,
     request: &FinalRecoveryAdmissionRequest,
 ) -> Result<FinalRecoveryAdmission, OrbitError> {
-    if runtime.context.settings().final_recovery_crews().is_empty() {
+    if runtime.settings().final_recovery_crews().is_empty() {
         return Ok(skipped(
             "final recovery is disabled: `workflow.purpose_crews.final_recovery` is []",
         ));
@@ -252,7 +252,12 @@ fn apply(
                 failed_step_id: application.failed_step_id.clone(),
                 class,
             });
-    let outcome = match runtime.apply_classified_final_recovery(&request, Some(&output), infra) {
+    let outcome = match runtime.apply_classified_final_recovery(
+        &request,
+        Some(&output),
+        infra,
+        application.completion_observation,
+    ) {
         Ok(outcome) => outcome,
         Err(error) => {
             let Some(outcome) = recorded() else {

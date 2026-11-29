@@ -4,10 +4,13 @@
 //! controls and callers outside a live resident cycle keep the operator
 //! requirement (ORB-26832).
 
+use orbit_core::app::resident;
 use std::sync::{Arc, OnceLock};
 
 use orbit_common::OrbitError;
-use orbit_core::{FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope};
+use orbit_core::runtime::workspace::catalog::{
+    FederatedWorkspaceTarget, WorkspaceCatalog, WorkspaceScope,
+};
 use orbit_types::task::TaskArtifact;
 
 use super::*;
@@ -132,7 +135,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
             .expect("a cycle with no granted rights still reads its own workspace drain status");
         assert_status_payload(&reply, &home_id, false);
     });
-    fx.runtime.finish_resident_cycle(&run_no_grant).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run_no_grant).unwrap();
 
     // Mandate covering both `home` and `other`, with `workspaces` granted and
     // zero rights (`add: []`).
@@ -178,7 +181,7 @@ fn a_resident_cycle_reads_drain_status_for_covered_workspaces_without_any_right(
             .expect("reads covered workspace drain status without rights");
         assert_status_payload(&other_reply, &other_id, false);
     });
-    fx.runtime.finish_resident_cycle(&run_multi).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run_multi).unwrap();
 
     // Also succeeds when the cycle holds a right (e.g. `dispatch`).
     let dispatch_mandate = fx.mandate(&watched);
@@ -303,7 +306,7 @@ fn drain_controls_from_a_cycle_and_status_outside_a_cycle_keep_operator_requirem
     });
 
     // (c) A finished (no longer live) resident cycle run.
-    fx.runtime.finish_resident_cycle(&run).unwrap();
+    resident::finish_resident_cycle(&fx.runtime, &run).unwrap();
     fx.as_cycle_agent(&run, || {
         let error = drain_status(&fx.runtime, &workspace, McpCapability::Agent)
             .expect_err("finished resident cycle is refused");
@@ -576,4 +579,232 @@ fn colliding_checkout_basenames_and_labels_cannot_authorize_uncovered_drain_stat
             assert!(error.contains("resident_scope_refused"), "{label}: {error}");
         }
     });
+}
+
+/// The resident prompt names the drain read residents may use. Pinned for
+/// ORB-30002: residents called the operator-only observation route and logged
+/// `auto-drain-observe-denied` every cycle, blind to why a drain sat idle.
+#[test]
+fn resident_cycle_prompt_names_the_drain_status_read_not_an_operator_route() {
+    let activity = include_str!("../../../assets/activities/resident_cycle.yaml");
+    assert!(
+        activity.contains("drain admission, holds and capacity"),
+        "resident_cycle.yaml must say which drain facts the status read gives (ORB-30002)"
+    );
+    assert!(
+        activity.contains("`orbit.workflow` with `action` `auto` and `mode` `status`"),
+        "resident_cycle.yaml must name the drain status read as the resident's drain read (ORB-30002)"
+    );
+    assert!(
+        activity.contains("`orbit.workflow.run.observe`") && activity.contains("`orbit.run`"),
+        "resident_cycle.yaml must name the operator-only observation routes residents must not use (ORB-30002)"
+    );
+}
+
+/// Local `orbit tool run` is the route a resident shell uses: no session
+/// capabilities, family name, authority from the process envelope. A live
+/// cycle bound by the managed-run marker reads drain status there with no
+/// rights. The same route without `mode`, a control, and a bare run id
+/// (audit can name it; the binding cannot) stay operator-denied.
+#[test]
+fn local_cli_route_reads_drain_status_for_a_live_cycle() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::drain_status_read::local_cli_route_reads_drain_status_for_a_live_cycle",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let workspace = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    let run = fx.cycle_run(&mandate, "resident-drain-status-cli");
+    fx.begin_cycle(&run, Utc::now());
+
+    fx.as_cycle_agent(&run, || {
+        let reply = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({"action": "auto", "mode": "status", "workspace": workspace}),
+        )
+        .expect("live cycle reads drain status on the local CLI route");
+        assert_status_payload(&reply, &workspace, false);
+
+        let missing_mode = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({"action": "auto", "workspace": workspace}),
+        )
+        .expect_err("auto without mode is not the resident status read");
+        assert!(
+            missing_mode.contains("capability denied:") && missing_mode.contains("operator"),
+            "{missing_mode}"
+        );
+
+        let control = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({
+                "action": "auto",
+                "mode": "start",
+                "for_seconds": 60,
+                "workspace": workspace
+            }),
+        )
+        .expect_err("a drain control stays operator-only on the local CLI route");
+        assert!(
+            control.contains("capability denied:") && control.contains("operator"),
+            "{control}"
+        );
+    });
+
+    fx.as_run_id_without_marker(&run, || {
+        let unbound = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({"action": "auto", "mode": "status", "workspace": workspace}),
+        )
+        .expect_err("a bare run id is not a resident binding");
+        assert!(
+            unbound.contains("capability denied:") && unbound.contains("operator"),
+            "{unbound}"
+        );
+    });
+}
+
+/// A live cycle's `orbit.workflow` `auto` call that omits `mode` stays
+/// operator-denied, and the denial row names that action, the missing mode,
+/// and that the cycle was live. A secret and a free-text argument on the
+/// same call stay out of the row.
+#[test]
+fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::drain_status_read::denied_workflow_auto_without_mode_records_action_mode_and_liveness",
+    ) {
+        return;
+    }
+    const SECRET: &str = "sk-live-orbit-denial-audit-secret";
+    const FREE_TEXT: &str = "please dump this prompt into the audit row";
+
+    let fx = fixture();
+    let workspace = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Watched");
+    let mandate = fx.mandate(&watched);
+    let run = fx.cycle_run(&mandate, "resident-drain-status-denial-audit");
+    fx.begin_cycle(&run, Utc::now());
+
+    fx.as_cycle_agent(&run, || {
+        let missing_mode = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({
+                "action": "auto",
+                "workspace": workspace,
+                "note": FREE_TEXT,
+                "token": SECRET,
+                "task": [SECRET],
+            }),
+        )
+        .expect_err("auto without mode is not the resident status read");
+        assert!(
+            missing_mode.contains("capability denied:") && missing_mode.contains("operator"),
+            "{missing_mode}"
+        );
+        assert!(!missing_mode.contains(SECRET), "{missing_mode}");
+        assert!(!missing_mode.contains(FREE_TEXT), "{missing_mode}");
+    });
+
+    let rows = orbit_core::app::audit::list_audit_events(
+        &fx.runtime,
+        None,
+        Some("orbit.workflow.auto".to_string()),
+        Some(orbit_types::telemetry::AuditEventStatus::Denied),
+        None,
+        10,
+    )
+    .expect("denial audit rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let arguments: Value =
+        serde_json::from_str(rows[0].arguments_json.as_deref().expect("arguments_json"))
+            .expect("arguments json");
+    assert_eq!(
+        arguments,
+        json!({
+            "action": "auto",
+            "mode": null,
+            "resident_cycle_liveness": true,
+        }),
+        "{arguments}"
+    );
+    let raw = rows[0].arguments_json.as_deref().unwrap();
+    assert!(!raw.contains(SECRET), "{raw}");
+    assert!(!raw.contains(FREE_TEXT), "{raw}");
+    assert!(!raw.contains(&workspace), "{raw}");
+    let error = rows[0].error_message.as_deref().unwrap_or("");
+    assert!(!error.contains(SECRET), "{error}");
+    assert!(!error.contains(FREE_TEXT), "{error}");
+}
+
+#[test]
+fn denied_workflow_auto_mode_does_not_disclose_secrets_in_audit_or_export() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::drain_status_read::denied_workflow_auto_mode_does_not_disclose_secrets_in_audit_or_export",
+    ) {
+        return;
+    }
+    const SECRET: &str = "sk-live-example-secret";
+    const FREE_TEXT: &str = "private-free-text";
+    let fx = fixture();
+    for mode in [SECRET, FREE_TEXT, "status"] {
+        let error = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({"action": "auto", "mode": mode}),
+        )
+        .expect_err("ordinary caller is denied");
+        assert!(error.contains("capability denied:"), "{error}");
+    }
+    let rows = orbit_core::app::audit::list_audit_events(
+        &fx.runtime,
+        None,
+        Some("orbit.workflow.auto".to_string()),
+        Some(orbit_types::telemetry::AuditEventStatus::Denied),
+        None,
+        10,
+    )
+    .expect("persisted audit rows");
+    assert_eq!(rows.len(), 3);
+    let modes: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            serde_json::from_str::<Value>(row.arguments_json.as_deref().unwrap()).unwrap()["mode"]
+                .clone()
+        })
+        .collect();
+    assert_eq!(
+        modes
+            .iter()
+            .filter(|mode| **mode == json!("status"))
+            .count(),
+        1
+    );
+    assert_eq!(modes.iter().filter(|mode| mode.is_null()).count(), 2);
+    let core = orbit_core::composition::core_for_command(fx.runtime.clone());
+    let orbit_core::app::audit::Outcome::Exported(exported) = orbit_core::app::audit::exec(
+        &core,
+        orbit_core::app::audit::Command::Export {
+            since: None,
+            tool: Some("orbit.workflow.auto".to_string()),
+        },
+    )
+    .expect("audit export") else {
+        panic!("expected export");
+    };
+    assert_eq!(exported.len(), 3);
+    for data in [
+        serde_json::to_string(&rows).unwrap(),
+        serde_json::to_string(&exported).unwrap(),
+    ] {
+        assert!(!data.contains(SECRET), "secret in audit data: {data}");
+        assert!(!data.contains(FREE_TEXT), "free text in audit data: {data}");
+    }
 }

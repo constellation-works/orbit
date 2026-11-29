@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use orbit_engine::ScriptStepRequest;
 use orbit_types::workflow::activity_job::{ScriptGrant, ScriptGrantLimits};
 
+use crate::application::contracts::EngineHostPort;
 use crate::application::job::scripts::execution::{script_env, script_launcher_env_from};
 
 fn env_value<'a>(env: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -31,7 +32,7 @@ fn script_launcher_env_carries_user_bus_locators_but_script_env_does_not() {
     .map(|(name, value)| (name.to_string(), value.to_string()))
     .collect();
 
-    let launcher_env = script_launcher_env_from(&parent);
+    let launcher_env = script_launcher_env_from(&orbit_common::Env::capture(), &parent);
     assert_eq!(
         env_value(&launcher_env, "XDG_RUNTIME_DIR"),
         Some("/run/user/1000"),
@@ -56,7 +57,7 @@ fn script_launcher_env_carries_user_bus_locators_but_script_env_does_not() {
         .iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-    let launcher_env = script_launcher_env_from(&partial);
+    let launcher_env = script_launcher_env_from(&orbit_common::Env::capture(), &partial);
     assert_eq!(
         env_value(&launcher_env, "XDG_RUNTIME_DIR"),
         Some("/run/user/1000")
@@ -91,6 +92,7 @@ fn script_launcher_env_carries_user_bus_locators_but_script_env_does_not() {
         expires_at: None,
     };
     let script_env = script_env(
+        &orbit_common::Env::capture(),
         &request,
         "digest",
         &grant,
@@ -108,21 +110,22 @@ fn script_launcher_env_carries_user_bus_locators_but_script_env_does_not() {
 
 // Unit admission (test_strategy criterion 3, fail-closed validation): the
 // attach action attaches only bytes that still match their recorded digest,
-// driven at the public `RuntimeHost::run_deterministic` boundary. The
+// driven at the public `Dispatch::run_deterministic` boundary. The
 // crate-private output publisher and run-definition snapshot writer are its
 // only fixtures; a crate-root replay would need a real script run, which the
 // nested kernel sandbox refuses in agent lanes.
 #[test]
 #[cfg(unix)]
 fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
-    use orbit_engine::{RuntimeHost, ScriptStepEnd, ScriptStepOutputs, ScriptStepRan};
+    use orbit_engine::Dispatch;
+    use orbit_engine::{ScriptStepEnd, ScriptStepOutputs, ScriptStepRan};
     use orbit_types::workflow::activity_job::{ScriptFileOutputs, script_sha256_hex};
     use orbit_types::workflow::{JobRunState, PipelineState};
     use serde_json::json;
 
     use crate::application::task::TaskAddParams;
 
-    if crate::application::tests::run_isolated_test(std::any::type_name_of_val(
+    if crate::application::tests::application::run_isolated_test(std::any::type_name_of_val(
         &attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes,
     )) {
         return;
@@ -227,8 +230,8 @@ fn attach_script_files_attaches_verified_outputs_and_refuses_changed_bytes() {
         ..Default::default()
     };
     let attach = |input: serde_json::Value| {
-        RuntimeHost::run_deterministic(
-            &runtime,
+        Dispatch::run_deterministic(
+            &runtime.engine_host(),
             "attach_script_files",
             &json!({}),
             &input,

@@ -2,13 +2,15 @@
 
 use super::super::operations::{CiCommitJobEvidence, CiCommitJobIdentity};
 use super::super::pr_answers::PullRequestStatus;
-use crate::context::RuntimeHost;
+use crate::context::{ReviewGate, RunLifecycle};
 use orbit_common::{OrbitError, security::redaction::redact_all_and_home};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 const MAX_OBSERVATIONS: usize = 16;
+
 const MAX_JOBS: usize = 32;
+
 const MAX_REASON_BYTES: usize = 1024;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -152,6 +154,17 @@ impl CiRerunDiagnostic {
     }
 }
 
+#[derive(Default, Deserialize, PartialEq, Serialize)]
+struct CiRerunJournal {
+    schema_version: u8,
+    execution: String,
+    observed_head: Option<String>,
+    current: Option<CiRerunDiagnostic>,
+    observations: Vec<Option<CiRerunDiagnostic>>,
+    omitted_observations: u64,
+    outcome: Option<Value>,
+}
+
 /// Keep the diagnostic header, never raw multiline provider output. Redact
 /// before UTF-8 truncation so a token crossing the bound cannot leak a prefix.
 fn bounded_ci_rerun_reason(reason: &str) -> String {
@@ -167,22 +180,11 @@ fn bounded_ci_rerun_reason(reason: &str) -> String {
     reason
 }
 
-#[derive(Default, Deserialize, PartialEq, Serialize)]
-struct CiRerunJournal {
-    schema_version: u8,
-    execution: String,
-    observed_head: Option<String>,
-    current: Option<CiRerunDiagnostic>,
-    observations: Vec<Option<CiRerunDiagnostic>>,
-    omitted_observations: u64,
-    outcome: Option<Value>,
-}
-
 /// One replaceable artifact per execution, no append-only history. Read it
 /// back on resume to deduplicate unchanged refusals across invocations too.
 /// The ring preserves cause/head transitions; current is cleared by a later
 /// successful planner read, and always scoped to observed_head.
-fn update_ci_rerun_journal<H: RuntimeHost + ?Sized>(
+fn update_ci_rerun_journal<H: RunLifecycle + ReviewGate + ?Sized>(
     host: &H,
     tasks: &[String],
     execution: &str,
@@ -232,7 +234,9 @@ fn update_ci_rerun_journal<H: RuntimeHost + ?Sized>(
     Ok(())
 }
 
-pub(in crate::executor::automation::vcs) fn record_ci_rerun_observation<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn record_ci_rerun_observation<
+    H: RunLifecycle + ReviewGate + ?Sized,
+>(
     host: &H,
     tasks: &[String],
     execution: &str,
@@ -260,7 +264,9 @@ pub(in crate::executor::automation::vcs) fn record_ci_rerun_observation<H: Runti
 
 /// Invalidate a persisted prior-head refusal even on a resumed invocation
 /// that stops at the pin check before it can call the planner again.
-pub(in crate::executor::automation::vcs) fn observe_ci_rerun_head<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn observe_ci_rerun_head<
+    H: RunLifecycle + ReviewGate + ?Sized,
+>(
     host: &H,
     tasks: &[String],
     execution: &str,
@@ -286,7 +292,10 @@ pub(in crate::executor::automation::vcs) fn observe_ci_rerun_head<H: RuntimeHost
     }
 }
 
-pub(in crate::executor::automation::vcs) fn record_ci_rerun_outcome<H: RuntimeHost + ?Sized, T>(
+pub(in crate::executor::automation::vcs) fn record_ci_rerun_outcome<
+    H: RunLifecycle + ReviewGate + ?Sized,
+    T,
+>(
     host: &H,
     tasks: &[String],
     execution: &str,
@@ -355,6 +364,8 @@ fn private_vcs_diagnostic_kind(failure: &orbit_common::PrivateVcsFailure) -> CiR
         PrivateVcsFailureClass::CompletionObservationUnavailable => {
             CiRerunDiagnosticKind::CompletionObservationUnavailable
         }
-        PrivateVcsFailureClass::Other => CiRerunDiagnosticKind::ProviderRefusal,
+        PrivateVcsFailureClass::Other | PrivateVcsFailureClass::LocalMergeQuotaRefused => {
+            CiRerunDiagnosticKind::ProviderRefusal
+        }
     }
 }

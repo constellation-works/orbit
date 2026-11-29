@@ -1,14 +1,19 @@
-use orbit_core::application::job::{
-    JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run,
+use orbit_common::OrbitError;
+use orbit_core::Core;
+use orbit_core::app::run::{
+    JobRunProjectionEvidence, JobRunProjectionProfile, ResumeSubmissionProfile,
+    ResumeSubmissionReceipt, project_job_run,
 };
-use orbit_core::{JobRun, OrbitError, OrbitRuntime, PipelineInvokeResult, PipelineWaitEntry};
+use orbit_core::app::run::{PipelineInvokeResult, PipelineWaitEntry};
+use orbit_types::workflow::JobRun;
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 
 use clap::Args;
 
-use super::support::{WaitArgs, wait_for_run};
-use crate::command::{CommandOut, CommandOutput, Execute, Payload};
+use super::support::WaitArgs;
+use crate::command::{CommandOut, CommandOutput, ExecuteCore, Payload};
+use orbit_core::app::run::{Command, JobEntry, exec};
 
 #[derive(Args)]
 #[command(
@@ -25,35 +30,115 @@ pub struct JobRunArgs {
     pub(super) wait: WaitArgs,
 }
 
-impl Execute for JobRunArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl JobRunArgs {
+    pub(crate) fn submit(self, core: &Core, entry: JobEntry) -> CommandOut {
         let input = build_job_run_input(&self.input)?;
         let timeout_seconds = self.wait.timeout_seconds()?;
         // Submission failure — an unknown job, an invalid asset, a worker that
         // could not start — is this command's own failure and surfaces as an
         // error. Everything the submitted run does afterwards is reported by
         // `--wait`, so the two outcomes never share an exit path.
-        let invoke = runtime.submit_job_run(&self.job_id, input, None)?;
-        super::support::warn_unset_env_pass(runtime);
-        let Some(timeout_seconds) = timeout_seconds else {
-            return render_submission(&invoke);
-        };
-
-        wait_for_submission(runtime, &invoke, timeout_seconds)
+        let result = exec(
+            core,
+            Command::submit_job(entry, &self.job_id, input, timeout_seconds, |message| {
+                eprintln!("warning: {message}")
+            }),
+        )?
+        .value;
+        match result.waited {
+            Some((entry, expired)) => render_wait(&result.invoke, &entry, expired),
+            None => render_submission(&result.invoke),
+        }
     }
 }
 
-fn wait_for_submission(
-    runtime: &OrbitRuntime,
-    invoke: &PipelineInvokeResult,
-    timeout_seconds: u64,
-) -> CommandOut {
-    let (entry, wait_timeout) = wait_for_run(runtime, &invoke.run_id, timeout_seconds)?;
-    render_wait(invoke, &entry, wait_timeout)
+#[derive(Args)]
+#[command(after_help = "Examples:\n  orbit job replay jrun-task_auto_pipeline-20260505T061300.000")]
+pub struct JobReplayArgs {
+    /// Source job run ID to replay from step 0.
+    pub run_id: String,
+    /// Workspace claim token held by this caller.
+    #[arg(long)]
+    pub claim_token: Option<String>,
+}
+
+impl ExecuteCore for JobReplayArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        let source_run_id = self.run_id;
+        let result = exec(
+            core,
+            Command::replay(&source_run_id, self.claim_token.as_deref()),
+        )?
+        .value;
+        let doc = json!({
+            "run_id": result.run_id,
+            "source_run_id": source_run_id,
+            "job_name": result.job_name,
+            "success": result.success,
+            "message": result.message,
+            "pipeline": result.pipeline,
+            "events_emitted": result.events_emitted,
+        });
+        let mut lines = vec![format!(
+            "run_id={};replayed_from={};job={};success={};events={}",
+            result.run_id, source_run_id, result.job_name, result.success, result.events_emitted,
+        )];
+        if let Some(msg) = &result.message {
+            lines.push(format!("message: {msg}"));
+        }
+        lines.push(format!(
+            "pipeline: {}",
+            serde_json::to_string_pretty(&result.pipeline).unwrap_or_default()
+        ));
+        let payload = Payload::detail(doc, lines.join("\n"));
+        if !result.success {
+            return Ok(payload.with_exit_code(1).into());
+        }
+        Ok(payload.into())
+    }
+}
+
+#[derive(Args)]
+#[command(
+    after_help = "Examples:\n  orbit job resume jrun-20260704-0710\n  orbit job resume jrun-20260704-0710 --wait\n\nSubmits a new linked run to a detached worker and returns its run ID.\nCompleted top-level checkpoints are reused. Use `orbit run show <RUN_ID>`\nto inspect it, or `--wait` to block and exit with its terminal outcome."
+)]
+pub struct JobResumeArgs {
+    /// Source job run ID to resume from its persisted step checkpoints.
+    pub run_id: String,
+    #[command(flatten)]
+    pub(super) wait: WaitArgs,
+}
+
+impl ExecuteCore for JobResumeArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        let timeout_seconds = self.wait.timeout_seconds()?;
+        let result = exec(core, Command::resume_job(&self.run_id, timeout_seconds))?.value;
+        let invoke = result.invoke;
+        if let Some((entry, expired)) = result.waited {
+            render_wait(&invoke, &entry, expired)
+        } else {
+            let receipt =
+                ResumeSubmissionReceipt::new(&invoke, &self.run_id, ResumeSubmissionProfile::Cli);
+            render_resume_submission(&invoke, &receipt)
+        }
+    }
+}
+
+#[derive(Args)]
+pub struct JobRunPipelineWorkerArgs {
+    /// Persisted run ID to claim and execute.
+    pub run_id: String,
+}
+
+impl ExecuteCore for JobRunPipelineWorkerArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        exec(core, Command::pipeline_worker(&self.run_id))?;
+        Ok(CommandOutput::Silent)
+    }
 }
 
 fn render_submission(invoke: &PipelineInvokeResult) -> CommandOut {
-    let state = submission_state(invoke);
+    let state = invoke.submission_state();
     let doc = json!({
         "job_id": invoke.job_name,
         "run_id": invoke.run_id,
@@ -63,6 +148,17 @@ fn render_submission(invoke: &PipelineInvokeResult) -> CommandOut {
         "waited": false,
     });
     Ok(Payload::detail(doc, submission_lines(invoke, state).join("\n")).into())
+}
+
+fn render_resume_submission(
+    invoke: &PipelineInvokeResult,
+    receipt: &ResumeSubmissionReceipt,
+) -> CommandOut {
+    Ok(Payload::detail(
+        receipt.to_json(),
+        submission_lines(invoke, receipt.state()).join("\n"),
+    )
+    .into())
 }
 
 /// Render a completed `--wait`, then fail the command for a non-success
@@ -90,10 +186,6 @@ fn render_wait(
         return Ok(payload.with_exit_code(1).into());
     }
     Ok(payload.into())
-}
-
-fn submission_state(invoke: &PipelineInvokeResult) -> &'static str {
-    if invoke.queued { "queued" } else { "submitted" }
 }
 
 fn submission_lines(invoke: &PipelineInvokeResult, state: &str) -> Vec<String> {
@@ -142,72 +234,6 @@ fn single_line(value: &str) -> String {
     value.replace(['\n', '\r'], " ")
 }
 
-#[derive(Args)]
-#[command(after_help = "Examples:\n  orbit job replay jrun-task_auto_pipeline-20260505T061300.000")]
-pub struct JobReplayArgs {
-    /// Source job run ID to replay from step 0.
-    pub run_id: String,
-    /// Workspace claim token held by this caller.
-    #[arg(long)]
-    pub claim_token: Option<String>,
-}
-
-impl Execute for JobReplayArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        let source_run_id = self.run_id;
-        let result =
-            runtime.replay_job_run_with_claim(&source_run_id, self.claim_token.as_deref())?;
-        let doc = json!({
-            "run_id": result.run_id,
-            "source_run_id": source_run_id,
-            "job_name": result.job_name,
-            "success": result.success,
-            "message": result.message,
-            "pipeline": result.pipeline,
-            "events_emitted": result.events_emitted,
-        });
-        let mut lines = vec![format!(
-            "run_id={};replayed_from={};job={};success={};events={}",
-            result.run_id, source_run_id, result.job_name, result.success, result.events_emitted,
-        )];
-        if let Some(msg) = &result.message {
-            lines.push(format!("message: {msg}"));
-        }
-        lines.push(format!(
-            "pipeline: {}",
-            serde_json::to_string_pretty(&result.pipeline).unwrap_or_default()
-        ));
-        let payload = Payload::detail(doc, lines.join("\n"));
-        if !result.success {
-            return Ok(payload.with_exit_code(1).into());
-        }
-        Ok(payload.into())
-    }
-}
-
-#[derive(Args)]
-#[command(
-    after_help = "Examples:\n  orbit job resume jrun-20260704-0710\n  orbit job resume jrun-20260704-0710 --wait\n\nSubmits a new linked run to a detached worker and returns its run ID.\nCompleted top-level checkpoints are reused. Use `orbit run show <RUN_ID>`\nto inspect it, or `--wait` to block and exit with its terminal outcome."
-)]
-pub struct JobResumeArgs {
-    /// Source job run ID to resume from its persisted step checkpoints.
-    pub run_id: String,
-    #[command(flatten)]
-    pub(super) wait: WaitArgs,
-}
-
-impl Execute for JobResumeArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        let timeout_seconds = self.wait.timeout_seconds()?;
-        let invoke = runtime.submit_resume_run(&self.run_id, None, None)?;
-        if let Some(timeout_seconds) = timeout_seconds {
-            wait_for_submission(runtime, &invoke, timeout_seconds)
-        } else {
-            render_submission(&invoke)
-        }
-    }
-}
-
 /// CLI adapter for the shared run projection used by run history.
 ///
 /// History keeps the historical contract of exposing only the claimed worker
@@ -229,37 +255,21 @@ pub(crate) fn cli_job_run_to_json(run: &JobRun, state: Option<&PipelineState>) -
 /// inspectable; their activity status is explicitly `unavailable` instead of
 /// borrowing the requested run crew as an actual model claim.
 pub(crate) fn cli_job_run_to_json_with_activity_provenance(
-    runtime: &OrbitRuntime,
+    evidence: &[orbit_core::app::run::ActivityInvocationEvidence],
     run: &JobRun,
     state: Option<&PipelineState>,
+    url: Option<&str>,
 ) -> Value {
-    let evidence = runtime
-        .activity_invocation_evidence(&run.run_id)
-        .unwrap_or_default();
     project_job_run(
         run,
         JobRunProjectionProfile::FullDetailStoredSteps,
         JobRunProjectionEvidence {
             state,
-            activity_evidence: Some(&evidence),
+            activity_evidence: Some(evidence),
+            url,
             ..JobRunProjectionEvidence::default()
         },
     )
-}
-
-#[derive(Args)]
-pub struct JobRunPipelineWorkerArgs {
-    /// Persisted run ID to claim and execute.
-    pub run_id: String,
-}
-
-impl Execute for JobRunPipelineWorkerArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        {
-            runtime.execute_pipeline_run_worker(&self.run_id)?;
-            Ok(CommandOutput::Silent)
-        }
-    }
 }
 
 fn build_job_run_input(pairs: &[String]) -> Result<Value, OrbitError> {

@@ -2,8 +2,8 @@
 //! [ORB-13994] The run failure must preserve its own requeue while ordinary
 //! backlog tasks and the other recovery outcomes keep their behavior.
 
+use orbit_engine::test_support::impl_test_host;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use chrono::Utc;
@@ -12,10 +12,11 @@ use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::{
     DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
-    FinalRecoveryApplied, RuntimeHost, TaskAutomationUpdate, V2AuditWriter,
-    WORKFLOW_RUN_FAILED_EVENT, execute_job_with_resume,
+    FinalRecoveryApplied, TaskAutomationUpdate, V2AuditWriter, WORKFLOW_RUN_FAILED_EVENT,
+    execute_job_with_resume,
 };
-use orbit_store::contracts::JobRunStepParams;
+use orbit_engine::{Recovery, RunLifecycle};
+use orbit_store::contract::JobRunStepParams;
 use orbit_tools::ToolContext;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::activity_job::{JobV2, V2AuditEventKind};
@@ -41,109 +42,134 @@ struct FailingPipeline<'a> {
     handoffs: Option<&'a AtomicUsize>,
 }
 
-impl orbit_engine::test_support::NullRuntimeHost for FailingPipeline<'_> {
-    fn run_deterministic(
-        &self,
-        action: &str,
-        _config: &Value,
-        _input: &Value,
-        _context: ToolContext,
-    ) -> Result<Value, DispatchError> {
-        match action {
-            "setup" => {
-                if !self.keep_status {
-                    self.fixture
-                        .runtime
-                        .apply_task_automation_update(
-                            self.task,
-                            TaskAutomationUpdate {
-                                status: Some(TaskStatus::InProgress),
-                                job_run_id: Some(self.run.to_string()),
-                                ..Default::default()
-                            },
-                        )
-                        .map_err(|error| DispatchError::JobExecution(error.to_string()))?;
+impl_test_host! {
+    impl Dispatch for FailingPipeline<'_> {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _config: &Value,
+            _input: &Value,
+            _context: ToolContext,
+        ) -> Result<Value, DispatchError> {
+            match action {
+                "setup" => {
+                    if !self.keep_status {
+                        orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
+                            .apply_task_automation_update(
+                                self.task,
+                                TaskAutomationUpdate {
+                                    status: Some(TaskStatus::InProgress),
+                                    job_run_id: Some(self.run.to_string()),
+                                    ..Default::default()
+                                },
+                            )
+                            .map_err(|error| DispatchError::JobExecution(error.to_string()))?;
+                    }
+                    Ok(json!({"workspace_path": self.fixture.repo, "base_ref": "main"}))
                 }
-                Ok(json!({"workspace_path": self.fixture.repo, "base_ref": "main"}))
-            }
-            "implement" => {
-                // A task may have returned to backlog before the failure.
-                if !self.keep_status {
-                    self.fixture
-                        .runtime
-                        .apply_task_automation_update(
-                            self.task,
-                            TaskAutomationUpdate {
-                                status: Some(self.failure_status),
-                                ..Default::default()
-                            },
-                        )
-                        .map_err(|error| DispatchError::JobExecution(error.to_string()))?;
+                "implement" => {
+                    // A task may have returned to backlog before the failure.
+                    if !self.keep_status {
+                        orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
+                            .apply_task_automation_update(
+                                self.task,
+                                TaskAutomationUpdate {
+                                    status: Some(self.failure_status),
+                                    ..Default::default()
+                                },
+                            )
+                            .map_err(|error| DispatchError::JobExecution(error.to_string()))?;
+                    }
+                    Err(DispatchError::DeterministicActionFailed {
+                        action: action.to_string(),
+                        message: "injected implementation failure".to_string(),
+                    })
                 }
-                Err(DispatchError::DeterministicActionFailed {
-                    action: action.to_string(),
-                    message: "injected implementation failure".to_string(),
-                })
-            }
-            "decide" => Ok(self.decision.clone()),
-            "handoff" => {
-                if let Some(handoffs) = self.handoffs {
-                    handoffs.fetch_add(1, Ordering::SeqCst);
+                "decide" => Ok(self.decision.clone()),
+                "handoff" => {
+                    if let Some(handoffs) = self.handoffs {
+                        handoffs.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Ok(json!({"blocked": true}))
                 }
-                Ok(json!({"blocked": true}))
+                _ => panic!("unexpected fixture action: {action}"),
             }
-            _ => panic!("unexpected fixture action: {action}"),
         }
     }
+}
 
-    fn checkpoint_step(
-        &self,
-        run_id: &str,
-        index: u32,
-        step_id: &str,
-        output: &Value,
-        compound: &BTreeMap<String, Value>,
-        script_outputs: &BTreeMap<String, orbit_types::workflow::activity_job::ScriptOutputSet>,
-    ) -> Result<(), DispatchError> {
-        self.fixture.runtime.checkpoint_step(
-            run_id,
-            index,
-            step_id,
-            output,
-            compound,
-            script_outputs,
-        )
-    }
+impl_test_host! { impl HostEnvironment for FailingPipeline<'_> {} }
 
-    fn final_recovery_log_tail(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
-        RuntimeHost::final_recovery_log_tail(&self.fixture.runtime, run_id)
-    }
+impl_test_host! { impl RuntimeHostRunSettings for FailingPipeline<'_> {} }
 
-    fn admit_final_recovery(
-        &self,
-        run_id: &str,
-        request: &FinalRecoveryAdmissionRequest,
-    ) -> Result<FinalRecoveryAdmission, OrbitError> {
-        self.fixture.runtime.admit_final_recovery(run_id, request)
+impl_test_host! {
+    impl RunLifecycle for FailingPipeline<'_> {
+        fn apply_task_automation_update(
+            &self,
+            task_id: &str,
+            update: TaskAutomationUpdate,
+        ) -> Result<(), OrbitError> {
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
+                .apply_task_automation_update(task_id, update)
+        }
     }
+}
 
-    fn apply_final_recovery(
-        &self,
-        run_id: &str,
-        application: &FinalRecoveryApplication,
-    ) -> Result<FinalRecoveryApplied, OrbitError> {
-        RuntimeHost::apply_final_recovery(&self.fixture.runtime, run_id, application)
-    }
+impl_test_host! {
+    impl Recovery for FailingPipeline<'_> {
+        fn checkpoint_step(
+            &self,
+            run_id: &str,
+            index: u32,
+            step_id: &str,
+            output: &Value,
+            compound: &BTreeMap<String, Value>,
+            script_outputs: &BTreeMap<String, orbit_types::workflow::activity_job::ScriptOutputSet>,
+        ) -> Result<(), DispatchError> {
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime).checkpoint_step(
+                run_id,
+                index,
+                step_id,
+                output,
+                compound,
+                script_outputs,
+            )
+        }
 
-    fn apply_task_automation_update(
-        &self,
-        task_id: &str,
-        update: TaskAutomationUpdate,
-    ) -> Result<(), OrbitError> {
-        self.fixture
-            .runtime
-            .apply_task_automation_update(task_id, update)
+        fn final_recovery_log_tail(&self, run_id: &str) -> Result<Option<String>, OrbitError> {
+            Recovery::final_recovery_log_tail(
+                &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
+                run_id,
+            )
+        }
+
+        fn admit_final_recovery(
+            &self,
+            run_id: &str,
+            request: &FinalRecoveryAdmissionRequest,
+        ) -> Result<FinalRecoveryAdmission, OrbitError> {
+            orbit_core::test_support::EngineHost::new(&self.fixture.runtime)
+                .admit_final_recovery(run_id, request)
+        }
+
+        fn apply_final_recovery(
+            &self,
+            run_id: &str,
+            application: &FinalRecoveryApplication,
+        ) -> Result<FinalRecoveryApplied, OrbitError> {
+            Recovery::apply_final_recovery(
+                &orbit_core::test_support::EngineHost::new(&self.fixture.runtime),
+                run_id,
+                application,
+            )
+        }
     }
+}
+
+impl_test_host! { impl ReviewGate for FailingPipeline<'_> {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for FailingPipeline<'_> {}
 }
 
 fn failing_job() -> JobV2 {
@@ -227,7 +253,7 @@ fn fail_pipeline_with(
 ) -> (Value, Vec<(String, Option<String>)>) {
     let audit = V2AuditWriter::with_disk_sinks(
         &fixture.repo.join("audit"),
-        Arc::new(orbit_store::Store::open_in_memory().unwrap()),
+        orbit_store::Store::open_in_memory().unwrap(),
         "ws_fixture",
         run,
         "fixture",
@@ -259,8 +285,7 @@ fn fail_pipeline_with(
         .run_tool("orbit.task.show", json!({"id": task}))
         .unwrap();
     let now = Utc::now();
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .complete_job_run_step(
             run,
             &JobRunStepParams {
@@ -279,8 +304,7 @@ fn fail_pipeline_with(
             },
         )
         .unwrap();
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .finalize_job_run(run, JobRunState::Failed, now, Some(1))
         .unwrap();
     assert_eq!(
@@ -585,7 +609,9 @@ fn already_done_unapplied_proposal_settles_without_the_failure_handoff() {
     fixture
         .runtime
         .clone()
-        .with_actor(orbit_core::ActorIdentity::human("human:operator"))
+        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+            "human:operator",
+        ))
         .force_update_task_with_identity(
             &task_id,
             TaskUpdateParams {
@@ -677,8 +703,7 @@ fn failure_cleanup_still_blocks_backlog_without_a_current_requeue_from_that_run(
         let task = fixture.task();
         let mut run = fixture.running_run(&task);
         let couple = |run: &str, status| {
-            fixture
-                .runtime
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
                 .apply_task_automation_update(
                     &task,
                     TaskAutomationUpdate {
@@ -707,8 +732,7 @@ fn failure_cleanup_still_blocks_backlog_without_a_current_requeue_from_that_run(
             }
         }
         couple(&run, TaskStatus::Backlog);
-        fixture
-            .runtime
+        orbit_core::test_support::EngineHost::new(&fixture.runtime)
             .finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
         assert_eq!(fixture.status(&task), "blocked", "{case}");

@@ -1,11 +1,10 @@
 //! The admission files: opening them, and the v1 digest and v2 compatibility records.
 
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-
-use fs2::FileExt;
-use serde::{Deserialize, Serialize};
 
 use super::GENERATION_CONTRACT;
 use super::identity::Envelope;
@@ -40,6 +39,16 @@ impl Drop for Record {
         // participants use independent descriptions and retain their locks.
         let _ = FileExt::unlock(&self.file);
     }
+}
+
+/// The v2 record beside `.generation.lock`: which identities the live
+/// participants were admitted with. Valid only while `record_digest` equals
+/// the digest in `.generation.lock`.
+#[derive(Serialize, Deserialize)]
+struct CompatRecord {
+    contract: String,
+    record_digest: String,
+    envelope: Envelope,
 }
 
 pub(super) fn open(root: &Path, name: &str) -> Result<Record, OrbitError> {
@@ -112,16 +121,6 @@ pub(super) fn read_generation(file: &mut File) -> Result<String, OrbitError> {
             "invalid generation record",
         )),
     }
-}
-
-/// The v2 record beside `.generation.lock`: which identities the live
-/// participants were admitted with. Valid only while `record_digest` equals
-/// the digest in `.generation.lock`.
-#[derive(Serialize, Deserialize)]
-struct CompatRecord {
-    contract: String,
-    record_digest: String,
-    envelope: Envelope,
 }
 
 pub(super) fn read_compat(root: &Path, recorded: &str) -> Option<Envelope> {

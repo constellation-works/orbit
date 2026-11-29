@@ -1,4 +1,3 @@
-use crate::condition::GuardVerdict;
 use chrono::DateTime;
 use chrono::Utc;
 use orbit_common::OrbitError;
@@ -8,6 +7,7 @@ use std::time::Instant;
 
 use super::super::breaker::ObservedFire;
 use super::super::loader::{LoadedRoutine, RoutineLoadError};
+use crate::condition::GuardVerdict;
 
 /// Core-supplied owner facts, independent of persisted run status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,10 +1,10 @@
 //! A transport outage before `worktree_setup` holds the run while all tasks
 //! remain in backlog. For an already-in-progress task, the run fails through
 //! ordinary failure handling instead of leaving it in an unresumable hold.
+#![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,9 +12,12 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use orbit_core::application::job::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{JobRunState, OrbitRuntime, TaskStatus};
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
 use orbit_tools::ToolContext;
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::JobRunState;
 use orbit_types::workflow::{DeliveryRefusal, PipelineState};
 use serde_json::json;
 
@@ -102,7 +105,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     );
 
     let child = json!({"status": "held", "run_id": admitted[0].1});
-    let parent = runtime
+    let parent = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "pipeline_success_guard",
             &json!({}),
@@ -316,7 +319,7 @@ fn submit_setup_run(runtime: &OrbitRuntime, task_id: &str, run_id: &str, base: &
         "base": base,
         "base_sync": "remote"
     });
-    let run = runtime
+    let run = orbit_core::test_support::EngineHost::new(runtime)
         .insert_job_run(JOB, 1, Utc::now(), Some(input.clone()), None)
         .unwrap();
     runtime
@@ -360,7 +363,8 @@ fn run_with_short_fetch_limits(runtime: &OrbitRuntime, run_id: &str) {
 }
 
 fn fetch_lock_is_contended(repo: &Path) -> bool {
-    let common = orbit_common::fs::git::git_common_dir(repo).unwrap();
+    let common =
+        orbit_common::fs::git::git_common_dir(&orbit_common::Env::capture(), repo).unwrap();
     let lock_path = orbit_common::fs::git::git_fetch_lock_target(&common)
         .with_file_name(".orbit-git-fetch.lock");
     orbit_common::fs::io::try_acquire_exclusive_file_lock(&lock_path, "fixture contention probe")
@@ -368,17 +372,15 @@ fn fetch_lock_is_contended(repo: &Path) -> bool {
         .is_none()
 }
 
+/// Setup Git through the bounded support helper, which also drops inherited
+/// `GIT_CONFIG` and `GIT_CONFIG_*` overrides, so a fixture write such as
+/// `git config` lands in the disposable repository, never in a caller's file.
 fn git(directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args(arguments)
-        .output()
-        .unwrap();
+    let output = crate::git_test_support::run(directory, arguments).unwrap();
     assert!(
-        output.status.success(),
+        output.success,
         "git {arguments:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        output.stderr
     );
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
+    output.stdout.trim().to_string()
 }

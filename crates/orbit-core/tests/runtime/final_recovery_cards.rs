@@ -9,15 +9,17 @@ use orbit_types::task::{DecisionGate, DecisionRequestState, TaskRelationType, Ta
 use orbit_types::workflow::FinalRecoveryDecision;
 use serde_json::{Value, json};
 
-use orbit_engine::RuntimeHost as _;
+use orbit_engine::RunLifecycle;
 
 use super::recovery_fixture::{Fixture, fixture};
 
 /// A forge whose pull-request listing, the first step of closing a rejected
 /// task's pull requests, records what the task and its decision request read
-/// at that moment, then fails as an interrupted closure would.
+/// at that moment, then fails as an interrupted closure would. Its read
+/// handle is a runtime without this forge installed, so the forge never
+/// retains the runtime that holds it.
 struct ObservingForge {
-    runtime: std::sync::Mutex<Option<orbit_core::OrbitRuntime>>,
+    runtime: orbit_core::runtime::OrbitRuntime,
     task: String,
     request: String,
     seen: std::sync::Mutex<Vec<(TaskStatus, DecisionRequestState)>>,
@@ -36,9 +38,9 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ObservingForge {
         &self,
         _: &std::path::Path,
     ) -> Result<Vec<orbit_core::runtime::task_pr_forge::ForgePullRequest>, OrbitError> {
-        let runtime = self.runtime.lock().unwrap().clone().expect("runtime set");
-        let status = runtime.get_task(&self.task).unwrap().status;
-        let state = runtime
+        let status = self.runtime.get_task(&self.task).unwrap().status;
+        let state = self
+            .runtime
             .get_decision_request(&self.request)
             .unwrap()
             .unwrap()
@@ -49,7 +51,7 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ObservingForge {
 }
 
 struct ReconsideringForge {
-    runtime: orbit_core::OrbitRuntime,
+    runtime: orbit_core::runtime::OrbitRuntime,
     task: String,
     request: String,
     reconsider: bool,
@@ -94,7 +96,7 @@ impl orbit_core::runtime::task_pr_forge::TaskPrForge for ReconsideringForge {
                     json!({"id": self.task, "status": "backlog", "model": "codex"}),
                 )
                 .unwrap();
-            self.runtime
+            orbit_core::test_support::EngineHost::new(&self.runtime)
                 .apply_task_automation_update(
                     &self.task,
                     orbit_engine::TaskAutomationUpdate {
@@ -581,7 +583,7 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
         .remove("rewrite");
     decision["options"][0]["action"] = json!({"kind": "reject"});
     let (task, request_id) = blocked_on_decision(&fx, decision);
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .apply_task_automation_update(
             &task,
             orbit_engine::TaskAutomationUpdate {
@@ -591,13 +593,12 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
         )
         .expect("record the delivery PR");
     let forge = std::sync::Arc::new(ObservingForge {
-        runtime: std::sync::Mutex::new(None),
+        runtime: fx.runtime.clone(),
         task: task.clone(),
         request: request_id.clone(),
         seen: std::sync::Mutex::new(Vec::new()),
     });
     let human = fx.human().with_task_pr_forge(forge.clone());
-    *forge.runtime.lock().unwrap() = Some(human.clone());
 
     human
         .answer_decision_request_as_human(
@@ -625,6 +626,14 @@ fn a_reject_option_records_its_resolution_before_pull_request_closure() {
             "{event}: {history:?}"
         );
     }
+    // Only the equipped runtime holds the forge, so dropping it releases the
+    // forge and, with it, the read handle's runtime and store.
+    drop(human);
+    assert_eq!(
+        std::sync::Arc::strong_count(&forge),
+        1,
+        "no reference cycle keeps the forge alive past the case"
+    );
 }
 
 /// A block-triage reject is refused while a live local run still owns the
@@ -669,6 +678,38 @@ fn a_reject_option_is_refused_while_a_live_run_owns_the_blocked_task() {
     assert_eq!(
         refusal.kind,
         orbit_common::ForceOverridableKind::RunStillOwnsTask
+    );
+    assert!(
+        refused.to_string().contains("--force"),
+        "the human decision refusal keeps --force guidance: {refused}"
+    );
+    // The same answer carried by an application consent refuses with
+    // wait-or-ask guidance: a consent scope names no force.
+    let consented = fx
+        .human()
+        .answer_decision_request_as_human(
+            &request_id,
+            "1",
+            Some("Superseded by another task.".to_string()),
+            "application:api-service".to_string(),
+            Some("application consent".to_string()),
+        )
+        .unwrap_err();
+    let refusal = consented
+        .force_overridable()
+        .expect("a live run refuses the application reject with a typed refusal");
+    assert_eq!(
+        refusal.kind,
+        orbit_common::ForceOverridableKind::RunStillOwnsTask
+    );
+    let message = consented.to_string();
+    assert!(
+        !message.contains("--force"),
+        "application decision refusal must not mention --force: {message}"
+    );
+    assert!(
+        message.contains("wait for the run to finish or ask the operator to stop it"),
+        "application decision refusal: {message}"
     );
     assert_eq!(fx.status(&task), "blocked");
     assert_eq!(

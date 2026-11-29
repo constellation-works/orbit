@@ -3,6 +3,7 @@
 //! until the reading lapses, then runs them again in the same drain.
 
 use chrono::{Duration, SubsecRound};
+use orbit_types::task::HostOs;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 
 use super::*;
@@ -22,6 +23,103 @@ model = \"gpt-luna\"
 [crews.opus]
 provider = \"claude\"
 model = \"claude-opus\"
+";
+
+/// Owner and follower config for a low pool whose drawn member is almost
+/// surely `sol`: the weights make `opus` a real, positive-weight member that
+/// a creation-time draw all but never picks.
+const POOL_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"sol:1000000\", \"opus:1\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.opus]
+provider = \"claude\"
+model = \"claude-opus\"
+";
+
+/// A pool whose members all sit on Codex, so one reading limits them all.
+const CODEX_POOL_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"sol:1000000\", \"luna:1\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.luna]
+provider = \"codex\"
+model = \"gpt-luna\"
+
+[crews.opus]
+provider = \"claude\"
+model = \"claude-opus\"
+";
+
+/// A pool whose second member is a macOS-only muse crew, as the owner and
+/// the follower both configure it.
+const MUSE_POOL_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"sol:1000000\", \"muse-wonder:1\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.muse-wonder]
+provider = \"muse\"
+model = \"muse-spark-1.3\"
+";
+
+/// A low pool of cross-platform Codex and Claude crews under a sweep purpose
+/// pool holding only a macOS-only muse crew: a Linux owner draws the low pool,
+/// and a macOS executor's redraw finds the purpose pool first.
+const SHADOWED_POOL_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"sol:1000000\", \"opus:1\"]
+
+[workflow.purpose_crews]
+sweep_tasks = [\"muse-wonder\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.opus]
+provider = \"claude\"
+model = \"claude-opus\"
+
+[crews.muse-wonder]
+provider = \"muse\"
+model = \"muse-spark-1.3\"
+";
+
+/// The macOS-only muse pool alone, beside an enabled `luna` and a disabled
+/// default `sol`; the follower's copy enables `sol`.
+const MUSE_ONLY_DISABLED_DEFAULT_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"muse-wonder:1\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+enabled = false
+
+[crews.luna]
+provider = \"codex\"
+model = \"gpt-luna\"
+
+[crews.muse-wonder]
+provider = \"muse\"
+model = \"muse-spark-1.3\"
 ";
 
 /// A Codex usage-window reading of `used_percent` resetting at `resets_at`,
@@ -207,9 +305,341 @@ fn an_allowlist_restriction_on_a_limited_crew_reports_provider_limit_refusal() {
     assert!(pair.owner_claims().is_empty());
 }
 
+/// The owner task's recorded crew and source.
+fn recorded_crew(pair: &Pair, task: &str) -> (String, Option<String>) {
+    let shown = pair.owner_task(task);
+    (
+        shown["crew"].as_str().unwrap_or_default().to_string(),
+        shown["crew_source"].as_str().map(str::to_string),
+    )
+}
+
+/// ORB-29720: a pool-drawn task whose drawn crew is over a provider limit on
+/// the follower is offered when another member of its pool can run there, on
+/// the member the follower draws.
+fn a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member() {
+    let pair = Pair::with_configs(POOL_CREWS, POOL_CREWS, &[None]);
+    let task = pair.tasks[0].clone();
+    let (drawn, source) = recorded_crew(&pair, &task);
+    assert_eq!(drawn, "sol", "the pool drew its heavy member: {source:?}");
+    assert_eq!(source.as_deref(), Some("pool:low"));
+    let resets_at = (Utc::now() + Duration::hours(2)).trunc_subsecs(6);
+    pair.follower
+        .record_provider_limit(&codex_reading(95.0, resets_at))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    assert_eq!(pair.claimed_task(&leaf), task);
+    let receipt = pair.admission(&leaf).receipt.expect("receipt");
+    assert!(receipt.crew_unavailable.is_empty(), "{receipt:#?}");
+    let offered = receipt.task.expect("the offered task");
+    assert_eq!(offered.crew.as_deref(), Some("opus"), "{offered:#?}");
+    assert_eq!(
+        offered.crew_source.as_ref().map(ToString::to_string),
+        Some("pool:low".to_string()),
+        "{offered:#?}"
+    );
+}
+
+/// An explicit crew over its limit is not redrawn on a pull: it keeps
+/// waiting for its own provider.
+fn an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull() {
+    let pair = Pair::with_configs(POOL_CREWS, POOL_CREWS, &[Some("sol")]);
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let pass = pair.pass(&drain);
+
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    assert_eq!(recorded_crew(&pair, &pair.tasks[0]).0, "sol");
+}
+
+/// Under `provider_limit_explicit_crews = "pool"` an explicit crew over its
+/// limit draws from the unlimited members of its complexity pool, as it does
+/// in the owner's own admission.
+fn an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting() {
+    let owner = POOL_CREWS.replacen(
+        "[workflow]\n",
+        "[workflow]\nprovider_limit_explicit_crews = \"pool\"\n",
+        1,
+    );
+    let pair = Pair::with_configs(&owner, POOL_CREWS, &[Some("sol")]);
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    let offered = pair.admission(&leaf).receipt.expect("receipt").task;
+    assert_eq!(
+        offered.and_then(|task| task.crew).as_deref(),
+        Some("opus"),
+        "the explicit crew is drawn again from its pool"
+    );
+}
+
+/// A missing launcher is not a provider usage limit, so the pool policy
+/// leaves the explicit pin waiting even when another pool member can run.
+fn an_explicit_crew_failing_preflight_waits_under_the_pool_setting() {
+    let owner = POOL_CREWS.replacen(
+        "[workflow]\n",
+        "[workflow]\nprovider_limit_explicit_crews = \"pool\"\n",
+        1,
+    );
+    let pair = Pair::with_configs(&owner, POOL_CREWS, &[Some("sol")]);
+    pair.follower_cli("codex", "orbit-test-no-such-provider-cli");
+    let drain = pair.run_drain();
+    let pass = pair.pass(&drain);
+
+    let excluded = exclusions(&pass, "sol");
+    assert_eq!(excluded.len(), 1, "{pass:#}");
+    assert_eq!(excluded[0]["source"], "preflight", "{pass:#}");
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    assert_eq!(recorded_crew(&pair, &pair.tasks[0]).0, "sol");
+}
+
+/// With every member of the pool limited there is nothing to redraw to, so
+/// the task is not offered.
+fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
+    let pair = Pair::with_configs(CODEX_POOL_CREWS, CODEX_POOL_CREWS, &[None]);
+    assert_eq!(recorded_crew(&pair, &pair.tasks[0]).0, "sol");
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let pass = pair.pass(&drain);
+
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    let skipped = pair
+        .follower_jobs
+        .local_pull_admissions()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find_map(|record| record.receipt)
+        .map(|receipt| receipt.crew_unavailable)
+        .unwrap_or_default();
+    assert!(
+        skipped.iter().any(|entry| entry.task_id == pair.tasks[0]),
+        "{skipped:#?}"
+    );
+}
+
+/// A Linux owner cannot run the pool's macOS-only member, but the macOS
+/// follower that pulls can: with the drawn crew over its limit there, the
+/// task is offered on that member, not left waiting or drawn elsewhere.
+fn a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower() {
+    let pair = Pair::with_owner_host(MUSE_POOL_CREWS, MUSE_POOL_CREWS, &[None], |owner| {
+        owner.with_host_os(Some(HostOs::Linux))
+    });
+    crate::host_os_executor::declare_muse_macos(&pair.wire.owner);
+    let mut pair = pair;
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    let task = pair.tasks[0].clone();
+    let (drawn, source) = recorded_crew(&pair, &task);
+    assert_eq!(drawn, "sol", "the Linux owner drew a member it can run");
+    assert_eq!(source.as_deref(), Some("pool:low"));
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    assert_eq!(pair.claimed_task(&leaf), task);
+    let receipt = pair.admission(&leaf).receipt.expect("receipt");
+    assert!(receipt.crew_unavailable.is_empty(), "{receipt:#?}");
+    let offered = receipt.task.expect("the offered task");
+    assert_eq!(offered.crew.as_deref(), Some("muse-wonder"), "{offered:#?}");
+    assert_eq!(
+        offered.crew_source.as_ref().map(ToString::to_string),
+        Some("pool:low".to_string()),
+        "{offered:#?}"
+    );
+}
+
+/// A purpose pool that resolves first on the macOS follower must not hide the
+/// runnable members of the complexity pool the task was drawn from: the
+/// limited task is offered on the pool's other member, never on the purpose
+/// pool's.
+fn a_shadowed_pool_offers_its_own_runnable_member_to_a_limited_follower() {
+    let mut pair = Pair::with_owner_host(SHADOWED_POOL_CREWS, SHADOWED_POOL_CREWS, &[], |owner| {
+        crate::host_os_executor::declare_muse_macos(&owner);
+        owner.with_host_os(Some(HostOs::Linux))
+    });
+    crate::host_os_executor::declare_muse_macos(&pair.follower);
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Macos));
+    let task = backlog_task_with_input(
+        &pair.wire.owner,
+        &pair.owner_repo,
+        "src/f0.rs",
+        None,
+        json!({"tags": ["crew-purpose:sweep_tasks"]}),
+    );
+    pair.tasks.push(task.clone());
+    let (drawn, source) = recorded_crew(&pair, &task);
+    assert_eq!(drawn, "sol", "the Linux owner fell through to the low pool");
+    assert_eq!(source.as_deref(), Some("pool:low"));
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    assert_eq!(pair.claimed_task(&leaf), task);
+    let receipt = pair.admission(&leaf).receipt.expect("receipt");
+    assert!(receipt.crew_unavailable.is_empty(), "{receipt:#?}");
+    let offered = receipt.task.expect("the offered task");
+    assert_eq!(offered.crew.as_deref(), Some("opus"), "{offered:#?}");
+    assert_eq!(
+        offered.crew_source.as_ref().map(ToString::to_string),
+        Some("pool:low".to_string()),
+        "{offered:#?}"
+    );
+}
+
+/// A pool excluded by the follower's OS cannot escape to the default crew.
+fn a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default() {
+    let config = MUSE_POOL_CREWS.replace(
+        "low_complexity_crews = [\"sol:1000000\", \"muse-wonder:1\"]",
+        "low_complexity_crews = [\"muse-wonder:1\"]",
+    );
+    let mut pair = Pair::with_owner_host(&config, &config, &[None], |owner| {
+        crate::host_os_executor::declare_muse_macos(&owner);
+        owner.with_host_os(Some(HostOs::Macos))
+    });
+    crate::host_os_executor::declare_muse_macos(&pair.follower);
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    assert_eq!(
+        recorded_crew(&pair, &pair.tasks[0]),
+        ("muse-wonder".into(), Some("pool:low".into()))
+    );
+    let drain = pair
+        .run_drain_with_input(json!({"destination": pair.destination, "allowed_crews": ["sol"]}));
+
+    let pass = pair.pass(&drain);
+
+    assert!(
+        pass["crews"]["runnable"]
+            .as_array()
+            .is_some_and(|crews| crews.iter().any(|crew| crew == "sol")),
+        "the outside default is runnable: {pass:#}"
+    );
+    assert!(
+        pair.owner_claims().is_empty(),
+        "the pool task must wait: {pass:#}"
+    );
+    assert!(
+        !pair.wire.calls("orbit.task.pull").is_empty(),
+        "the follower attempted admission: {pass:#}"
+    );
+}
+
+/// An OS-ineligible pool is skipped as unavailable, not failed, when the
+/// owner's default crew is disabled: the owner never resolves that default,
+/// and the pull still offers an eligible task that arrives beside it.
+fn an_os_ineligible_pool_is_skipped_when_the_owners_default_is_disabled() {
+    let mut pair = Pair::with_owner_host(
+        MUSE_ONLY_DISABLED_DEFAULT_CREWS,
+        &MUSE_ONLY_DISABLED_DEFAULT_CREWS.replace("enabled = false\n", ""),
+        &[None],
+        |owner| {
+            crate::host_os_executor::declare_muse_macos(&owner);
+            owner.with_host_os(Some(HostOs::Macos))
+        },
+    );
+    crate::host_os_executor::declare_muse_macos(&pair.follower);
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    let pooled = pair.tasks[0].clone();
+    assert_eq!(
+        recorded_crew(&pair, &pooled),
+        ("muse-wonder".into(), Some("pool:low".into()))
+    );
+    let drain = pair.run_drain_with_input(json!({
+        "destination": pair.destination,
+        "allowed_crews": ["luna"],
+    }));
+
+    let pass = pair.pass(&drain);
+
+    assert_eq!(
+        error_of(&pass),
+        "",
+        "the skip is not a failed pull: {pass:#}"
+    );
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    let receipt = pair
+        .follower_jobs
+        .local_pull_admissions()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find_map(|record| record.receipt)
+        .expect("the owner answered with a receipt");
+    assert!(
+        receipt.task.is_none() && receipt.claim.is_none(),
+        "{receipt:#?}"
+    );
+    let skipped = receipt
+        .os_unavailable
+        .iter()
+        .find(|entry| entry.task_id == pooled)
+        .unwrap_or_else(|| panic!("the pool task is skipped with a diagnostic: {receipt:#?}"));
+    assert!(
+        skipped.reason.contains("muse-wonder") && !skipped.reason.contains("sol"),
+        "the skip names the pool's crew, not the owner default: {skipped:#?}"
+    );
+
+    let other = backlog_task(
+        &pair.wire.owner,
+        &pair.owner_repo,
+        "src/other.rs",
+        Some("luna"),
+    );
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    assert_eq!(pair.claimed_task(&leaf), other);
+    assert_eq!(
+        recorded_crew(&pair, &pooled),
+        ("muse-wonder".into(), Some("pool:low".into())),
+        "the pool task keeps its recorded pool"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses_scenarios,
+    a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default,
+    an_os_ineligible_pool_is_skipped_when_the_owners_default_is_disabled,
+    a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member,
+    a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower,
+    a_shadowed_pool_offers_its_own_runnable_member_to_a_limited_follower,
+    an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull,
+    an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting,
+    an_explicit_crew_failing_preflight_waits_under_the_pool_setting,
+    a_pool_drawn_task_waits_when_every_pool_member_is_limited,
     an_owners_limit_does_not_hold_an_unlimited_executor,
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses,
     an_allowlist_restriction_with_an_unrelated_limited_crew_refuses_the_allowlist,

@@ -1,24 +1,27 @@
-use std::time::{Duration, Instant};
-
 use orbit_engine::DispatchError;
 use orbit_tools::{ToolCaller, ToolContext, WitnessedProgramGrant};
 use orbit_types::tool::McpCapability;
 use orbit_types::workflow::{CoreDeterministicAction, DeterministicAction};
 use serde_json::Value;
-
-use crate::OrbitRuntime;
-use crate::application::admission::{backlog_exclusion, scan_unresolved};
-use crate::application::job::{pipeline_actions, script_attach};
-use crate::application::pull_drain;
-use crate::application::sweep_filing::ci_failure::filing as ci_failure_filing;
-use crate::application::sweep_filing::dependabot::{
-    consolidate as dependabot_consolidate, filing as dependabot_filing,
-};
-use crate::application::task::pilot as task_pilot;
-use crate::application::task::{blocked_recovery, escalation_triage_steps};
-use crate::application::workspace_auto;
+use std::time::{Duration, Instant};
 
 use super::pipeline_actions::{invoke_and_wait, invoke_detached};
+use crate::OrbitRuntime;
+use crate::app::gc;
+use crate::app::resident;
+use crate::application::job::{pipeline_actions, script_attach};
+use crate::application::task::pilot as task_pilot;
+use crate::application::task::{blocked_recovery, escalation_triage_steps};
+use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
+use crate::unit::pull_drain;
+use crate::unit::{sweep_filing, workspace_auto};
+
+/// [ORB-11187] This activity resolves the *workspace's* shipping defaults —
+/// mode and base branch. Completion authority is deliberately not among them:
+/// it is granted per invocation by an operator and reaches the pipelines through
+/// run input, so no workspace configuration can silently turn it on.
+const COMPLETION_IS_NEVER_WORKSPACE_RESOLVED: crate::application::workflow::CompletionPolicy =
+    crate::application::workflow::CompletionPolicy::Review;
 
 /// Whether `action` is dispatchable by this runtime — the capability probe
 /// behind `RuntimeHost::has_deterministic_action` [ORB-10385].
@@ -63,7 +66,7 @@ pub(crate) fn run_deterministic(
             | CoreDeterministicAction::ApplyTaskPilotResults
             | CoreDeterministicAction::PrepareEscalationTriage
     ) {
-        crate::application::automation::members::require_claim_owner(
+        crate::app::automation::members::require_claim_owner(
             runtime,
             action,
             input,
@@ -72,7 +75,7 @@ pub(crate) fn run_deterministic(
     }
     match deterministic_action {
         // The one deterministic action a plugin contributes behaviour through
-        // (design `docs/design/plugins/1_scope.md` §4.5). It reaches a plugin
+        // (design `docs/design/plugins/2_design.md` §4.5). It reaches a plugin
         // tool and nothing else: an ordinary built-in still goes through
         // `orbit_tool_call`, so a plugin activity cannot use this variant to
         // borrow Orbit's own authority under plugin provenance.
@@ -160,9 +163,10 @@ pub(crate) fn run_deterministic(
         }
         // The weekly crew memory dreaming mint: a no-op that names its gate
         // while no memory experiment is running.
-        CoreDeterministicAction::CrewMemoryDream => runtime
-            .crew_memory_dream()
-            .map_err(|error| DispatchError::action_failed(action, error.to_string())),
+        CoreDeterministicAction::CrewMemoryDream => {
+            crate::app::crew_memory::crew_memory_dream(runtime)
+                .map_err(|error| DispatchError::action_failed(action, error.to_string()))
+        }
         // Publish only this workspace, with an explicit successful skip when unbound.
         CoreDeterministicAction::TaskPublication => runtime
             .run_task_publication()
@@ -170,11 +174,9 @@ pub(crate) fn run_deterministic(
         // The opt-in daily retention sweep: audit rows and blobs, then old
         // terminal runs' pipeline state, under the configured windows.
         CoreDeterministicAction::StoreGc => {
-            let audit = runtime
-                .gc_audit(true, None)
+            let audit = gc::gc_audit(runtime, true, None)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
-            let runs = runtime
-                .gc_runs(true, None)
+            let runs = gc::gc_runs(runtime, true, None)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
             Ok(serde_json::json!({ "audit": audit, "runs": runs }))
         }
@@ -183,15 +185,15 @@ pub(crate) fn run_deterministic(
         // engine-private `collect_ci_evidence` step; this action only reads
         // that JSON and writes tasks.
         CoreDeterministicAction::FileCiFailureTasks => {
-            ci_failure_filing::file_ci_failure_tasks(runtime, input)
+            sweep_filing::file_ci_failure_tasks(runtime, input)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))
         }
         CoreDeterministicAction::ConsolidateCodeScanningTasks => {
-            dependabot_consolidate::consolidate_code_scanning_tasks(runtime, input)
+            sweep_filing::consolidate_code_scanning_tasks(runtime, input)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))
         }
         CoreDeterministicAction::FileDependabotAlertTasks => {
-            dependabot_filing::file_dependabot_alert_tasks(runtime, input)
+            sweep_filing::file_dependabot_alert_tasks(runtime, input)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))
         }
         // Attach an earlier script step's verified output files to a task,
@@ -244,16 +246,12 @@ pub(crate) fn run_deterministic(
         // already held by `in-progress`/`review` tasks. Sorts critical →
         // high → medium → low then by `created_at` ascending so older
         // high-priority work ships first. Caps at `max_tasks` (default 50).
-        CoreDeterministicAction::ListBacklogTasks => {
-            backlog_exclusion::list_backlog_tasks(runtime, action, input)
-        }
+        CoreDeterministicAction::ListBacklogTasks => list_backlog_tasks(runtime, action, input),
         // Workspace drain scan [ORB-10779]: proposed/backlog/blocked
         // tasks, failed/timeout job-runs, and unresolved check_later notes.
         // Read-only; empty is success. Optional `fail_if_nonempty` fails
         // closed for a workspace-wide leftover set.
-        CoreDeterministicAction::ScanUnresolvedWork => {
-            scan_unresolved::scan_unresolved_work(runtime, action, input)
-        }
+        CoreDeterministicAction::ScanUnresolvedWork => scan_unresolved_work(runtime, action, input),
         // Materialize a workspace-scoped task-pilot working set and partition
         // it into bounded groups without promoting or dispatching any task.
         CoreDeterministicAction::PrepareTaskPilot => task_pilot::prepare(runtime, action, input),
@@ -276,16 +274,14 @@ pub(crate) fn run_deterministic(
             let run_id = owner_run_id(&tool_context).ok_or_else(|| {
                 DispatchError::action_failed(action, "resident_observe needs its owning run")
             })?;
-            runtime
-                .begin_resident_cycle(run_id, chrono::Utc::now())
+            resident::begin_resident_cycle(runtime, run_id, chrono::Utc::now())
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))
         }
         CoreDeterministicAction::ResidentFinalize => {
             let run_id = owner_run_id(&tool_context).ok_or_else(|| {
                 DispatchError::action_failed(action, "resident_finalize needs its owning run")
             })?;
-            runtime
-                .finish_resident_cycle(run_id)
+            resident::finish_resident_cycle(runtime, run_id)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))
         }
         // Re-check one blocked task's episode and open a detached base
@@ -301,7 +297,7 @@ pub(crate) fn run_deterministic(
         // and attach its log, plus the result when it passed; receipt queues
         // a fresh review.
         CoreDeterministicAction::FulfilReviewEvidence => {
-            crate::application::review::fulfil_review_evidence(
+            crate::app::review::fulfil_review_evidence(
                 runtime,
                 action,
                 input,
@@ -319,10 +315,10 @@ pub(crate) fn run_deterministic(
         // settle the reviewer's report into an honest verdict, reviewer-
         // attributed repair commits, and a certificate the PR steps recheck.
         CoreDeterministicAction::ReviewGateAdmit => {
-            crate::application::review::review_gate_admit(runtime, action, input)
+            crate::app::review::gate::review_gate_admit(runtime, action, input)
         }
         CoreDeterministicAction::ReviewGateSettle => {
-            crate::application::review::review_gate_settle(runtime, action, input)
+            crate::app::review::gate::review_gate_settle(runtime, action, input)
         }
         // Operator-admitted review reconciliation of an already-merged
         // foreign delivery head: re-observe and pin the head, run required
@@ -330,7 +326,7 @@ pub(crate) fn run_deterministic(
         // read-only reviewer's report into one recorded outcome.
         CoreDeterministicAction::ReviewReconciliationPrepare => reconciliation_step(
             action,
-            crate::application::review::reconciliation::prepare(
+            crate::app::review::reconciliation::prepare(
                 runtime,
                 input,
                 recovery_run_id(&tool_context),
@@ -338,7 +334,7 @@ pub(crate) fn run_deterministic(
         ),
         CoreDeterministicAction::ReviewReconciliationValidate => reconciliation_step(
             action,
-            crate::application::review::reconciliation::validate(
+            crate::app::review::reconciliation::validate(
                 runtime,
                 input,
                 recovery_run_id(&tool_context),
@@ -346,7 +342,7 @@ pub(crate) fn run_deterministic(
         ),
         CoreDeterministicAction::ReviewReconciliationSettle => reconciliation_step(
             action,
-            crate::application::review::reconciliation::settle(
+            crate::app::review::reconciliation::settle(
                 runtime,
                 input,
                 recovery_run_id(&tool_context),
@@ -466,12 +462,29 @@ fn plugin_tool_call(
             ),
         ));
     };
+    if let Some(worktree) = super::plugin_worktree::resolve_plugin_delivery_worktree(
+        runtime,
+        action,
+        config,
+        input,
+        &tool_context,
+        &binding,
+    )? {
+        super::super::runtime_host::activity_tools::rebind_activity_tool_context_to_worktree(
+            runtime,
+            &mut tool_context,
+            &worktree.worktree_root,
+            &worktree.run_id,
+            &worktree.task_id,
+        );
+    }
     if let ToolCaller::DeterministicStep(step) = &mut tool_context.caller {
         let plugin = binding.provenance.name.clone();
         let installed = runtime
             .stores()
-            .plugins()
-            .get_plugin(&plugin)
+            .host_store()
+            .read()
+            .and_then(|snapshot| snapshot.plugin().get(&plugin))
             .map_err(|error| format!("cannot read the plugin record: {error}"));
         let programs = installed.and_then(|installed| {
             crate::runtime::plugin::grants::call_time_program_grants(
@@ -495,18 +508,11 @@ fn plugin_tool_call(
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))
 }
 
-/// [ORB-11187] This activity resolves the *workspace's* shipping defaults —
-/// mode and base branch. Completion authority is deliberately not among them:
-/// it is granted per invocation by an operator and reaches the pipelines through
-/// run input, so no workspace configuration can silently turn it on.
-const COMPLETION_IS_NEVER_WORKSPACE_RESOLVED: crate::application::workflow::CompletionPolicy =
-    crate::application::workflow::CompletionPolicy::Review;
-
 fn resolve_workspace_ship_input(
     runtime: &OrbitRuntime,
     action: &str,
 ) -> Result<Value, DispatchError> {
-    let mode = backlog_exclusion::workspace_ship_mode(runtime);
+    let mode = workspace_ship_mode(runtime);
     let mut input = crate::application::workflow::build_ship_input(
         mode,
         runtime.workspace_base_branch(),

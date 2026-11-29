@@ -10,7 +10,9 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use crate::context::{RuntimeHost, TaskAutomationUpdate};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 use super::super::commit::{is_partial_repair_message, partial_repair_message};
 use super::super::freshness::remote_branch_sha;
@@ -18,7 +20,7 @@ use super::super::git::{git_output, git_output_raw};
 use super::super::push::push_batch_changes_inner;
 use super::conflict::{pipeline_checkpoint_string, pipeline_step};
 use super::preserve::recorded_spec_digest;
-use super::{REVIEW_GATE_EVENT, REVIEW_VALIDATION_STEP};
+use super::{PipelineFailure, REVIEW_GATE_EVENT, REVIEW_VALIDATION_STEP};
 
 /// A fresh run resets its review ledger; bound automatic continuations across
 /// those lineages by the preserved tree instead of the rewritten commit.
@@ -31,17 +33,21 @@ const REVIEW_TIMEOUT_MAX_REQUEUES: usize = 1;
 /// commits stay as they are; the branch is pushed so partial fixes and
 /// evidence are recoverable. The task records the bounded timeout requeue,
 /// evidence hold or substantive escalation. No PR is opened.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn preserve_review_gate_candidate<H: RuntimeHost + ?Sized>(
+pub(super) fn preserve_review_gate_candidate<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     input: &Value,
     task: &orbit_types::task::Task,
-    run_id: &str,
-    failed_step_id: &str,
-    error_code: &str,
-    error_message: &str,
+    failure: PipelineFailure<'_>,
     workspace_path: &Path,
 ) -> Result<Value, OrbitError> {
+    let PipelineFailure {
+        run_id,
+        failed_step_id,
+        error_code,
+        error_message: _,
+    } = failure;
     let admission = pipeline_step(input, "review_gate_admit")
         .ok()
         .and_then(|output| ReviewGateAdmissionOutput::from_value(output).ok());
@@ -54,6 +60,7 @@ pub(super) fn preserve_review_gate_candidate<H: RuntimeHost + ?Sized>(
         .filter(|attempt_id| !attempt_id.is_empty());
     let partial_repair = match &reviewer_model {
         Some(model) => super::super::review_gate::commit_reviewer_repairs(
+            &host.process_env(),
             workspace_path,
             model,
             &partial_repair_message(
@@ -66,21 +73,40 @@ pub(super) fn preserve_review_gate_candidate<H: RuntimeHost + ?Sized>(
         )?,
         None => None,
     };
-    let leftover = super::super::review_gate::uncommitted_paths(workspace_path)?;
-    let head = git_output(workspace_path, &["rev-parse", "--abbrev-ref", "HEAD"])?
-        .trim()
-        .to_string();
+    let leftover =
+        super::super::review_gate::uncommitted_paths(&host.process_env(), workspace_path)?;
+    let head = git_output(
+        &host.process_env(),
+        workspace_path,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+    )?
+    .trim()
+    .to_string();
     if head == "HEAD" {
         return Err(OrbitError::Execution(
             "pr_failure_handoff: review-gate candidate is detached".to_string(),
         ));
     }
-    let head_sha = git_output(workspace_path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-    let candidate_tree = git_output(workspace_path, &["rev-parse", "--verify", "HEAD^{tree}"])?;
-    let implementation_tree = implementation_tree(workspace_path)?;
+    let head_sha = git_output(
+        &host.process_env(),
+        workspace_path,
+        &["rev-parse", "--verify", "HEAD^{commit}"],
+    )?;
+    let candidate_tree = git_output(
+        &host.process_env(),
+        workspace_path,
+        &["rev-parse", "--verify", "HEAD^{tree}"],
+    )?;
+    let implementation_tree = implementation_tree(&host.process_env(), workspace_path)?;
     let pushed = push_batch_changes_inner(
         host,
-        &review_gate_preservation_push_input(input, &head, workspace_path, &head_sha)?,
+        &review_gate_preservation_push_input(
+            &host.process_env(),
+            input,
+            &head,
+            workspace_path,
+            &head_sha,
+        )?,
         workspace_path,
     )?;
 
@@ -182,36 +208,17 @@ pub(super) fn preserve_review_gate_candidate<H: RuntimeHost + ?Sized>(
         &head,
         &continuation,
     );
-    let verdict = if failed_step_id == REVIEW_VALIDATION_STEP {
-        "Verdict: `reject`. The reviewer's fixes did not pass owner revalidation (required \
-         validation or path ownership) on the reviewed head, and there is no second review \
-         round.\n\n"
+    let reason = if failed_step_id == REVIEW_VALIDATION_STEP {
+        "reviewer fixes failed validation"
+    } else if evidence_hold {
+        "review evidence is missing"
+    } else if timed_out {
+        "the reviewer timed out"
+    } else if abandoned {
+        "the review ended without a verdict"
     } else {
-        ""
+        "the review gate escalated"
     };
-    let body = format!(
-        "## Review gate escalation\n\nOrbit held PR publication because the before-PR review gate \
-         did not pass. {verdict}The candidate branch was pushed so the implementation commit, \
-         any reviewer commit, and the review evidence remain inspectable; nothing was merged or \
-         published as a PR.\n\n- Task: `{}`\n- Run: `{run_id}`\n- Failed step: `{failed_step_id}`\n\
-         - Error code: `{error_code}`\n- Candidate branch: `{head}`\n- Candidate head: `{head_sha}`\n\
-         - Partial reviewer commit: {}\n\
-         - Uncommitted paths left in the worktree: {}\n\n\
-         The review's verdict, findings and what changed for each are recorded in the gate's \
-         settlement comment on the task. Continuation follows the timeout, evidence, or \
-         substantive decision recorded with this handoff.\n\n\
-         ## Failure\n\n```text\n{error_message}\n```",
-        task.id,
-        partial_repair
-            .as_ref()
-            .map(|commit| format!("`{}` ({})", commit.commit, commit.author))
-            .unwrap_or_else(|| "none".to_string()),
-        if leftover.is_empty() {
-            "none".to_string()
-        } else {
-            leftover.join(", ")
-        },
-    );
     let at = Utc::now();
     let append_history = if failed_step_id == REVIEW_VALIDATION_STEP {
         vec![
@@ -242,13 +249,16 @@ pub(super) fn preserve_review_gate_candidate<H: RuntimeHost + ?Sized>(
             status_decision: (event == REVIEW_GATE_EVENT).then(|| TaskDecision::RunTransition {
                 run_id: run_id.to_string(),
             }),
-            append_history,
             append_comments: vec![TaskComment {
                 at,
                 by: "system".to_string(),
-                message: format!("{note}\n\n{body}"),
+                message: format!(
+                    "Publication stopped because {reason}; inspect \
+                     `orbit run show {run_id} --json` for the next step."
+                ),
                 operation_id: None,
             }],
+            append_history,
             ..TaskAutomationUpdate::default()
         },
     )?;
@@ -278,10 +288,18 @@ pub(super) fn preserve_review_gate_candidate<H: RuntimeHost + ?Sized>(
 /// requeued run builds on a preserved candidate and times out again. The
 /// timeout bound is keyed on this tree: the reviewer's partial work changes
 /// the candidate tree on every timeout and must not renew the allowance.
-fn implementation_tree(workspace_path: &Path) -> Result<String, OrbitError> {
-    let mut commit = git_output(workspace_path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+fn implementation_tree(
+    process_env: &orbit_common::Env,
+    workspace_path: &Path,
+) -> Result<String, OrbitError> {
+    let mut commit = git_output(
+        process_env,
+        workspace_path,
+        &["rev-parse", "--verify", "HEAD^{commit}"],
+    )?;
     loop {
         let message = git_output_raw(
+            process_env,
             workspace_path,
             &["log", "-1", "--format=%B", "--end-of-options", &commit],
         )?;
@@ -290,6 +308,7 @@ fn implementation_tree(workspace_path: &Path) -> Result<String, OrbitError> {
             break;
         }
         let lineage = git_output(
+            process_env,
             workspace_path,
             &["rev-list", "--parents", "-n", "1", &commit],
         )?;
@@ -299,6 +318,7 @@ fn implementation_tree(workspace_path: &Path) -> Result<String, OrbitError> {
         }
     }
     git_output(
+        process_env,
         workspace_path,
         &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
     )
@@ -313,6 +333,7 @@ fn implementation_tree(workspace_path: &Path) -> Result<String, OrbitError> {
 /// preservation (or re-implementation onto the same head) still has to replace
 /// the published candidate.
 fn review_gate_preservation_push_input(
+    process_env: &orbit_common::Env,
     input: &Value,
     branch: &str,
     workspace_path: &Path,
@@ -323,7 +344,7 @@ fn review_gate_preservation_push_input(
         "workspace_path": workspace_path,
     });
     if let Some((head_before, expected_remote_sha)) =
-        review_gate_rewrite_lease(input, branch, workspace_path, local_sha)?
+        review_gate_rewrite_lease(process_env, input, branch, workspace_path, local_sha)?
     {
         push_input["rewrite_performed"] = json!(true);
         push_input["rewrite_head_before"] = json!(head_before);
@@ -333,6 +354,7 @@ fn review_gate_preservation_push_input(
 }
 
 fn review_gate_rewrite_lease(
+    process_env: &orbit_common::Env,
     input: &Value,
     branch: &str,
     workspace_path: &Path,
@@ -342,7 +364,7 @@ fn review_gate_rewrite_lease(
         .or_else(|| pipeline_checkpoint_string(input, "prepare_branch", "remote_sha"));
     let expected_remote_sha = match checkpointed_remote {
         Some(sha) => sha,
-        None => match remote_branch_sha(workspace_path, branch)? {
+        None => match remote_branch_sha(process_env, workspace_path, branch)? {
             Some(sha) => sha,
             None => return Ok(None),
         },

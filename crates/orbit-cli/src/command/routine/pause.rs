@@ -3,8 +3,8 @@ use std::path::Path;
 use crate::command::{CommandOut, Payload};
 use clap::Args;
 use orbit_cmd::registry_routines::routine_statuses;
-use orbit_core::OrbitError;
-use orbit_core::application::routines::pause_routine;
+use orbit_common::OrbitError;
+use orbit_core::app::routine::pause_routine;
 use serde_json::json;
 
 #[derive(Args)]
@@ -40,7 +40,12 @@ impl RoutinePauseArgs {
                 self.name
             )));
         }
-        let changed = pause_routine(global_root, &self.name, "human")?;
+        let changed = pause_routine(
+            orbit_core::app::workspace::store_opener(),
+            global_root,
+            &self.name,
+            "human",
+        )?;
         let text = if changed {
             format!(
                 "paused '{}' on this host (host-local; resume with `orbit routine resume {}`)",

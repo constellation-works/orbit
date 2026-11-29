@@ -22,7 +22,7 @@ enum SummaryFault {
 
 #[test]
 fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
-    if crate::application::tests::run_isolated_test(std::any::type_name_of_val(
+    if crate::application::tests::application::run_isolated_test(std::any::type_name_of_val(
         &held_and_unsuccessful_runs_finalize_despite_summary_store_faults,
     )) {
         return;
@@ -93,16 +93,17 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
                     run_id: run.run_id.clone(),
                     job_name: run.job_id.clone(),
                     success: false,
-                    pipeline,
                     evidence_hold: hold,
                     forge_hold: None,
                     child_cancelled: false,
+                    pipeline,
                     message: (!held).then(|| message.into()),
                     failure_code: None,
-                    parked: None,
                     events_emitted: 0,
+                    parked: None,
                 };
                 let database = orbit_config::resolved_audit_db_path(
+                    &orbit_common::Env::capture(),
                     &orbit_config::ConfigRoots::new(&global, &workspace),
                 )
                 .unwrap();
@@ -225,7 +226,7 @@ fn held_and_unsuccessful_runs_finalize_despite_summary_store_faults() {
 /// which no crate-root fixture can stand up.
 #[test]
 fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
-    if crate::application::tests::run_isolated_test(std::any::type_name_of_val(
+    if crate::application::tests::application::run_isolated_test(std::any::type_name_of_val(
         &a_claimed_leaf_provider_limit_holds_and_records_a_deferral,
     )) {
         return;
@@ -259,14 +260,14 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
                 run_id: run.run_id.clone(),
                 job_name: run.job_id.clone(),
                 success: false,
-                pipeline: json!({}),
                 evidence_hold: None,
                 forge_hold: None,
                 child_cancelled: false,
+                pipeline: json!({}),
                 message: Some(limit.into()),
                 failure_code: None,
-                parked: None,
                 events_emitted: 0,
+                parked: None,
             };
             let error = crate::OrbitError::Execution(limit.into());
             let outcome = if as_error { Err(&error) } else { Ok(&result) };
@@ -283,17 +284,19 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
 
             let stored = runtime.get_job_run_backend(&run.run_id).unwrap().unwrap();
             let case = format!("{job}, as_error={as_error}: {:?}", stored.steps);
-            let deferred = runtime
-                .audit_failure_incidents(&orbit_store::contracts::FailureIncidentQuery::default())
-                .unwrap()
-                .incidents
-                .into_iter()
-                .filter(|incident| {
-                    incident.surface == orbit_store::contracts::RUN_DEFERRED_SURFACE
-                        && incident.run_ids.contains(&run.run_id)
-                })
-                .map(|incident| incident.class)
-                .collect::<Vec<_>>();
+            let deferred = crate::app::audit::audit_failure_incidents(
+                &runtime,
+                &orbit_store::contract::FailureIncidentQuery::default(),
+            )
+            .unwrap()
+            .incidents
+            .into_iter()
+            .filter(|incident| {
+                incident.surface == orbit_store::contract::RUN_DEFERRED_SURFACE
+                    && incident.run_ids.contains(&run.run_id)
+            })
+            .map(|incident| incident.class)
+            .collect::<Vec<_>>();
             assert_eq!(stored.state, JobRunState::Held, "{case}");
             let step = stored.steps.last().expect("held diagnostic step");
             assert_eq!(step.error_code.as_deref(), Some("provider_limit"), "{case}");
@@ -309,7 +312,7 @@ fn a_claimed_leaf_provider_limit_holds_and_records_a_deferral() {
             );
             assert_eq!(
                 deferred,
-                [orbit_store::contracts::FailureClass::Deferred],
+                [orbit_store::contract::FailureClass::Deferred],
                 "{case}"
             );
         }
@@ -324,7 +327,7 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
 
     use super::super::exec::audit_terminal_outcome;
 
-    if crate::application::tests::run_isolated_test(std::any::type_name_of_val(
+    if crate::application::tests::application::run_isolated_test(std::any::type_name_of_val(
         &code_only_hold_is_audited_held_and_finalizes_held,
     )) {
         return;
@@ -383,14 +386,14 @@ fn code_only_hold_is_audited_held_and_finalizes_held() {
         run_id: run.run_id.clone(),
         job_name: run.job_id.clone(),
         success: false,
-        pipeline: json!({}),
         evidence_hold: None,
         forge_hold: None,
         child_cancelled: false,
+        pipeline: json!({}),
         message: Some(message.into()),
         failure_code: Some(StepFailureCode::OwnerSignoffRequired),
-        parked: None,
         events_emitted: 0,
+        parked: None,
     };
     runtime
         .finalize_v2_pipeline_run(
@@ -411,7 +414,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
     use orbit_engine::V2AuditWriter;
     use orbit_types::workflow::activity_job::V2AuditEventKind;
 
-    if crate::application::tests::run_isolated_test(std::any::type_name_of_val(
+    if crate::application::tests::application::run_isolated_test(std::any::type_name_of_val(
         &detached_worker_persists_unrecognized_audit_step_outcomes_as_failed,
     )) {
         return;
@@ -442,7 +445,7 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         .unwrap();
     let writer = V2AuditWriter::with_disk_sinks(
         &runtime.paths().audit_dir,
-        runtime.v2_audit_store().unwrap(),
+        runtime.stores().host_store().clone(),
         runtime.workspace_id().unwrap(),
         &run.run_id,
         "fixture",
@@ -477,14 +480,14 @@ fn detached_worker_persists_unrecognized_audit_step_outcomes_as_failed() {
         run_id: run.run_id.clone(),
         job_name: run.job_id.clone(),
         success: true,
-        pipeline: json!({}),
         evidence_hold: None,
         forge_hold: None,
         child_cancelled: false,
+        pipeline: json!({}),
         message: None,
         failure_code: None,
-        parked: None,
         events_emitted: 0,
+        parked: None,
     };
     runtime
         .finalize_v2_pipeline_run(

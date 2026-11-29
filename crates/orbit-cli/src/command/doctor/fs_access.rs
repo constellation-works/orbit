@@ -1,9 +1,8 @@
 use clap::Args;
-use orbit_core::{OrbitError, OrbitRuntime};
-use orbit_types::policy::{DEFAULT_POLICY_NAME, FsOperation};
-use serde_json::json;
+use orbit_core::Core;
+use orbit_core::app::doctor::{Command, exec};
 
-use crate::command::{CommandOut, Payload};
+use crate::command::CommandOut;
 
 #[derive(Args)]
 pub struct FsAccessArgs {
@@ -15,35 +14,13 @@ pub struct FsAccessArgs {
 
 /// `orbit doctor fs-access`: the active policy's read and modify verdicts for
 /// one path under one fsProfile, without running anything.
-pub(super) fn fs_access(runtime: &OrbitRuntime, profile: &str, path: &str) -> CommandOut {
-    let def = runtime
-        .get_policy_def(DEFAULT_POLICY_NAME)?
-        .ok_or_else(|| {
-            OrbitError::InvalidInput(format!("policy not found: {DEFAULT_POLICY_NAME}"))
-        })?;
-    let read = def.check_path(profile, FsOperation::Read, path)?;
-    let modify = def.check_path(profile, FsOperation::Modify, path)?;
-
-    let doc = json!({
-        "policy": DEFAULT_POLICY_NAME,
-        "profile": profile,
-        "path": path,
-        "read": {
-            "allowed": read.allowed,
-            "matched_rule": read.matched_rule,
+pub(super) fn fs_access(core: &Core, profile: String, path: String) -> CommandOut {
+    let outcome = exec(
+        core,
+        Command::FsAccess {
+            profile: profile.clone(),
+            path: path.clone(),
         },
-        "modify": {
-            "allowed": modify.allowed,
-            "matched_rule": modify.matched_rule,
-        },
-    });
-    let verdict = |allowed: bool| if allowed { "allowed" } else { "denied" };
-    let text = format!(
-        "Policy:  {DEFAULT_POLICY_NAME}\nProfile: {profile}\nPath:    {path}\nread:    {} ({})\nmodify:  {} ({})",
-        verdict(read.allowed),
-        read.matched_rule,
-        verdict(modify.allowed),
-        modify.matched_rule
-    );
-    Ok(Payload::detail(doc, text).into())
+    )?;
+    Ok(crate::output::doctor::fs_access_payload(&profile, &path, outcome).into())
 }

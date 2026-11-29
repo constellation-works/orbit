@@ -6,7 +6,8 @@ import {
   el, forecastView, forecastCard, pinnedInfoHint, forecastMoreSection, reportsReviewMode,
 } from './forecast-shared.js';
 import {
-  forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastUnavailableInfo, num, recordedPoolsContainGaps,
+  forecastBaselineFigures, forecastBoundedGap, forecastCount, forecastUnavailableInfo, formatForecastHours, formatForecastQuantileRange, formatForecastTokens, formatForecastUsd,
+  hasUnsupportedReturnTail, num, quantilePair, recordedPoolsContainGaps,
   regressionGapReasonPhrase, regressionHistoryIsAbsent,
 } from './forecast-summary.js';
 import * as forecastSummary from './forecast-summary.js';
@@ -25,12 +26,35 @@ function proposedForecastUnavailable() {
   return forecastUnavailableInfo(approved, { coverage });
 }
 
+// The tasks the simulation drew, which excludes held work. The subset's count
+// includes held tasks (they carry spend) but they never enter the drain, so
+// they are taken out. Null when the payload cannot show the count.
+function simulatedTaskCount(forecast) {
+  const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
+  const tasks = count(forecast?.tasks);
+  const drainTasks = count(forecast?.drain_tasks);
+  const subset = forecast?.schedulable_subset;
+  if (subset == null) return drainTasks ?? tasks;
+  const subsetTasks = count(subset.tasks);
+  if (subsetTasks == null || tasks == null || drainTasks == null) return null;
+  const held = tasks - drainTasks;
+  return held < 0 ? null : count(subsetTasks - held);
+}
+
 function boundedGapCheckHint(forecast) {
   const gap = forecastBoundedGap(forecast);
-  if (gap) return gap.detail;
+  const population = "This count does not say which tasks entered the simulation or supplied its estimates.";
+  if (gap) {
+    const hasSubset = forecast?.schedulable_subset != null;
+    const simulationTasks = simulatedTaskCount(forecast);
+    const scope = hasSubset
+      ? simulationTasks == null ? "In the simulated subset" : `In the ${simulationTasks}-task simulated subset`
+      : simulationTasks == null ? "In the simulation" : `In the ${simulationTasks}-task simulation`;
+    return `${population} ${scope}, ${gap.detail}`;
+  }
   const maxShare = num(forecast?.regression_rework?.support?.max_bounded_gap_share ?? forecastView.payload.inputs?.regression_rework?.max_bounded_gap_share);
   const cap = maxShare != null ? `up to ${Math.round(maxShare * 100)}%` : "bounded";
-  return `Tasks whose regression pool holds ${cap} unmeasured fix observations and still has enough measured bundles to report adjusted totals. Measured bundles stand in for unmeasured fixes.`;
+  return `${population} Tasks whose regression pool holds ${cap} unmeasured fix observations and still has enough measured bundles to report adjusted totals. Measured bundles stand in for unmeasured fixes.`;
 }
 
 // Every coverage check as [key, label, count, definition]: the groups show the
@@ -67,7 +91,7 @@ function coverageItems() {
       ? "Tasks whose pool has no regression history, so regression follow-up cannot be estimated. The pre-regression baseline excludes that follow-up work."
       : "Tasks whose regression follow-up cannot be estimated from recorded fix history. This is why the adjusted forecast may be unavailable; the pre-regression baseline excludes that follow-up work.";
   const boundedItem = Object.prototype.hasOwnProperty.call(coverage, "regression_history_bounded") ? [
-    ["regression_history_bounded", "Bounded regression gaps", coverage.regression_history_bounded, boundedGapCheckHint(forecastView.payload.forecast)],
+    ["regression_history_bounded", "Backlog-wide bounded regression gaps", coverage.regression_history_bounded, boundedGapCheckHint(forecastView.payload.forecast)],
   ] : [];
   const regressionItems = ["regression_history_missing", "risk_unestimated", "regression_history_thin"].some((key) => Object.prototype.hasOwnProperty.call(coverage, key)) ? [
     ["regression_history_missing", historyLabel, coverage.regression_history_missing, historyHint],
@@ -95,7 +119,7 @@ function coverageItems() {
     ["outcome_fallbacks", "Attempt-outcome fallbacks", coverage.outcome_fallbacks, `Fewer than ${min} recorded attempts of the same complexity, crew pool and review mode: outcomes sampled from a wider pool.`],
     ["outcome_no_history", "No attempt history", coverage.outcome_no_history, "No recorded attempt to sample: every first attempt is assumed to deliver."],
     ["return_unsupported", "No return history", coverage.return_unsupported, "Blocked, with no recorded wait to draw a return from. Left out of the full totals."],
-    ["return_tail_unsupported", "Unknown return tail", coverage.return_tail_unsupported, "Recorded waits run out before 90 days: a draw past the last one counts as no return."],
+    ["return_tail_unsupported", "Unknown return tail", coverage.return_tail_unsupported, "Recorded waits run out before the task's wait age (or before 90 days) across every fallback pool: a blocked task past all recorded return history is left out of the full totals."],
     ["phase_age_unknown", "Unknown elapsed time", coverage.phase_age_unknown, "Running or blocked, but the history does not say since when: treated as just started."],
     ["arrivals_missing_tokens", "Arrival history: missing tokens", arrivals.missing_tokens, "Deliveries missing normalized tokens across the full history lookback."],
     ["arrivals_missing_usd", "Arrival history: missing cost", arrivals.missing_usd, "Deliveries missing provider cost across the full history lookback."],
@@ -180,6 +204,28 @@ export function otherChecksClearText() {
   return open ? `${clear} other check${clear === 1 ? "" : "s"} clear` : `All ${total} checks clear`;
 }
 
+// Full totals withheld with no unavailable object: the schedulable subset names
+// the tasks that cannot be scheduled, and any figures it holds are labelled as a
+// subset estimate. A gap with no named reason reads unknown, never as standing totals.
+function withheldTotalsSentence(forecast) {
+  if (num(forecast.tasks) === 0) return null;
+  const subset = forecast.schedulable_subset;
+  const excluded = subset && typeof subset === "object" ? forecastCount(subset.of) - forecastCount(subset.tasks) : 0;
+  if (excluded > 0) {
+    const lead = `Full totals are withheld because ${excluded} task${excluded === 1 ? "" : "s"} cannot be scheduled.`;
+    const figures = [
+      quantilePair(subset.time_to_drain_hours) ? `drain ${formatForecastQuantileRange(subset.time_to_drain_hours, formatForecastHours)}` : null,
+      quantilePair(subset.usd) ? `cost ${formatForecastQuantileRange(subset.usd, formatForecastUsd)}` : null,
+      quantilePair(subset.tokens) ? `tokens ${formatForecastQuantileRange(subset.tokens, formatForecastTokens)}` : null,
+    ].filter(Boolean);
+    if (!figures.length) return lead;
+    return `${lead} The ${subset.tasks} schedulable task${subset.tasks === 1 ? "" : "s"} have a subset estimate, not a full total: ${figures.join(", ")} (p50 – p90).`;
+  }
+  if (hasUnsupportedReturnTail(forecast, forecastView.payload.coverage)) return "A blocked task has an unsupported return tail, so full totals are withheld.";
+  if (forecastCount(forecastView.payload.coverage?.no_history) > 0) return "Some tasks have no delivery history, so full totals are unknown.";
+  return "The full totals are unknown: the forecast did not report why.";
+}
+
 // One sentence: where the figures stand and why, from the live reasons.
 function gapsSentence() {
   const forecast = forecastView.payload.forecast || {};
@@ -191,7 +237,12 @@ function gapsSentence() {
   }
   const open = openCoverageCount();
   const approved = proposedForecastUnavailable();
-  if (approved) return `The current backlog's totals stand. With proposed work approved: ${approved.label}.`;
+  const approvedClause = approved ? `With proposed work approved: ${approved.label}.` : "";
+  if (!quantilePair(forecast.time_to_drain_hours)) {
+    const withheld = withheldTotalsSentence(forecast);
+    if (withheld) return [withheld, approvedClause].filter(Boolean).join(" ");
+  }
+  if (approved) return `The current backlog's totals stand. ${approvedClause}`;
   if (!open) return gapsClearNote();
   return `The totals stand, with ${open} coverage check${open === 1 ? "" : "s"} reporting gaps.`;
 }

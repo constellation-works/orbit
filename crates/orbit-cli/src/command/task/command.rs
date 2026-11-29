@@ -1,10 +1,10 @@
 use crate::command::locks::LocksContentionArgs;
 use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 use orbit_common::governance::task::{TASK, TaskVerb};
-use orbit_core::OrbitRuntime;
 
 use super::super::operation_args::Invocation;
-use crate::command::{CommandOut, Execute};
+use crate::command::operation::DispatchContext;
+use crate::command::{CommandOut, ExecuteCore};
 
 use super::archive::TaskArchiveArgs;
 use super::export::TaskExportArgs;
@@ -34,9 +34,11 @@ pub struct TaskCommand {
     pub command: TaskSubcommand,
 }
 
-impl Execute for TaskCommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        self.command.execute(runtime)
+impl TaskCommand {
+    /// Run the command. Every subcommand but lock contention, which has no
+    /// app yet, runs through the task app's `exec`.
+    pub(crate) fn execute_in(self, context: &DispatchContext<'_>) -> CommandOut {
+        self.command.execute_in(context)
     }
 }
 
@@ -66,18 +68,18 @@ pub enum TaskSubcommand {
     Reindex(TaskReindexArgs),
 }
 
-impl Execute for TaskSubcommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl TaskSubcommand {
+    fn execute_in(self, context: &DispatchContext<'_>) -> CommandOut {
         match self {
-            TaskSubcommand::Archive(args) => args.execute(runtime),
-            TaskSubcommand::Operation(invocation) => invocation.execute(runtime),
-            TaskSubcommand::Flow(args) => args.execute(runtime),
-            TaskSubcommand::RecheckBlocked(args) => args.execute(runtime),
-            TaskSubcommand::SettleMerged(args) => args.execute(runtime),
-            TaskSubcommand::Export(args) => args.execute(runtime),
-            TaskSubcommand::Import(args) => args.execute(runtime),
-            TaskSubcommand::Publication(command) => command.execute(runtime),
-            TaskSubcommand::Reindex(args) => args.execute(runtime),
+            TaskSubcommand::Archive(args) => ExecuteCore::execute(args, context.core()?),
+            TaskSubcommand::Operation(invocation) => invocation.execute_in(context),
+            TaskSubcommand::Flow(args) => ExecuteCore::execute(args, context.core()?),
+            TaskSubcommand::RecheckBlocked(args) => ExecuteCore::execute(args, context.core()?),
+            TaskSubcommand::SettleMerged(args) => ExecuteCore::execute(args, context.core()?),
+            TaskSubcommand::Export(args) => ExecuteCore::execute(args, context.core()?),
+            TaskSubcommand::Import(args) => ExecuteCore::execute(args, context.core()?),
+            TaskSubcommand::Publication(command) => ExecuteCore::execute(command, context.core()?),
+            TaskSubcommand::Reindex(args) => ExecuteCore::execute(args, context.core()?),
         }
     }
 }
@@ -129,11 +131,11 @@ impl FromArgMatches for TaskInvocation {
     }
 }
 
-impl Execute for TaskInvocation {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl TaskInvocation {
+    fn execute_in(self, context: &DispatchContext<'_>) -> CommandOut {
         match self {
-            Self::Registry(invocation) => super::operation::execute(invocation, runtime),
-            Self::Contention(args) => args.execute(runtime),
+            Self::Registry(invocation) => super::operation::execute(invocation, context),
+            Self::Contention(args) => ExecuteCore::execute(args, context.core()?),
         }
     }
 }

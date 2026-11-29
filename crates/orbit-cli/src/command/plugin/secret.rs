@@ -8,13 +8,13 @@
 use std::io::Read;
 
 use clap::{Args, Subcommand};
-use orbit_core::adapter::command::{
-    MAX_PLUGIN_SECRET_BYTES, PluginSecretStatus, PluginSecretValue,
-};
-use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_common::OrbitError;
+use orbit_core::Core;
+use orbit_core::app::plugin::{Command, Outcome, exec};
+use orbit_core::app::plugin::{MAX_PLUGIN_SECRET_BYTES, PluginSecretStatus, PluginSecretValue};
 use serde_json::json;
 
-use crate::command::{CommandOut, Execute, Payload};
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct PluginSecretCommand {
@@ -22,12 +22,12 @@ pub struct PluginSecretCommand {
     pub command: PluginSecretSubcommand,
 }
 
-impl Execute for PluginSecretCommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl ExecuteCore for PluginSecretCommand {
+    fn execute(self, core: &Core) -> CommandOut {
         match self.command {
-            PluginSecretSubcommand::Set(args) => args.execute(runtime),
-            PluginSecretSubcommand::List(args) => args.execute(runtime),
-            PluginSecretSubcommand::Rm(args) => args.execute(runtime),
+            PluginSecretSubcommand::Set(args) => args.execute(core),
+            PluginSecretSubcommand::List(args) => args.execute(core),
+            PluginSecretSubcommand::Rm(args) => args.execute(core),
         }
     }
 }
@@ -71,23 +71,100 @@ pub struct PluginSecretSetArgs {
     pub rejected: Vec<String>,
 }
 
-impl Execute for PluginSecretSetArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        if !self.rejected.is_empty() {
-            return Err(OrbitError::InvalidInput(format!(
-                "a secret value is never taken from the command line, where other processes and \
-                 shell history can read it; pipe it on stdin (`orbit plugin secret set {} {} < \
-                 file`) or run the command in a terminal to be prompted",
-                self.plugin, self.name
-            )));
-        }
-        // Before the prompt: a value typed into a sandbox that cannot store it
-        // would only be thrown away.
-        runtime.ensure_plugin_state_visible()?;
-        let value = read_secret_value(&self.plugin, &self.name)?;
-        let status = runtime.set_plugin_secret(&self.plugin, &self.name, &value)?;
+impl ExecuteCore for PluginSecretSetArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        let Outcome::SecretSet(status) = exec(
+            core,
+            Command::SetSecret {
+                read: &|| read_secret_value(&self.plugin, &self.name),
+                plugin: self.plugin.clone(),
+                name: self.name.clone(),
+                trailing_args: !self.rejected.is_empty(),
+            },
+        )?
+        else {
+            unreachable!("plugin command returned an unrelated outcome");
+        };
         let text = format!("Set secret '{}' for plugin '{}'.", status.name, self.plugin);
         Ok(Payload::detail(secret_record(&self.plugin, &status), text).into())
+    }
+}
+
+#[derive(Args)]
+pub struct PluginSecretListArgs {
+    /// Plugin namespace
+    pub plugin: String,
+}
+
+impl ExecuteCore for PluginSecretListArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        use crate::output::common::table::{Column, Table};
+        use comfy_table::Cell;
+
+        let Outcome::SecretsListed(secrets) =
+            exec(core, Command::ListSecrets(self.plugin.clone()))?
+        else {
+            unreachable!("plugin command returned an unrelated outcome");
+        };
+        let mut table = Table::new(vec![
+            Column::new("SECRET").fixed(),
+            Column::new("STATE").fixed(),
+            Column::new("UPDATED").fixed(),
+            Column::new("DESCRIPTION"),
+        ])
+        .empty_message("this plugin declares no secrets");
+        for secret in &secrets {
+            table.add_row(vec![
+                Cell::new(&secret.name),
+                Cell::new(secret_state(secret)),
+                Cell::new(secret.updated_at.as_deref().unwrap_or("-")),
+                Cell::new(&secret.description),
+            ]);
+        }
+        let records = secrets
+            .iter()
+            .map(|secret| secret_record(&self.plugin, secret))
+            .collect::<Vec<_>>();
+        Ok(Payload::list(records, table).into())
+    }
+}
+
+#[derive(Args)]
+pub struct PluginSecretRmArgs {
+    /// Plugin namespace
+    pub plugin: String,
+    /// Secret name
+    pub name: String,
+}
+
+impl ExecuteCore for PluginSecretRmArgs {
+    fn execute(self, core: &Core) -> CommandOut {
+        let Outcome::SecretRemoved(removed) = exec(
+            core,
+            Command::RemoveSecret {
+                plugin: self.plugin.clone(),
+                name: self.name.clone(),
+            },
+        )?
+        else {
+            unreachable!("plugin command returned an unrelated outcome");
+        };
+        let text = if removed {
+            format!(
+                "Removed secret '{}' from plugin '{}'.",
+                self.name, self.plugin
+            )
+        } else {
+            format!(
+                "Plugin '{}' has no secret '{}' set; nothing was removed.",
+                self.plugin, self.name
+            )
+        };
+        Ok(Payload::detail(
+            json!({ "plugin": self.plugin, "name": self.name, "removed": removed }),
+            text,
+        )
+        .into())
     }
 }
 
@@ -95,7 +172,7 @@ impl Execute for PluginSecretSetArgs {
 /// terminal. One trailing newline is dropped: `echo token |` and a typed
 /// line both end with one that is not part of the value.
 fn read_secret_value(plugin: &str, name: &str) -> Result<PluginSecretValue, OrbitError> {
-    let mut raw = if crate::output::sink::stdin_is_terminal() {
+    let mut raw = if crate::output::common::sink::stdin_is_terminal() {
         prompt_without_echo(&format!("Value for {plugin} secret '{name}': "))?
     } else {
         let mut raw = String::new();
@@ -146,7 +223,7 @@ fn prompt_without_echo(prompt: &str) -> Result<String, OrbitError> {
             std::io::Error::last_os_error()
         )));
     }
-    let mut stderr = std::io::stderr();
+    let mut stderr = crate::output::common::sink::stderr();
     let _ = write!(stderr, "{prompt}");
     let _ = stderr.flush();
     let mut line = String::new();
@@ -162,41 +239,6 @@ fn prompt_without_echo(_prompt: &str) -> Result<String, OrbitError> {
     Err(OrbitError::InvalidInput(
         "this platform has no no-echo prompt; pipe the secret on stdin".to_string(),
     ))
-}
-
-#[derive(Args)]
-pub struct PluginSecretListArgs {
-    /// Plugin namespace
-    pub plugin: String,
-}
-
-impl Execute for PluginSecretListArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        use crate::output::table::{Column, Table};
-        use comfy_table::Cell;
-
-        let secrets = runtime.list_plugin_secrets(&self.plugin)?;
-        let mut table = Table::new(vec![
-            Column::new("SECRET").fixed(),
-            Column::new("STATE").fixed(),
-            Column::new("UPDATED").fixed(),
-            Column::new("DESCRIPTION"),
-        ])
-        .empty_message("this plugin declares no secrets");
-        for secret in &secrets {
-            table.add_row(vec![
-                Cell::new(&secret.name),
-                Cell::new(secret_state(secret)),
-                Cell::new(secret.updated_at.as_deref().unwrap_or("-")),
-                Cell::new(&secret.description),
-            ]);
-        }
-        let records = secrets
-            .iter()
-            .map(|secret| secret_record(&self.plugin, secret))
-            .collect::<Vec<_>>();
-        Ok(Payload::list(records, table).into())
-    }
 }
 
 fn secret_state(secret: &PluginSecretStatus) -> &'static str {
@@ -217,34 +259,4 @@ fn secret_record(plugin: &str, secret: &PluginSecretStatus) -> serde_json::Value
         "set": secret.set,
         "updated_at": secret.updated_at,
     })
-}
-
-#[derive(Args)]
-pub struct PluginSecretRmArgs {
-    /// Plugin namespace
-    pub plugin: String,
-    /// Secret name
-    pub name: String,
-}
-
-impl Execute for PluginSecretRmArgs {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        let removed = runtime.remove_plugin_secret(&self.plugin, &self.name)?;
-        let text = if removed {
-            format!(
-                "Removed secret '{}' from plugin '{}'.",
-                self.name, self.plugin
-            )
-        } else {
-            format!(
-                "Plugin '{}' has no secret '{}' set; nothing was removed.",
-                self.plugin, self.name
-            )
-        };
-        Ok(Payload::detail(
-            json!({ "plugin": self.plugin, "name": self.name, "removed": removed }),
-            text,
-        )
-        .into())
-    }
 }

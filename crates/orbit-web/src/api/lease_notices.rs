@@ -4,6 +4,15 @@
 //! page loop, [`follow_notice_pages`], runs in Orbit Web for both: for its own
 //! streams, and on the intake socket for the listener's.
 
+use axum::body::Body;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use futures_core::Stream;
+use orbit_common::OrbitError;
+use orbit_core::app::lease::{self, Command, LeaseNoticeFeed, Outcome};
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
@@ -11,16 +20,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
-
-use axum::body::Body;
-use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{IntoResponse, Response};
-use futures_core::Stream;
-use orbit_core::runtime::task::locks::lease;
-use orbit_core::{OrbitError, OrbitRuntime};
-use serde::Deserialize;
-use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
 
 use super::leases::{
@@ -37,10 +36,6 @@ const EMPTY_PAGE_WAIT: Duration = Duration::from_secs(1);
 /// Orbit Web's own concurrent notice streams. The listener's streams are
 /// bounded by its own limits instead.
 const DASHBOARD_STREAMS: usize = 8;
-
-pub(super) fn request_shutdown() {
-    SHUTTING_DOWN.store(true, Ordering::Relaxed);
-}
 
 #[derive(Default, Deserialize)]
 pub(super) struct LeaseNoticeQuery {
@@ -60,6 +55,29 @@ impl LeaseNoticeQuery {
         }
         input
     }
+}
+
+struct LeaseNoticeFrames {
+    first: Option<Value>,
+    pages: LeaseNoticePages,
+}
+
+impl Stream for LeaseNoticeFrames {
+    type Item = Result<String, Infallible>;
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(page) = self.first.take() {
+            return Poll::Ready(Some(Ok(notice_page_frames(&page))));
+        }
+        // An error mid-stream ends it; the client resumes from its last id.
+        self.pages.poll_recv(cx).map(|page| match page {
+            Some(Ok(page)) => Some(Ok(notice_page_frames(&page))),
+            Some(Err(_)) | None => None,
+        })
+    }
+}
+
+pub(super) fn request_shutdown() {
+    SHUTTING_DOWN.store(true, Ordering::Relaxed);
 }
 
 pub(super) async fn get_lease_notices(
@@ -144,16 +162,17 @@ pub(super) fn open_runtime_notice_stream(
                 .into_response(),
         ));
     };
-    let runtime = backend.lease_runtime(caller, false)?;
-    let first =
-        lease::notices(&runtime, input.clone()).map_err(|e| Box::new(map_runtime_error(e)))?;
+    let runtime = backend.lease_core(caller)?;
+    let (first, feed) = lease::exec(&runtime, Command::NoticeFeed(input.clone()))
+        .and_then(Outcome::into_notice_feed)
+        .map_err(|error| Box::new(map_runtime_error(error)))?;
     let (pages, receiver) = mpsc::channel(4);
     tokio::spawn(async move {
         let _permit = permit;
         follow_notice_pages(
             first,
             input,
-            |input| read_runtime_page(Arc::clone(&runtime), input),
+            |input| read_runtime_page(feed.clone(), input["after"].clone()),
             pages,
         )
         .await;
@@ -161,8 +180,8 @@ pub(super) fn open_runtime_notice_stream(
     Ok(receiver)
 }
 
-async fn read_runtime_page(runtime: Arc<OrbitRuntime>, input: Value) -> LeaseBackendResult {
-    match tokio::task::spawn_blocking(move || lease::notices(&runtime, input)).await {
+async fn read_runtime_page(feed: LeaseNoticeFeed, cursor: Value) -> LeaseBackendResult {
+    match tokio::task::spawn_blocking(move || feed.after(cursor)).await {
         Ok(Ok(page)) => Ok(page),
         Ok(Err(error)) => Err(Box::new(map_runtime_error(error))),
         Err(error) => Err(Box::new(server_error(OrbitError::Execution(format!(
@@ -239,23 +258,4 @@ fn notice_page_frames(page: &Value) -> String {
         .iter()
         .map(|notice| format!("id: {}\ndata: {notice}\n\n", notice["seq"]))
         .collect()
-}
-
-struct LeaseNoticeFrames {
-    first: Option<Value>,
-    pages: LeaseNoticePages,
-}
-
-impl Stream for LeaseNoticeFrames {
-    type Item = Result<String, Infallible>;
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        if let Some(page) = self.first.take() {
-            return Poll::Ready(Some(Ok(notice_page_frames(&page))));
-        }
-        // An error mid-stream ends it; the client resumes from its last id.
-        self.pages.poll_recv(cx).map(|page| match page {
-            Some(Ok(page)) => Some(Ok(notice_page_frames(&page))),
-            Some(Err(_)) | None => None,
-        })
-    }
 }

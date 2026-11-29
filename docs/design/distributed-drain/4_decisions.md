@@ -1,7 +1,8 @@
 ---
 title: Distributed Drain — Decisions
 owner: claude
-last_updated: 2026-11-16
+created_date: 2026-09-18
+updated_date: 2026-11-16
 last_validated: 2026-10-28
 status: Draft
 feature: distributed-drain
@@ -214,7 +215,7 @@ top-tier crew*, read by crew selection and ignored by admission.
 ## Blocked tasks wait for a reader, not a classifier
 
 **Recorded:** 2026-09 · [ORB-12488]
-**Code anchors:** `crates/orbit-core/src/application/automation/incidents.rs`, `crates/orbit-core/src/application/task/final_recovery.rs::apply_final_recovery`, `crates/orbit-core/assets/jobs/blocked_task_recovery_pipeline.yaml`
+**Code anchors:** `crates/orbit-core/src/app/automation/incidents.rs`, `crates/orbit-core/src/application/task/final_recovery.rs::apply_final_recovery`, `crates/orbit-core/assets/jobs/blocked_task_recovery_pipeline.yaml`
 
 ### Context
 
@@ -272,7 +273,7 @@ No heartbeat or automatic reclamation is introduced. Age and TTL support inspect
 ## Owner ordering does not require a materialized queue
 
 **Recorded:** 2026-09 · design-review revision of the contract authored by [ORB-12488].
-**Code anchors:** `crates/orbit-core/src/application/admission/backlog_exclusion/ordering.rs::sort_tasks_for_automatic_dispatch`
+**Code anchors:** `crates/orbit-core/src/unit/admission/backlog_exclusion/ordering.rs::sort_tasks_for_automatic_dispatch`
 
 ### Context
 
@@ -325,7 +326,7 @@ unvalidated rebase.
 **Superseded by:** [Ship sweep remains an admission entry point](#ship-sweep-remains-an-admission-entry-point). The original decision below is retained as history.
 
 **Recorded:** 2026-09 · Daniel requested retirement during revision of the design authored by [ORB-12488].
-**Code anchors:** `crates/orbit-core/assets/routines/ship_sweep.yaml`, `crates/orbit-core/assets/jobs/workspace_ship_pipeline.yaml`, `crates/orbit-core/src/application/routines/`
+**Code anchors:** `crates/orbit-core/assets/routines/ship_sweep.yaml`, `crates/orbit-core/assets/jobs/workspace_ship_pipeline.yaml`, `crates/orbit-core/src/app/routine/`
 
 ### Context
 
@@ -374,7 +375,7 @@ whether a sweep or drain is running.
 
 **Recorded:** 2026-09 · Daniel narrowed v1 after review of the contract authored by [ORB-12488].
 **Superseded by:** [A claimed leaf runs the before-PR review its claim captured](#a-claimed-leaf-runs-the-before-pr-review-its-claim-captured)
-**Code anchors:** `crates/orbit-core/src/application/review/gate/`, `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`
+**Code anchors:** `crates/orbit-core/src/app/review/gate/`, `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`
 
 ### Context
 
@@ -406,11 +407,11 @@ handoff state; completion still requires explicit authorization and verified lan
 
 **Recorded:** 2026-10-04 · [ORB-13908], at Daniel's direction to run the [ORB-13989] reviewer model
 on claimed leaves, gated on the `review.before_pr` the claim captured ([ORB-13992], [ORB-13895]).
-**Code anchors:** `crates/orbit-store/src/repository/task/coordination/admission/refusal.rs::admission_refusal`,
-`crates/orbit-store/src/driver/sqlite/job_run_store/pull.rs` (`CreateLeaf`, `claim_review_admission`),
-`crates/orbit-core/src/application/review/gate/context.rs::claimed_leaf_claim`,
-`crates/orbit-core/src/application/review/gate/settle.rs::handoff_evidence`,
-`crates/orbit-core/src/application/pull_drain/refill/owner.rs::reviewer_refusal`,
+**Code anchors:** `crates/orbit-store/src/boundary/coordination/admission/refusal.rs::admission_refusal`,
+`crates/orbit-runtime/src/stored/job_runs/pull.rs` (`claimed_leaf`, `claim_review_admission`),
+`crates/orbit-core/src/app/review/gate/context.rs::claimed_leaf_claim`,
+`crates/orbit-core/src/app/review/gate/settle/output.rs::handoff_evidence`,
+`crates/orbit-core/src/unit/pull_drain/refill/owner.rs::reviewer_refusal`,
 `crates/orbit-core/assets/jobs/task_claimed_pr_pipeline.yaml`
 
 ### Context
@@ -497,7 +498,7 @@ context remains a pre-admission diagnostic requiring operator correction, not a 
 the caller-authorization removal shipped in [ORB-12564]; applied to the code by [ORB-12495].
 **Code anchors:** `crates/orbit-mcp/src/remote/identity.rs::mcp_server_identity`,
 `crates/orbit-mcp/src/remote/proxy.rs::remote_serve_command`,
-`crates/orbit-core/src/application/distributed/contract.rs`
+`crates/orbit-core/src/unit/distributed/contract.rs`
 
 ### Context
 
@@ -537,8 +538,8 @@ ACL: an owner operator retains cross-attempt receipt inspection and deliberate r
 ## An owner completion policy lands accepted handoffs without per-task approval
 
 **Recorded:** 2026-09-27 · [ORB-13637], after the first live follower drain [ORB-13625].
-**Code anchors:** `crates/orbit-store/src/repository/task/coordination/handoff/accept.rs::accept_typed_handoff`,
-`crates/orbit-core/src/application/distributed/contract.rs::owner_completion_authority`,
+**Code anchors:** `crates/orbit-store/src/boundary/coordination/handoff/accept.rs::accept_typed_handoff`,
+`crates/orbit-core/src/unit/distributed/contract.rs::owner_completion_authority`,
 `crates/orbit-config/src/registry/settings/table.rs` (`workflow.distributed_completion`)
 
 ### Context
@@ -639,9 +640,9 @@ removing it, and it cannot stop the owner's own drain binding an id a follower a
 **Recorded:** 2026-09-28 · [ORB-13663], after the Mac follower's drain `jrun-20260928-0242-t1`
 was cancelled at 04:14Z and its six live leaves finished with four handoffs recorded but
 undelivered, two failures recorded nowhere, and every owner claim left `running`.
-**Code anchors:** `crates/orbit-core/src/application/pull_drain/settle.rs`
-(`OrbitRuntime::best_effort_settle_terminal_claimed_leaf`, `OrbitRuntime::settle_pending_pulls`),
-`crates/orbit-core/src/application/pull_drain/drain/settlement.rs::PullDrain::carry_settlement`,
+**Code anchors:** `crates/orbit-core/src/unit/pull_drain/settle.rs`
+(`best_effort_settle_terminal_claimed_leaf`, `settle_pending_pulls`),
+`crates/orbit-core/src/unit/pull_drain/drain/settlement.rs::PullDrain::carry_settlement`,
 `crates/orbit-core/src/runtime/task/reservation_cleanup.rs::finalize_job_run_with_cleanup_after_prior_read`,
 `crates/orbit-core/src/application/job/run/actions.rs::cancel_job_run_with_reason`
 
@@ -708,7 +709,7 @@ is off on the Mac by design.
 ## No-diff-expected work does not hold context locks
 
 **Recorded:** 2026-10-06 · [ORB-14247]
-**Paths:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-core/src/application/admission/backlog_exclusion/`, `crates/orbit-engine/src/executor/automation/vcs/commit/actions.rs`
+**Paths:** `crates/orbit-core/src/runtime/task/locks/`, `crates/orbit-core/src/unit/admission/backlog_exclusion/`, `crates/orbit-engine/src/executor/automation/vcs/commit/actions.rs`
 
 ### Context
 
@@ -735,7 +736,7 @@ An unexpected diff is committed. `git_commit` treats a non-empty stage as a norm
 ## Admission prefers work only the requesting executor can run
 
 **Recorded:** 2026-10-20 · [ORB-17304] (refines [ORB-14938])
-**Code anchors:** `crates/orbit-types/src/task/model/task.rs::automatic_dispatch_cmp_with_affinity`, `crates/orbit-store/src/contracts/task/coordination/census.rs::census_dispatch_order`, `crates/orbit-store/src/repository/task/coordination/selection.rs::TaskCommitBoundary::admission_snapshot`, `crates/orbit-core/src/application/admission/census.rs`
+**Code anchors:** `crates/orbit-types/src/task/model/task.rs::automatic_dispatch_cmp_with_affinity`, `crates/orbit-store/src/contracts/task/coordination/census.rs::census_dispatch_order`, `crates/orbit-store/src/boundary/coordination/selection.rs::TaskCommitBoundary::admission_snapshot`, `crates/orbit-core/src/unit/admission/executor_order.rs`
 
 ### Context
 
@@ -824,8 +825,10 @@ forge read can clear. Per code:
 | `delivery_pr_closed` | no | Nothing open to complete. |
 | `delivery_task_not_promotable` | no | The task's status is an operator decision. |
 | `delivery_landing_conflict` | no | Owner landing needs fresh validation and a new handoff. |
+| `delivery_completion_conflict` | no | The branch conflicts and no authorized repair is admitted; the per-PR ledger repairs a conflict, not a hand-back. |
 | `base_chase_exhausted` | no | Orphan adoption already continues it. |
 | `delivery_origin_unavailable` | no | Backlog admission, no pull request. |
+| `delivery_dependency_not_delivered` | no | Backlog admission, no pull request. |
 | `delivery_check_repair_activity_absent` | no | Needs recovery configured and a new head. |
 | `delivery_landing_repair_requeue` | no | The claim already ended and the task returned to the backlog (or is blocked). Resuming the held run would land a revoked handoff. |
 | `delivery_visual_*` | no | Retired; nothing raises them. |

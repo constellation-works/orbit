@@ -7,20 +7,13 @@ use orbit_types::task::Task;
 use orbit_types::tool::is_tool_family_operation;
 
 use crate::OrbitRuntime;
-use crate::application::auto_tasks::cursor_state_path;
+use crate::app::auto_task::cursor_state_path;
 
 use super::auto_task_catalog::heal_auto_task_catalog;
 use super::plugin_manifest::{run_once, run_plugin_manifest_migration_once};
 use super::{
     TASK_ENVELOPE_BATCH, TOOL_NAME_MIGRATION_MARKER, TOOL_NAMES_MIGRATION_ACTOR, ToolNameRewrite,
 };
-
-fn task_needs_tool_name_migration(required: &[String], granted: &[String]) -> bool {
-    required
-        .iter()
-        .chain(granted)
-        .any(|name| is_tool_family_operation(name))
-}
 
 impl OrbitRuntime {
     /// Rewrite the pre-family tool names in this checkout's auto-task
@@ -159,4 +152,11 @@ impl OrbitRuntime {
             },
         );
     }
+}
+
+fn task_needs_tool_name_migration(required: &[String], granted: &[String]) -> bool {
+    required
+        .iter()
+        .chain(granted)
+        .any(|name| is_tool_family_operation(name))
 }

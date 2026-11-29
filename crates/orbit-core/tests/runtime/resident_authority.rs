@@ -5,12 +5,12 @@
 //! intervening change leaves it unapplied, and any task writer narrows.
 use std::path::Path;
 
-use orbit_core::OrbitRuntime;
 use orbit_core::adapter::command::ToolEntryPoint;
-use orbit_core::application::resident::{
-    ResidentDashboardGrantOutcome, ResidentDashboardGrantParams,
+use orbit_core::app::resident::{
+    self, ResidentDashboardGrantOutcome, ResidentDashboardGrantParams,
 };
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::TaskArtifact;
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
@@ -227,9 +227,11 @@ fn dashboard_grant_splits_a_mixed_form_and_answers_its_request() {
     .expect_err("a tool call that widens and narrows is refused");
     assert!(error.contains("make two calls"), "{error}");
 
-    let error = runtime
-        .grant_resident_authority_as_dashboard_operator(form(&["dispatch"], None, Some(" ")))
-        .expect_err("a dashboard widening needs the operator's words");
+    let error = resident::grant_resident_authority_as_dashboard_operator(
+        &runtime,
+        form(&["dispatch"], None, Some(" ")),
+    )
+    .expect_err("a dashboard widening needs the operator's words");
     assert!(
         error.to_string().contains("a widening needs your words"),
         "{error}"
@@ -237,13 +239,11 @@ fn dashboard_grant_splits_a_mixed_form_and_answers_its_request() {
     assert_eq!(show(&runtime, &id)["authority"]["revision"], 0);
     assert_eq!(show(&runtime, &id)["open_requests"], json!([]));
 
-    let mixed = runtime
-        .grant_resident_authority_as_dashboard_operator(form(
-            &["dispatch"],
-            Some("2029-06-01T00:00:00Z"),
-            Some(QUOTE),
-        ))
-        .unwrap();
+    let mixed = resident::grant_resident_authority_as_dashboard_operator(
+        &runtime,
+        form(&["dispatch"], Some("2029-06-01T00:00:00Z"), Some(QUOTE)),
+    )
+    .unwrap();
     assert_eq!(
         mixed.outcome,
         ResidentDashboardGrantOutcome::GrantedAndNarrowed
@@ -276,13 +276,11 @@ fn dashboard_grant_splits_a_mixed_form_and_answers_its_request() {
 
     // An already-held widening raises nothing; its refused narrowing is
     // reported, not raised.
-    let refused = runtime
-        .grant_resident_authority_as_dashboard_operator(form(
-            &["dispatch"],
-            Some("2031-01-01T00:00:00Z"),
-            Some(QUOTE),
-        ))
-        .unwrap();
+    let refused = resident::grant_resident_authority_as_dashboard_operator(
+        &runtime,
+        form(&["dispatch"], Some("2031-01-01T00:00:00Z"), Some(QUOTE)),
+    )
+    .unwrap();
     assert_eq!(
         refused.outcome,
         ResidentDashboardGrantOutcome::UnchangedNarrowingRefused
@@ -310,9 +308,8 @@ fn dashboard_grant_splits_a_mixed_form_and_answers_its_request() {
 
     let mut narrowing = form(&[], None, None);
     narrowing.remove = vec!["dispatch".into()];
-    let narrowed = runtime
-        .grant_resident_authority_as_dashboard_operator(narrowing)
-        .unwrap();
+    let narrowed =
+        resident::grant_resident_authority_as_dashboard_operator(&runtime, narrowing).unwrap();
     assert_eq!(narrowed.outcome, ResidentDashboardGrantOutcome::Narrowed);
     let rendered = serde_json::to_value(&narrowed).unwrap();
     assert_eq!(keys(&rendered), ["outcome", "authority"]);
@@ -599,28 +596,20 @@ fn resident_stale_comment_is_refused_without_writes() {
         run_id: "jrun-dead".into(),
         expires_at: Utc::now() + Duration::hours(1),
     };
-    runtime
-        .set_resident_live_cycle(&id, None, Some(&dead))
-        .unwrap();
+    resident::set_resident_live_cycle(&runtime, &id, None, Some(&dead)).unwrap();
     let live = ResidentLiveCycle {
         cycle: "rcy-live".into(),
         run_id: "jrun-live".into(),
         ..dead
     };
-    runtime
-        .set_resident_live_cycle(&id, Some("rcy-dead"), Some(&live))
-        .unwrap();
+    resident::set_resident_live_cycle(&runtime, &id, Some("rcy-dead"), Some(&live)).unwrap();
     refuse(
         "orbit.resident.checkpoint",
         json!({"task_id": id, "record": record, "model": "codex"}),
         "resident_cycle_stale",
     );
     let before = snapshot();
-    assert!(
-        runtime
-            .set_resident_live_cycle(&id, Some("rcy-dead"), None)
-            .is_err()
-    );
+    assert!(resident::set_resident_live_cycle(&runtime, &id, Some("rcy-dead"), None).is_err());
     assert_eq!(
         snapshot(),
         before,
@@ -734,18 +723,20 @@ fn resident_stale_comment_is_refused_without_writes() {
         "checkpoint costs must reach the capability-gap ledger"
     );
     assert_eq!(ledger["records"][0]["minutes"], 1);
-    use orbit_store::contracts::EvolutionStoreBackend;
     assert_eq!(
         runtime
             .sqlite_store()
             .unwrap()
-            .evolution_costs(&runtime.workspace_id().unwrap())
+            .read()
+            .unwrap()
+            .evolution()
+            .list_costs(&runtime.workspace_id().unwrap())
             .unwrap()
             .len(),
         2,
         "every checkpoint cost, including unsigned costs, is retained"
     );
-    runtime.reconcile_evolution_checkpoint(&id).unwrap();
+    orbit_core::app::evolution::reconcile_evolution_checkpoint(&runtime, &id).unwrap();
     let ledger_again = call(&runtime, "orbit.evolution.list", json!({}), &operator()).unwrap();
     assert_eq!(
         ledger_again, ledger,
@@ -768,9 +759,7 @@ fn resident_stale_comment_is_refused_without_writes() {
         json!({"id": id, "comment": record.to_string(), "model": "codex"}),
         "resident_checkpoint_exists",
     );
-    runtime
-        .set_resident_live_cycle(&id, Some("rcy-live"), None)
-        .unwrap();
+    resident::set_resident_live_cycle(&runtime, &id, Some("rcy-live"), None).unwrap();
     refuse(
         "orbit.resident.checkpoint",
         json!({"task_id": id, "record": record, "model": "codex"}),
@@ -795,9 +784,7 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
         run_id: "jrun-live".into(),
         expires_at: Utc::now() + Duration::hours(1),
     };
-    runtime
-        .set_resident_live_cycle(&id, None, Some(&live))
-        .unwrap();
+    resident::set_resident_live_cycle(&runtime, &id, None, Some(&live)).unwrap();
     let mut record = json!({"kind": "resident.checkpoint", "schema": 1, "mandate": id,
         "cycle": live.cycle, "run_id": live.run_id, "crew": "sol", "recovery_of": null,
         "wake": {"reasons": ["heartbeat"], "digest": format!("sha256:{}", "0".repeat(64))},
@@ -849,10 +836,15 @@ fn resident_sensitive_checkpoint_is_refused_without_writes() {
                     )
                     .map(|_| ())
                     .map_err(|error| error.to_string()),
-                "core-checkpoint" => runtime
-                    .append_resident_checkpoint(&id, record.clone(), None, Some("codex".into()))
-                    .map(|_| ())
-                    .map_err(|error| error.to_string()),
+                "core-checkpoint" => resident::append_resident_checkpoint(
+                    &runtime,
+                    &id,
+                    record.clone(),
+                    None,
+                    Some("codex".into()),
+                )
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
                 _ => unreachable!(),
             };
             let error = result.expect_err("sensitive resident record must be refused");
@@ -916,6 +908,180 @@ fn relay_returns_comment_and_answer_matching_the_advertised_output() {
     assert_eq!(stored, relayed["answer"], "answer is the record as written");
 }
 
+fn resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_lists() {
+    let root = tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
+    let runtime = runtime_at(root.path());
+    let workspace = runtime.workspace_id().unwrap();
+    let repo_root = root.path().join("repo");
+
+    // Step 1: filing a feature task tagged `resident` warns about the missing
+    // mandate and leaves it out of resident membership and card lists.
+    let added = call(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Resident feature task without a mandate",
+            "description": "Track work about residents rather than a resident mandate.",
+            "complexity": "low",
+            "type": "feature",
+            "tags": ["resident"],
+            "workspace": workspace,
+        }),
+        &operator(),
+    )
+    .unwrap();
+    let feature_id = added["id"].as_str().unwrap().to_string();
+    let add_warnings = added["warnings"].as_array().expect("warnings on task.add");
+    assert!(
+        add_warnings.iter().any(|warning| {
+            warning.as_str().is_some_and(|text| {
+                text.contains("resident/mandate.json") && text.contains("not a resident")
+            })
+        }),
+        "expected missing-mandate warning on task.add, got {added}"
+    );
+
+    // Step 2: adding the `resident` tag on an update also warns once, while an
+    // unrelated update afterward does not repeat it.
+    let updated_base = call(
+        &runtime,
+        "orbit.task.add",
+        json!({
+            "title": "Ordinary feature task",
+            "description": "Tagged later with resident.",
+            "complexity": "low",
+            "type": "feature",
+            "workspace": workspace,
+        }),
+        &operator(),
+    )
+    .unwrap();
+    let has_mandate_warning = |response: &Value| {
+        response["warnings"].as_array().is_some_and(|warnings| {
+            warnings.iter().any(|warning| {
+                warning.as_str().is_some_and(|text| {
+                    text.contains("resident/mandate.json") && text.contains("not a resident")
+                })
+            })
+        })
+    };
+    let updated_id = updated_base["id"].as_str().unwrap().to_string();
+    assert!(
+        !has_mandate_warning(&updated_base),
+        "ordinary task.add should not emit missing-mandate warning: {updated_base}"
+    );
+    let tagged = call(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": updated_id, "tags": ["resident"]}),
+        &operator(),
+    )
+    .unwrap();
+    assert!(
+        has_mandate_warning(&tagged),
+        "expected missing-mandate warning on task.update, got {tagged}"
+    );
+    let unrelated = call(
+        &runtime,
+        "orbit.task.update",
+        json!({"id": updated_id, "title": "Ordinary feature task (edited)"}),
+        &operator(),
+    )
+    .unwrap();
+    assert!(
+        !has_mandate_warning(&unrelated),
+        "unrelated edit after tag is already present should not repeat warning: {unrelated}"
+    );
+
+    // A task tagged `resident` with an invalid mandate artifact is also excluded.
+    let invalid_artifact_id = runtime
+        .add_task(TaskAddParams {
+            title: "Broken mandate task".into(),
+            tags: vec!["resident".into()],
+            ..Default::default()
+        })
+        .unwrap()
+        .id;
+    runtime
+        .update_task_as_human(
+            &invalid_artifact_id,
+            TaskUpdateParams {
+                upsert_artifacts: vec![TaskArtifact::from_text(
+                    "resident/mandate.json",
+                    "{\"schema\": \"resident.mandate/v1\"}",
+                )],
+                ..Default::default()
+            },
+            "human:daniel".into(),
+        )
+        .unwrap();
+
+    // Neither feature task nor the invalid-mandate task appears in resident
+    // membership (`orbit.resident.list`), card reads, or the digest.
+    for include_ended in [false, true] {
+        let listed = call(
+            &runtime,
+            "orbit.resident.list",
+            json!({"include_ended": include_ended}),
+            &operator(),
+        )
+        .unwrap();
+        assert_eq!(
+            listed["count"], 0,
+            "include_ended={include_ended}: {listed}"
+        );
+        assert_eq!(listed["mandates"], json!([]));
+    }
+    assert!(
+        resident::list_resident_mandate_cards(&runtime, true)
+            .unwrap()
+            .is_empty(),
+        "resident cards must exclude tagged tasks without a valid mandate"
+    );
+    let digested = call(&runtime, "orbit.resident.digest", json!({}), &operator()).unwrap();
+    assert_eq!(digested["residents"], json!([]));
+
+    // Completing the two-write creation route (task.add, then artifact put of
+    // `resident/mandate.json`) turns `feature_id` into an active resident.
+    let mandate_path = repo_root.join(".orbit/tmp/mandate.json");
+    std::fs::create_dir_all(mandate_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &mandate_path,
+        json!({
+            "schema": "resident.mandate/v1",
+            "goal": "Deliver the two-write creation route",
+            "exit_criteria": ["Everything is green"],
+            "workspaces": [workspace],
+            "crew": "sol",
+            "cadence": {"floor_minutes": 10, "heartbeat_minutes": 120}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    call(
+        &runtime,
+        "orbit.task.artifact",
+        json!({
+            "action": "put",
+            "id": feature_id,
+            "path": "resident/mandate.json",
+            "source_path": mandate_path,
+        }),
+        &operator(),
+    )
+    .unwrap();
+
+    let listed = call(&runtime, "orbit.resident.list", json!({}), &operator()).unwrap();
+    assert_eq!(listed["count"], 1, "{listed}");
+    assert_eq!(listed["mandates"][0]["task_id"], feature_id);
+    assert_eq!(listed["mandates"][0]["state"], "active");
+
+    let cards = resident::list_resident_mandate_cards(&runtime, true).unwrap();
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0]["task_id"], feature_id);
+    assert_eq!(cards[0]["state"], "active");
+}
+
 crate::scenario_table!(
     resident_authority,
     relay_returns_comment_and_answer_matching_the_advertised_output,
@@ -928,6 +1094,7 @@ crate::scenario_table!(
     rejected_or_superseded_requests_change_nothing,
     any_task_writer_narrows_and_is_recorded,
     losing_the_resident_tag_clears_effective_authority_but_keeps_history,
+    resident_tagged_feature_tasks_warn_without_mandate_and_stay_out_of_resident_lists,
 );
 
 fn evolution_corroboration_and_suppression(
@@ -952,30 +1119,37 @@ fn evolution_corroboration_and_suppression(
     assert_eq!(second["record"]["minutes"], 10);
     let frictions = runtime.run_tool("orbit.friction.list", json!({})).unwrap();
     assert!(frictions.as_array().is_some_and(|rows| rows.is_empty()));
+    let resolved = runtime
+        .run_tool("orbit.friction.resolve", json!({"id":id}))
+        .unwrap_err()
+        .to_string();
     assert!(
-        runtime
-            .run_tool("orbit.friction.resolve", json!({"id":id}))
-            .is_err(),
-        "evolution cannot be resolved as friction"
+        resolved.contains("friction id must match FYYYY-MM-NNN"),
+        "evolution cannot be resolved as friction: {resolved}"
     );
+    let relation = call(
+        runtime,
+        "orbit.task.update",
+        json!({"id":proposal.id,"relations":[{"type":"resolves","target":id}]}),
+        &orchestrator(),
+    )
+    .unwrap_err();
     assert!(
-        call(
-            runtime,
-            "orbit.task.update",
-            json!({"id":proposal.id,"relations":[{"type":"resolves","target":id}]}),
-            &orchestrator()
-        )
-        .is_err(),
-        "friction resolves relations cannot target evolution"
+        relation.contains("must be an ORB-/F-/ADR- id"),
+        "friction resolves relations cannot target evolution: {relation}"
     );
     let denied = call(
         runtime,
         "orbit.evolution.decline",
         json!({"id":id}),
         &orchestrator(),
+    )
+    .unwrap_err();
+    assert!(
+        denied.contains("is inactive on the agent tool surface"),
+        "only the operator may suppress proposals: {denied}"
     );
-    assert!(denied.is_err(), "only the operator may suppress proposals");
-    runtime.decline_evolution_record(id, 30).unwrap();
+    orbit_core::app::evolution::decline_evolution_record(runtime, id, 30).unwrap();
     let in_state = |state: &str| {
         call(
             runtime,
@@ -1029,8 +1203,12 @@ fn evolution_corroboration_and_suppression(
     let invalid = call(
         runtime,
         "orbit.evolution.add",
-        json!({"event":{"kind":"manual_step", "what":"Bad event", "minutes":1, "retries":0, "slot_minutes":0, "signature":"Wrong_Key"}}),
+        json!({"event":{"kind":"manual_step", "what":"Bad event", "minutes":1, "retries":0, "slot_minutes":0, "wished":"Bad event", "signature":"Wrong_Key"}}),
         &orchestrator(),
+    )
+    .unwrap_err();
+    assert!(
+        invalid.contains("`costs.signature` must be a kebab-case key"),
+        "a malformed signature is refused by name: {invalid}"
     );
-    assert!(invalid.is_err());
 }

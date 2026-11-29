@@ -1,3 +1,12 @@
+//! Orbit's Model Context Protocol framing, tool surface, and transports.
+//!
+//! This crate owns protocol framing, advertised-name translation, structured
+//! responses, canonical tool discovery, server identity presentation, the TCP
+//! listener transport, the direct SSH stdio proxy, and the federated mux over
+//! operator-configured destinations. Workspace resolution, domain validation,
+//! auditing, and authorization remain behind the injected [`McpHost`]
+//! boundary.
+
 #![deny(clippy::print_stderr, clippy::print_stdout)]
 // Internal MCP kernel surfaces still need a focused documentation pass.
 #![allow(missing_docs)]
@@ -7,14 +16,6 @@
     not(any(test, feature = "test-support")),
     deny(clippy::disallowed_methods)
 )]
-//! Orbit's Model Context Protocol framing, tool surface, and transports.
-//!
-//! This crate owns protocol framing, advertised-name translation, structured
-//! responses, canonical tool discovery, server identity presentation, the TCP
-//! listener transport, the direct SSH stdio proxy, and the federated mux over
-//! operator-configured destinations. Workspace resolution, domain validation,
-//! auditing, and authorization remain behind the injected [`McpHost`]
-//! boundary.
 
 mod adapter;
 mod error;
@@ -27,12 +28,11 @@ mod remote;
 mod stdio_session;
 mod toolset;
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
-
-use orbit_common::OrbitError;
+use orbit_common::{Env, OrbitError};
 use orbit_types::tool::{McpToolDefinition, ToolSessionContext};
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub use adapter::OrbitToolServer;
 pub use internal_drain::{INTERNAL_DRAIN_PROTOCOL, internal_drain_name};
@@ -158,9 +158,15 @@ pub trait McpHost: Send + Sync + 'static {
 pub async fn serve_stdio_with_context(
     host: Arc<dyn McpHost>,
     trusted_context: ToolSessionContext,
+    env: &Env,
 ) -> Result<StdioExit, OrbitError> {
     let server = OrbitToolServer::new_with_context(host, trusted_context);
-    stdio_session::serve(server, stdio_session::resumed_session()).await
+    stdio_session::serve(
+        server,
+        stdio_session::resumed_session(env),
+        stdio_session::lifecycle_interval(env),
+    )
+    .await
 }
 
 /// Serve the deterministic drain RPC on a server explicitly launched for it.
@@ -168,8 +174,14 @@ pub async fn serve_stdio_with_context(
 pub async fn serve_internal_drain_stdio(
     host: Arc<dyn McpHost>,
     trusted_context: ToolSessionContext,
+    env: &Env,
 ) -> Result<StdioExit, OrbitError> {
     let mut server = OrbitToolServer::new_with_context(host, trusted_context);
     server.internal_drain = true;
-    stdio_session::serve(server, stdio_session::resumed_session()).await
+    stdio_session::serve(
+        server,
+        stdio_session::resumed_session(env),
+        stdio_session::lifecycle_interval(env),
+    )
+    .await
 }

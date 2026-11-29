@@ -9,12 +9,16 @@ use std::process::Command;
 use std::sync::Arc;
 
 use chrono::Utc;
+use orbit_common::OrbitError;
 use orbit_core::application::job::JobRunCancelOutcome;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{OrbitError, OrbitRuntime, TaskComplexity, TaskStatus, TaskType};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::JobRunStoreBackend;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Recovery;
+use orbit_engine::ReviewGate;
+use orbit_engine::RunLifecycle;
 use orbit_types::task::ExecutionLocation;
+use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{JobRunState, PipelineState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -54,7 +58,7 @@ fn run_isolated_test(test_name: &str) -> bool {
 struct Fixture {
     _root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
     local: ExecutionLocation,
 }
 
@@ -86,7 +90,7 @@ impl Fixture {
         )
         .unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -102,7 +106,7 @@ impl Fixture {
         }
     }
 
-    fn located(&self, location: ExecutionLocation) -> Arc<dyn JobRunStoreBackend> {
+    fn located(&self, location: ExecutionLocation) -> Arc<JobRuns> {
         self.jobs.with_execution_location(Some(location))
     }
 
@@ -123,7 +127,7 @@ impl Fixture {
     }
 
     fn bind(&self, task: &str, run: &str) {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 task,
                 orbit_engine::TaskAutomationUpdate {
@@ -136,13 +140,7 @@ impl Fixture {
     }
 
     /// A failed run whose reused worktree checkpoint and stored input name `batch`.
-    fn failed_run(
-        &self,
-        jobs: &dyn JobRunStoreBackend,
-        task: &str,
-        batch: &str,
-        parent: Option<&str>,
-    ) -> String {
+    fn failed_run(&self, jobs: &JobRuns, task: &str, batch: &str, parent: Option<&str>) -> String {
         let input = json!({
             "task_ids": [task],
             "job_run_id": batch,
@@ -334,7 +332,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         fx.jobs.write_run_state(&resumed.run_id, &seeded).unwrap();
         // The live engine checkpoint merges keys into the resumed pipeline;
         // an inherited record survives this write and must not suppress B.
-        fx.runtime
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .checkpoint_step(
                 &resumed.run_id,
                 1,
@@ -429,7 +427,7 @@ fn resume_refuses_a_task_bound_to_another_machines_run_before_any_step() {
     let fx = Fixture::new();
     let task = fx.task();
     let local_jobs = fx.located(fx.local.clone());
-    let source = fx.failed_run(&*local_jobs, &task, "placeholder", None);
+    let source = fx.failed_run(&local_jobs, &task, "placeholder", None);
     let source_input = json!({
         "task_ids": [task],
         "job_run_id": source,
@@ -450,7 +448,7 @@ fn resume_refuses_a_task_bound_to_another_machines_run_before_any_step() {
         machine_id: FOREIGN_MACHINE.into(),
         machine_name: Some(FOREIGN_NAME.into()),
     };
-    let foreign_run = fx.failed_run(&*fx.located(foreign.clone()), &task, "foreign-batch", None);
+    let foreign_run = fx.failed_run(&fx.located(foreign.clone()), &task, "foreign-batch", None);
     fx.bind(&task, &foreign_run);
     let bound = fx.runtime.get_task(&task).unwrap();
     assert_eq!(bound.job_run_id.as_deref(), Some(foreign_run.as_str()));
@@ -524,7 +522,7 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
     // Still bound to the source run: admit, and do not rewrite ownership ids
     // onto the new run.
     let source_task = fx.task();
-    let source = fx.failed_run(&*local_jobs, &source_task, "placeholder", None);
+    let source = fx.failed_run(&local_jobs, &source_task, "placeholder", None);
     let source_input = json!({
         "task_ids": [source_task],
         "job_run_id": source,
@@ -597,7 +595,7 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
     // ancestor batch, and reconcile restamps onto that batch without rewriting
     // the checkpoint ownership id onto the new run.
     let batch_task = fx.task();
-    let ancestor = fx.failed_run(&*local_jobs, &batch_task, "placeholder", None);
+    let ancestor = fx.failed_run(&local_jobs, &batch_task, "placeholder", None);
     let ancestor_input = json!({
         "task_ids": [batch_task],
         "job_run_id": ancestor,
@@ -614,7 +612,7 @@ fn resume_of_a_lineage_binding_keeps_the_checkpoint_batch_id() {
     ancestor_state.record_pipeline_output("worktree", ancestor_output);
     fx.jobs.write_run_state(&ancestor, &ancestor_state).unwrap();
     let descendant = fx.failed_run(
-        &*local_jobs,
+        &local_jobs,
         &batch_task,
         ancestor.as_str(),
         Some(ancestor.as_str()),
@@ -660,7 +658,7 @@ fn resume_handoff_admission_cases() {
     ] {
         let fx = Fixture::new();
         let task = fx.task();
-        let source = fx.failed_run(&*fx.located(fx.local.clone()), &task, "placeholder", None);
+        let source = fx.failed_run(&fx.located(fx.local.clone()), &task, "placeholder", None);
         let input = json!({"task_ids": [task], "job_run_id": source, "completion": "done"});
         fx.stamp_input(&source, &input);
         // Resolve the same host actions used by the CLI completion fixture:
@@ -687,7 +685,7 @@ fn resume_handoff_admission_cases() {
         state.record_pipeline_output("worktree", worktree);
         fx.bind(&task, &source);
         if promoted {
-            fx.runtime
+            orbit_core::test_support::EngineHost::new(&fx.runtime)
                 .apply_task_automation_update(
                     &task,
                     orbit_engine::TaskAutomationUpdate {
@@ -719,7 +717,7 @@ fn resume_handoff_admission_cases() {
         } else {
             resume_handoff_note(event, note_run)
         };
-        fx.runtime
+        orbit_core::test_support::EngineHost::new(&fx.runtime)
             .apply_task_automation_update(
                 &task,
                 orbit_engine::TaskAutomationUpdate {
@@ -832,17 +830,16 @@ fn a_run_that_does_not_own_the_task_cannot_attach_validation_evidence() {
     }
     let fx = Fixture::new();
     let task = fx.task();
-    let owner = fx.failed_run(&*fx.located(fx.local.clone()), &task, "owner", None);
+    let owner = fx.failed_run(&fx.located(fx.local.clone()), &task, "owner", None);
     fx.bind(&task, &owner);
     let path = "validation-log.json";
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .attach_task_validation_log(&task, &owner, path, br#"{"ok":true}"#.to_vec())
         .expect("the owning run still attaches validation evidence");
     assert_eq!(fx.runtime.get_task_artifacts(&task).unwrap().len(), 1);
 
     let other = "jrun-foreign-owner";
-    let error = fx
-        .runtime
+    let error = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .attach_task_validation_log(&task, other, path, br#"{"ok":false}"#.to_vec())
         .expect_err("a non-owning run cannot attach validation evidence");
     let OrbitError::PolicyDenied(message) = error else {

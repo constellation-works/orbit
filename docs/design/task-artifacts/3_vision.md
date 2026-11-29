@@ -3,7 +3,8 @@ summary: "Task Artifacts — Vision"
 type: design
 title: "Task Artifacts — Vision"
 owner: codex
-last_updated: 2026-11-02
+created_date: 2026-05-10
+updated_date: 2026-11-02
 last_validated: 2026-11-02
 status: Draft
 feature: task-artifacts
@@ -147,7 +148,7 @@ Orbit tasks should feel local and inspectable without forcing every user into a 
 - [docs/design/CONVENTIONS.md](../CONVENTIONS.md) - design folder layout and ADR rules.
 - [docs/design/task-publication/](../task-publication/1_overview.md) - accepted one-way publication design using a dedicated private repository while preserving one task authority.
 - [docs/design/orbit-search/](../orbit-search/) - per-field indexing of task text.
-- [docs/POSITIONING.md](../../POSITIONING.md) - product doctrine that currently treats task IDs as local search keys.
+- [docs/principles/01-positioning.md](../../principles/01-positioning.md) - product doctrine that currently treats task IDs as local search keys.
 
 ### 4.2 External
 

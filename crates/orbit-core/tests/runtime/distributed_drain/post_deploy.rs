@@ -4,6 +4,7 @@
 //! not type is refused at acceptance.
 
 use super::*;
+use orbit_engine::{Dispatch, ReviewGate};
 
 use orbit_types::workflow::OwedCriterion;
 
@@ -26,7 +27,7 @@ fn assess(pair: &Pair, typed: bool) {
     let owner = &pair.wire.owner;
     let task = &pair.tasks[0];
     let action = |name: &str, input: Value| {
-        owner
+        orbit_core::test_support::EngineHost::new(owner)
             .run_deterministic(name, &json!({}), &input, ToolContext::default())
             .unwrap()
     };
@@ -82,8 +83,7 @@ fn hand_off_owing(pair: &Pair) -> (Value, TaskHandoff, String) {
 
 fn authorize_landing(pair: &Pair, delivered: &TaskHandoff) -> (String, ClaimInvocation) {
     let owner = &pair.wire.owner;
-    let handoff_id = owner
-        .accepted_task_handoff(&delivered.claim_id)
+    let handoff_id = orbit_core::app::review::accepted_task_handoff(owner, &delivered.claim_id)
         .unwrap()
         .handoff_id;
     let context = ClaimInvocation::trusted_operator(
@@ -130,7 +130,9 @@ fn a_claimed_handoff_owing_a_typed_criterion_lands_in_review() {
     assert!(settled["error"].is_null(), "{settled}");
     let owner = &pair.wire.owner;
     let (handoff_id, _) = authorize_landing(&pair, &delivered);
-    RuntimeHost::record_handoff_landing(owner, &orbit_engine::HandoffLandingUpdate {
+    ReviewGate::record_handoff_landing(
+        &orbit_core::test_support::EngineHost::new(owner),
+        &orbit_engine::HandoffLandingUpdate {
         handoff_id,
         step: orbit_engine::HandoffLandingStep::Complete,
         observed: Some(delivered.candidate.clone()),
@@ -155,10 +157,9 @@ fn a_claimed_handoff_owing_an_untyped_criterion_is_refused() {
     assess(&pair, false);
     let (settled, delivered, drain) = hand_off_owing(&pair);
     assert_eq!(settled["settlement_refused"], 1, "{settled}");
-    let refused = pair
-        .follower
-        .pull_drain_refused_settlements(&drain)
-        .unwrap();
+    let refused =
+        orbit_core::unit::distributed::pull_drain_refused_settlements(&pair.follower, &drain)
+            .unwrap();
     assert!(
         refused[0]
             .reason
@@ -181,7 +182,7 @@ fn a_done_recovery_is_refused_while_a_post_deploy_criterion_is_owed() {
     assert!(settled["error"].is_null(), "{settled}");
     let owner = &pair.wire.owner;
     assert_eq!(pair.owner_status(&delivered.task_id), "review");
-    let console = owner.distributed_claim_console().unwrap();
+    let console = orbit_core::app::review::distributed_claim_console(owner).unwrap();
     let targets = &console["claims"][0]["recover_targets"];
     assert_eq!(
         targets,
@@ -189,17 +190,17 @@ fn a_done_recovery_is_refused_while_a_post_deploy_criterion_is_owed() {
         "{console:#}"
     );
 
-    let refused = owner
-        .recover_claim_as_operator(
-            &delivered.claim_id,
-            "handed_off",
-            orbit_types::task::TaskStatus::Done,
-            "operator",
-            "merged by hand",
-            ("operator-recover", "recover-done"),
-        )
-        .expect_err("done while a post-deploy criterion is owed")
-        .to_string();
+    let refused = orbit_core::app::review::recover_claim_as_operator(
+        owner,
+        &delivered.claim_id,
+        "handed_off",
+        orbit_types::task::TaskStatus::Done,
+        "operator",
+        "merged by hand",
+        ("operator-recover", "recover-done"),
+    )
+    .expect_err("done while a post-deploy criterion is owed")
+    .to_string();
 
     assert!(
         refused.contains("completion requires an operator's post-deploy met record"),
@@ -224,8 +225,8 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
         let owner = &pair.wire.owner;
         let (first_id, _) = authorize_landing(&pair, &first);
         if outcome == "owed" {
-            RuntimeHost::record_handoff_landing(
-                owner,
+            ReviewGate::record_handoff_landing(
+                &orbit_core::test_support::EngineHost::new(owner),
                 &orbit_engine::HandoffLandingUpdate {
                     handoff_id: first_id,
                     step: orbit_engine::HandoffLandingStep::Stop { repairable: true },
@@ -236,7 +237,9 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
             .unwrap();
             assert_eq!(pair.owner_status(&first.task_id), "in-progress");
         } else {
-            RuntimeHost::record_handoff_landing(owner, &orbit_engine::HandoffLandingUpdate {
+            ReviewGate::record_handoff_landing(
+                &orbit_core::test_support::EngineHost::new(owner),
+                &orbit_engine::HandoffLandingUpdate {
                 handoff_id: first_id,
                 step: orbit_engine::HandoffLandingStep::Complete,
                 observed: Some(first.candidate.clone()),
@@ -286,7 +289,9 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
         let settled = pair.pass(&drain);
         assert!(settled["error"].is_null(), "{settled}");
         let (handoff_id, _) = authorize_landing(&pair, &replacement);
-        RuntimeHost::record_handoff_landing(owner, &orbit_engine::HandoffLandingUpdate {
+        ReviewGate::record_handoff_landing(
+            &orbit_core::test_support::EngineHost::new(owner),
+            &orbit_engine::HandoffLandingUpdate {
             handoff_id,
             step: orbit_engine::HandoffLandingStep::Complete,
             observed: Some(replacement.candidate.clone()),
@@ -306,7 +311,7 @@ fn a_repair_omitting_criteria_preserves_the_prior_operator_obligation() {
         if outcome != "met" {
             record_measurement(&pair, &first.task_id, "met");
             let completed = orbit_engine::execute_deterministic_action(
-                owner,
+                &orbit_core::test_support::EngineHost::new(owner),
                 "task_complete",
                 &json!({}),
                 &json!({"run_id": replacement.run_id, "task_id": first.task_id}),

@@ -8,26 +8,17 @@ mod audit;
 mod response;
 mod support;
 
-use std::fs;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::process::{Command, Stdio};
-
 use orbit_agent::{Agent, AgentConfig, AgentRequest};
 use orbit_common::security::child_env::{allowlisted_child_env, allowlisted_child_env_from};
 use orbit_types::identity::ReasoningEffort;
 use orbit_types::workflow::Provider;
 use serde_json::{Value, json};
-use support::{ChildGuard, HOSTILE_ENV, STATE_ROOT_OVERRIDES, WAIT, isolated, scratch};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::process::{Command, Stdio};
 
-struct CliCase {
-    provider: &'static str,
-    binary: &'static str,
-    model: &'static str,
-    emitted_model: &'static str,
-    model_flag: &'static str,
-    effort_flag: Option<&'static str>,
-}
+use support::{ChildGuard, HOSTILE_ENV, STATE_ROOT_OVERRIDES, WAIT, isolated, scratch};
 
 const CLI_CASES: &[CliCase] = &[
     CliCase {
@@ -95,6 +86,15 @@ const CLI_CASES: &[CliCase] = &[
         effort_flag: Some("--reasoning-effort"),
     },
 ];
+
+struct CliCase {
+    provider: &'static str,
+    binary: &'static str,
+    model: &'static str,
+    emitted_model: &'static str,
+    model_flag: &'static str,
+    effort_flag: Option<&'static str>,
+}
 
 /// State/cache root overrides each provider owns. Shared XDG names belong
 /// only to providers whose sandbox roots resolve through them; every other
@@ -184,7 +184,7 @@ fn cli_registry_adapters_deliver_stdin_flags_and_safe_environment() {
                     ];
                     let mut extras = spec.required_env_vars.to_vec();
                     extras.push("ORBIT_WORKSPACE_CLAIM_TOKEN");
-                    let env = allowlisted_child_env(&pass, &extras);
+                    let env = allowlisted_child_env(&orbit_common::Env::capture(), &pass, &extras);
                     // A provider that cannot read stdin names a prompt-file
                     // flag; deliver the prompt the way the runner does.
                     let mut args = spec.args.clone();
@@ -316,8 +316,12 @@ fn cli_registry_adapters_deliver_stdin_flags_and_safe_environment() {
                         ("HOME".to_string(), "/synthetic-home".to_string()),
                         ("PATH".to_string(), "/usr/bin".to_string()),
                     ];
-                    let absent_env =
-                        allowlisted_child_env_from(&absent_parent, &[], spec.required_env_vars);
+                    let absent_env = allowlisted_child_env_from(
+                        &orbit_common::Env::capture(),
+                        &absent_parent,
+                        &[],
+                        spec.required_env_vars,
+                    );
                     for (name, _) in STATE_ROOT_OVERRIDES {
                         assert!(
                             !absent_env.iter().any(|(key, _)| key == name),

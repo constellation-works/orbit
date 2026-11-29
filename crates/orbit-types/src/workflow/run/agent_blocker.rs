@@ -25,9 +25,19 @@
 //! [`UPGRADE_PENDING_ERROR_CODE`] instead, which settles as transient, keeps
 //! the candidate and returns the task to the backlog, like a run interrupted
 //! at a step boundary by the same upgrade.
+//!
+//! A blocker may also name, typed, the host OS a required check needs
+//! (`blocker.requires_os`, one of the `os:` tag values). The step failure
+//! carries it as `requires_os=<os>` after the kind. A claimed leaf on a host
+//! of another OS releases its claim with that requirement
+//! ([`AgentBlocker::foreign_os_requirement`]), and the owner keeps the
+//! candidate, limits the task to that OS with its `os:` tag and returns it to
+//! the backlog under [`OS_REQUIREMENT_REQUEUED_EVENT`]. A host whose OS
+//! already matches, an unknown OS name and an owner's own run keep the
+//! ordinary blocker.
 
 use super::failure_classification_text;
-use crate::task::{TaskDecision, TaskHistoryEntry};
+use crate::task::{HostOs, TaskDecision, TaskHistoryEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -57,9 +67,70 @@ pub const UPGRADE_PENDING_MARKER: &str = "[upgrade_pending]";
 /// run's agent was refused by an Orbit upgrade.
 pub const UPGRADE_PENDING_REQUEUED_EVENT: &str = "upgrade_pending_requeued";
 
+/// Task history event that returns a claimed task to the backlog, limited to
+/// the OS its leaf's blocker named, after a follower of another OS could not
+/// run a required check.
+pub const OS_REQUIREMENT_REQUEUED_EVENT: &str = "os_requirement_requeued";
+
+/// The step-failure token that carries [`AgentBlocker::requires_os`].
+const REQUIRES_OS_TOKEN: &str = "requires_os=";
+
 /// Largest `evidence` string kept on the step failure. A longer value is
 /// cut on a char boundary so a real blocker is not dropped for size.
 const MAX_EVIDENCE_BYTES: usize = 4 * 1024;
+
+/// `error.code` values a declared-failed envelope may carry that already
+/// name an Orbit outcome, so they are never re-read as a blocker kind.
+/// This is the exclusion list the step boundary applies before
+/// [`agent_blocker_from_declared_failure`]: the typed step codes
+/// (`owner_route_unavailable`, `owner_signoff_required`,
+/// `footprint_unavailable`, `claimed_primary_checkout_moved`), the provider
+/// classes (`provider_unavailable`, `provider_limit`, `provider_capacity`,
+/// `provider_refusal`), the
+/// validation-environment pair, the baseline-red and forge holds,
+/// `transient_failure` and `stalled`, the image-input codes, the held-run
+/// codes, the synthesized CLI terminal codes, `task_blocked_by_agent` and
+/// `upgrade_pending` (both already hold under their own classification),
+/// `worktree_mismatch` (the envelope's own mismatch failure), and
+/// `implementation_incomplete` (its bounded continuation path).
+const RESERVED_DECLARED_FAILURE_CODES: &[&str] = &[
+    "implementation_incomplete",
+    TASK_BLOCKED_BY_AGENT_ERROR_CODE,
+    UPGRADE_PENDING_ERROR_CODE,
+    super::state::OWNER_ROUTE_UNAVAILABLE_ERROR_CODE,
+    super::state::OWNER_SIGNOFF_REQUIRED_ERROR_CODE,
+    super::state::FOOTPRINT_UNAVAILABLE_ERROR_CODE,
+    super::state::CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE,
+    super::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE,
+    super::state::PROVIDER_UNAVAILABLE_ERROR_CODE,
+    super::state::PROVIDER_LIMIT_ERROR_CODE,
+    super::state::PROVIDER_CAPACITY_ERROR_CODE,
+    super::state::PROVIDER_REFUSAL_ERROR_CODE,
+    super::state::VALIDATION_ENVIRONMENT_ERROR_CODE,
+    super::state::VALIDATION_ROUTE_UNAVAILABLE_ERROR_CODE,
+    super::state::TRANSIENT_FAILURE_ERROR_CODE,
+    super::state::STALLED_ERROR_CODE,
+    super::baseline::BASELINE_RED_ERROR_CODE,
+    super::forge_hold::FORGE_UNAVAILABLE_ERROR_CODE,
+    crate::workflow::IMAGE_INPUT_UNAVAILABLE_ERROR_CODE,
+    crate::workflow::IMAGE_NOT_SEEN_ERROR_CODE,
+    super::root_cause::REVIEW_DECISION_PENDING_ERROR_CODE,
+    super::root_cause::CHILD_TIMEOUT_ERROR_CODE,
+    super::root_cause::OPERATOR_STOPPED_ERROR_CODE,
+    "AGENT_TIMEOUT",
+    "AGENT_INVOCATION_FAILED",
+    "AGENT_TERMINAL_ENDING",
+    "worktree_mismatch",
+];
+
+/// Words that make a declared-failed `error.code` name a task-level stop.
+/// The code is split on `_ . : -` (as [`AgentBlockerClass::of_kind`] does)
+/// and must contain one of them as a whole word, so `validation_blocker`,
+/// `task_blocked`, `contract_contradiction` and `live_fixture_unavailable`
+/// hold while an ordinary failure code such as `red` or `example_failure`
+/// stays a failure.
+pub const DECLARED_BLOCKER_CODE_WORDS: &[&str] =
+    &["blocker", "blocked", "contradiction", "unavailable"];
 
 /// A well-formed implementer blocker.
 ///
@@ -72,6 +143,11 @@ pub struct AgentBlocker {
     pub kind: String,
     /// Why the implementer stopped, bounded to `MAX_EVIDENCE_BYTES`.
     pub evidence: String,
+    /// The host OS a required check needs, when the implementer named one
+    /// the `os:` tag namespace knows. An unknown name leaves it unset, so the
+    /// blocker blocks as one without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_os: Option<HostOs>,
 }
 
 /// What a blocker's kind says stopped the agent.
@@ -126,11 +202,22 @@ impl AgentBlocker {
     pub fn from_step_failure_message(message: &str) -> Option<Self> {
         let (kind, evidence) = kind_and_rest_after(message, TASK_BLOCKED_BY_AGENT_MARKER)
             .or_else(|| kind_and_rest_after(message, UPGRADE_PENDING_MARKER))?;
+        let (requires_os, evidence) = requires_os_and_rest(evidence);
         let evidence = evidence.trim();
         (!evidence.is_empty()).then(|| Self {
             kind: kind.to_string(),
             evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
+            requires_os,
         })
+    }
+
+    /// The OS this blocker requires when `host` is not it: the claimed-leaf
+    /// requeue applies. `None` for a blocker that names no OS, or names the
+    /// OS `host` already runs. A host outside the namespace (`None`) runs
+    /// no OS-tagged task, so any named OS is foreign to it.
+    #[must_use]
+    pub fn foreign_os_requirement(&self, host: Option<HostOs>) -> Option<HostOs> {
+        self.requires_os.filter(|os| host != Some(*os))
     }
 
     /// The step-failure text for this blocker: [`task_blocked_by_agent_message`]
@@ -141,9 +228,32 @@ impl AgentBlocker {
         match self.class() {
             AgentBlockerClass::Task => task_blocked_by_agent_message(self),
             AgentBlockerClass::UpgradePending => format!(
-                "{UPGRADE_PENDING_MARKER} kind={}\n{}",
-                self.kind, self.evidence
+                "{UPGRADE_PENDING_MARKER} kind={}{}\n{}",
+                self.kind,
+                requires_os_suffix(self.requires_os),
+                self.evidence
             ),
+        }
+    }
+}
+
+impl TaskHistoryEntry {
+    /// The kind of the agent blocker this entry records.
+    ///
+    /// An entry written since [`TaskDecision::AgentBlocked`] carries the
+    /// blocker typed. A [`TASK_BLOCKED_BY_AGENT_EVENT`] entry written before
+    /// it (or by an older binary or replica) names the kind only in its note,
+    /// `[task_blocked_by_agent] kind=<kind> …`, which new entries keep
+    /// writing byte for byte; the legacy note reader reads that.
+    #[must_use]
+    pub fn agent_blocker_kind(&self) -> Option<&str> {
+        match &self.decision {
+            Some(TaskDecision::AgentBlocked { blocker }) => Some(&blocker.kind),
+            Some(_) => None,
+            None if self.event == TASK_BLOCKED_BY_AGENT_EVENT => {
+                task_blocked_by_agent_kind(self.note.as_deref()?)
+            }
+            None => None,
         }
     }
 }
@@ -186,50 +296,12 @@ pub fn agent_blocker_from_output(output: &Value) -> Option<AgentBlocker> {
     Some(AgentBlocker {
         kind: kind.to_string(),
         evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
+        requires_os: blocker
+            .get("requires_os")
+            .and_then(Value::as_str)
+            .and_then(HostOs::parse),
     })
 }
-
-/// `error.code` values a declared-failed envelope may carry that already
-/// name an Orbit outcome, so they are never re-read as a blocker kind.
-/// This is the exclusion list the step boundary applies before
-/// [`agent_blocker_from_declared_failure`]: the typed step codes
-/// (`owner_route_unavailable`, `owner_signoff_required`,
-/// `footprint_unavailable`), the provider classes (`provider_unavailable`,
-/// `provider_limit`, `provider_capacity`, `provider_refusal`), the
-/// validation-environment pair, the baseline-red and forge holds,
-/// `transient_failure` and `stalled`, the image-input codes, the held-run
-/// codes, the synthesized CLI terminal codes, `task_blocked_by_agent` and
-/// `upgrade_pending` (both already hold under their own classification),
-/// `worktree_mismatch` (the envelope's own mismatch failure), and
-/// `implementation_incomplete` (its bounded continuation path).
-const RESERVED_DECLARED_FAILURE_CODES: &[&str] = &[
-    "implementation_incomplete",
-    TASK_BLOCKED_BY_AGENT_ERROR_CODE,
-    UPGRADE_PENDING_ERROR_CODE,
-    super::state::OWNER_ROUTE_UNAVAILABLE_ERROR_CODE,
-    super::state::OWNER_SIGNOFF_REQUIRED_ERROR_CODE,
-    super::state::FOOTPRINT_UNAVAILABLE_ERROR_CODE,
-    super::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE,
-    super::state::PROVIDER_UNAVAILABLE_ERROR_CODE,
-    super::state::PROVIDER_LIMIT_ERROR_CODE,
-    super::state::PROVIDER_CAPACITY_ERROR_CODE,
-    super::state::PROVIDER_REFUSAL_ERROR_CODE,
-    super::state::VALIDATION_ENVIRONMENT_ERROR_CODE,
-    super::state::VALIDATION_ROUTE_UNAVAILABLE_ERROR_CODE,
-    super::state::TRANSIENT_FAILURE_ERROR_CODE,
-    super::state::STALLED_ERROR_CODE,
-    super::baseline::BASELINE_RED_ERROR_CODE,
-    super::forge_hold::FORGE_UNAVAILABLE_ERROR_CODE,
-    crate::workflow::IMAGE_INPUT_UNAVAILABLE_ERROR_CODE,
-    crate::workflow::IMAGE_NOT_SEEN_ERROR_CODE,
-    super::root_cause::REVIEW_DECISION_PENDING_ERROR_CODE,
-    super::root_cause::CHILD_TIMEOUT_ERROR_CODE,
-    super::root_cause::OPERATOR_STOPPED_ERROR_CODE,
-    "AGENT_TIMEOUT",
-    "AGENT_INVOCATION_FAILED",
-    "AGENT_TERMINAL_ENDING",
-    "worktree_mismatch",
-];
 
 /// Whether `code` is reserved for an existing Orbit outcome and so keeps
 /// that outcome when a declared-failed envelope carries it.
@@ -237,15 +309,6 @@ const RESERVED_DECLARED_FAILURE_CODES: &[&str] = &[
 pub fn is_reserved_declared_failure_code(code: &str) -> bool {
     RESERVED_DECLARED_FAILURE_CODES.contains(&code)
 }
-
-/// Words that make a declared-failed `error.code` name a task-level stop.
-/// The code is split on `_ . : -` (as [`AgentBlockerClass::of_kind`] does)
-/// and must contain one of them as a whole word, so `validation_blocker`,
-/// `task_blocked`, `contract_contradiction` and `live_fixture_unavailable`
-/// hold while an ordinary failure code such as `red` or `example_failure`
-/// stays a failure.
-pub const DECLARED_BLOCKER_CODE_WORDS: &[&str] =
-    &["blocker", "blocked", "contradiction", "unavailable"];
 
 /// Whether `code`, split on `_ . : -`, contains a
 /// [`DECLARED_BLOCKER_CODE_WORDS`] word.
@@ -280,6 +343,7 @@ pub fn agent_blocker_from_declared_failure(code: &str, evidence: &str) -> Option
     Some(AgentBlocker {
         kind: kind.to_string(),
         evidence: bounded_text(evidence, MAX_EVIDENCE_BYTES),
+        requires_os: None,
     })
 }
 
@@ -288,9 +352,27 @@ pub fn agent_blocker_from_declared_failure(code: &str, evidence: &str) -> Option
 #[must_use]
 pub fn task_blocked_by_agent_message(blocker: &AgentBlocker) -> String {
     format!(
-        "{TASK_BLOCKED_BY_AGENT_MARKER} kind={}\n{}",
-        blocker.kind, blocker.evidence
+        "{TASK_BLOCKED_BY_AGENT_MARKER} kind={}{}\n{}",
+        blocker.kind,
+        requires_os_suffix(blocker.requires_os),
+        blocker.evidence
     )
+}
+
+/// ` requires_os=<os>` for a blocker that names an OS, else nothing.
+fn requires_os_suffix(os: Option<HostOs>) -> String {
+    os.map_or_else(String::new, |os| format!(" {REQUIRES_OS_TOKEN}{os}"))
+}
+
+/// The `requires_os=` token that may lead the text after a blocker's kind,
+/// on the kind's own line, and the text after it.
+fn requires_os_and_rest(rest: &str) -> (Option<HostOs>, &str) {
+    let line = rest.trim_start_matches([' ', '\t']);
+    let Some(value) = line.strip_prefix(REQUIRES_OS_TOKEN) else {
+        return (None, rest);
+    };
+    let token = value.split_whitespace().next().unwrap_or_default();
+    (HostOs::parse(token), &value[token.len()..])
 }
 
 /// The kind token a failure message or history note carries, if any.
@@ -303,27 +385,6 @@ pub fn task_blocked_by_agent_kind(message: &str) -> Option<&str> {
 #[must_use]
 pub fn upgrade_pending_kind(message: &str) -> Option<&str> {
     kind_after(message, UPGRADE_PENDING_MARKER)
-}
-
-impl TaskHistoryEntry {
-    /// The kind of the agent blocker this entry records.
-    ///
-    /// An entry written since [`TaskDecision::AgentBlocked`] carries the
-    /// blocker typed. A [`TASK_BLOCKED_BY_AGENT_EVENT`] entry written before
-    /// it (or by an older binary or replica) names the kind only in its note,
-    /// `[task_blocked_by_agent] kind=<kind> …`, which new entries keep
-    /// writing byte for byte; the legacy note reader reads that.
-    #[must_use]
-    pub fn agent_blocker_kind(&self) -> Option<&str> {
-        match &self.decision {
-            Some(TaskDecision::AgentBlocked { blocker }) => Some(&blocker.kind),
-            Some(_) => None,
-            None if self.event == TASK_BLOCKED_BY_AGENT_EVENT => {
-                task_blocked_by_agent_kind(self.note.as_deref()?)
-            }
-            None => None,
-        }
-    }
 }
 
 fn kind_after<'a>(message: &'a str, marker: &str) -> Option<&'a str> {

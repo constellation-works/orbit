@@ -208,11 +208,15 @@ first probes with legacy-compatible fields, checks that fingerprint and `protoco
 then declares `caller_fingerprint` on a second probe. A different or missing fingerprint,
 including a legacy owner, refuses with typed `protocol_skew` before any `orbit.task.pull`.
 A protocol identity containing `[REDACTED_ENV]` is a corrupted transport reply,
-not evidence of schema skew. The follower treats it as typed `OwnerNegotiation`,
-records a transient pass error and retries on the next pass. The owner also
-checks redacted drain replies, including nested fingerprints, commit/tree IDs
-and evidence hashes: read-only calls fail negotiation; mutating calls report
-`OutcomeUnknown` so the follower reconciles or replays the same request.
+not evidence of schema skew. The follower reports it as `OwnerNegotiation` and
+records the cause as a pass error. A windowless single-pass drain ends failed
+if its only admission pass encounters a negotiation or routing error before
+admitting work; it keeps the cause and has no later admission pass to retry. An
+active timed drain can retry on a later pass while its window remains open. The
+owner also checks redacted drain replies, including nested fingerprints,
+commit/tree IDs and evidence hashes: read-only calls fail negotiation;
+mutating calls report `OutcomeUnknown` so the follower reconciles or replays the
+same request.
 Credentials remain scrubbed even when they overlap an identity. Known
 `XDG_SESSION_*`, `DBUS_SESSION_BUS_ADDRESS`, `SESSION_MANAGER` and
 `TERM_SESSION_ID` metadata is excluded from session-name matching; credential
@@ -338,7 +342,7 @@ for a pull drain as for a local one.
    record its execution machine and drain context, transition `backlog → in-progress`, append a
    `pulled_by { machine_id, run_context, claim_id, request_id }` history record, and persist the
    response receipt atomically. The pulled path passes this TTL explicitly rather than inheriting
-   `reserve_with_index`'s 1,800-second fallback.
+   `prepare_reserve_with_index`'s 1,800-second fallback.
    No local leaf run, branch, or worktree is created by this transaction.
 5. If none is eligible, persist an `idle` receipt with diagnostics. This changes receipt state but
    creates no task transition, claim, or reservation. End this refill pass on the first idle
@@ -551,7 +555,7 @@ store schema are implementation choices; their atomic behavior is required:
 | Approve handoff | Owner operator only: deduplicate mutation ID, verify current review handoff and exact candidate/base, persist scoped authorization with approver/revocation state, and record landing-start request atomically; agent access cannot approve |
 | Revoke completion authorization | Owner operator only: invalidate pending landing permission atomically; reconcile any uncertain merge intent before reassignment |
 | Fail | Persist failure evidence and its typed `candidate` or `task_input` class (or an `operator_cancel` whose operator asked to block the task), keep the failure's committed candidate for the next claim, block the task, invalidate execution authority, release only this reservation atomically |
-| Release | Executor gives back unfinished work it did not fail: never launched, or a launched leaf whose typed failure class does not block (`operator_cancel`, `provider` including a model at capacity, `environment`, `owner_route`, `baseline_red`, `transient`, `base_conflict`). Revoke the claim, return the task to `backlog`, release only this reservation atomically. An external-prerequisite class (`owner_route` or `environment`, including `validation_route_unavailable`) immediately blocks the task for an operator, preserving its release record for host suppression without spending release budget. The leaf error appears immediately in attention and no blocked-task recovery agent runs. A blocking class also blocks the task. Any budgeted failure class after two such releases within 24 hours blocks the task with one comment listing every counted reason |
+| Release | Executor gives back unfinished work it did not fail: never launched, or a launched leaf whose typed failure class does not block (`operator_cancel`, `provider` including a model at capacity, `environment`, `owner_route`, `baseline_red`, `transient`, `base_conflict`). Revoke the claim, return the task to `backlog`, release only this reservation atomically. An external-prerequisite class (`owner_route` or `environment`, including `validation_route_unavailable`) immediately blocks the task for an operator, preserving its release record for host suppression without spending release budget. The exception is an `environment` release that carries an implementer blocker's typed `requires_os`, which its host does not run. It returns the task to `backlog` under `os_requirement_requeued` with the candidate kept and the task's `os:` tags replaced by that OS's tag. If the existing OS tags admit the required OS and the assigned crew can run there, it suppresses neither host nor crew. If the tags conflict or the assigned crew cannot run on that OS, the owner retains the tags and blocks the task with a placement-conflict diagnostic; the host and crew are suppressed for this drain window. The follower uses the owner settlement phase for that disposition. The leaf error appears immediately in attention and no blocked-task recovery agent runs. A blocking class also blocks the task. Any budgeted failure class after two such releases within 24 hours blocks the task with one comment listing every counted reason |
 | Deliberate recovery | Reconcile any uncertain landing intent; revoke old claim, invalidate pending handoff, release reservation, and apply an authorized task transition atomically |
 
 A before-landing review refusal whose diagnostic carries the pending-decision marker adds
@@ -673,7 +677,7 @@ Artifact origin is supplied separately from artifact bytes and actor attribution
 location must accompany a trusted run binding; changing a legacy/unqualified link does not
 infer a location from a matching local run ID.
 
-The internal API is `TaskStoreBackend::mutate_execution_claim` with non-deserializable
+The internal API is `TaskV2Store::mutate_execution_claim` with non-deserializable
 `ClaimInvocation` and typed `ClaimMutation`. Missing context fails closed. Mutation receipts are
 scoped to immutable claim and mutation ID, compare the complete input, and replay their original
 outcome without changing a newer attempt. `inspect_execution_claims` reports provenance, phase,
@@ -740,12 +744,35 @@ published head; the final candidate and validation are then pinned. The handoff 
 non-approve verdict fails the leaf with the PR open and unmerged; an evidence-only gap after
 publication is not held.
 
-`OrbitRuntime::accept_task_handoff`, `approve_task_handoff`, `revoke_task_handoff`,
-`accepted_task_handoff` and `landing_start_requests` are internal owner-domain seams, not registered
-distributed tools. Trusted observations must come from provider/Git state and owner validation
+Production acceptance of a claimed leaf is reached from
+`crates/orbit-core/src/unit/distributed/serve/settlement.rs` through
+`app::review::accept_task_handoff_outcome`, re-exported from
+`crates/orbit-core/src/app/review/mod.rs` and implemented in
+`crates/orbit-core/src/app/review/handoff/accept.rs`. That path validates the trusted observation,
+records the acceptance through the task store, then dispatches recorded landing authority through
+`ReviewLandingDispatch`. Trusted observations must come from provider/Git state and owner validation
 policy. No-diff observations additionally require the existing already-landed Git checks; their
 report shape, scope projection, criteria and log requirements are shared with the local verifier.
-The durable pending outbox survives restart without an active drain or sweep.
+
+Owner approval and revocation enter through the dashboard actions in
+`crates/orbit-core/src/app/review/dashboard.rs`, which call
+`approve_handoff_as_operator` and `revoke_handoff_as_operator` in
+`crates/orbit-core/src/app/review/handoff/console.rs`. Those console operations perform the private
+`approve_task_handoff` and `revoke_task_handoff` mutations in `handoff/accept.rs`. The durable
+landing-start outbox is read in production by
+`crates/orbit-core/src/unit/landing/dispatch.rs::dispatch_landing_requests` from
+`rt.stores().tasks().landing_start_requests()`; its task-store query is implemented in
+`crates/orbit-store/src/boundary/coordination/handoff/queries.rs`. The owner console also reads that
+task-store outbox when building its handoff projection. It survives restart without an active drain
+or sweep.
+
+Under `test-support`, `review/mod.rs` publicly re-exports `app::review::accept_task_handoff` and
+`landing_start_requests` as test helpers: the former wraps the production outcome function, and the
+latter exposes the task-store outbox for tests. Test-support builds also publicly re-export the
+owner-console approval and revocation methods for tests. Production dashboard actions reach those
+same implementations through the private review module tree; revocation also has an internal
+`pub(crate)` re-export in non-test-support builds. These are owner-domain APIs, not registered
+distributed tools.
 Generic tool/friction omitted-context fencing and transport propagation are enforced on the owner
 (a claim-scoped write that omits its claim context is refused), and the one source switch,
 `DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED`, is now `true`.
@@ -761,7 +788,7 @@ Handoff identity keys one durable landing attempt and the dispatch key: a merged
 re-dispatch, a live owner job is not dispatched twice, and a pending request whose job was never submitted
 or whose exact owner job is durably terminal is recovered as the next attempt by an explicit dispatch pass.
 A pending request whose dispatch fails stays pending and does not stop the other pending requests of that pass.
-`OrbitRuntime::dispatch_landing_requests`, `land_handoff` and `landing_attempts` are internal
+`unit::landing::dispatch_landing_requests`, `land_handoff` and `landing_attempts` are internal
 owner-domain seams alongside the handoff ones; landing a named handoff is how a stopped attempt is
 retried and an uncertain one reconciled.
 
@@ -843,7 +870,7 @@ differs from the captured one as `review_contract_mismatch`. A missing field rea
 commands, so an older contract or certificate means what it meant when it was written; a leaf
 that does not carry the list cannot deliver a before-PR claim from an owner that lists any.
 
-Candidate validation can also carry `flaky` evidence on an exit-zero handoff log: the initial required-command failure, a comparable passing base, and one passing isolated candidate replay of at most three failed tests. The report pins the command, run, base and tested head; its `failing_tests` selection must match the named failures and its executed count must cover all of them. Acceptance refuses mismatched evidence, records `flaky_validation` in owner task history, and files each command/test signature once as a friction before dispatching landing. Pre-publication validation passes the same record to PR rendering and pinning. See [candidate-only flakes](../../../CONFIG.md#a-red-base-is-held-not-blocked).
+Candidate validation can also carry `flaky` evidence on an exit-zero handoff log: the initial required-command failure, a comparable passing base, and one passing isolated candidate replay of at most three failed tests. The report pins the command, run, base and tested head; its `failing_tests` selection must match the named failures and its executed count must cover all of them. Acceptance refuses mismatched evidence, records `flaky_validation` in owner task history, and files each command/test signature once as a friction before dispatching landing. Pre-publication validation passes the same record to PR rendering and pinning. See [candidate-only flakes](../../../config/05-workflow-validation.md#a-red-base-is-held-not-blocked).
 
 The separate deterministic candidate validation runs the owner's required commands captured
 at claim admission, and the owner verifies its exact-run, exact-head logs against its current
@@ -896,7 +923,15 @@ base, with no commits or pending changes of their own; advancement of the live b
 alone does not refuse the handoff. Acceptance and completion recheck the report,
 its underlying evidence and logs.
 An already-landed checkpoint also retains scope, criteria and covering-commit ancestry/marker checks,
-including a covering sibling task. The executor's branch need not exist on the owner.
+including a covering sibling task. The implementer and owner both check Git's recorded file contents
+for subsequent edits to a covered file, even if the file was restored before the tested revision.
+Each covering hunk needs unique before and after images, including the surrounding lines at a
+deletion. Later edits descended from the covering commit must leave each covered region intact, and the
+after image must still match uniquely at the tested revision. This proof is limited to regular UTF-8
+text files within the verifier's size, hunk and history bounds. When proof fails, the refusal names
+the path. Deliver any missing changes. If the pinned current revision satisfies the task, document
+the criteria and capture fresh required validation on it through the `no-diff.json` route. The
+executor's branch need not exist on the owner.
 `NoDiff` completes through the same authorized `review → done` landing boundary without an
 external merge. A review-only completion contract still waits for owner approval; a
 base that no longer contains the synchronized revision, or changed evidence,

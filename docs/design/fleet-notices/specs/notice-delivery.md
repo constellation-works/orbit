@@ -8,8 +8,8 @@ status: Draft
 feature: fleet-notices
 tags: [fleet-notices, spec, security]
 related_features: [fleet-notices, mid-run-steering, operator-attention, user-interface]
-related_artifacts: [ORB-21207, ORB-21164]
-last_updated: 2026-11-22
+related_artifacts: [ORB-21207, ORB-21164, ORB-29992]
+last_updated: 2026-11-28
 ---
 
 # Spec: Notice delivery
@@ -209,6 +209,20 @@ the notice was posted from, which can differ from the registry id that selects t
 attention matches homes by the partition, never by the selector. A global notice is listed by
 every workspace read on its owner, and an `--all` or federated read keeps one item for it, whose
 id does not depend on the reading workspace.
+
+## Decision-channel digest and automatic delivery
+
+The operator can read eligible standing warns in the decision-channel digest now. With
+`[decision_channel] enabled = true` and the named channel registered,
+`orbit decision digest --channel <name>` includes effective-open `warn` notices from
+non-operator authors, excluding resident status lines, once their age since `opened_at` reaches
+`[decision_channel] notice_after` (default `60m`; `off` disables selection). Automatic delivery
+through the registered channel is future work. The message carries no token and a reply answers
+nothing. The selection, the `NoticeStanding` trigger, the message and the noise rules are specified
+in [human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer).
+
+The three readers above are unchanged. `incident`, `maintenance` and `info` notices are never
+sent to the human this way.
 
 ## Agent Signature
 

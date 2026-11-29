@@ -4,19 +4,18 @@
 //! published delivery, and a starved gate names the execution claims that
 //! hold its blockers. `admission` owns those rules, and it also drives job
 //! runs, so a direct call from here would close a cycle. This port is the
-//! way in: `admission` implements it on [`OrbitRuntime`](crate::OrbitRuntime),
-//! so composing the runtime binds it.
+//! way in through a runtime-backed adapter bound in `app::port`.
 
 use std::collections::BTreeSet;
 
 use orbit_common::OrbitError;
-use orbit_store::contracts::TaskLockConflict;
+use orbit_store::contract::TaskLockConflict;
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::task::Task;
 use serde_json::Value;
 
 use crate::application::contracts::PublishedDelivery;
-use crate::runtime::task::locks::ReservationOutcome;
+use crate::runtime::stored::locks::ReservationOutcome;
 
 /// The run-input key an operator's explicit ship sets, so its listing step
 /// skips the readiness gates and its gate the lock waits the operator
@@ -25,7 +24,7 @@ use crate::runtime::task::locks::ReservationOutcome;
 pub(crate) const OPERATOR_READINESS_OVERRIDE_INPUT: &str = "operator_readiness_override";
 
 /// Admission decisions a job's gate calls, implemented by `admission`.
-pub(in crate::application) trait JobAdmissionPort {
+pub(crate) trait JobAdmissionPort {
     /// Preview named admission without reserving a wave.
     fn preview_named_ship(&self, input: &Value) -> Result<Value, OrbitError>;
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::task::TaskNoticePort;
 
 /// What an approval or a decision-answered rejection runs on other records
 /// once its task lock is released.
@@ -31,6 +32,9 @@ struct ApprovalRequest {
     agent: Option<String>,
     model: Option<String>,
     guard_run_ownership: bool,
+    /// The decision was answered through an application consent.
+    application_consent: bool,
+    guard_open_decision: bool,
 }
 
 impl OrbitRuntime {
@@ -49,7 +53,11 @@ impl OrbitRuntime {
         self.with_task_write_locked(id, || {
             let task = self.get_task(id)?;
             if task.status == TaskStatus::Proposed {
-                ensure_status_change_not_run_owned(self, id)?;
+                ensure_status_change_not_run_owned(
+                    self,
+                    id,
+                    RunOwnershipRecovery::WaitOrAskOperator,
+                )?;
                 self.approve_task_with_identity(id, note, comment, agent, model)
             } else {
                 if note.is_some() {
@@ -58,7 +66,7 @@ impl OrbitRuntime {
                             .to_string(),
                     ));
                 }
-                self.update_task_with_identity(
+                self.update_task_with_owner(
                     id,
                     TaskUpdateParams {
                         comment,
@@ -67,7 +75,10 @@ impl OrbitRuntime {
                     },
                     agent,
                     model,
+                    None,
+                    None,
                 )
+                .map(|(task, _)| task)
             }
         })
     }
@@ -101,6 +112,8 @@ impl OrbitRuntime {
                 agent,
                 model,
                 guard_run_ownership: false,
+                application_consent: false,
+                guard_open_decision: false,
             },
         )
     }
@@ -124,6 +137,8 @@ impl OrbitRuntime {
                 agent: None,
                 model: None,
                 guard_run_ownership: false,
+                application_consent: false,
+                guard_open_decision: false,
             },
         )
     }
@@ -150,8 +165,59 @@ impl OrbitRuntime {
                 agent,
                 model,
                 guard_run_ownership: true,
+                application_consent: false,
+                guard_open_decision: false,
             },
         )
+    }
+
+    /// Dashboard approval refuses to supersede a current revision-bound decision.
+    pub(crate) fn approve_task_for_dashboard(
+        &self,
+        id: &str,
+        note: Option<String>,
+        comment: Option<String>,
+        agent: Option<String>,
+        model: Option<String>,
+    ) -> Result<Task, OrbitError> {
+        self.approve_task_locked(
+            id,
+            ApprovalRequest {
+                note,
+                decision: None,
+                comment,
+                agent,
+                model,
+                guard_run_ownership: true,
+                application_consent: false,
+                guard_open_decision: true,
+            },
+        )
+    }
+
+    /// Refuse approval while a decision bound to the current task revision is open.
+    pub(crate) fn guard_open_approval_decision(&self, task: &Task) -> Result<(), OrbitError> {
+        use orbit_types::task::{DecisionBinding, DecisionRequestState};
+        if matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)
+            && let Some(request) = self
+                .task_decision_requests_in(
+                    task,
+                    &self.get_task_history(&task.id)?,
+                    &self.get_task_comments(&task.id)?,
+                    chrono::Utc::now(),
+                )?
+                .into_iter()
+                .find(|request| {
+                    request.state == DecisionRequestState::Open
+                        && matches!(request.binding, DecisionBinding::TaskRevision { .. })
+                })
+        {
+            return Err(OrbitError::InvalidInput(format!(
+                "Answer decision request `{}` before approving this task",
+                request.id
+            )));
+        }
+        Ok(())
     }
 
     fn approve_task_locked(&self, id: &str, request: ApprovalRequest) -> Result<Task, OrbitError> {
@@ -170,6 +236,7 @@ impl OrbitRuntime {
         id: &str,
         note: Option<String>,
         comment: Option<String>,
+        application_consent: bool,
     ) -> Result<(Task, DeferredApprovalEffects), OrbitError> {
         self.approve_task_deferring_effects(
             id,
@@ -180,6 +247,8 @@ impl OrbitRuntime {
                 agent: None,
                 model: None,
                 guard_run_ownership: true,
+                application_consent,
+                guard_open_decision: false,
             },
         )
     }
@@ -199,6 +268,8 @@ impl OrbitRuntime {
                 self.close_task_prs_after_transition(previous, &task, note.as_deref());
             }
             TaskStatus::Rejected => {
+                crate::app::port::TaskNotice(self)
+                    .close_resident_status_line_for_ended_mandate(task.id.as_str());
                 self.close_task_prs_after_transition(previous, &task, note.as_deref());
             }
             _ => {}
@@ -217,6 +288,8 @@ impl OrbitRuntime {
             agent,
             model,
             guard_run_ownership,
+            application_consent,
+            guard_open_decision,
         } = request;
         self.ensure_coordination_task_write_permitted()?;
         let note = note.map(|value| redact_all(&value));
@@ -240,10 +313,20 @@ impl OrbitRuntime {
             let task = self.get_task(id)?;
             #[cfg(test)]
             self.apply_transition_read_hook(id)?;
+            if guard_open_decision {
+                self.guard_open_approval_decision(&task)?;
+            }
             if guard_run_ownership
                 && matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)
             {
-                ensure_status_change_not_run_owned(self, id)?;
+                let recovery = run_ownership_recovery_for_identity(
+                    self.actor().kind,
+                    canonical_agent.as_deref(),
+                    canonical_model.as_deref(),
+                    effective_label.as_str(),
+                    application_consent,
+                );
+                ensure_status_change_not_run_owned(self, id, recovery)?;
             }
             let implemented_by =
                 implementation_label(&task, effective_label.as_str(), canonical_model.as_deref());
@@ -272,9 +355,9 @@ impl OrbitRuntime {
                     id,
                     StoreTaskUpdateParams {
                         actor: effective_label.clone(),
+                        implemented_by: implemented_by.clone().map(Some),
                         status_event: Some("review_approved".to_string()),
                         status_note: note.clone(),
-                        implemented_by: implemented_by.clone().map(Some),
                         append_comments: append_comments.clone(),
                         expected_status: Some(vec![task.status]),
                         ..StoreTaskUpdateParams::from(TaskUpdateParams {
@@ -307,18 +390,18 @@ impl OrbitRuntime {
         &self,
         task: &Task,
     ) -> Result<(), OrbitError> {
-        let Ok(frictions) = crate::runtime::friction::store_for(self) else {
+        let Ok(frictions) = crate::runtime::stored::friction::store_for(self) else {
             return Ok(());
         };
         let workspace_id = self.workspace_id()?;
-        ensure_resolves_targets_are_workspace_local(frictions.as_ref(), &workspace_id, task)
+        ensure_resolves_targets_are_workspace_local(&frictions, &workspace_id, task)
     }
 }
 
 /// Rejects an unqualified `resolves` friction ID that is missing locally
 /// but present in another workspace on this host.
 fn ensure_resolves_targets_are_workspace_local(
-    frictions: &dyn FrictionStoreBackend,
+    frictions: &WorkspaceFrictions,
     workspace_id: &str,
     task: &Task,
 ) -> Result<(), OrbitError> {

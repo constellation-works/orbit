@@ -1,10 +1,10 @@
+use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::support::{Fixture, isolated, json_ok};
-use serde_json::{Value, json};
 
 fn write_host_entry(fixture: &Fixture, name: &str, machine_id: &str, prefix: &str, pad: usize) {
     let text = format!(

@@ -5,37 +5,12 @@
 //! `orbit job` subcommands that overlap them keep their own CLI contracts and
 //! authorization, so no CLI surface is derived from here.
 
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+
 use crate::governance::operation::{
     CliHelp, Effect, EnumValue, NounSpec, OperationSpec, ParamSpec, ParamType, RetiredField,
     ToolOnlyRegistration, UnknownFields, mcp_only, operation_registry, required,
 };
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-
-operation_registry! {
-    noun: WORKFLOW;
-    /// The workflow-run verbs, joining their specs to exhaustive surface tables.
-    pub enum WorkflowVerb;
-    /// Operations in tool-name order.
-    pub const WORKFLOW_OPERATIONS;
-    {
-        /// `orbit.workflow.auto`.
-        Auto => AUTO,
-        /// `orbit.workflow.land`.
-        Land => LAND,
-        /// `orbit.workflow.refresh`.
-        Refresh => REFRESH,
-        /// `orbit.workflow.run.list`.
-        RunList => RUN_LIST,
-        /// `orbit.workflow.run.observe`.
-        RunObserve => RUN_OBSERVE,
-        /// `orbit.workflow.run.resume`.
-        RunResume => RUN_RESUME,
-        /// `orbit.workflow.run.show`.
-        RunShow => RUN_SHOW,
-        /// `orbit.workflow.ship`.
-        Ship => SHIP,
-    }
-}
 
 /// The tool-only workflow-run noun.
 pub const WORKFLOW: NounSpec<WorkflowVerb> = NounSpec {
@@ -64,6 +39,8 @@ const AUTO_CONCURRENCY_MODES: &[EnumValue] = &[
     EnumValue::plain("shadow"),
     EnumValue::plain("enforce"),
 ];
+
+const SHIP_MODES: &[EnumValue] = &[EnumValue::plain("pr"), EnumValue::plain("local")];
 
 /// The review layers a run's `review` option may add [ORB-16572] [ORB-20099].
 /// `before-landing` is recommended; `before-pr` is deprecated but honoured.
@@ -96,7 +73,7 @@ const AUTO: OperationSpec<WorkflowVerb> = OperationSpec {
     verb: WorkflowVerb::Auto,
     cli_path: &[],
     tool_name: "orbit.workflow.auto",
-    tool_description: "Observe workspace auto-drain readiness, start a bounded window, stop admissions while preserving admitted workers (or, with force, stop those workers too), or resize a running drain's worker limit. Resize keeps the run ID, deadline, completion authorization and dispatched children; a lower limit only stops new admissions and cancels nothing. Requires trusted operator authority and an explicit workspace. Start is not retry-safe: reconcile readiness and runs after a lost reply before another submission.",
+    tool_description: "Read auto-drain readiness or start, stop, or resize a drain. A live resident cycle may read status within covered workspaces; controls are operator-only. Rules: the orbit skill's tool-surface-capability-map.md reference, row `Control auto drains`.",
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -114,7 +91,7 @@ const AUTO: OperationSpec<WorkflowVerb> = OperationSpec {
         mcp_only(
             "auto_concurrency",
             ParamType::Enum(AUTO_CONCURRENCY_MODES),
-            "start: off, shadow, or enforce (local drain only).",
+            "start: Concurrency enforcement (local drain only).",
         ),
         mcp_only(
             "concurrency",
@@ -190,7 +167,7 @@ const LAND: OperationSpec<WorkflowVerb> = OperationSpec {
     verb: WorkflowVerb::Land,
     cli_path: &[],
     tool_name: "orbit.workflow.land",
-    tool_description: "Land a task in review: merge its one open delivery pull request at the head whose required checks were just read, then move the task to done. The forge's branch protection decides: nothing bypasses it, and any refusal answers `task_landing_refused` with the reason and changes nothing. A pull request that already merged settles without another merge, so a call whose reply was lost may be repeated. Requires operator capability or a resident cycle holding the `merge` right.",
+    tool_description: "Land a task in review by merging its open delivery PR and settling to done. Authority and refusals: the orbit skill's tool-surface-capability-map.md reference, row `Land a task in review`.",
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -210,7 +187,7 @@ const REFRESH: OperationSpec<WorkflowVerb> = OperationSpec {
     verb: WorkflowVerb::Refresh,
     cli_path: &[],
     tool_name: "orbit.workflow.refresh",
-    tool_description: "Bring a held or review task's one open Orbit delivery pull request up to the tip of its base branch with one conflict-free merge commit and start its required checks. Never rebases, rewrites or force-pushes, makes no code edits, and lands nothing. Any refusal answers `task_refresh_refused` (naming conflicting paths on conflict) and leaves the head unchanged. A head that already includes the base tip is a no-op. Requires operator capability or a resident cycle holding the `refresh` right.",
+    tool_description: "Refresh a blocked or review task's delivery PR with a conflict-free merge of its base tip and start required checks. Authority and refusals: the orbit skill's tool-surface-capability-map.md reference, row `Refresh a delivery pull request`.",
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Write,
@@ -242,7 +219,11 @@ const RUN_LIST: OperationSpec<WorkflowVerb> = OperationSpec {
             ParamType::String,
             "Run-state filter, or `terminal`.",
         ),
-        mcp_only("since", ParamType::String, "Lower RFC 3339 creation bound."),
+        mcp_only(
+            "since",
+            ParamType::String,
+            "Lower creation bound: RFC 3339, naive UTC, or relative duration (e.g. 24h, 7d).",
+        ),
         VIEW_PARAM,
         mcp_only("offset", ParamType::Integer, "Bounded list offset."),
         mcp_only("status", ParamType::String, "Bounded run-state filter."),
@@ -307,7 +288,7 @@ const RUN_SHOW: OperationSpec<WorkflowVerb> = OperationSpec {
     verb: WorkflowVerb::RunShow,
     cli_path: &[],
     tool_name: "orbit.workflow.run.show",
-    tool_description: "Fetch one durable workflow run by ID. The full response puts agent invocation outcome, failure reason, and any parsed answer under top-level `agent_invocation`; with `view: bounded`, find them at `run.agent_invocation`. The answer contains summary, findings, next steps, and extra result fields; stdout blob references retain the complete provider output. Requires operator capability; agent sessions are refused.",
+    tool_description: "Fetch one durable workflow run by ID (operator only). Full vs bounded layout: the orbit skill's tool-surface-registry.md reference, section `Workflow and crew memory tools`.",
     cli_about: "",
     cli_help: CliHelp::NONE,
     effect: Effect::Read,
@@ -342,7 +323,7 @@ const SHIP: OperationSpec<WorkflowVerb> = OperationSpec {
         )),
         mcp_only(
             "mode",
-            ParamType::String,
+            ParamType::Enum(SHIP_MODES),
             "pr or local (default: workspace config).",
         ),
         mcp_only("base", ParamType::String, "Base branch override."),
@@ -364,6 +345,32 @@ const SHIP: OperationSpec<WorkflowVerb> = OperationSpec {
     mcp_scope: Some(McpToolScope::WorkspaceRequired),
     id_route: McpIdRouteDeclaration::Unspecified,
 };
+
+operation_registry! {
+    noun: WORKFLOW;
+    /// The workflow-run verbs, joining their specs to exhaustive surface tables.
+    pub enum WorkflowVerb;
+    /// Operations in tool-name order.
+    pub const WORKFLOW_OPERATIONS;
+    {
+        /// `orbit.workflow.auto`.
+        Auto => AUTO,
+        /// `orbit.workflow.land`.
+        Land => LAND,
+        /// `orbit.workflow.refresh`.
+        Refresh => REFRESH,
+        /// `orbit.workflow.run.list`.
+        RunList => RUN_LIST,
+        /// `orbit.workflow.run.observe`.
+        RunObserve => RUN_OBSERVE,
+        /// `orbit.workflow.run.resume`.
+        RunResume => RUN_RESUME,
+        /// `orbit.workflow.run.show`.
+        RunShow => RUN_SHOW,
+        /// `orbit.workflow.ship`.
+        Ship => SHIP,
+    }
+}
 
 /// Refuse malformed or incompatible explicit modes before generic optional
 /// field normalization can turn a supplied null into an omitted setting.

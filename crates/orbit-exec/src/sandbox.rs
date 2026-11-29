@@ -1,6 +1,7 @@
-use std::process::Child;
+//! `Sandbox` strategy trait and `NoSandbox` default implementation; imports `process`, `runner`, and `orbit-common`.
 
 use orbit_common::OrbitError;
+use std::process::Child;
 
 use crate::runner::ExecRequest;
 

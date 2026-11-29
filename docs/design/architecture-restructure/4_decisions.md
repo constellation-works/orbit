@@ -1,0 +1,535 @@
+---
+title: Architecture Restructure — Decisions
+owner: claude
+created_date: 2026-11-25
+updated_date: 2026-11-27
+last_validated: 2026-11-27
+status: Accepted
+feature: architecture-restructure
+doc_role: decisions
+type: design
+summary: Decision log for the architecture restructure — the opaque Core, apps by subject, the four-layer runtime, the split engine host, concrete repositories, the kept SQLite files and table names, the single environment capture, and the order of work.
+tags: [architecture-restructure, orbit-core, orbit-store, orbit-runtime, architecture]
+paths: ["crates/orbit-core/**", "crates/orbit-runtime/**", "crates/orbit-store/**", "crates/orbit-engine/src/context/hosts/**", "crates/orbit-cmd/**", "crates/orbit-common/src/env_vars.rs"]
+related_features: [orbit-core, operations-as-data]
+related_artifacts: [ORB-28318, ORB-27886, ORB-15932, ORB-28427]
+---
+
+# Architecture Restructure — Decisions
+
+Daniel approved the design as proposed on 2026-11-25: "let's take it easy and go with your current design. design approved" [ORB-28318]. Each entry below is one or more of the eleven decisions in [1_overview.md](1_overview.md); the options that were not chosen are in [3_vision.md §1](3_vision.md#1-open-questions). An entry recorded by a later task was decided while building, from the code.
+
+- **[Surfaces hold an opaque `Core` and call one `exec`](#surfaces-hold-an-opaque-core-and-call-one-exec)** — Accepted.
+- **[Operations are functions in one app per subject](#operations-are-functions-in-one-app-per-subject)** — Accepted.
+- **[The runtime is four layers, and the role is resolved once](#the-runtime-is-four-layers-and-the-role-is-resolved-once)** — Accepted.
+- **[The engine's host trait splits along its five groups](#the-engines-host-trait-splits-along-its-five-groups)** — Accepted.
+- **[Concrete repositories behind one read and one write path](#concrete-repositories-behind-one-read-and-one-write-path)** — Accepted.
+- **[Five SQLite files, one layout and one migration mechanism](#five-sqlite-files-one-layout-and-one-migration-mechanism)** — Accepted.
+- **[Existing tables keep their plural names](#existing-tables-keep-their-plural-names)** — Accepted.
+- **[One environment declaration and one capture](#one-environment-declaration-and-one-capture)** — Accepted.
+- **[Ratchets first, and the surface boundary before the inside of core](#ratchets-first-and-the-surface-boundary-before-the-inside-of-core)** — Accepted.
+- **[A worker's routed tool calls get their own path in `Run`](#a-workers-routed-tool-calls-get-their-own-path-in-run)** — Accepted.
+- **[Composition routes the workspace before it opens](#composition-routes-the-workspace-before-it-opens)** — Accepted.
+
+## Surfaces hold an opaque `Core` and call one `exec`
+
+**Recorded:** 2026-11 · [ORB-28318]
+**Code anchors:** `crates/orbit-core/src/lib.rs`, `crates/orbit-cmd/src/registry/`
+
+### Context
+
+`OrbitRuntime` is named in 132 files of `orbit-cli`, 56 of `orbit-web` and 31 of `orbit-cmd`, and the same operation is reached by three paths. Daniel's direction: "runtime is used in orbit-core, not orbit-cli".
+
+### Decision
+
+A surface holds `Core`, which has no public field or method, and calls `app::<subject>::exec`. `orbit-core` exports `app`, `Core` and `Error` only. `orbit-cmd` only opens a `Core`; its command groups become apps (decisions 1 and 9).
+
+### Consequences
+
+- A surface that names the runtime, the store or the engine does not compile, because it has no crate edge to them.
+- Cost: every read model the dashboard takes straight from the runtime today has to become a command of an app before `orbit-core` can close its exports.
+
+## Operations are functions in one app per subject
+
+**Recorded:** 2026-11 · [ORB-28318]
+**Code anchors:** `crates/orbit-core/src/app/`
+
+### Context
+
+About 1,000 operations are inherent methods on one type, so any function can call any subject's operation and the order between modules is held by a script that derives method names.
+
+### Decision
+
+An operation is a function in `orbit-core/src/app/<subject>/`, reached through that app's one `exec`, which authorizes, audits and runs it. The `OrbitRuntime` wrapper and its `unsafe` cast are deleted when no method is left. A subject's repositories, its entry and its functions are converted in separate tasks, with the store, the surface boundary and the inside of core; moving a noun into the registry stays with operations-as-data [ORB-15932] (decisions 2 and 10; amended at filing, 2_design.md §11).
+
+### Consequences
+
+- Module privacy holds the boundary between subjects.
+- Cost: until the last subject is converted a reader meets two idioms, `runtime.add_task(…)` and `app::task::add(rt, …)`.
+- The managed asset reconciliation unit moves to `unit::managed_asset` to comply with `STD-12@4 §R1`. The names in persisted manifests and on command and tool surfaces stay the same.
+
+## The runtime is four layers, and the role is resolved once
+
+**Recorded:** 2026-11 · [ORB-28318]
+**Code anchors:** `crates/orbit-runtime/src/`
+
+### Context
+
+The kernel is one struct for every kind of process: 14 of its 34 fields are optional, and code asks whether it is a worker at 109 places. Daniel's direction: "I think we need layers of runtime. the lowest level runtime will encompass all operations. […] each layer can be thought of as bestowing certain capabilities to operations", with a crate structure "clear enough to suggest this layers of runtime".
+
+### Decision
+
+The runtime is `Base`, `Stored`, `Host` and `Run`, each a concrete struct that holds the one below, in one crate laid out as those four directories. A flow takes the lowest layer it needs. The process's role is resolved once in `Base`, and `Stored` is built for it. Search, the recovery authority and plugins are side capabilities a layer hands out, not layers. A group inside a layer (the forge, the resource monitor) is its own module and struct, opened on first use behind an accessor; it is not a parameter of each flow. Asked whether that finer form was worth its complexity, Daniel chose the current design (decision 3).
+
+### Consequences
+
+- A flow's first parameter says what it can reach, and a command that needs only `Base` opens no store.
+- A group can later become a parameter for one case without changing the others.
+- Cost: nothing stops a flow from taking a higher layer than it needs, and folding the role checks changes code paths that drains depend on, so that step is not a pure move.
+
+## The engine's host trait splits along its five groups
+
+**Recorded:** 2026-11 · [ORB-28318]
+**Code anchors:** `crates/orbit-engine/src/context/hosts/runtime_host/`, `crates/orbit-core/src/adapter/engine_host/`
+
+### Context
+
+`RuntimeHost` has 153 required methods behind every engine function, one production implementation and 81 test doubles.
+
+### Decision
+
+It becomes five traits along its existing groups, with `RuntimeHost` as their supertrait while bounds are narrowed one engine module at a time. Methods that only return resolved configuration become one `RunSettings` value. The implementor is an adapter that holds `&Run` (decision 4).
+
+### Consequences
+
+- A test double implements only what the function under test uses.
+- Cost: the supertrait and the narrow bounds live side by side until the last engine module is converted.
+
+## Concrete repositories behind one read and one write path
+
+**Recorded:** 2026-11 · [ORB-28318]
+**Code anchors:** `crates/orbit-store/src/`
+
+### Context
+
+The store has 32 `*Backend` traits, methods named for operations, and about 35 driver files that lock the writer outside `with_transaction` [ORB-27886].
+
+### Decision
+
+One repository per record, a concrete type reached only as `snapshot.<record>()` or `tx.<record>()`. `Store::write` is the only place a write transaction begins. A rule moves out of the store into the operation that owns it and runs inside the transaction (decision 5).
+
+### Consequences
+
+- A write outside a transaction does not compile.
+- Cost: each operation-named store method has to be split by hand into a rule and record methods, one record at a time.
+
+## Five SQLite files, one layout and one migration mechanism
+
+**Recorded:** 2026-11 · [ORB-28318]
+**Code anchors:** `crates/orbit-store/src/driver/sqlite/`
+
+### Context
+
+Orbit has five SQLite files and four ways to migrate one.
+
+### Decision
+
+The five files stay. Each gets the same layout, one ordered schema list and the same migration ledger. Existing schema steps are moved, not rewritten (decision 6).
+
+### Consequences
+
+- `rusqlite` is a dependency of `orbit-store`, `orbit-search`, `orbit-auth` and `orbit-common` only.
+- Cost: one write transaction still holds per file, not across files.
+
+## Existing tables keep their plural names
+
+**Recorded:** 2026-11 · [ORB-28318]
+
+### Context
+
+Most of about 88 tables are plural, and a rename is a schema step per table across hosts that run different versions.
+
+### Decision
+
+Existing tables keep their names. New tables are singular (decision 7).
+
+### Consequences
+
+- When Orbit adopts STD-12, this is recorded as its deviation from the singular-name rule.
+- Cost: the schema carries two naming conventions for as long as the old tables live.
+
+## One environment declaration and one capture
+
+**Recorded:** 2026-11 · [ORB-28318]
+**Code anchors:** `crates/orbit-common/src/env_vars.rs`
+
+### Context
+
+`env_vars.rs` declares 136 names, but there are 232 `env::var` calls in 12 crates and nothing forbids a new one.
+
+### Decision
+
+`env_vars.rs` stays the one declaration. Each binary's `main` captures the environment once as `Env`, and Clippy bans every other read (decision 8).
+
+### Consequences
+
+- Code below composition receives resolved values and does not read the environment.
+- Cost: a variable changed after start is not seen, which is a change for any code that relied on a late read.
+
+## Ratchets first, and the surface boundary before the inside of core
+
+**Recorded:** 2026-11 · [ORB-28318]
+**Code anchors:** `scripts/architecture-ratchet-baseline.json`
+
+### Context
+
+Orbit lands many unrelated changes a day and cannot stop for a rewrite, so the old shape can regrow while the new one is built.
+
+### Decision
+
+The order is: ratchets, environment, store, the surface boundary, the inside of core, the engine host. A ratchet holds each old-shape count at or below its checked-in baseline. Each step lands on its own and changes no behaviour (decision 11). That is the order in which the gates close: the filed tasks let the environment, the store, the surface boundary and the engine host proceed side by side once the ratchet check lands, and carve the runtime's layers before the inside of core moves (2_design.md §11).
+
+### Consequences
+
+- After the surface boundary closes, anything inside `orbit-core` can move without touching a surface.
+- Cost: the runtime, the largest pain, is treated second to last.
+
+## Roll out STD-12 declaration and literal order
+
+**Recorded:** 2026-11-26 · [ORB-28969]
+
+The root and desktop workspaces use the template groups for
+[STD-12@4 §R20 and §R23](../../standards/STD-12-source-style/STD-12.md#rust-profile).
+Clippy checks declarations, tests-last placement and local struct literals.
+The root production and folded test builds reject compiler warnings through
+[the Cargo diagnostic checker](../../../scripts/check-rust-source-order.py).
+Desktop uses the same Clippy configuration with its native Linux and macOS
+`-D warnings` gate.
+
+### Temporary deviation
+
+The Linux root inventory at `85d04297c` plus the dashboard declaration fix
+contains 2,074 declaration and 441 literal findings across 1,420 files.
+It combines distinct diagnostic occurrences from production and all-targets
+Clippy, including two declaration pairs specific to production. The desktop
+inventory found 11 declaration and four literal occurrences on Linux.
+Those were corrected along with the out-of-line desktop test module placement
+and the macOS installer declarations.
+
+The [root baseline](../../../scripts/rust-source-order-baseline.tsv) admits
+only the recorded occurrences. The checker keys them by file, lint and a
+fingerprint of the reported declaration pair or literal fields. Counts permit
+line shifts and reject additional occurrences with the same fingerprint.
+The PR guard rejects baseline growth against the merge base. Module and import
+findings, test-module findings and unrelated warnings remain strict. A child
+module that relies on an earlier lexical macro can use the reasoned, scoped
+`expect` in §R20.
+
+| Cleanup scope | Declarations | Literals | Task |
+| --- | ---: | ---: | --- |
+| Types | 196 | 12 | [ORB-29006] |
+| Common | 129 | 37 | [ORB-29018] |
+| Agent, auth, automation, clock, config, exec, policy, registry and search | 182 | 17 | [ORB-29019] |
+| Command facade, MCP and tools | 169 | 55 | [ORB-29021] |
+| Store and runtime | 216 | 62 | [ORB-29024] |
+| Engine source | 183 | 41 | [ORB-29026] |
+| Engine test and example targets | 113 | 8 | [ORB-29027] |
+| Core application task operations | 114 | 50 | [ORB-29029] |
+| Core application job operations | 97 | 24 | [ORB-29031] |
+| Core application admission through experiment | 177 | 39 | [ORB-29033] |
+| Remaining core application domains | 132 | 43 | [ORB-29035] |
+| Core adapters, app, bootstrap, runtime and tests | 54 | 23 | [ORB-29036] |
+| CLI | 174 | 22 | [ORB-29037] |
+| Web | 138 | 8 | [ORB-29038] |
+
+Remove a row when its occurrence is fixed. Preserve the evaluation order
+of initializer expressions before reordering named fields. Retire the
+baseline once these batches leave it empty.
+
+### Source order and review coverage
+
+**Recorded:** 2026-11-26 · [ORB-29039]
+
+[The source guard](../../../scripts/check-rust-module-order.py) supplements
+Clippy for STD-12@4 §R20. It reads file and inline-module scopes in `crates/`
+and `desktop/`, including underscore-prefixed items and written declarations
+in inactive platform and feature branches. Put test-only modules last whether
+their bodies are inline or in another file. The guard recognizes direct
+`cfg(test)` and positive `all`/`any` combinations that require `test`.
+Treat alternative cfg branches as part of the same written sequence. For
+example, group platform-specific types before the free functions.
+
+The repository guard job compares the working tree against the PR merge base
+(`CI_TEST_BASE`, with the `agent-main` merge-base fallback). It rejects new
+findings, including in added files. It tracks existing occurrences by module
+scope and declaration pair, so line shifts and detected renames preserve the
+temporary debt allowance. Checked-in source labeled `@generated` in the
+leading comments is exempt. Clippy retains the existing strict module/import
+and tests-last gates, as well as the root compiler baseline.
+
+A module-scope `#![expect(clippy::arbitrary_source_item_ordering, reason = "...")]`
+permits a lexical `macro_rules!` definition before a child module or its
+matching public macro re-export. Ordinary imports still follow the child
+declarations. The guard checks other inversions in that scope and checks
+tests-last placement. During review, confirm the named
+child actually uses the macro in lexical scope or the re-export names the
+local macro, and keep the expectation in the smallest affected module.
+
+[The shared checker candidate](https://github.com/constellation-works/orbit/pull/11375)
+parses source for §R21 impl adjacency and §R22 member ordering. §R20 group
+and test-module ordering and §R23 type resolution are outside its rule set.
+The complementary guard uses the repository's Rust tokenizer and leaves the
+shared checker and its pins independent.
+
+The [seeded tests](../../../scripts/test-rust-source-order.py) reproduced
+these results under Clippy 1.98.1.
+
+| Seed | Clippy | Source guard |
+| --- | --- | --- |
+| Function after out-of-line test module | Silent | Reports |
+| Module after inline test module | Silent | Reports |
+| Function after inline test module | Reports | Reports |
+| Misplaced underscore-prefixed constant or function | Silent | Reports |
+| Type after function in macOS/Windows/feature-gated branch | Silent on default Linux, reports with the feature | Reports in either build |
+| Constant emitted by an external macro after a type | Silent | Review generated item placement |
+| Reversed cross-crate literal or local literal emitted by a macro | Silent | Review literal order |
+| Reversed written literal of a local struct | Reports | Covered by Clippy |
+
+Apply these review rules for the parts of STD-12@4 §R20 and §R23 where
+accurate diagnostics need expansion, type resolution or another build:
+
+- **§R20 macro-generated items.** When a change moves or adds an item-producing
+  macro, inspect the invocation and emitted items in their containing module.
+  Follow `include!`, cfg-dispatch macros and attribute macros to the source or
+  inspect the expansion for the affected configuration. Check generated
+  declarations against the surrounding groups and keep test modules last.
+- **§R20 indirect test cfg.** When a changed module uses `cfg_attr` or indirect
+  predicates to compile only under `test`, verify tests-last placement in its
+  enclosing scope. Check the physical position of the declaration, including
+  when its body is in a separate file.
+- **§R23 literals outside Clippy's coverage.** For added or changed named-field
+  literals that build a cross-crate type, come from a macro, or compile outside
+  the linted target/feature matrix, resolve the actual type through the imports
+  or re-exports. Compare the written or emitted field list, including shorthand
+  fields, with the struct declaration in that configuration. When reordering
+  effectful initializers, bind the values first to preserve evaluation order.
+  Clippy checks compiled local structs in the existing root Linux and desktop
+  Linux/macOS lint jobs.
+
+[Clippy module order](https://github.com/rust-lang/rust/blob/1.98.0/src/tools/clippy/clippy_lints/src/arbitrary_source_item_ordering.rs),
+[tests-last lint](https://github.com/rust-lang/rust/blob/1.98.0/src/tools/clippy/clippy_lints/src/items_after_test_module.rs),
+[struct literal lint](https://github.com/rust-lang/rust/blob/1.98.0/src/tools/clippy/clippy_lints/src/inconsistent_struct_constructor.rs).
+
+## A worker's routed tool calls get their own path in `Run`
+
+**Recorded:** 2026-11 · [ORB-28393]
+**Code anchors:** `crates/orbit-runtime/src/run/transport.rs`, `crates/orbit-runtime/src/stored/task_access.rs`, `crates/orbit-runtime/src/base/role.rs`
+
+### Context
+
+A worker's task reads [ORB-28391] and the refusal of its local coordination writes [ORB-28392] are chosen when `Stored` is built. That left open whether what a worker sends its owner fits the same task access ([3_vision.md](3_vision.md#1-open-questions), question 19). The code says it does not:
+
+- The task access answers a read from one of two paths that return the same type: the local store or the owner's projection. A routed call is a whole tool call. It carries the caller's session, with its capabilities and whether the host itself is calling, and is checked for both before it leaves.
+- Routed calls are not only task writes. They reach notices, search, friction, auto-tasks and review artifacts.
+- The local half of each routed write is a use case in `orbit-core`, with lifecycle rules and audit. `Stored` could run it only by calling back into the application, which is the port this restructure empties.
+- A worker's local coordination write is refused, not redirected.
+
+### Decision
+
+Routed tool calls do not go through the task access. `Run::claim_owner()` returns a claimed worker's `ClaimOwner`, which holds the claim's binding and sends the calls (`call`, `host_call`). Each remaining read of the worker invocation outside the runtime became one of three:
+
+- `Stored::task().held_by_owner()`, where the check chose how a task record is read or whether a local one is written.
+- `Run::claim_owner()`, where a worker sends its owner a call or needs its binding.
+- `Role::is_worker()`, `claimed_run()` or `claimed_task()`, where a caller needs the fact: a refusal, or work only an owner does.
+
+`RuntimeKernel::worker_invocation` is deleted and `Role::invocation` is private to `orbit-runtime`.
+
+### Consequences
+
+- A flow that sends its owner a call takes `&Run`. One that only reads tasks still takes `&Stored`.
+- The engine still reads the invocation through `RuntimeHost::worker_invocation`: 18 calls in `orbit-engine` and the one implementation in `orbit-core`. The engine-host phase removes them, and `OrbitRuntime::worker_invocation` stays until then for that implementation and the drain tests.
+- Cost: each site that writes keeps a branch, the owner call for a worker and the local use case otherwise. One write access behind one type would remove the branch, and needs the callback this design deletes.
+- Cost: `held_by_owner()` and `is_worker()` are true in the same processes, so which of the two a site asks is a judgement made per site.
+>
+
+## Composition routes the workspace before it opens
+
+**Recorded:** 2026-11-26 · [ORB-28407]
+**Code anchors:** `crates/orbit-cmd/src/registry/runtime/selection.rs`, `crates/orbit-cli/src/entry/resolved.rs`, `crates/orbit-cli/src/entry/run.rs`
+
+### Context
+
+The CLI entry read the worker binding itself (`OrbitRuntime::current_worker_invocation`) to choose which workspace to open: a claimed worker's owner call opens the worker's bound checkout, not the selected one. [ORB-28647] kept that read lazy under two roots, global for claimed-owner calls, bootstrap and host routing, generation for MCP. [ORB-28390] gives the role to `Base` after a workspace opens, so requiring an opened `Core` first would be circular, and a new public runtime accessor or crate edge would choose architecture. Asked "should orbit-cmd composition own the worker-binding read before a workspace opens?", Daniel answered "Yes, option A" in the chief's chat on 2026-11-26 at about 00:36Z, relayed on [ORB-28675].
+
+### Decision
+
+`orbit-cmd` composition owns pre-open routing. Given the captured `Env`, flags and an optional workspace selection, it reads the protected worker binding and returns the route (`PreOpenWorkerBinding::route`): the claimed-owner route, or the selection. The binding read and the routing decision stay together in composition. The CLI passes its inputs and consumes the result; it names no runtime type.
+
+### Consequences
+
+- Both root choices, lazy first use per root, the existing refusals and the commands that open no workspace are unchanged.
+- The MCP server and host routing read the binding through the same composition type, so the read has one home outside the runtime.
+- The read still calls the runtime's forwarder; it leaves when `orbit-core` closes its exports [ORB-28417].
+
+## Shared source-style checker gates new findings
+
+**Recorded:** 2026-11-26 · [ORB-28985]
+**Code anchors:** `scripts/check-source-style.py`, `scripts/check-source-style-diff.py`, `rustfmt.toml`
+
+### Context
+
+[STD-12@4](../../standards/STD-12-source-style/STD-12.md#rust-profile) names what the stable formatter cannot check: blank lines, line width, `use` groups, `rustfmt::skip` reasons, impl adjacency, member order and `super::super`. The shared checker in `constellation-works/rust-cli-template` checks those rules, but it reads every tracked Rust file and has no diff mode. Orbit already has findings for every one of them, so a whole-repository failure would block every change.
+
+### Decision
+
+- The checker is carried unchanged from `constellation-works/rust-cli-template` at `7539c089`: `scripts/check-source-style.py` (sha256 `edf6a6e8…`, 34,783 bytes) and `rustfmt.toml` (sha256 `a72f2301…`), which also sits at `desktop/rustfmt.toml`. The wrapper pins those digests and fails when either changes.
+- `scripts/check-source-style-diff.py` runs the checker's `names` (R1) and `style` (R12, R13, R16, R19, R21, R22, R26) modes on this checkout and on the merge base of HEAD and `origin/agent-main`, or of `CI_TEST_BASE`. It fails on each finding this checkout adds. A finding's identity is its file (followed across a rename), its rule, its message and its line text. The merge base's findings with the same identity are recorded debt.
+- The checker's rules are per file and per path, and a run over this repository lexes all 4,985 Rust files. So the wrapper runs the checker on a snapshot that keeps every path and `Cargo.toml` but carries text only for the files that differ from the merge base and for untouched files whose text contains `@generated`. Recorded debt in other untouched files cancels out, and the run takes about two seconds.
+- A file whose leading comment says `@generated` is exempt, as STD-12 allows. The checker enforces it, and the wrapper inherits it on both sides. An empty placeholder would drop that exemption: the base would report `R1` for a generated-only directory, and the head's `R1` for its first handwritten source would cancel against that base finding as recorded debt. The wrapper carries generated text so that case stays a new finding.
+- The Rust format gate is `cargo fmt --all -- --check` at the root and `cargo fmt --check` in `desktop/`. Both read the same stable profile, `edition = "2024"` and `max_width = 100`, the rustfmt default that STD-12 R11 fixes.
+- `scripts/test-check-source-style-diff.py` seeds R1, R12, R22 and R26 violations in scratch repositories and expects the gate to fail, then expects the corrected fixtures to pass. It also covers a change inside recorded debt, a rename, a new file in a recorded directory, `@generated`, a pin mismatch and an unresolved base.
+- `ci-guardrails.sh` runs the gate beside the Clippy source-order checker. `desktop.yml` also runs when `rustfmt.toml` changes.
+
+### Scoped deviation: recorded debt
+
+This change adds the gates for `STD-12@4 §R1, §R12, §R13, §R16, §R21, §R22 and §R26` and fixes none of the debt they find. At the merge base `d06374ced`, the checker reports these breaches across the 4,985 tracked Rust files:
+
+| Rule | Breaches |
+| --- | ---: |
+| R1 | 1,809 |
+| R12 | 8,181 |
+| R13 | 3,706 |
+| R16 | 251 |
+| R21 | 605 |
+| R22 | 1,886 |
+| R26 | 2,585 |
+
+No R19 breach exists. A change that adds one of these findings fails the gate, including on a recorded line that it rewrites. A finding leaves the inventory when its file is changed for another reason and the finding is fixed there.
+
+### Remaining gates
+
+| STD-12 rule | Gate now | Outstanding |
+| --- | --- | --- |
+| R1 | the wrapper's `names` mode | 1,809 plural names |
+| R2, R14 | Clippy `min_ident_chars`, desktop only | the root does not enable it, and `allowed-idents-below-min-chars` stays empty |
+| R3, R11 | `cargo fmt --check` in both workspaces | none |
+| R4, R12 | the wrapper | 8,181 breaches |
+| R5, R13 | the wrapper | 3,706 breaches |
+| R15 | none | `clippy::wildcard_imports` and `clippy::enum_glob_use` are enabled in neither workspace |
+| R16 | the wrapper | 251 breaches |
+| R18 | `missing_docs` at warn in both workspaces | presence only, and 142 files in 15 crates carry `allow(missing_docs)`; the content is review |
+| R19 | the wrapper | none |
+| R20, R23 | Clippy `arbitrary_source_item_ordering` and `inconsistent_struct_constructor`, plus the baseline in `check-rust-source-order.py` ([ORB-28969]) | coverage gaps tracked by [ORB-29039] |
+| R21, R22 | the wrapper | 605 and 1,886 breaches |
+| R26 | the wrapper | 2,585 breaches |
+| R6–R10, R17, R24, R25 | review only | none |
+
+## Source-style checker gates STD-12@6 R12's mod block and R27 ahead of the re-pin
+
+**Recorded:** 2026-11-29 · [ORB-30229]
+**Code anchors:** `scripts/check-source-style.py`, `scripts/check-source-style-diff.py`
+
+### Context
+
+STD-12@6 changes R12 (v5: consecutive `mod x;` declarations form one block) and adds R27 (v6: four `use` groups, each its own blank-line-separated run). Its adoption note says the check script and its fixes land in or before the re-pin change, so the gate lands first. The vendored standard still reads `STD-12@4` until the re-pin.
+
+### Decision
+
+- The checker no longer comes unchanged from the template: Orbit's copy adds R12's mod block, R27 and a `--fix [--mod-block]` mode, and the wrapper pins the new digest. The rest of the decision above stands.
+- R12 neither requires nor reports a blank line between consecutive `mod x;` declarations. It still reports a missing one around the module documentation, the mod block, the use block, top-level items and `impl` methods.
+- R27 reads each file-scope run of `use` items and reports a group out of order, two groups run together and a group a blank line splits. A path that starts at `crate`, `super`, `self` or a module or type the file declares is inside the crate.
+- `--fix` regroups each use block and sorts each comment-free stretch as rustfmt does; `--mod-block` closes and sorts each run of `mod x;` lines. It changes nothing else and is idempotent. Over the whole tree at `8954e268e` it rewrote 3,033 files, after which `cargo fmt --check` passed in both workspaces, the checker reported no R27 finding and every other rule's count was unchanged. That run was reverted: this change edits no Rust source.
+- The wrapper gates R27 like the other rules: a changed file may not add a finding.
+
+### Scoped deviation: recorded R27 debt
+
+At `8954e268e` the checker reports 3,838 R27 findings in 2,942 Rust files. The task's `r27-violations.json` artifact lists them by crate; the cleanup is filed as crate-sized tasks from that list.
+
+## Pass A moves raise the baseline's `&OrbitRuntime` count until Pass B
+
+**Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`
+**Code anchors:** `scripts/architecture-ratchet-baseline.json`, `scripts/check-architecture-ratchet.py`
+
+### Context
+
+The baseline for `orbit_runtime_ref_param_fns` is 1524, up from 1171 before [ORB-28427], while `impl_orbit_runtime_files` fell in the same landings. A reader who takes the ratchet to only shrink the old shape will read that rise as a regression. [ORB-28427] moved the notice, search, evolution and crew memory operations from `application/` into `app/`. Pass A (2_design.md §11, step 5) turns each `impl OrbitRuntime` block into functions that still take `rt: &OrbitRuntime`, so one count falls and the other rises. The landing edited the baseline by hand: `--write-baseline` refuses to raise any count, and no CI guard rejects growth in this file.
+
+### Decision
+
+[ORB-28427] changed two entries of `scripts/architecture-ratchet-baseline.json`:
+
+| Count | Before (`a19679759`) | Landed (`4022037bf`) | At `f1df352b3` |
+| --- | ---: | ---: | ---: |
+| `impl_orbit_runtime_files` | 324 | 308 (-16) | 258 |
+| `orbit_runtime_ref_param_fns` | 1171 | 1240 (+69) | 1524 |
+
+Other phase 5 landings also raised the count by hand; `git log -p -- scripts/architecture-ratchet-baseline.json` lists each step. The +69 is the landing's share, not the current rise.
+
+**Approved source.** Daniel approved the design as proposed on 2026-11-25 [ORB-28318]. The design does not name a count rise. The rise follows from decision 2 above, "Operations are functions in one app per subject", and Pass A as approved. The formation chief's audit receipt 104 judged that the temporary increase fits that approval.
+
+**Retirement.** Phase 5, Pass B: [ORB-28451] to [ORB-28454] change each `&OrbitRuntime` parameter to the lowest layer it reaches (`&Base`, `&Stored`, `&Host` or `&Run`). Phase 7, [ORB-28455], deletes the wrapper, and with it both counts reach zero. Until then each pass lowers its baseline with `--write-baseline` as it lands.
+
+### Consequences
+
+- Cost: until Pass B, the baseline admits 353 more functions with an `&OrbitRuntime` parameter than the 1171 at `a19679759` (1524 now), and the ratchet does not catch regrowth up to that number.
+- Alternative not taken: leave each moved method in its `impl` block until Pass B could narrow it in the same change. That keeps the baseline flat, but §11 orders the passes so the move comes first.
+
+## Lint exemptions for test-support-only items keep the dead-code allow until a caller exists
+
+**Recorded:** 2026-11-27 · [ORB-29440] for [ORB-28427], landed at `4022037bf`
+**Code anchors:** `crates/orbit-core/src/app/crew_memory/proposal.rs::crew_memory_proposal_board`, `crates/orbit-core/src/app/crew_memory/space.rs::crew_memory_write`, `crates/orbit-core/src/app/crew_memory/record.rs::decide_proposal`, `crates/orbit-core/src/app/evolution/ledger.rs::reconcile_evolution_checkpoint`
+
+### Context
+
+The landing added 13 `#[cfg_attr(not(feature = "test-support"), allow(dead_code))]` attributes in five files, and its message gives no reason. The cause is where the code moved. Before the landing, the crew-memory and evolution code sat under `application/`, and `lib.rs` exempts that tree from dead code module-wide in a non-test build (`#[allow(dead_code, unused_imports)] pub(crate) mod application`). None of the 13 had a caller in a non-test build then either; that exemption hid it. The landing moved them to `app/`, which has no such exemption, so each now needs its own. Each reaches a caller outside its module only through a `test-support` re-export (`crew_memory/mod.rs:51`, `:54` and `:57`; `evolution/mod.rs:28`). A build without that feature, such as the `orbit` binary's, has no route to them.
+
+### Decision
+
+The 13 exemptions stay. Each is removed in the change that gives its item a non-test caller or deletes it; the table gives the condition per row. At `f1df352b3` all 13 are present at moved line numbers, none has been removed, and none has a non-test caller.
+
+Verification: at `f1df352b3` each item name was searched with `rg -w` across `crates/`, and the table lists every caller found. Apart from the re-exports and the `match` arms that name `MemoryWriter::Operator`, the only callers outside each item's own file are integration tests under `crates/orbit-core/tests/`. The compiler was not run without the attributes, so this rests on the call graph and the cfg gates.
+
+| Site | Item | Callers | Removal condition |
+| --- | --- | --- | --- |
+| `app/crew_memory/proposal.rs:41` | `crew_memory_proposal_board` | Re-exported under `test-support` (`mod.rs:51`); test `tests/runtime/crew_memory.rs:215` | A surface reads the board outside tests, or the board is deleted |
+| `proposal.rs:17` | `RECENTLY_CLOSED_LIMIT` | Only inside the board (`:77`, `:90`) | Same as the board |
+| `proposal.rs:24` | `ClosedBoardEntry` | Built and sorted only in the board (`:67`, `:83`, `:119`) | Same as the board |
+| `proposal.rs:118` | `recently_closed_order` | Only the board (`:89`) | Same as the board |
+| `proposal.rs:131` | `proposal_view` | The board (`:62`, `:79`) and `open_proposal_views` (`:169`) | Same as the board |
+| `proposal.rs:150` | `open_proposal_views` | The board (`:94`) | Same as the board |
+| `proposal.rs:176` | `proposal_tokens` | `open_proposal_views` (`:154`) | Same as the board |
+| `proposal.rs:184` | `similar_proposal_tokens` | `open_proposal_views` (`:165`) | Same as the board |
+| `app/crew_memory/record.rs:51` | `decide_proposal` | Re-exported under `test-support` (`mod.rs:54`); test `tests/runtime/crew_memory.rs:159`. The `memory.decide_proposal` call at `record.rs:59` is the store's method | A surface decides a proposal |
+| `app/crew_memory/space.rs:295` | `crew_memory_write` | Re-exported under `test-support` (`mod.rs:57`); tests `tests/runtime/crew_memory.rs:283` and `tests/runtime/distributed_drain/experiment_admission.rs:323` | An operator write path calls it outside tests |
+| `space.rs:55` | `operator_memory_writer` | Only `crew_memory_write` (`:303`) | Same as `crew_memory_write` |
+| `app/crew_memory/mod.rs:87` | `MemoryWriter::Operator` | Constructed only in `operator_memory_writer` (`space.rs:58`); other sites match it | Same as `crew_memory_write` |
+| `app/evolution/ledger.rs:123` | `reconcile_evolution_checkpoint` | Re-exported under `test-support` (`evolution/mod.rs:28`); test `tests/runtime/resident_authority.rs:739` | A production path calls it, or it is deleted |
+
+### Consequences
+
+- Cost: the `allow` also hides dead code added to these items later, because the lint stays off for them until the attribute is removed.
+- Alternative not taken: gate each item with `#[cfg(feature = "test-support")]`, or delete it, so it is absent from a build without the feature instead of silenced. That is a code change and is not made here.
+- Crew memory is dormant (`proposal.rs` header), so the proposal and operator-write rows stay test-only until a surface uses them.
+- `reconcile_evolution_checkpoint` repairs a projection after an interrupted post-commit ingestion, and no production path runs it. Whether one should is a separate decision.
+
+## Task References
+
+- [ORB-28318] — carried the proposal to Daniel's approval.
+- [ORB-27886] — recorded the STD-02 deviations this restructure answers.
+- [ORB-28969] — adopted the STD-12 declaration and literal order gate with a shrinking root baseline.
+- [ORB-29039] — added the written module-order guard and review rules for remaining lint gaps.
+- [ORB-28985] — adopted the shared source-style checker as a differential gate and recorded its debt and remaining gates.
+- [ORB-30229] — gated STD-12@6 R12's mod block and R27, with a fixer, ahead of the re-pin.
+- [ORB-15932] — set the noun-by-noun order the conversions follow.
+- [ORB-28391] — chose a worker's task reads when `Stored` is built.
+- [ORB-28392] — chose coordination writes from the role.
+- [ORB-28393] — folded the remaining worker-role checks and decided where routed tool calls belong.
+- [ORB-28407] — moved pre-open routing into composition.
+- [ORB-28675] — carried the pre-open routing question to Daniel.
+- [ORB-28647] — resolved the root, worker invocation and actor once in the CLI entry.
+- [ORB-28390] — resolved the process role once in `Base`.
+- [ORB-28417] — will close `orbit-core`'s exports.
+- [ORB-28427] — moved the notice, search, evolution and crew memory operations into `app/` at `4022037bf`; the ratchet change and the 13 exemptions above are its record. A commit with the same subject, `6425e2200`, is not an ancestor of `f1df352b3`.
+- [ORB-29440] — recorded the count changes, the approved source, the retirement condition and the 13 exemptions.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

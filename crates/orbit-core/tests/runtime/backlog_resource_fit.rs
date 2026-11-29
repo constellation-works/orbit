@@ -4,12 +4,12 @@
 //! idle one.
 
 use chrono::{Duration, Utc};
+use orbit_core::app::run::ShipMode;
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_core::{OrbitRuntime, ShipMode};
-use orbit_store::contracts::{
-    InvocationInsertParams, ResourceUsageStoreBackend, RunResourceMinute,
-};
+use orbit_core::unit::backlog_forecast::backlog_forecast;
+use orbit_store::contract::{InvocationInsertParams, RunResourceMinute};
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{InvocationTrace, TokenUsage};
 use orbit_types::workflow::{JobRun, JobRunState};
@@ -96,10 +96,8 @@ impl Fixture {
     }
 
     fn forecast(&self, mode: &str) -> Value {
-        let mut forecast = self
-            .runtime(mode)
-            .backlog_forecast(Default::default(), Some(4), None)
-            .unwrap();
+        let mut forecast =
+            backlog_forecast(&self.runtime(mode), Default::default(), Some(4), None).unwrap();
         // This fixture isolates resource fit, without regression-fix history.
         let predictions = forecast["forecast"]["task_predictions"].take();
         forecast["forecast"] = forecast["forecast"]["pre_regression_baseline"].take();
@@ -136,26 +134,28 @@ fn profile_delivery(runtime: &OrbitRuntime, cores: f64) {
         steps: Vec::new(),
     };
     store
-        .upsert_job_run_for_workspace(&workspace, &run, None)
+        .write(|tx| tx.job_run().put(&workspace, &run, None))
         .unwrap();
     for minute in 0..60u32 {
         store
-            .record_run_resource_minute(&RunResourceMinute {
-                workspace_id: workspace.clone(),
-                run_id: run.run_id.clone(),
-                minute_index: minute,
-                minute_started_at: admitted + Duration::minutes(i64::from(minute)),
-                task_id: "ORB-profiled".into(),
-                work_class: "change".into(),
-                complexity: Some("medium".into()),
-                resumed: false,
-                delivery_admitted_at: Some(admitted),
-                cpu_cores: cores,
-                cpu_accounting: Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.into()),
-                memory_bytes: GIB,
-                samples: 12,
-                crew_model: None,
-                orbit_version: None,
+            .write(|tx| {
+                tx.resource_usage().put_run_minute(&RunResourceMinute {
+                    workspace_id: workspace.clone(),
+                    run_id: run.run_id.clone(),
+                    minute_index: minute,
+                    minute_started_at: admitted + Duration::minutes(i64::from(minute)),
+                    task_id: "ORB-profiled".into(),
+                    work_class: "change".into(),
+                    complexity: Some("medium".into()),
+                    resumed: false,
+                    delivery_admitted_at: Some(admitted),
+                    cpu_cores: cores,
+                    cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
+                    memory_bytes: GIB,
+                    samples: 12,
+                    crew_model: None,
+                    orbit_version: None,
+                })
             })
             .unwrap();
     }
@@ -207,7 +207,7 @@ fn heavy_profiles_drain_with_less_parallelism_at_the_same_ceiling() {
     let heavy = Fixture::new(5.0).forecast("enforce");
     let light = Fixture::new(0.5).forecast("enforce");
     // Resource fit landed at model 6; later models keep that factor.
-    assert_eq!(heavy["model_version"], 23);
+    assert_eq!(heavy["model_version"], 24);
     assert_eq!(heavy["inputs"]["admission_factors"]["resource_fit"], 1);
     for forecast in [&heavy, &light] {
         let fit = &forecast["inputs"]["resource_fit"];

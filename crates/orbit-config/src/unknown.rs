@@ -1,12 +1,11 @@
 //! Forward-compatible diagnostics for settings this binary does not read.
 
-use std::collections::{BTreeSet, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_home_dir;
 use orbit_common::text;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use crate::operation::REVIEW_HOST_EVIDENCE_KEY;
 use crate::registry::{
@@ -46,6 +45,7 @@ pub fn unknown_config_keys_present(document: &toml::Value) -> Vec<UnknownConfigK
             "plugin_enablement",
             crate::tag_instructions::TAG_INSTRUCTIONS_KEY,
             crate::tag_instructions::AGENT_CORPUS_KEY,
+            orbit_types::workflow::PILOT_NOTES_KEY,
             orbit_types::task::REVIEW_SKIP_TAGS_KEY,
             // Read by the operation layer; the settings registry has no row for it.
             REVIEW_HOST_EVIDENCE_KEY,

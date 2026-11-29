@@ -1,6 +1,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{
     PR_AUTO_FIX_BUDGET, PrAutoFixBlocker, PrAutoFixClaim, PrAutoFixDecision,
@@ -11,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::admission::{pr_auto_fix_budget, pr_auto_fix_spent};
 use super::adoption::Verdict;
 use crate::OrbitRuntime;
+use crate::application::contracts::EngineHostPort;
 use crate::application::task::SYSTEM_ACTOR_LABEL;
 
 /// Task history event recording one out-of-run auto-fix a drain or the
@@ -37,6 +39,47 @@ pub(super) struct OutOfRunStart {
     pub(super) drain_run_id: Option<String>,
 }
 
+impl OrbitRuntime {
+    /// Record `start` in the task's history, which bounds later passes. A
+    /// lost record is logged: the resumed run's own ledger admission still
+    /// bounds its repair.
+    pub(super) fn record_out_of_run_start(&self, task_id: &str, start: &OutOfRunStart) {
+        let result = serde_json::to_string(start)
+            .map_err(|error| OrbitError::Execution(error.to_string()))
+            .and_then(|note| {
+                self.engine_host()
+                    .apply_task_automation_update(
+                        task_id,
+                        TaskAutomationUpdate {
+                            append_history: vec![TaskHistoryEntry {
+                                at: Utc::now(),
+                                by: SYSTEM_ACTOR_LABEL.to_string(),
+                                event: PR_AUTO_FIX_OUT_OF_RUN_EVENT.to_string(),
+                                note: Some(note),
+                                from_status: None,
+                                to_status: None,
+                                operation_id: None,
+                                decision: None,
+                                surface: None,
+                                caller: None,
+                            }],
+                            ..TaskAutomationUpdate::default()
+                        },
+                    )
+                    .map(|_| ())
+            });
+        if let Err(error) = result {
+            tracing::warn!(
+                target: "orbit.core.drain",
+                task_id = %task_id,
+                resumed_run_id = %start.resumed_run_id,
+                error = %error,
+                "could not record the out-of-run auto-fix in task history",
+            );
+        }
+    }
+}
+
 /// Every out-of-run auto-fix recorded for `pr_number`.
 pub(super) fn out_of_run_starts(
     history: &[TaskHistoryEntry],
@@ -51,19 +94,32 @@ pub(super) fn out_of_run_starts(
 }
 
 /// The repair attempts `pr_number` has spent and has left, for a skip's
-/// detail; `None` when the ledger cannot be read. Spent counts the watcher's
-/// admitted attempts and the source repairs reserved against the same budget.
-pub(super) fn budget_note(history: &[TaskHistoryEntry], pr_number: &str) -> Option<String> {
+/// detail, or why the ledger evidence is unavailable when it cannot be read.
+/// Spent counts the watcher's admitted attempts and the source repairs
+/// reserved against the same budget.
+pub(super) fn budget_note(
+    history: Result<&[TaskHistoryEntry], &OrbitError>,
+    pr_number: &str,
+) -> String {
     let budget = PR_AUTO_FIX_BUDGET;
-    let spent = pr_auto_fix_spent(history, pr_number).ok()?;
-    Some(if spent >= budget {
-        format!("repair budget spent: {spent} of {budget} attempts used, none remain")
-    } else {
-        format!(
+    let spent = match history {
+        Ok(entries) => pr_auto_fix_spent(entries, pr_number),
+        Err(error) => return unavailable_budget_note(error),
+    };
+    match spent {
+        Ok(spent) if spent >= budget => {
+            format!("repair budget spent: {spent} of {budget} attempts used, none remain")
+        }
+        Ok(spent) => format!(
             "repair attempts: {spent} of {budget} spent, {} remaining",
             budget - spent
-        )
-    })
+        ),
+        Err(error) => unavailable_budget_note(&error),
+    }
+}
+
+fn unavailable_budget_note(error: &OrbitError) -> String {
+    format!("repair attempts unavailable: task ledger unreadable: {error}")
 }
 
 /// `Err` with the skip when the pull request's ledger would not admit a
@@ -146,42 +202,4 @@ pub(super) fn ledger_admits(
         ));
     }
     Ok(())
-}
-
-impl OrbitRuntime {
-    /// Record `start` in the task's history, which bounds later passes. A
-    /// lost record is logged: the resumed run's own ledger admission still
-    /// bounds its repair.
-    pub(super) fn record_out_of_run_start(&self, task_id: &str, start: &OutOfRunStart) {
-        let result = serde_json::to_string(start)
-            .map_err(|error| OrbitError::Execution(error.to_string()))
-            .and_then(|note| {
-                self.apply_task_automation_update(
-                    task_id,
-                    TaskAutomationUpdate {
-                        append_history: vec![TaskHistoryEntry {
-                            at: Utc::now(),
-                            by: SYSTEM_ACTOR_LABEL.to_string(),
-                            event: PR_AUTO_FIX_OUT_OF_RUN_EVENT.to_string(),
-                            note: Some(note),
-                            from_status: None,
-                            to_status: None,
-                            operation_id: None,
-                            decision: None,
-                        }],
-                        ..TaskAutomationUpdate::default()
-                    },
-                )
-                .map(|_| ())
-            });
-        if let Err(error) = result {
-            tracing::warn!(
-                target: "orbit.core.drain",
-                task_id = %task_id,
-                resumed_run_id = %start.resumed_run_id,
-                error = %error,
-                "could not record the out-of-run auto-fix in task history",
-            );
-        }
-    }
 }

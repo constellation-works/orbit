@@ -8,33 +8,58 @@
 //! through the applier — once, even when a crash or a failed run-state write
 //! interrupts the settlement.
 
+mod recorded_decision;
+mod repair_commit;
+mod revision;
+mod terminalization;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::Utc;
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::Recovery;
+use orbit_engine::RunLifecycle;
 use orbit_engine::{
     DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest, FinalRecoveryApplication,
-    FinalRecoveryApplied, RuntimeHost,
+    FinalRecoveryApplied,
 };
-use orbit_store::contracts::JobRunStoreBackend;
 use orbit_types::workflow::{
     FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-mod recorded_decision;
-mod repair_commit;
-mod revision;
-mod terminalization;
-
 struct Fixture {
-    _root: TempDir,
+    // Shared with worker guards, which retain it if a worker outlives teardown.
+    _root: Arc<TempDir>,
     global: PathBuf,
     runtime: OrbitRuntime,
     repo: PathBuf,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
+}
+
+fn execute_tool_command_with_current_env(
+    runtime: &OrbitRuntime,
+    name: &str,
+    input: Value,
+) -> Result<Value, orbit_common::OrbitError> {
+    let env = orbit_common::Env::capture();
+    runtime
+        .execute_tool_command_dispatch_with_session_context_and_env(
+            &env,
+            orbit_core::adapter::command::ToolCommandCall {
+                name,
+                input,
+                agent_override: None,
+                model_override: None,
+                entry_point: orbit_core::adapter::command::ToolEntryPoint::Cli,
+                session_context: orbit_types::tool::ToolSessionContext::default(),
+            },
+        )
+        .map(|outcome| outcome.value)
 }
 
 fn fixture(pool: &str) -> Fixture {
@@ -53,12 +78,12 @@ fn fixture(pool: &str) -> Fixture {
     )
     .unwrap();
     let runtime = OrbitRuntime::from_roots(&global, &repo.join(".orbit")).unwrap();
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
     Fixture {
-        _root: root,
+        _root: Arc::new(root),
         global,
         runtime,
         repo,
@@ -151,7 +176,7 @@ impl Fixture {
     }
 
     fn admit(&self, run: &str, task: &str) -> FinalRecoveryAdmission {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .admit_final_recovery(
                 run,
                 &FinalRecoveryAdmissionRequest {
@@ -180,11 +205,11 @@ impl Fixture {
         task: &str,
         decision: FinalRecoveryDecision,
         resume_step_index: Option<u32>,
-    ) -> Result<FinalRecoveryApplied, orbit_core::OrbitError> {
+    ) -> Result<FinalRecoveryApplied, orbit_common::OrbitError> {
         // Named through the trait: `OrbitRuntime` also has the applier's own
         // `apply_final_recovery`, which the host method calls after recording.
-        RuntimeHost::apply_final_recovery(
-            &self.runtime,
+        Recovery::apply_final_recovery(
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             run,
             &FinalRecoveryApplication {
                 fault: Default::default(),
@@ -198,6 +223,7 @@ impl Fixture {
                 workspace_path: self.repo.clone(),
                 completion_done: false,
                 infrastructure: None,
+                completion_observation: false,
             },
         )
     }
@@ -207,10 +233,10 @@ impl Fixture {
     /// the run's own record. Writes that record only the decision still land.
     /// Dropping the returned guard restores the store.
     fn fail_outcome_writes(&self) -> OutcomeWriteFault {
-        let db = orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::new(
-            &self.global,
-            self.repo.join(".orbit"),
-        ))
+        let db = orbit_config::resolved_audit_db_path(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(&self.global, self.repo.join(".orbit")),
+        )
         .unwrap();
         let connection = rusqlite::Connection::open(db).unwrap();
         connection
@@ -296,10 +322,13 @@ impl Fixture {
         self.runtime
             .sqlite_store()
             .unwrap()
-            .upsert_job_run_for_workspace(&self.runtime.workspace_id().unwrap(), &run, None)
+            .write(|tx| {
+                tx.job_run()
+                    .put(&self.runtime.workspace_id().unwrap(), &run, None)
+            })
             .unwrap();
-        RuntimeHost::apply_task_automation_update(
-            &self.runtime,
+        RunLifecycle::apply_task_automation_update(
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             &task,
             orbit_engine::blocked_workflow_failure_update(
                 "task_pr_pipeline",
@@ -347,8 +376,8 @@ impl Fixture {
     /// `apply_blocked_task_recovery` deterministic action.
     fn apply_backstop(&self, recovery: &str, episode: &Value, result: Value) -> Value {
         use orbit_tools::{ReservationOwnerContext, ToolContext};
-        RuntimeHost::run_deterministic(
-            &self.runtime,
+        Dispatch::run_deterministic(
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             "apply_blocked_task_recovery",
             &json!({}),
             &json!({
@@ -487,8 +516,8 @@ fn final_recovery_is_admitted_once_and_a_resume_drops_the_stale_checkpoints() {
             refused_output: json!({"deferred_sandbox_validation": {"probe": {}}}),
         };
         assert_eq!(
-            RuntimeHost::apply_final_recovery(
-                &fixture.runtime,
+            Recovery::apply_final_recovery(
+                &orbit_core::test_support::EngineHost::new(&fixture.runtime),
                 &run,
                 &FinalRecoveryApplication {
                     fault: Default::default(),
@@ -502,6 +531,7 @@ fn final_recovery_is_admitted_once_and_a_resume_drops_the_stale_checkpoints() {
                     workspace_path: fixture.repo.clone(),
                     completion_done: false,
                     infrastructure: None,
+                    completion_observation: false,
                 }
             )
             .unwrap(),
@@ -534,12 +564,92 @@ fn final_recovery_is_admitted_once_and_a_resume_drops_the_stale_checkpoints() {
         assert_eq!(recorded.resume_context, Some(context));
         assert_eq!(fixture.status(&task), started, "resume writes no task");
 
-        // A run resumed from this state inherits the record, so it is refused.
+        // Retrying on the original run is refused; a distinct resumed run's
+        // inherited checkpoint is proved in
+        // `a_resumed_run_inherits_its_sources_final_recovery_checkpoint`.
         assert!(matches!(
             fixture.admit(&run, &task),
             FinalRecoveryAdmission::Skipped { .. }
         ));
     }
+}
+
+/// A distinct run that `submit_resume_run` seeded from a source whose final
+/// recovery was admitted inherits that checkpoint, so its own admission is
+/// refused. Discarding the inherited checkpoint re-admits the resumed run,
+/// which is what makes the refusal evidence of inheritance rather than of
+/// the original run's record.
+fn a_resumed_run_inherits_its_sources_final_recovery_checkpoint() {
+    let fixture = fixture("[\"sol\"]");
+    // Keep the substitute alive through the assertions and own its teardown
+    // before the fixture workspace is dropped, even on an assertion failure.
+    let release = fixture._root.path().join("worker-release");
+    let mut worker = crate::worker_fixture::install_owned_workers(&release, fixture.repo.clone());
+    worker.retain_workspace(fixture._root.clone());
+    let jobs_dir = fixture.global.join("resources/jobs");
+    std::fs::create_dir_all(&jobs_dir).unwrap();
+    std::fs::write(
+        jobs_dir.join("test_pipeline.yaml"),
+        "schemaVersion: 2\nkind: Job\nmetadata:\n  name: test_pipeline\nspec:\n  state: enabled\n  steps: []\n",
+    )
+    .unwrap();
+    let task = fixture.task();
+    let source = fixture.pipeline_run(&task, "test_pipeline");
+    let mut state = fixture.state(&source);
+    state.record_step(0, JobRunState::Success, Some(json!({ "step": 0 })), None);
+    fixture.jobs.write_run_state(&source, &state).unwrap();
+    assert_eq!(
+        fixture.admit(&source, &task),
+        FinalRecoveryAdmission::Admitted
+    );
+    fixture
+        .jobs
+        .finalize_job_run(&source, JobRunState::Failed, Utc::now(), Some(1))
+        .unwrap();
+
+    let resumed = fixture
+        .runtime
+        .submit_resume_run(&source, Some("operator"), None)
+        .expect("resume the failed source from its checkpoints")
+        .run_id;
+    assert_ne!(resumed, source, "the resume is a distinct run");
+    // The engine marks a resumed run running before it reaches the
+    // final-recovery hook; the substitute worker does not.
+    fixture
+        .jobs
+        .mark_job_run_running(&resumed, Utc::now(), std::process::id())
+        .unwrap();
+    let inherited = fixture
+        .state(&resumed)
+        .final_recovery
+        .expect("the resume seeds the source's final-recovery checkpoint");
+    assert_eq!(inherited.key.run_id, source);
+    let refused = fixture.admit(&resumed, &task);
+    assert!(
+        matches!(&refused, FinalRecoveryAdmission::Skipped { reason } if reason.contains("resumed")),
+        "{refused:?}"
+    );
+    assert_eq!(
+        fixture.state(&resumed).final_recovery.unwrap().key.run_id,
+        source,
+        "a refused admission leaves the inherited checkpoint in place"
+    );
+
+    // Negative control: without the inherited checkpoint the same resumed
+    // run is admitted, so the refusal above would fail had the resume
+    // dropped it.
+    let mut dropped = fixture.state(&resumed);
+    dropped.final_recovery = None;
+    fixture.jobs.write_run_state(&resumed, &dropped).unwrap();
+    assert_eq!(
+        fixture.admit(&resumed, &task),
+        FinalRecoveryAdmission::Admitted
+    );
+    assert_eq!(
+        fixture.state(&resumed).final_recovery.unwrap().key.run_id,
+        resumed
+    );
+    worker.release_and_wait(&[resumed]);
 }
 
 fn a_resume_after_another_recorded_decision_is_refused_and_keeps_checkpoints() {
@@ -741,9 +851,12 @@ fn final_recovery_log_tail_reads_only_the_requested_runs_bounded_log() {
     )
     .unwrap();
     std::fs::write(logs.join("jrun-other.worker.log"), "foreign-log").unwrap();
-    let tail = RuntimeHost::final_recovery_log_tail(&fixture.runtime, "jrun-own")
-        .unwrap()
-        .unwrap();
+    let tail = Recovery::final_recovery_log_tail(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+        "jrun-own",
+    )
+    .unwrap()
+    .unwrap();
     assert!(
         tail.len() < 64 * 1024,
         "worker log stays within the recovery text bound"
@@ -752,11 +865,19 @@ fn final_recovery_log_tail_reads_only_the_requested_runs_bounded_log() {
     assert!(!tail.contains("discarded-prefix"));
     assert!(!tail.contains("foreign-log"));
     assert_eq!(
-        RuntimeHost::final_recovery_log_tail(&fixture.runtime, "jrun-missing").unwrap(),
+        Recovery::final_recovery_log_tail(
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            "jrun-missing"
+        )
+        .unwrap(),
         None
     );
     assert!(
-        RuntimeHost::final_recovery_log_tail(&fixture.runtime, "../jrun-other").is_err(),
+        Recovery::final_recovery_log_tail(
+            &orbit_core::test_support::EngineHost::new(&fixture.runtime),
+            "../jrun-other"
+        )
+        .is_err(),
         "run identity cannot escape the log directory"
     );
 }
@@ -790,9 +911,8 @@ fn final_recovery_keeps_run_observers_and_every_declared_tool_write_denied() {
                 "ORB-14267: {activity} must withhold {observer}; recovery receives run evidence without operator authority"
             );
         }
-        let resolved = fixture
-            .runtime
-            .resolve_activity_tool_denials(&[], activity, &denied)
+        let resolved = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+            .resolve_activity_tool_denials(None, &[], activity, &denied)
             .unwrap();
         assert!(
             resolved
@@ -813,15 +933,12 @@ fn final_recovery_keeps_run_observers_and_every_declared_tool_write_denied() {
             let _env = orbit_common::test_env::scoped([("ORBIT_AGENT_NAME", Some("codex"))]);
             for action in ["show", "list"] {
                 let tool = format!("orbit.run:{action}");
-                let error = fixture
-                    .runtime
-                    .execute_tool_command(
-                        "orbit.run",
-                        json!({"action": action, "id": "jrun-missing"}),
-                        None,
-                        None,
-                    )
-                    .unwrap_err();
+                let error = execute_tool_command_with_current_env(
+                    &fixture.runtime,
+                    "orbit.run",
+                    json!({"action": action, "id": "jrun-missing"}),
+                )
+                .unwrap_err();
                 assert!(
                     matches!(error, OrbitError::CapabilityDenied(_)),
                     "{tool} must retain capability_denied for an agent envelope: {error}"
@@ -843,10 +960,8 @@ fn final_recovery_keeps_run_observers_and_every_declared_tool_write_denied() {
                 Some((family, action)) => (family, json!({"action": action})),
                 None => (tool.as_str(), json!({})),
             };
-            let error = fixture
-                .runtime
-                .execute_tool_command(name, input, None, None)
-                .unwrap_err();
+            let error =
+                execute_tool_command_with_current_env(&fixture.runtime, name, input).unwrap_err();
             assert!(
                 matches!(
                     error,
@@ -886,9 +1001,8 @@ fn agent_loop_activities_withhold_run_show_and_keep_its_operator_gate() {
             orbit_types::workflow::tool_allowed("orbit.workflow.run.show", &denied),
             "{activity} must withhold the operator-only run observer from its agent"
         );
-        let resolved = fixture
-            .runtime
-            .resolve_activity_tool_denials(&[], activity, &denied)
+        let resolved = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+            .resolve_activity_tool_denials(None, &[], activity, &denied)
             .unwrap();
         assert!(
             !orbit_types::workflow::tool_allowed(
@@ -928,9 +1042,8 @@ fn final_recovery_drops_a_required_tool_its_disallow_list_covers() {
         denied.iter().any(|tool| tool == "orbit.task.add"),
         "ORB-15156: final_recovery disallows orbit.task.add"
     );
-    let resolved = fixture
-        .runtime
-        .resolve_activity_tool_denials(tasks, "final_recovery", &denied)
+    let resolved = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        .resolve_activity_tool_denials(None, tasks, "final_recovery", &denied)
         .expect("final recovery starts when the implementer requires a disallowed tool");
     assert!(
         !resolved
@@ -964,9 +1077,8 @@ fn final_recovery_drops_a_required_tool_its_disallow_list_covers() {
     );
 
     let covering = vec!["orbit.task.add".to_string()];
-    let step = fixture
-        .runtime
-        .resolve_activity_tool_denials(tasks, "step_failure_recovery", &covering)
+    let step = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        .resolve_activity_tool_denials(None, tasks, "step_failure_recovery", &covering)
         .expect("step recovery drops a covered requirement instead of refusing to start");
     assert!(
         !step
@@ -997,9 +1109,8 @@ fn assert_admission_refused(
     disallow_list: &[String],
     task_id: &str,
 ) {
-    let refused = fixture
-        .runtime
-        .resolve_activity_tool_denials(tasks, activity, disallow_list)
+    let refused = orbit_core::test_support::EngineHost::new(&fixture.runtime)
+        .resolve_activity_tool_denials(None, tasks, activity, disallow_list)
         .expect_err(
             "an implementing activity stays fail-closed when the list covers a requirement",
         );
@@ -1239,6 +1350,12 @@ crate::scenario_table!(
     final_recovery_log_tail_reads_only_the_requested_runs_bounded_log,
     final_recovery_keeps_run_observers_and_every_declared_tool_write_denied,
     final_recovery_drops_a_required_tool_its_disallow_list_covers
+);
+
+// Its own table: the substitute pipeline worker it installs is process-wide.
+crate::scenario_table!(
+    a_resumed_run_inherits_its_sources_final_recovery_checkpoint_scenarios,
+    a_resumed_run_inherits_its_sources_final_recovery_checkpoint,
 );
 
 crate::scenario_table!(

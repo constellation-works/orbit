@@ -5,13 +5,12 @@
 //! membership is implicit: the accepting machine is always a destination,
 //! keyed by its stable `machine_id`, and is never declared as an SSH row.
 
-use std::fmt;
-use std::path::Path;
-use std::str::FromStr;
-
 use orbit_common::OrbitError;
 use orbit_registry::hosts::{HostRoute, load_host_routes};
 use orbit_types::identity::{validate_machine_id, validate_workspace_id};
+use std::fmt;
+use std::path::Path;
+use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineQualifiedSelector {
@@ -49,10 +48,6 @@ impl fmt::Display for MachineQualifiedSelector {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}/{}", self.machine_id, self.workspace_id)
     }
-}
-
-fn unknown_selector(token: &str) -> OrbitError {
-    OrbitError::UnknownSelector(token.to_string())
 }
 
 /// How the mux reaches one destination.
@@ -115,6 +110,10 @@ impl Destination {
             DestinationTransport::Local { .. } => None,
         }
     }
+}
+
+fn unknown_selector(token: &str) -> OrbitError {
+    OrbitError::UnknownSelector(token.to_string())
 }
 
 /// Load the registered SSH remotes from the operator's host file.

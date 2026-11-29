@@ -1,12 +1,14 @@
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
-use orbit_tools::{OrbitBuiltinAction, OrbitTaskScope, OrbitToolHost, ReservationOwnerContext};
+use orbit_tools::{
+    ActivityBinding, OrbitBuiltinAction, OrbitTaskScope, OrbitToolHost, ReservationOwnerContext,
+};
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
-use crate::OrbitRuntime;
+use crate::Core;
+use crate::app::resident;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
@@ -14,40 +16,20 @@ use crate::runtime::run_input::managed_run_context_run_id_from_env;
 
 /// Source of the run scope. Only the resident broker constructs the authenticated variant.
 pub(crate) enum ToolHostRun {
-    InProcess(Option<String>),
+    /// The managed activity the dispatching host attested for this call
+    /// ([`ToolContext::activity_binding`](orbit_tools::ToolContext)), or
+    /// `None` for a call no host bound to an activity.
+    InProcess(Option<ActivityBinding>),
     #[cfg(unix)]
     BrokeredResident(String),
 }
 
-pub(crate) fn build_orbit_tool_host(
-    runtime: &OrbitRuntime,
-    task_id: Option<String>,
-    run: ToolHostRun,
-    session_context: ToolSessionContext,
-) -> Arc<dyn OrbitToolHost> {
-    let (run_id, brokered_resident) = match run {
-        ToolHostRun::InProcess(run_id) => {
-            (run_id.or_else(managed_run_context_run_id_from_env), false)
-        }
-        #[cfg(unix)]
-        ToolHostRun::BrokeredResident(run_id) => (Some(run_id), true),
-    };
-    Arc::new(RuntimeOrbitToolHost {
-        brokered_resident,
-        runtime: runtime.clone(),
-        task_scope: OrbitTaskScope {
-            orbit_root: Some(runtime.data_root_path().to_path_buf()),
-            task_id,
-            run_id,
-        },
-        session_context,
-    })
-}
-
-#[derive(Clone)]
-struct RuntimeOrbitToolHost {
-    runtime: OrbitRuntime,
+struct CoreOrbitToolHost {
+    core: Core,
     task_scope: OrbitTaskScope,
+    /// The host-attested activity this call serves; never tool input or
+    /// process metadata the notice flow re-reads.
+    activity: Option<ActivityBinding>,
     brokered_resident: bool,
     /// The calling session's asserted grants, carried so a handler whose
     /// decision depends on *who is calling* can reach them [ORB-11354].
@@ -56,7 +38,7 @@ struct RuntimeOrbitToolHost {
     session_context: ToolSessionContext,
 }
 
-impl OrbitToolHost for RuntimeOrbitToolHost {
+impl OrbitToolHost for CoreOrbitToolHost {
     fn prepare_operation_input(
         &self,
         action: OrbitBuiltinAction,
@@ -82,20 +64,21 @@ impl OrbitToolHost for RuntimeOrbitToolHost {
         model: Option<String>,
         reservation_owner: Option<ReservationOwnerContext>,
     ) -> Result<Value, OrbitError> {
-        let (agent, model) = self
-            .runtime
-            .try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
+        let runtime = self.core.runtime();
+        let (agent, model) =
+            runtime.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?;
         let mut session = self.session_context.clone();
-        self.runtime.bind_worker_session(&mut session)?;
+        runtime.bind_worker_session(&mut session)?;
         super::dispatch::execute(
-            &self.runtime,
+            &self.core,
             &self.task_scope,
             self.brokered_resident,
-            super::dispatch::ToolCaller {
+            crate::app::task::ToolCaller {
                 session_context: &session,
                 agent,
                 model,
                 reservation_owner,
+                activity: self.activity.as_ref(),
             },
             action,
             input,
@@ -107,10 +90,11 @@ impl OrbitToolHost for RuntimeOrbitToolHost {
     }
 
     fn allows_resident_drain_status(&self) -> bool {
+        let runtime = self.core.runtime();
         self.task_scope
             .run_id
             .as_deref()
-            .is_some_and(|run_id| self.runtime.is_live_resident_cycle_run(run_id))
+            .is_some_and(|run_id| resident::is_live_resident_cycle_run(runtime, run_id))
     }
 
     /// A routed decision-channel callback runs here, outside the plugin
@@ -133,16 +117,18 @@ impl OrbitToolHost for RuntimeOrbitToolHost {
         // The route carries the operation; a family operation is dispatched
         // as its family call, the only name the dispatcher accepts for it.
         let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
-        self.runtime
-            .execute_tool_command_dispatch_with_session_context(
-                &tool,
+        crate::app::tool::exec(
+            &self.core,
+            crate::app::tool::Command::Run {
+                name: tool,
                 input,
-                None,
-                None,
-                crate::adapter::command::ToolEntryPoint::Cli,
+                agent: None,
+                model: None,
+                entry_point: crate::adapter::command::ToolEntryPoint::Cli,
                 session,
-            )
-            .map(|outcome| outcome.value)
+            },
+        )?
+        .into_value()
     }
 
     fn record_unknown_input_fields(
@@ -151,10 +137,11 @@ impl OrbitToolHost for RuntimeOrbitToolHost {
         fields: &[String],
         actor: Option<&str>,
     ) -> Result<(), OrbitError> {
-        let actor = actor.unwrap_or_else(|| self.runtime.actor_label());
+        let runtime = self.core.runtime();
+        let actor = actor.unwrap_or_else(|| runtime.actor_label());
         for field in fields {
             record_system_audit_event(
-                &self.runtime,
+                runtime,
                 SystemAuditEvent {
                     execution_id_prefix: "audit-tool-input",
                     command: "tool_input",
@@ -170,6 +157,7 @@ impl OrbitToolHost for RuntimeOrbitToolHost {
                         "actor": actor,
                     })
                     .to_string(),
+                    error_message: None,
                     workspace_id: None,
                     task_id: self.task_scope.task_id.as_deref(),
                     attribution: AuditRunAttribution::Environment {
@@ -189,19 +177,52 @@ impl OrbitToolHost for RuntimeOrbitToolHost {
         reservation_owner: Option<ReservationOwnerContext>,
     ) -> Result<Value, OrbitError> {
         let mut session = self.session_context.clone();
-        self.runtime.bind_worker_session(&mut session)?;
+        self.core.runtime().bind_worker_session(&mut session)?;
         super::dispatch::execute(
-            &self.runtime,
+            &self.core,
             &self.task_scope,
             self.brokered_resident,
-            super::dispatch::ToolCaller {
+            crate::app::task::ToolCaller {
                 session_context: &session,
                 agent: None,
                 model: Some(actor_label),
                 reservation_owner,
+                activity: self.activity.as_ref(),
             },
             action,
             input,
         )
     }
+}
+
+pub(crate) fn build_orbit_tool_host(
+    core: Core,
+    task_id: Option<String>,
+    run: ToolHostRun,
+    session_context: ToolSessionContext,
+) -> Arc<dyn OrbitToolHost> {
+    let (run_id, activity, brokered_resident) = match run {
+        ToolHostRun::InProcess(activity) => (
+            activity
+                .as_ref()
+                .map(|binding| binding.job_run_id.clone())
+                .or_else(|| managed_run_context_run_id_from_env(core.runtime().env())),
+            activity,
+            false,
+        ),
+        #[cfg(unix)]
+        ToolHostRun::BrokeredResident(run_id) => (Some(run_id), None, true),
+    };
+    let orbit_root = Some(core.runtime().data_root_path().to_path_buf());
+    Arc::new(CoreOrbitToolHost {
+        core,
+        task_scope: OrbitTaskScope {
+            orbit_root,
+            task_id,
+            run_id,
+        },
+        activity,
+        brokered_resident,
+        session_context,
+    })
 }

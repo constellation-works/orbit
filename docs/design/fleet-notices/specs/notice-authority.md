@@ -37,7 +37,7 @@ operation uses (`CallerEnvelope`, `crates/orbit-common/src/governance/authorizat
 | Class | Resolved when | Recorded `author` |
 |---|---|---|
 | `operator` | the caller holds the `Operator` capability and is not bound to a managed run (interactive CLI, an `orbit mcp serve --operator` session, the dashboard's operator session) | `class: operator`, `machine_id` |
-| `agent` | the caller is bound to a managed run: a validated worker binding (`WorkerInvocation`) or a run-stamped tool context naming a task. The bound task is the only task it may act for | `class: agent`, the bound `task_id` and `run_id`, the run's crew and model |
+| `agent` | the caller has a validated worker binding (`WorkerInvocation`) or a host-attested activity binding. The bound task is the only task it may act for | `class: agent`, the bound `task_id` and `run_id`, the run's crew and model |
 | `orchestrator` | an `Agent`-capability session **not** bound to a managed run that carries orchestrator attribution: `orbit mcp serve --orchestrator <crew>`, or a per-call `orchestrator` naming a configured crew | `class: orchestrator`, `crew`, `model` |
 | refused | anything else: an unbound agent session without orchestrator attribution, an unknown caller | — (`notice_poster_unidentified`) |
 
@@ -45,6 +45,14 @@ Order matters: a run-bound session is `agent` even if it also carries orchestrat
 Managed worker sessions have `Operator` removed when the binding is installed; an unbound session
 with `Operator` capability resolves as `operator` before orchestrator attribution. The `by` field
 of the original direction is this `author.class`; the input has no field that sets it.
+
+Nested CLI and MCP notice mutations use the run's peer-authenticated broker. The broker
+checks the activity's tool policy and supplies its own job-run and task binding. A resident
+cycle may resolve its single mandate from an attested run alone. Worker calls use the
+validated owner route. Managed invocations without one of these trusted associations
+refuse the write. This includes unsandboxed nested calls without a validated worker binding.
+Process metadata can identify a managed route for refusal or routing. The host binding
+decides the run and task that may act.
 
 **Honest limit.** Orchestrator attribution is self-declared today ([ORB-11313] made it
 attribution, not a grant). So `orchestrator` is "an unmanaged agent session that says which crew
@@ -96,8 +104,10 @@ input. A resident differs from other managed agents in these ways only:
   `decision` evidence.
 - **Reserved keys.** Keys under `resident:` may be written only by the mandate they name; any
   other poster is refused with `notice_invalid_field`.
-- **Limits.** No linked task or evidence is required. The per-task agent limits are replaced by
-  10 open notices and 30 posts an hour per mandate.
+- **Limits.** No linked task or evidence is required. A mandate can hold 10 open non-status
+  notices; its mandatory status line is exempt from that per-mandate count. All open notices,
+  including the status line, still count toward the 20-per-workspace limit. The rate is 30 posts
+  an hour per mandate.
 - **Close.** The cycle guard admits `orbit.notice.close`; the close still admits only notices the
   mandate's own cycles posted, and no agent can post `maintenance`, so a cycle cannot lift the
   maintenance notice that narrows it.
@@ -129,7 +139,7 @@ fleet-wide one: it re-posts the same key with `scope: global`, which updates the
 
 ## Limits
 
-All values are fixed (`application/notice/limits.rs`); exceeding one refuses the post with
+All values are fixed (`app/notice/limit.rs`); exceeding one refuses the post with
 `notice_limit_exceeded` naming the limit, and writes nothing.
 
 | Limit | Value | Applies to |

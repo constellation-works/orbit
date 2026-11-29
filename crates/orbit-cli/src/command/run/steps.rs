@@ -1,14 +1,14 @@
-use orbit_core::application::job::JobRunListParams;
-pub(crate) use orbit_core::application::job::{
-    RunDisplayStep as RunStepRecord, RunDisplaySteps, RunStepSource as StepSource,
+use orbit_common::OrbitError;
+pub(crate) use orbit_core::app::run::RunRead;
+pub(crate) use orbit_core::app::run::{
+    RunDisplayStep as RunStepRecord, RunStepSource as StepSource,
 };
-use orbit_core::runtime::audit::run::RunAuditStep;
-use orbit_core::{JobRun, JobRunStep, OrbitError, OrbitRuntime};
-use orbit_types::workflow::{JobTargetType, PipelineState};
+use orbit_types::workflow::JobRun;
+use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
 
 use crate::command::{CommandOut, Payload};
-use crate::output::color::Domain;
+use crate::output::common::color::Domain;
 
 use super::format::{
     LockHolders, format_admissions_stop_line, format_child_dispatch_lines,
@@ -17,159 +17,23 @@ use super::format::{
     summarize_error_message,
 };
 
-/// Whether a run read may reconcile stale runs before reporting them.
-///
-/// `Reconcile` is the operator default: an orphaned `pending`/`running` run
-/// is finalized as `interrupted`, releasing its task reservations, so the
-/// view shows what actually happened. It then settles with their owner the
-/// pull claims an ended drain or leaf left that nothing else will carry
-/// [ORB-15783]. `Observe` reports stored records
-/// untouched, for readers that promise not to mutate run state [ORB-12941].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RunRead {
-    Reconcile,
-    Observe,
-}
-
-impl RunRead {
-    pub(crate) fn from_no_reconcile(no_reconcile: bool) -> Self {
-        if no_reconcile {
-            Self::Observe
-        } else {
-            Self::Reconcile
-        }
-    }
-
-    pub(crate) fn show(self, runtime: &OrbitRuntime, run_id: &str) -> Result<JobRun, OrbitError> {
-        match self {
-            Self::Reconcile => {
-                let run = runtime.show_job_run(run_id)?;
-                runtime.settle_orphaned_pulls();
-                Ok(run)
-            }
-            Self::Observe => runtime.show_job_run_observed(run_id),
-        }
-    }
-
-    pub(crate) fn list(
-        self,
-        runtime: &OrbitRuntime,
-        params: JobRunListParams,
-    ) -> Result<Vec<JobRun>, OrbitError> {
-        match self {
-            Self::Reconcile => {
-                let runs = runtime.list_job_runs(params)?;
-                runtime.settle_orphaned_pulls();
-                Ok(runs)
-            }
-            Self::Observe => runtime.list_job_runs_observed(params),
-        }
-    }
-}
-
-pub(crate) fn resolve_run(
-    runtime: &OrbitRuntime,
-    run_id: Option<&str>,
-    read: RunRead,
-) -> Result<JobRun, OrbitError> {
-    if let Some(run_id) = run_id {
-        return read.show(runtime, run_id);
-    }
-
-    read.list(
-        runtime,
-        JobRunListParams {
-            limit: Some(1),
-            ..Default::default()
-        },
-    )?
-    .into_iter()
-    .next()
-    .ok_or(OrbitError::NoJobRuns)
-}
-
-pub(crate) fn resolve_run_step(
-    runtime: &OrbitRuntime,
-    run: &JobRun,
-    step_id: &str,
-) -> Result<RunStepRecord, OrbitError> {
-    let audit_steps = runtime.collect_run_audit_steps(&run.run_id)?;
-    if let Some(audit_step) = audit_steps.iter().find(|step| step.step_id == step_id) {
-        return Ok(RunStepRecord::from_audit(audit_step.clone(), run.state));
-    }
-
-    let audit_index = step_id
-        .parse::<u32>()
-        .ok()
-        .and_then(|index| audit_steps.iter().find(|step| step.step_index == index));
-    let audit_is_displayed = !audit_steps.is_empty()
-        && run
-            .steps
-            .iter()
-            .all(|step| step.target_type == JobTargetType::Job);
-    if audit_is_displayed && let Some(audit_step) = audit_index {
-        return Ok(RunStepRecord::from_audit(audit_step.clone(), run.state));
-    }
-
-    if let Some(stored_step) = find_stored_run_step(run, step_id) {
-        return Ok(RunStepRecord::from_job_step(stored_step));
-    }
-    if let Some(audit_step) = audit_index {
-        return Ok(RunStepRecord::from_audit(audit_step.clone(), run.state));
-    }
-
-    Err(step_not_found(&run.run_id, step_id))
-}
-
-fn find_stored_run_step<'a>(run: &'a JobRun, step_id: &str) -> Option<&'a JobRunStep> {
-    run.steps
-        .iter()
-        .find(|step| step.target_id == step_id || step.step_index.to_string() == step_id)
-}
-
-fn step_not_found(run_id: &str, step_id: &str) -> OrbitError {
-    OrbitError::InvalidInput(format!(
-        "step '{step_id}' does not match any step in run '{run_id}'"
-    ))
-}
-
-pub(crate) fn resolve_step_filter(
-    run: &JobRun,
-    audit_steps: &[RunAuditStep],
-    step_id: Option<&str>,
-) -> Result<Option<String>, OrbitError> {
-    let Some(step_id) = step_id else {
-        return Ok(None);
-    };
-
-    if let Some(step) = audit_steps.iter().find(|step| step.step_id == step_id) {
-        return Ok(Some(step.step_id.clone()));
-    }
-    if let Ok(index) = step_id.parse::<u32>()
-        && let Some(step) = audit_steps.iter().find(|step| step.step_index == index)
-    {
-        return Ok(Some(step.step_id.clone()));
-    }
-    if find_stored_run_step(run, step_id).is_some() {
-        return Ok(Some(step_id.to_string()));
-    }
-
-    Err(step_not_found(&run.run_id, step_id))
-}
-
 pub(crate) fn run_header_text_with_lock_holders(
     run: &JobRun,
     state: Option<&PipelineState>,
     holders: &LockHolders,
+    url: Option<&str>,
 ) -> String {
-    use crate::output::color::{Domain, bold, dimmed, text};
-    let mut lines = vec![
-        format!(
-            "{} {} ({})",
-            bold("Run ID:"),
-            run.run_id,
-            format_run_role(&run.run_id)
-        ),
+    use crate::output::common::color::{Domain, bold, dimmed, text};
+    let mut lines = vec![format!(
+        "{} {} ({})",
+        bold("Run ID:"),
+        run.run_id,
+        format_run_role(&run.run_id)
+    )];
+    if let Some(url) = url {
+        lines.push(format!("{} {url}", bold("URL:")));
+    }
+    lines.extend([
         format!("{} {}", bold("Job ID:"), run.job_id),
         format!(
             "{} {}",
@@ -187,7 +51,7 @@ pub(crate) fn run_header_text_with_lock_holders(
             dimmed(&format_timestamp(run.finished_at))
         ),
         format!("{} {}", bold("Duration:"), format_duration(run.duration_ms)),
-    ];
+    ]);
     if let Some(requested_crew) = run
         .input
         .as_ref()
@@ -313,16 +177,8 @@ pub(crate) fn activity_provenance_lines(
         .collect()
 }
 
-/// The steps a run view renders, chosen by the rule every run surface shares.
-///
-/// `audit_steps` come from the caller's existing audit scan, so recovering
-/// them costs no extra read.
-pub(crate) fn run_display_steps(run: &JobRun, audit_steps: Vec<RunAuditStep>) -> RunDisplaySteps {
-    orbit_core::application::job::run_display_steps(run, || audit_steps)
-}
-
-pub(crate) fn step_summary_table(steps: &[RunStepRecord]) -> crate::output::table::Table {
-    use crate::output::table::{Column, Table};
+pub(crate) fn step_summary_table(steps: &[RunStepRecord]) -> crate::output::common::table::Table {
+    use crate::output::common::table::{Column, Table};
     // `orbit run show <run_id> -s <step>` prints one step's untruncated record.
     let mut columns = vec![
         Column::new("#").number(),
@@ -347,7 +203,7 @@ pub(crate) fn step_summary_table(steps: &[RunStepRecord]) -> crate::output::tabl
             // zero-based in `--json`.
             Cell::new(step.step_index + 1),
             Cell::new(&step.target_id),
-            crate::output::color::cell(&step.state, Domain::JobState),
+            crate::output::common::color::cell(&step.state, Domain::JobState),
             Cell::new(format_duration(step.duration_ms)),
             Cell::new(step.error_code.as_deref().unwrap_or("-")),
             Cell::new(summarize_error_message(step.error_message.as_deref())),
@@ -380,7 +236,7 @@ pub(crate) fn step_record_payload(
         "step_output": step_output,
     });
 
-    use crate::output::color::{Domain, bold, dimmed, text};
+    use crate::output::common::color::{Domain, bold, dimmed, text};
     let mut lines = vec![
         format!(
             "{} {} ({})",

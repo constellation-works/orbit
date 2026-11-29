@@ -1,7 +1,7 @@
 use clap::{Args, Subcommand};
-use orbit_core::OrbitRuntime;
+use orbit_core::Core;
 
-use crate::command::{CommandOut, Execute};
+use crate::command::{CommandOut, ExecuteCore};
 
 use super::tail;
 
@@ -12,9 +12,9 @@ pub struct LogCommand {
     pub command: LogSubcommand,
 }
 
-impl Execute for LogCommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
-        self.command.execute(runtime)
+impl ExecuteCore for LogCommand {
+    fn execute(self, core: &Core) -> CommandOut {
+        self.command.execute(core)
     }
 }
 
@@ -24,10 +24,10 @@ pub enum LogSubcommand {
     Tail(tail::TailArgs),
 }
 
-impl Execute for LogSubcommand {
-    fn execute(self, runtime: &OrbitRuntime) -> CommandOut {
+impl ExecuteCore for LogSubcommand {
+    fn execute(self, core: &Core) -> CommandOut {
         match self {
-            LogSubcommand::Tail(args) => args.execute(runtime),
+            LogSubcommand::Tail(args) => args.execute(core),
         }
     }
 }

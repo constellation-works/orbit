@@ -32,10 +32,11 @@
 //! refusing the recovered head [ORB-14393].
 //!
 //! [ORB-11982] tightens what "merged" is allowed to mean. The same checkpoints
-//! also pin *which* pull request this run may deliver, so a base-modification
-//! race that repoints the PR, a head this run never published, or a merged
-//! state reported without a merge commit all refuse completion instead of
-//! reaching the transition. See [`super::delivery`].
+//! also pin *which* pull request this run may deliver. A repointed PR, an
+//! unauthorized head or a reported merge without a merge commit all refuse
+//! completion. An Orbit-audited refresh can advance the pin when the exact
+//! first-parent history proves the published head gained only clean base
+//! merges. See [`super::delivery`].
 //!
 //! [ORB-13890] A `DIRTY` PR whose head a before-PR review certified cannot be
 //! merged as rebased, unreviewed content. With `re_review_on_conflict` and the
@@ -75,12 +76,14 @@
 //! Its observation counter is independent of base-modification retries.
 //!
 //! A completed synchronous HTTP 500/502/503/504 server error with an exact
-//! provider diagnostic may instead be an uncertain landing. Completion makes
-//! one read-only status observation within the original deadline, accepting
-//! only explicit MERGED evidence for the same pinned head, branch, base, PR
-//! number and repository URL. Missing, contradictory or unreadable evidence
-//! retains the original failure and durable mutation intent. This path never
-//! retries a merge, runs repair, or attributes the landing to the failed request.
+//! provider diagnostic, or a response that ends before it decodes (`unexpected
+//! end of JSON input` [F2026-11-509]), may instead be an uncertain landing.
+//! Completion makes one read-only status observation within the original
+//! deadline, accepting only explicit MERGED evidence for the same pinned head,
+//! branch, base, PR number and repository URL. Missing, contradictory or
+//! unreadable evidence retains the original failure and durable mutation
+//! intent. This path never retries a merge, runs repair, or attributes the
+//! landing to the failed request.
 //!
 //! `auto_fix: true` (`orbit run auto --auto-fix`) authorizes repair of failed
 //! required checks and merge conflicts on this pull request (see
@@ -89,12 +92,18 @@
 //! pull request is mergeable, leaving the task in review.
 
 mod absent_check_runs;
+
+mod base_refresh;
+
 mod ci_rerun_hold;
 mod conflict;
 mod drive;
 mod drive_dispatch;
 mod drive_phases;
 mod inherited_refresh;
+
+mod merge_quota;
+
 mod mutation;
 mod reviewed;
 mod run;

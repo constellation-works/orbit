@@ -194,8 +194,9 @@ impl OrbitRuntime {
             return Ok(DrainAdmissionsStopResult {
                 outcome: DrainAdmissionsStopOutcome::Idle,
                 coordinators: Vec::new(),
-                pull_settlements: self.settle_workspace_pulls(),
-                replica_owner_machine_id: self.coordination_write_owner().map(str::to_owned),
+                pull_settlements: crate::app::port::JobPullSettlement(self)
+                    .settle_workspace_pulls(),
+                replica_owner_machine_id: self.role().replica_owner().map(str::to_owned),
             });
         }
 
@@ -261,8 +262,8 @@ impl OrbitRuntime {
         Ok(DrainAdmissionsStopResult {
             outcome,
             coordinators: changes,
-            pull_settlements: self.settle_workspace_pulls(),
-            replica_owner_machine_id: self.coordination_write_owner().map(str::to_owned),
+            pull_settlements: crate::app::port::JobPullSettlement(self).settle_workspace_pulls(),
+            replica_owner_machine_id: self.role().replica_owner().map(str::to_owned),
         })
     }
 
@@ -272,7 +273,7 @@ impl OrbitRuntime {
     /// the same word a start records.
     fn record_stop_drain_intent(&self, request: DrainAdmissionsStopRequest<'_>) {
         self.record_hand_drain_intent(
-            orbit_store::contracts::DrainIntentState::Paused,
+            orbit_store::contract::DrainIntentState::Paused,
             request.actor,
             request.reason,
         );
@@ -368,7 +369,7 @@ impl OrbitRuntime {
     /// drain is still carrying (it dispatches none: its leaves are recorded
     /// as pull admissions).
     fn remaining_children(&self, run_id: &str) -> Result<Vec<RemainingDrainChild>, OrbitError> {
-        let mut remaining = self
+        let mut remaining = crate::app::port::JobDrain(self)
             .drain_claimed_leaves(run_id)?
             .into_iter()
             .map(|leaf| RemainingDrainChild {

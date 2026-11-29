@@ -5,7 +5,7 @@ use orbit_common::{
     OrbitError,
     security::{redaction::redact_all, release::sha256_hex},
 };
-use orbit_store::contracts::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
+use orbit_store::contract::{AtomicTaskMutationOutcome, DesktopTaskMutationParams};
 use orbit_types::{
     desktop::*,
     task::{DesktopMutationReceipt, Task, TaskDecision, TaskHistoryEntry, TaskStatus},
@@ -14,21 +14,20 @@ use orbit_types::{
 
 use crate::OrbitRuntime;
 use crate::application::task::{
-    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskUpdateParams, helpers::effective_actor_label,
-    resolves::pending_resolves_history,
+    SYSTEM_ACTOR_LABEL, TaskAddParams, TaskResidentPort, TaskUpdateParams,
+    helpers::effective_actor_label, resolves::pending_resolves_history,
 };
 
 use super::validation::{bounded_text, criteria, invalid};
 use crate::application::task::TaskRecords;
 
-fn sanitize(fields: &mut DesktopTaskFields) {
-    fields.title = fields.title.as_ref().map(|v| redact_all(v));
-    fields.description = fields.description.as_ref().map(|v| redact_all(v));
-    if let Some(v) = &mut fields.acceptance_criteria {
-        for c in v {
-            *c = redact_all(c);
-        }
-    }
+/// Task history event recording that the PR closure of a desktop request's
+/// terminal transition ran. Its note is `desktop_request=<id>`.
+const DESKTOP_PR_CLOSURE_EVENT: &str = "desktop_pr_closure";
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static FAIL_SIDE_EFFECT_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl OrbitRuntime {
@@ -58,6 +57,9 @@ impl OrbitRuntime {
             )
             .map_err(|denial| OrbitError::CapabilityDenied(denial.to_string()))?;
         }
+        // Preserve the refusal until after receipt lookup: older versions committed
+        // sanitized resident comments and retries must still match their digest.
+        let mut resident_redaction_error = None;
         // Redact before digesting and durably writing; retries bind to the safe persisted payload.
         match &mut request.operation {
             DesktopTaskOperation::Create {
@@ -73,7 +75,12 @@ impl OrbitRuntime {
                 }
             }
             DesktopTaskOperation::Edit { fields, .. } => sanitize(fields),
-            DesktopTaskOperation::Comment { comment, .. } => *comment = redact_all(comment),
+            DesktopTaskOperation::Comment { comment, .. } => {
+                resident_redaction_error = crate::app::port::TaskResident(self)
+                    .refuse_resident_comment_needing_redaction(comment.as_str())
+                    .err();
+                *comment = redact_all(comment);
+            }
             DesktopTaskOperation::Review { verdict, .. } => {
                 verdict.rationale = redact_all(&verdict.rationale);
                 for e in &mut verdict.evidence {
@@ -120,8 +127,8 @@ impl OrbitRuntime {
                     description,
                     acceptance_criteria,
                     priority,
-                    crew,
                     status: Some(TaskStatus::Proposed),
+                    crew,
                     ..Default::default()
                 },
                 agent,
@@ -188,6 +195,9 @@ impl OrbitRuntime {
                     outcome = Some(AtomicTaskMutationOutcome::AlreadyApplied);
                     return Ok(());
                 }
+            }
+            if let Some(error) = resident_redaction_error.take() {
+                return Err(error);
             }
             if self.stores().tasks().desktop_task_revision(&id)? != expected_revision {
                 return Err(OrbitError::TaskRevisionConflict {
@@ -268,6 +278,13 @@ impl OrbitRuntime {
                 }
                 DesktopTaskOperation::Comment { comment: c, .. } => {
                     bounded_text(c, true)?;
+                    // Desktop writes carry no operator-decision grant, so the
+                    // resident human-writer exemption never applies here.
+                    crate::app::port::TaskResident(self).admit_locked_resident_comment(
+                        &task,
+                        Some(c.as_str()),
+                        false,
+                    )?;
                     comment = Some(c.clone());
                 }
                 DesktopTaskOperation::Review {
@@ -323,6 +340,7 @@ impl OrbitRuntime {
                     comment,
                     status,
                     append_history,
+                    write_provenance: crate::application::task::current_task_write_provenance(),
                 },
             )?);
             Ok(())
@@ -445,6 +463,8 @@ impl OrbitRuntime {
             to_status: None,
             operation_id: None,
             decision: Some(TaskDecision::DesktopMutation(receipt)),
+            surface: None,
+            caller: None,
         };
         if let Err(error) = self.append_system_history(&task.id, vec![entry]) {
             tracing::warn!(
@@ -456,11 +476,12 @@ impl OrbitRuntime {
     }
 }
 
-/// Task history event recording that the PR closure of a desktop request's
-/// terminal transition ran. Its note is `desktop_request=<id>`.
-const DESKTOP_PR_CLOSURE_EVENT: &str = "desktop_pr_closure";
-
-#[cfg(test)]
-thread_local! {
-    pub(super) static FAIL_SIDE_EFFECT_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+fn sanitize(fields: &mut DesktopTaskFields) {
+    fields.title = fields.title.as_ref().map(|v| redact_all(v));
+    fields.description = fields.description.as_ref().map(|v| redact_all(v));
+    if let Some(v) = &mut fields.acceptance_criteria {
+        for c in v {
+            *c = redact_all(c);
+        }
+    }
 }

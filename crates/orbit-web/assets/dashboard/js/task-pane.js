@@ -2,12 +2,13 @@
 // keyboard navigation around it.
 
 import { el, escCloseButton, getWorkspace, hostWriteRefusal, makeCopyButton, syncNodes } from './common.js';
-import { $, taskState } from './task-shared.js';
+import { $, isSmallViewport, isTaskPaneCovered, PHONE_SHEET_QUERY, syncTaskPaneCovered, taskPaneFloors, tasksContentWidth, taskState } from './task-shared.js';
 import * as taskShared from './task-shared.js';
 import { closeTaskPane, filterTasks, focusTaskRow, openTaskPage, revealTaskRow, selectTask, stopRowInteraction } from './task-nav.js';
 import { taskDetailState, taskDrainSignature, taskDrainState } from './task-data.js';
-import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature } from './task-detail.js';
-import { osReadoutNote, osReadoutText } from './task-lifecycle.js';
+import { buildTaskDetail, buildTaskDetailPlaceholder, detailFeedbackSignature, refreshTaskHold } from './task-detail.js';
+import { buildHostPill, sizeCrewSelect } from './task-lifecycle.js';
+import { buildRiskChip, riskinessSignature } from './task-riskiness.js';
 import { buildCrewUpdateControl } from './task-status-controls.js';
 import { fixPrSignature, fixPrState, pilotSignature, recoverySignature, refreshFixPrControls, taskPullRequestNumber, triageSignature } from './task-agent-actions.js';
 import { crewOptionsSignature, feedbackSignature } from './task-crew.js';
@@ -21,20 +22,25 @@ import { decisionAnswerSignature, refreshDecisionAnswerFeedback, retainDecisionN
 // selector displays without touching the editor holding that draft.
 function refreshDraftDetails(wrap, task, context, readinessTask = task) {
   retireClosedDecisionCards(wrap, readinessTask);
-  for (const readout of wrap.querySelectorAll(".task-os-readout")) {
-    readout.textContent = osReadoutText(task);
-    const note = readout.parentNode && readout.parentNode.querySelector(".info-hint-text");
-    if (note) note.textContent = osReadoutNote(task);
-  }
+  refreshDraftHostPill(wrap, task);
+  refreshDraftRiskPill(wrap, task);
   refreshDraftCrewControl(wrap, task, context);
   refreshDraftComplexityControl(wrap, readinessTask, context);
   refreshFixPrControls(wrap, task, context);
   taskFields.refreshFieldCells(wrap, readinessTask);
+  refreshTaskHold(wrap, readinessTask);
   taskReadiness.refreshOperatorRecordFeedback(wrap, task);
   refreshDecisionAnswerFeedback(wrap, task, context);
   if (Array.isArray(readinessTask.context_files)) {
-    const count = wrap.querySelector(`#${CSS.escape(`detail-${task.id}-tab-context_files`)} .detail-tab-count`);
-    if (count) count.textContent = String(readinessTask.context_files.length);
+    const tabButton = wrap.querySelector(`#${CSS.escape(`detail-${task.id}-tab-context_files`)}`);
+    const countText = String(readinessTask.context_files.length);
+    const detail = tabButton?.closest?.(".task-detail");
+    if (detail && typeof detail.setTabCount === "function") {
+      detail.setTabCount("context_files", countText);
+    } else {
+      const count = tabButton?.querySelector?.(".detail-tab-count");
+      if (count) count.textContent = countText;
+    }
     for (const ul of wrap.querySelectorAll(".file-list")) {
       if (!ul.contentionTask) continue;
       ul.contentionTask = readinessTask;
@@ -55,6 +61,37 @@ function refreshDraftDetails(wrap, task, context, readinessTask = task) {
     parent.removeChild(current);
   }
   refreshBlockedByRow(wrap, readinessTask, drain, context);
+}
+
+// Retained details preserve their editor nodes while the task projection is
+// refreshed. Reconcile the adjacent host chip in place, creating it when a
+// requirement appears and removing it when the requirement returns to Any.
+function refreshDraftHostPill(wrap, task) {
+  const controls = wrap.querySelector(".task-meta-block .task-levers-controls");
+  if (!controls) return;
+  const current = controls.querySelector(".task-chip-host");
+  const updated = buildHostPill(task);
+  if (current && updated) {
+    controls.replaceChild(updated, current);
+  } else if (current) {
+    current.remove();
+  } else if (updated) {
+    const risk = controls.querySelector(":scope > .task-risk-hint");
+    controls.insertBefore(updated, risk || controls.querySelector(".task-levers-help"));
+  }
+}
+
+// Refresh the estimate without replacing a retained description editor.
+function refreshDraftRiskPill(wrap, task) {
+  if (task.riskiness === undefined) return;
+  const controls = wrap.querySelector(".task-meta-block .task-levers-controls");
+  if (!controls) return;
+  const current = controls.querySelector(":scope > .task-risk-hint");
+  if (current && current.dataset.riskiness === riskinessSignature(task)) return;
+  const updated = buildRiskChip(task);
+  if (current && updated) controls.replaceChild(updated, current);
+  else if (current) current.remove();
+  else if (updated) controls.insertBefore(updated, controls.querySelector(".task-levers-help"));
 }
 
 // The drain read lands after the detail is shown, so the Blocked by row is
@@ -104,6 +141,7 @@ function refreshDraftCrewControl(wrap, task, context) {
   select.title = refreshedSelect.title;
   select.dataset.currentValue = refreshedSelect.dataset.currentValue;
   select.dataset.staleCurrentValue = refreshedSelect.dataset.staleCurrentValue;
+  sizeCrewSelect(select);
 
   const oldFeedback = control.querySelector(":scope > .mutation-feedback");
   if (oldFeedback) oldFeedback.remove();
@@ -214,7 +252,11 @@ export function renderTaskPane(filtered, context) {
   }
   syncNodes(paneBody, nodes);
   restoreDecisionNotes();
-  const open = nodes.length > 0;
+  // STD-07 R43: a task opened beside the list at a wider width hides when the
+  // window narrows to one column, leaving the list with its row marked; a task
+  // opened while the list was covered (or as a full page) stays shown.
+  const covered = isTaskPaneCovered();
+  const open = nodes.length > 0 && (!covered || Boolean(taskState.taskPageId) || taskState.paneOpenedCovered);
   pane.hidden = !open;
   const main = $("tasks-main");
   if (main) {
@@ -222,6 +264,7 @@ export function renderTaskPane(filtered, context) {
     main.classList.toggle("task-page-mode", open && Boolean(taskState.taskPageId));
   }
   syncPaneChrome(open);
+  syncResizerAria();
   if (taskState.focusPaneTitle && open) {
     taskState.focusPaneTitle = false;
     focusPaneHeading();
@@ -281,6 +324,34 @@ function buildListTaskDetail(t, drafts, existing, context) {
 }
 function buildPaneHead(task, pinned, context) {
   const page = taskState.taskPageId === task.id;
+  // Previous and next step through the list while it is covered (small or
+  // medium one-column) and are not rendered while the list is visible beside the pane.
+  const showNav = !page && !pinned && isTaskPaneCovered();
+  const { rows, index } = showNav ? listTaskPosition(task) : { rows: [], index: -1 };
+  const hasPrev = showNav && index > 0;
+  const hasNext = showNav && index >= 0 && index < rows.length - 1;
+  const prev = showNav ? el("button", {
+    class: "task-pane-icon task-pane-prev",
+    type: "button",
+    "aria-label": "Previous task",
+    "aria-description": "Previous task in list (K)",
+  }) : null;
+  if (prev) {
+    prev.disabled = !hasPrev;
+    prev.addEventListener("click", (event) =>
+      moveTaskSelection(-1, { focusButton: event.detail === 0 ? ".task-pane-prev" : null }));
+  }
+  const next = showNav ? el("button", {
+    class: "task-pane-icon task-pane-next",
+    type: "button",
+    "aria-label": "Next task",
+    "aria-description": "Next task in list (J)",
+  }) : null;
+  if (next) {
+    next.disabled = !hasNext;
+    next.addEventListener("click", (event) =>
+      moveTaskSelection(1, { focusButton: event.detail === 0 ? ".task-pane-next" : null }));
+  }
   const back = page ? escCloseButton("Close task page (Esc)", {
     description: "Back to the task list at this task",
     onClick: () => closeTaskPane(context, { forget: true }),
@@ -301,7 +372,7 @@ function buildPaneHead(task, pinned, context) {
   const key = `pane-head-${taskShared.taskDispatchIdentity(task)}`;
   // The head carries only the id and title; status, crew, run and dates live in
   // the detail's Details section, which edits them.
-  const baseHash = `${taskShared.taskDispatchIdentity(task)}-${task.title}-${pinned}-${page}`;
+  const baseHash = `${taskShared.taskDispatchIdentity(task)}-${task.title}-${pinned}-${page}-${showNav}-${hasPrev}-${hasNext}`;
   const title = el("h2", { class: "task-pane-title", id: "task-pane-title", text: task.title || task.id });
   title.tabIndex = -1;
   const id = makeCopyButton(task.id, { class: "id mono", description: "Copy task ID" });
@@ -309,7 +380,7 @@ function buildPaneHead(task, pinned, context) {
   const head = el("div", { class: "task-pane-head" }, [
     el("div", { class: "task-pane-bar" }, page
       ? [id, spacer, back]
-      : [id, spacer, full, close]),
+      : [id, spacer, prev, next, full, close]),
     title,
   ]);
   head.dataset.key = key;
@@ -345,9 +416,8 @@ const PANE_WIDTH_KEY = "orbit.dashboard.taskPaneWidth";
 const PANE_WIDTH_DEFAULT = 42;
 const PANE_WIDTH_MIN = 25;
 const PANE_WIDTH_MAX = 70;
-const PHONE_SHEET_QUERY = "(max-width: 760px)";
 let paneWidth = PANE_WIDTH_DEFAULT;
-let sheetOpen = false;
+let chromeMode = "none";
 let sheetInert = [];
 
 function isEditableTarget(target) {
@@ -356,6 +426,23 @@ function isEditableTarget(target) {
 
 function taskIdOfRow(row) {
   return row?.dataset.taskId || null;
+}
+
+function visibleListRows() {
+  const body = $("tasks-body");
+  if (!body) return [];
+  return Array.from(body.querySelectorAll("[data-row-focus]"))
+    .filter((button) => typeof button.getClientRects !== "function" || button.getClientRects().length > 0)
+    .map((button) => button.closest(".row"))
+    .filter(Boolean);
+}
+
+function listTaskPosition(task) {
+  const rows = visibleListRows();
+  const workspace = task.workspace_id || taskState.selectedTaskWorkspace || getWorkspace() || "";
+  const index = rows.findIndex((row) =>
+    taskIdOfRow(row) === task.id && (row.dataset.workspace || "") === workspace);
+  return { rows, index };
 }
 
 // Roving focus moved to another row: while the pane shows a list task, it
@@ -369,67 +456,105 @@ export function followRovingSelection(button) {
   }
 }
 
-// j/k from inside the pane: select the next or previous row and keep the
-// keyboard in the pane, on the new task's heading.
-function moveTaskSelection(step) {
+// j/k (and the previous/next head buttons while the list is covered): select
+// the next or previous row in the list's current order and keep focus inside
+// the pane.
+function moveTaskSelection(step, { focusButton = null } = {}) {
   const body = $("tasks-body");
   if (!body || !taskState.paneContext) return false;
-  const buttons = Array.from(body.querySelectorAll("[data-row-focus]"))
-    .filter((button) => typeof button.getClientRects !== "function" || button.getClientRects().length > 0);
-  const at = buttons.findIndex((button) => taskIdOfRow(button.closest(".row")) === taskState.selectedTaskId &&
-    button.closest(".row").dataset.workspace === (taskState.selectedTaskWorkspace || getWorkspace() || ""));
-  const next = at < 0 ? buttons[0] : buttons[at + step];
-  const taskId = next ? taskIdOfRow(next.closest(".row")) : null;
+  const rows = visibleListRows();
+  const workspace = taskState.selectedTaskWorkspace || getWorkspace() || "";
+  const at = rows.findIndex((row) =>
+    taskIdOfRow(row) === taskState.selectedTaskId && (row.dataset.workspace || "") === workspace);
+  const next = at < 0 ? rows[0] : rows[at + step];
+  const taskId = next ? taskIdOfRow(next) : null;
   if (!taskId) return false;
-  selectTask(taskId, taskState.paneContext, { workspace: next.closest(".row").dataset.workspace });
-  revealTaskRow(taskId);
-  focusPaneHeading();
+  selectTask(taskId, taskState.paneContext, { workspace: next.dataset.workspace, replaceHistory: true });
+  if (!isTaskPaneCovered()) revealTaskRow(taskId);
+  if (focusButton) {
+    const button = $("task-detail-body")?.querySelector?.(focusButton);
+    if (button && !button.disabled) button.focus({ preventScroll: true });
+    else focusPaneHeading();
+  } else {
+    focusPaneHeading();
+  }
   return true;
 }
 
-function phoneSheet() {
-  try {
-    return typeof window.matchMedia === "function" && window.matchMedia(PHONE_SHEET_QUERY).matches;
-  } catch (_) {
-    return false;
-  }
-}
-
-// At phone width the pane covers the board inside the content area. Only
-// that covered board becomes inert; global search and navigation stay usable.
+// While the task covers the list:
+// - At small (<=760px), the task covers the entire viewport (header, list and
+//   bottom bar), so every sibling up to document.body becomes inert.
+// - At medium one-column (>760px and content below list+gap+pane minimum), the
+//   task covers the list inside the header and icon rail, so only the list and
+//   controls inside #tasks-main become inert while header and rail stay active.
 function syncPaneChrome(open) {
   const pane = $("task-detail-pane");
   if (!pane) return;
-  const sheet = open && phoneSheet() && !pane.closest?.(".tab-pane:not(.active)");
-  if (sheet === sheetOpen) return;
-  sheetOpen = sheet;
-  if (sheet) {
-    pane.setAttribute("role", "region");
-    pane.removeAttribute("aria-modal");
+  const activeTab = !pane.closest?.(".tab-pane:not(.active)");
+  const nextMode = !open || !activeTab ? "none"
+    : isSmallViewport() ? "small-sheet"
+    : isTaskPaneCovered() && !taskState.taskPageId ? "medium-covered"
+    : "none";
+  if (nextMode === chromeMode) return;
+  const prevMode = chromeMode;
+  chromeMode = nextMode;
+  if (nextMode === "small-sheet") {
+    pane.setAttribute("role", "dialog");
+    pane.setAttribute("aria-modal", "true");
     pane.setAttribute("aria-labelledby", "task-pane-title");
-  } else if (typeof pane.removeAttribute === "function") {
-    pane.removeAttribute("role");
-    pane.removeAttribute("aria-modal");
-    pane.removeAttribute("aria-labelledby");
+    setSheetInert(pane, document.body);
+  } else {
+    if (typeof pane.removeAttribute === "function") {
+      pane.removeAttribute("role");
+      pane.removeAttribute("aria-modal");
+      pane.removeAttribute("aria-labelledby");
+    }
+    if (nextMode === "medium-covered") {
+      setSheetInert(pane, $("tasks-main"));
+    } else {
+      setSheetInert(null, null);
+    }
   }
-  setSheetInert(sheet ? pane : null);
-  if (sheet) focusPaneHeading();
+  if (nextMode !== "none" && prevMode === "none") focusPaneHeading();
 }
 
-function setSheetInert(pane) {
+function setSheetInert(pane, stopAt) {
   for (const node of sheetInert) node.inert = false;
   sheetInert = [];
-  for (let node = pane; node && node.parentElement && node !== $("tasks-main"); node = node.parentElement) {
+  if (!pane || !stopAt) return;
+  for (let node = pane; node && node.parentElement; node = node.parentElement) {
     for (const sibling of node.parentElement.children) {
-      if (sibling === node || sibling.inert || sibling.tagName === "SCRIPT") continue;
+      if (sibling === node || sibling.inert || sibling.tagName === "SCRIPT" || sibling.tagName === "DIALOG") continue;
       sibling.inert = true;
       sheetInert.push(sibling);
     }
+    if (node.parentElement === stopAt || node.parentElement === document.body) break;
   }
 }
 
-function clampPaneWidth(value) {
-  return Math.min(PANE_WIDTH_MAX, Math.max(PANE_WIDTH_MIN, value));
+function paneWidthBounds() {
+  const width = tasksContentWidth();
+  if (!(width > 0)) return { min: PANE_WIDTH_MIN, max: PANE_WIDTH_MAX };
+  const { listMin, paneMin, gap } = taskPaneFloors();
+  const min = Math.max(PANE_WIDTH_MIN, (paneMin / width) * 100);
+  const max = Math.min(PANE_WIDTH_MAX, ((width - listMin - gap) / width) * 100);
+  return max < min ? { min, max: min } : { min, max };
+}
+
+function clampPaneWidth(value, { live = false } = {}) {
+  const bounds = live ? paneWidthBounds() : { min: PANE_WIDTH_MIN, max: PANE_WIDTH_MAX };
+  return Math.min(bounds.max, Math.max(bounds.min, value));
+}
+
+function syncResizerAria() {
+  const resizer = $("task-pane-resizer");
+  if (!resizer) return;
+  const { min, max } = paneWidthBounds();
+  const effective = Math.round(Math.min(max, Math.max(min, paneWidth)));
+  resizer.setAttribute("aria-valuemin", String(Math.round(min)));
+  resizer.setAttribute("aria-valuemax", String(Math.round(max)));
+  resizer.setAttribute("aria-valuenow", String(effective));
+  resizer.setAttribute("aria-valuetext", `Detail pane ${effective}% of the width`);
 }
 
 // The width is a per-viewer presentation preference: storage that is missing
@@ -452,15 +577,11 @@ function savePaneWidth() {
   }
 }
 
-function applyPaneWidth(value) {
-  paneWidth = Math.round(clampPaneWidth(value) * 10) / 10;
+function applyPaneWidth(value, { live = false } = {}) {
+  paneWidth = Math.round(clampPaneWidth(value, { live }) * 10) / 10;
   const main = $("tasks-main");
   if (main) main.style.setProperty("--task-pane-width", `${paneWidth}%`);
-  const resizer = $("task-pane-resizer");
-  if (resizer) {
-    resizer.setAttribute("aria-valuenow", String(Math.round(paneWidth)));
-    resizer.setAttribute("aria-valuetext", `Detail pane ${Math.round(paneWidth)}% of the width`);
-  }
+  syncResizerAria();
 }
 
 // The separator between the list and the pane: drag it, or focus it and use
@@ -487,7 +608,7 @@ function wirePaneResizer() {
     main.classList.add("task-pane-resizing");
   });
   resizer.addEventListener("pointermove", (event) => {
-    if (dragging === event.pointerId) applyPaneWidth(widthAt(event.clientX));
+    if (dragging === event.pointerId) applyPaneWidth(widthAt(event.clientX), { live: true });
   });
   const finish = (event) => {
     if (dragging !== event.pointerId) return;
@@ -503,15 +624,17 @@ function wirePaneResizer() {
   });
   resizer.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const { min, max } = paneWidthBounds();
+    const current = Math.min(max, Math.max(min, paneWidth));
     const step = event.shiftKey ? 10 : 2;
     let next = null;
-    if (event.key === "ArrowLeft") next = paneWidth + step;
-    else if (event.key === "ArrowRight") next = paneWidth - step;
-    else if (event.key === "Home") next = PANE_WIDTH_MIN;
-    else if (event.key === "End") next = PANE_WIDTH_MAX;
+    if (event.key === "ArrowLeft") next = current + step;
+    else if (event.key === "ArrowRight") next = current - step;
+    else if (event.key === "Home") next = min;
+    else if (event.key === "End") next = max;
     if (next == null) return;
     event.preventDefault();
-    applyPaneWidth(next);
+    applyPaneWidth(next, { live: true });
     savePaneWidth();
   });
 }
@@ -549,13 +672,41 @@ export function wireTaskPane(context) {
     event.preventDefault();
     closeTaskPane(taskState.paneContext || context, { forget: true });
   });
-  // The sheet follows the viewport and is released whenever Tasks is not the
-  // destination on screen.
+  // Crossing either the container-width one-column threshold or 760px updates
+  // two-line rows, prev/next buttons, R43 pane visibility, inert scope and
+  // resizer bounds in one pass.
+  let lastCovered = syncTaskPaneCovered();
+  const handleLayoutChange = () => {
+    const covered = syncTaskPaneCovered();
+    syncResizerAria();
+    if (covered !== lastCovered) {
+      lastCovered = covered;
+      if (taskState.paneContext) taskShared.rerender(taskState.paneContext);
+      else syncPaneChrome(!pane.hidden);
+    }
+  };
+  if (typeof ResizeObserver === "function") {
+    const resize = new ResizeObserver(handleLayoutChange);
+    const main = $("tasks-main");
+    if (main) resize.observe(main);
+    const col = main?.closest?.(".main-col");
+    if (col) resize.observe(col);
+  }
   try {
-    window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", () => syncPaneChrome(!pane.hidden));
+    window.matchMedia(PHONE_SHEET_QUERY).addEventListener("change", () => {
+      lastCovered = syncTaskPaneCovered();
+      syncResizerAria();
+      if (taskState.paneContext) taskShared.rerender(taskState.paneContext);
+      else syncPaneChrome(!pane.hidden);
+    });
   } catch (_) {
     /* no media queries: the pane stays a side pane */
   }
-  // After the router has switched destinations for the same hashchange.
-  window.addEventListener("hashchange", () => setTimeout(() => syncPaneChrome(!pane.hidden), 0));
+  // After the router has switched destinations for the same navigation.
+  const syncChromeAfterNav = () => setTimeout(() => {
+    syncTaskPaneCovered();
+    syncPaneChrome(!pane.hidden);
+  }, 0);
+  window.addEventListener("hashchange", syncChromeAfterNav);
+  window.addEventListener("popstate", syncChromeAfterNav);
 }

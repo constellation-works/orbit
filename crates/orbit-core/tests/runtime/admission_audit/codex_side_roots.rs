@@ -2,7 +2,8 @@
 use super::engine_support::{runtime_with_workspace_config, seed_executor};
 #[cfg(target_os = "macos")]
 use super::sandbox_resolve::last_compiled_file_write_allows_under;
-use orbit_engine::RuntimeHost;
+use orbit_core::adapter::engine_host::EngineHost;
+use orbit_engine::{Dispatch, HostEnvironment};
 #[cfg(target_os = "linux")]
 use orbit_exec::{compile_linux_bwrap_argv, prepare_linux_bwrap_write_grants};
 const CODEX_WORKSPACE_WRITE: &str = "[execution.codex]\nsandbox = \"workspace-write\"\n";
@@ -20,7 +21,7 @@ struct CodexSideRootFixture {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl CodexSideRootFixture {
-    fn new(runtime: &orbit_core::OrbitRuntime) -> Self {
+    fn new(runtime: &orbit_core::runtime::OrbitRuntime) -> Self {
         let canonical = |path: &std::path::Path| path.canonicalize().expect("canonical root");
         let orbit = canonical(&runtime.paths().orbit_dir);
         let global = canonical(&runtime.paths().global_dir);
@@ -80,8 +81,8 @@ impl CodexSideRootFixture {
 
 /// The side roots must be in play, or the reachability assertions are vacuous.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn assert_codex_side_roots_configured(runtime: &orbit_core::OrbitRuntime) {
-    let config = RuntimeHost::agent_provider_config(runtime);
+fn assert_codex_side_roots_configured(runtime: &orbit_core::runtime::OrbitRuntime) {
+    let config = HostEnvironment::agent_provider_config(&EngineHost::new(runtime));
     let dirs: Vec<String> = serde_json::from_str(
         config
             .get("writable_dirs_json")
@@ -145,7 +146,7 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
     assert_codex_side_roots_configured(&runtime);
 
     for cwd in [&fixture.worktree, &fixture.recovery] {
-        let resolved = runtime
+        let resolved = EngineHost::new(&runtime)
             .resolve_executor_sandbox("codex", None, Some(cwd))
             .expect("resolve Codex sandbox")
             .expect("descriptor");
@@ -156,6 +157,7 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
         );
         prepare_linux_bwrap_write_grants(&resolved.fs_profile, cwd).expect("prepare grants");
         let plan = compile_linux_bwrap_argv(
+            &orbit_common::Env::capture(),
             &resolved.fs_profile,
             "/bin/true",
             &[],
@@ -188,7 +190,7 @@ fn linux_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
 /// as the real SQLite file set a sandbox grant must lease. Returns the
 /// canonical semantic.db path.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn seed_indexed_task(runtime: &orbit_core::OrbitRuntime) -> std::path::PathBuf {
+fn seed_indexed_task(runtime: &orbit_core::runtime::OrbitRuntime) -> std::path::PathBuf {
     runtime
         .add_task(orbit_core::application::task::TaskAddParams {
             title: "Resident indexing fixture quasarbeacon".into(),
@@ -230,13 +232,14 @@ fn linux_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
     let semantic_db = seed_indexed_task(&runtime);
     let fixture = CodexSideRootFixture::new(&runtime);
 
-    let resolved = runtime
+    let resolved = EngineHost::new(&runtime)
         .resolve_executor_sandbox("claude", Some("reviewer"), Some(&fixture.worktree))
         .expect("resolve reviewer sandbox")
         .expect("descriptor");
     prepare_linux_bwrap_write_grants(&resolved.fs_profile, &fixture.worktree)
         .expect("prepare grants");
     let plan = compile_linux_bwrap_argv(
+        &orbit_common::Env::capture(),
         &resolved.fs_profile,
         "/bin/true",
         &[],
@@ -291,12 +294,16 @@ fn macos_codex_side_roots_from_a_managed_checkout_reach_only_runtime_stores() {
     assert_codex_side_roots_configured(&runtime);
 
     for cwd in [&fixture.worktree, &fixture.recovery] {
-        let resolved = runtime
+        let resolved = EngineHost::new(&runtime)
             .resolve_executor_sandbox("codex", None, Some(cwd))
             .expect("resolve Codex sandbox")
             .expect("descriptor");
-        let sbpl = orbit_exec::compile_macos_sandbox_profile(&resolved.fs_profile, "codex")
-            .expect("compile Codex profile");
+        let sbpl = orbit_exec::compile_macos_sandbox_profile(
+            &orbit_common::Env::capture(),
+            &resolved.fs_profile,
+            "codex",
+        )
+        .expect("compile Codex profile");
         for path in &fixture.protected {
             let physical = orbit_exec::physical_with_missing_tail(path);
             assert!(
@@ -340,12 +347,16 @@ fn macos_reviewer_profile_grants_only_the_lexical_index_in_workspace_state() {
     let semantic_db = seed_indexed_task(&runtime);
     let fixture = CodexSideRootFixture::new(&runtime);
 
-    let resolved = runtime
+    let resolved = EngineHost::new(&runtime)
         .resolve_executor_sandbox("claude", Some("reviewer"), Some(&fixture.worktree))
         .expect("resolve reviewer sandbox")
         .expect("descriptor");
-    let sbpl = orbit_exec::compile_macos_sandbox_profile(&resolved.fs_profile, "claude")
-        .expect("compile reviewer profile");
+    let sbpl = orbit_exec::compile_macos_sandbox_profile(
+        &orbit_common::Env::capture(),
+        &resolved.fs_profile,
+        "claude",
+    )
+    .expect("compile reviewer profile");
 
     for suffix in ["", "-wal", "-shm"] {
         let path = std::path::PathBuf::from(format!("{}{suffix}", semantic_db.display()));

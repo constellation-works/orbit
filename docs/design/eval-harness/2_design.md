@@ -1,7 +1,8 @@
 ---
 title: "Eval Harness — Design"
 owner: claude
-last_updated: 2026-11-15
+created_date: 2026-11-14
+updated_date: 2026-11-28
 last_validated: 2026-11-15
 status: Draft
 feature: eval-harness
@@ -41,7 +42,7 @@ The starting view asks for "run task T at base commit B with crew C, leave a bra
 | Leave the lifecycle alone | Worktree setup admits every task to `in-progress` and stamps the run on it | `setup.rs:195-204` |
 | Run a closed task | Admission accepts only `backlog` and `in-progress` | `workflow_admissible_statuses`, `crates/orbit-core/src/application/task/transitions/admission.rs:100-111` |
 | Hide later task state | The implementer's task context is built from the live record: status, plan, external refs (the PR link), execution summary and every comment | `agent_task_context_json`, `crates/orbit-core/src/adapter/engine_host/actions/task_context.rs:360-427` |
-| Choose the crew per run | **Exists.** An explicit `crew` run input wins over the task's crew and the workspace default | `select_crew_name`, `crates/orbit-runtime/src/engine/crew/resolution.rs:14-35` |
+| Choose the crew per run | **Exists.** An explicit `crew` run input wins over the task's crew and the workspace default | `select_crew_name`, `crates/orbit-runtime/src/run/engine/crew/resolution.rs:206-227` |
 | Several runs of one task at once | Each run overwrites the task's single `job_run_id` (`setup.rs:195-204`); `orbit run ship` refuses a task with a run in flight (`crates/orbit-core/src/application/job/pipeline/submit/ship.rs::submit_ship_run`); opening a PR closes the task's other open delivery PRs (`close_earlier_task_pull_requests`, `crates/orbit-engine/src/executor/automation/vcs/pr/open/superseded.rs:84-99`) | as cited |
 | No PR, no landing | `task_pr_pipeline` always pushes, opens a PR and promotes; `task_local_pipeline` always merges. A custom job can omit those steps, but still goes through worktree setup above | `crates/orbit-core/assets/jobs/task_pr_pipeline.yaml`, `task_local_pipeline.yaml` |
 | Keep the branch afterwards | Worktree GC deletes the worktree and its branch once the run is terminal and the task is `done`, `rejected` or `archived`, which a closed task already is | `task_status_permits_deletion`, `crates/orbit-engine/src/executor/automation/vcs/worktree/gc/sweep.rs:29-34` |
@@ -50,7 +51,7 @@ The crew override and the per-run branch name (`orbit/<task>-<hash of run id>`) 
 
 ### 1.2 What a true detached run would cost
 
-Making T itself runnable twice needs all of these in core: a commit pin on worktree setup; an admission bypass; a frozen task context for the implementer; a second run binding beside `job_run_id` (candidate resume and failure handling read that field); and exemptions in the ship in-flight guard, PR superseding and worktree GC. It would also need a capacity lane, because only the delivery leaves occupy drain slots: a run started with `orbit run job` takes none (`crates/orbit-store/src/driver/sqlite/job_run_store/pull.rs:590-596`). That is a second delivery model threaded through the first one.
+Making T itself runnable twice needs all of these in core: a commit pin on worktree setup; an admission bypass; a frozen task context for the implementer; a second run binding beside `job_run_id` (candidate resume and failure handling read that field); and exemptions in the ship in-flight guard, PR superseding and worktree GC. It would also need a capacity lane, because only the delivery leaves occupy drain slots: a run started with `orbit run job` takes none (`occupancy` in `crates/orbit-runtime/src/stored/job_runs/pull.rs`). That is a second delivery model threaded through the first one.
 
 ### 1.3 The primitive this design uses: a candidate task
 
@@ -58,7 +59,7 @@ Both jobs copy the task and run the copy.
 
 > A **candidate task** is a new task whose title, description, acceptance criteria, selectors, tags, type and tier are copied from a source (a snapshot of a closed task, or a new task), whose `crew` is set to one arm, and which an ordinary Orbit run implements.
 
-A copy inherits everything a task already has: a lifecycle of its own, drain admission and priority, host pinning by tag, one worktree, one branch, one optional PR, review, artifacts, cost records and GC. The source task is read once and never written. An explicit crew also keeps the candidate out of any crew-bearing live experiment (`crates/orbit-core/src/application/experiment/assignment.rs:63-66`).
+A copy inherits everything a task already has: a lifecycle of its own, drain admission and priority, host pinning by tag, one worktree, one branch, one optional PR, review, artifacts, cost records and GC. The source task is read once and never written. An explicit crew also keeps the candidate out of any crew-bearing live experiment (`crates/orbit-core/src/app/experiment/assignment.rs:63-66`).
 
 **The OS rule.** `os:` tags are any-of (§9): a task runs on any host in its set. A candidate that carried a second `os:` tag beside its source's would therefore run on hosts the source excluded, so construction is restricted:
 
@@ -81,7 +82,7 @@ The two jobs differ in where the copy lives and where its run stops:
 Kept to the generic minimum. Each is useful without the plugin.
 
 1. **`base_sha` input on `worktree_setup`** (needed by replay). When present, the worktree starts at that commit, which must exist locally; `base` still names the branch recorded as the base ref. A workaround exists and task 1 of §13 tries it first: the plugin creates a local branch at the commit and passes it as `base` with `base_sync: local`. It is not verified end to end, and it leaves one branch per entry behind, so the input is the clean form.
-2. **Lock sharing between declared alternatives** (needed by bake-off). Tasks linked by a new `alternative_to` relation do not conflict with each other in the lock index; they still conflict with every other task. Today a task in `in-progress` or `review` holds its `context_files` (`holds_context_lock`, `crates/orbit-runtime/src/task/locks/index.rs:20-28`) and only tasks of the same bundle are exempt from each other (`visit_task_lock_conflicts`, `index.rs:452-476`), so n candidates with the same selectors would run one after another.
+2. **Lock sharing between declared alternatives** (needed by bake-off). Tasks linked by a new `alternative_to` relation do not conflict with each other in the lock index; they still conflict with every other task. Today a task in `in-progress` or `review` holds its `context_files` (`holds_context_lock`, `crates/orbit-runtime/src/stored/locks/index.rs:20-28`) and only tasks of the same bundle are exempt from each other (`visit_task_lock_conflicts`, `index.rs:452-476`), so n candidates with the same selectors would run one after another.
 3. **Scorecard exclusion for alternatives that were not picked** (needed by bake-off). A candidate rejected because a sibling won is not a failed delivery. The scorecard already leaves out `no-diff-expected` tasks through one predicate ([agent-scorecards 2_design.md §5.2](../agent-scorecards/2_design.md)); a task rejected with an `alternative_to` relation to a landed task joins that exclusion.
 
 Replay needs only the first, and possibly none. Everything else is in the plugin.
@@ -100,7 +101,7 @@ What that buys, with no core change:
 - **Leakage control by configuration.** The workspace's own `config.toml` turns off mid-run steering (`workflow.mid_run_steering.enabled`) and experiments (which also keeps crew memory off, since it runs only under a memory-arm experiment), and holds no workspace notices.
 - **A capacity cap.** The workspace's drain has its own concurrency (§9).
 
-What it costs: a second clone with cold build caches; a `config.toml` that has to mirror the live workspace's validation commands, tag instructions and crews by hand (`config.toml` is read-only to a plugin: [plugins 1_scope.md §4.3](../plugins/1_scope.md)); and no priority relation between the two workspaces' drains.
+What it costs: a second clone with cold build caches; a `config.toml` that has to mirror the live workspace's validation commands, tag instructions and crews by hand (`config.toml` is read-only to a plugin: [plugins 2_design.md §4.3](../plugins/2_design.md)); and no priority relation between the two workspaces' drains.
 
 The alternative, running replay candidates in the live workspace at `low` priority, gets priority below delivery for free but needs a lock exemption for candidates, an analytics exclusion on every surface, and leaves the original task one `orbit.search` away from the candidate. §14 Q1 asks Daniel to confirm the choice.
 
@@ -110,15 +111,20 @@ The alternative, running replay candidates in the live workspace at `low` priori
 
 ### 3.1 Inputs
 
-`eval.replay-start` takes an eval set (or a list of closed task ids, which it turns into an unnamed set first), a list of arms, a repeat count and a spend cap. An arm is a crew name defined in the evaluation workspace's config, optionally with an effort using the shipped crew-reference syntax (`<crew>@<effort>`, as described in the Crew references section of [CONFIG.md](../../CONFIG.md)). A bare model is not accepted: a crew is the only way a run resolves a provider, model and effort, and `orbit config set` cannot create one ([CONFIG.md](../../CONFIG.md)). Defining crews stays an operator edit.
+`eval.replay-start` takes an eval set (or a list of closed task ids, which it turns into an unnamed set first), a list of arms, a repeat count and a spend cap. An arm is a crew name defined in the evaluation workspace's config, optionally with an effort using the shipped crew-reference syntax (`<crew>@<effort>`, as described in the crew references in [the configuration reference](../../config/06-crews.md#crewsname--which-provider-model-runs-the-task)). A bare model is not accepted: a crew is the only way a run resolves a provider, model and effort, and `orbit config set` cannot create one ([configuration reference](../../config/README.md#inspecting-and-editing)). Defining crews stays an operator edit.
 
 **Source eligibility.** A set and a list of closed task ids meet the same two checks. Each source needs a recoverable snapshot (§3.3) and must pass the OS rule (§1.3), so a task that needs macOS is never a source. A source that fails either check is refused with its reason in `refused[]` of the set build (§11); `eval.replay-start` returns that list when it started from ids. Nothing is dropped silently.
 
 ### 3.2 Base commit
 
-The base is the first parent of the commit the task landed as. Orbit already records both: `landed_diff_stats` holds `landed_commit` and `base_commit` per task (`LandedDiffStats`, `crates/orbit-store/src/contracts/landed_diff_stats.rs:62-85`), and the writer defines `base_commit` as the landed commit's first parent, because pull requests land by squash or merge commit (`crates/orbit-core/src/application/codebase/diff_stats.rs:7-18`). Tasks without a row fall back to the landing receipt in task history, read by `crates/orbit-core/src/application/codebase/landed.rs`.
+The reference range is the recorded landing range, which takes one of two shapes. Orbit already records both in `landed_diff_stats` (`landed_commit` and `base_commit` per task, `LandedDiffStats`, `crates/orbit-store/src/contract/landed_diff_stats.rs:61-85`):
 
-This agrees with the starting view. It is deliberately not the base the original run started from, which is older whenever the branch was rebased before landing: the reference diff and the held-out tests are only known to work on the merge parent.
+- **Local fast-forward.** A local single-task fast-forward records the full `before_commit..after_commit` range the branch moved across (`try_record_direct_landing`, `crates/orbit-core/src/app/codebase/diff_stat.rs:258-324`; the single-task case at `:278-295`, the multi-task split at `:297-304`), and `write_row` stores the provided `before_commit` as the base (`:305-321`, `:432-455`). The replay base for such a row is that recorded `before_commit` as-is: substituting the landed commit's first parent would drop the first commit of a local fast-forward over two commits.
+- **Receipt-derived landing.** A task's transition into done with a landing receipt in its history (a pull request merged by the pipeline, an owner handoff landing, or a pull request merged outside Orbit) diffs the landed commit against its first parent (`record_landing` with no stored base, `crates/orbit-core/src/app/codebase/diff_stat.rs:405-430`; `diff_counts` resolves a missing base to the first parent at `:656-666`). Pull requests land by squash or merge commit, so the first parent is the base they landed on and refreshes merged into the branch are not counted (`crates/orbit-core/src/app/codebase/diff_stat.rs:12-18`). A rebase merge of several commits counts only its last (`:17`).
+
+**Eligibility and fallback.** An entry's reference range is the recorded row's `base_commit..landed_commit`, whichever shape above produced it. Tasks without a row fall back to the landing receipt in task history (`receipt`, `crates/orbit-core/src/app/codebase/landed.rs:97-112`, or the delivery run's observed landing at `:72-87`), whose base is the landed commit's first parent. A task with neither a row nor a receipt-derived commit is not eligible (§3.1, `refused[]` in §11).
+
+This agrees with the starting view. It is deliberately not the base the original run started from, which is older whenever the branch was rebased before landing: the reference diff and the held-out tests are only known to work on the recorded base.
 
 ### 3.3 The snapshot
 
@@ -127,12 +133,12 @@ Task history cannot rebuild a task's text. An `updated` event names the document
 The exact source is the run audit. Since 2026-10-29 ([ORB-20006]) every provider invocation records a `task_scope_blob_ref`: the "bounded, redacted task scope as delivered at dispatch, not a later mutable task projection" (`CliInvocationStarted`, `crates/orbit-types/src/workflow/activity_job/audit_envelope.rs:358-372`). The snapshot is built in this order:
 
 1. **Audit blob (preferred).** The task scope blob of the task's first `agent_implement` invocation gives title, description, acceptance criteria, selectors, type and tier exactly as the first implementer received them. Tags come from `tags_at` at that invocation's start.
-2. **History fallback.** When the blob is gone, use the current record if, and only if, no `updated` event after the first dispatch names the description or acceptance criteria (the test `spec_documents` already makes, `crates/orbit-core/src/application/agents/records.rs`). Selectors are the current ones minus every `context_files_widened` addition; tags come from `tags_at`.
+2. **History fallback.** When the blob is gone, use the current record if, and only if, no `updated` event after the first dispatch names the description or acceptance criteria (the test `spec_documents` already makes, `crates/orbit-core/src/app/agent/record.rs`). Selectors are the current ones minus every `context_files_widened` addition; tags come from `tags_at`.
 3. **Otherwise the task is not eligible.**
 
 The OS rule (§1.3) is a further refusal on top of these. It is applied to the snapshot's tags, the ones a candidate would copy, and not to the live record.
 
-Two limits follow. Audit rows carrying the blob start on 2026-10-30 on the box, and `orbit gc audit` prunes blobs after `retention.audit_days` (default 60, `crates/orbit-cli/src/command/gc.rs`). So `eval.set-build` copies the snapshot into the eval set when the entry is added; a set never depends on the audit store again. The blob was added for the delivery-quality grader, which has since been removed (§10.1), and nothing in the tree reads it today (the only non-test use is the writer, `crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/provider/execution.rs:320-349`). Task 2 of §13 gives it a reader so that it is not cleaned up as dead.
+Two limits follow. Audit rows carrying the blob start on 2026-10-30 on the box, and `orbit gc audit` prunes blobs after `retention.audit_days` (default 60, `crates/orbit-cli/src/command/gc/audit.rs`). So `eval.set-build` copies the snapshot into the eval set when the entry is added; a set never depends on the audit store again. The blob was added for the delivery-quality grader, which has since been removed (§10.1), and nothing in the tree reads it today (the only non-test use is the writer, `crates/orbit-engine/src/activity_job/cli_runner/orchestrator/dispatch/provider/execution.rs:320-349`). Task 2 of §13 gives it a reader so that it is not cleaned up as dead.
 
 Always left out, whatever the source: the plan, the execution summary, external refs, the status note, relations, and every comment. The plan is dropped even when a pilot wrote one before dispatch, because the implementer overwrites it early in the run and the original text is not recoverable; this is a small departure from "as it stood at dispatch" and applies equally to every arm.
 
@@ -151,8 +157,8 @@ What reaches an implementer besides the task, and what replay does about each:
 | Tag selection | Live tags | Tags copied from the snapshot, under the OS rule (§1.3) |
 | Crew memory | Newest revision at dispatch | Off in the evaluation workspace |
 | Mid-run steering, workspace notices, experiments | Live | Off or empty in the evaluation workspace |
-| Project learnings | Retired; `.orbit/learnings/` is no longer read ([project-learnings](../project-learnings/4_decisions.md)) | Nothing to do |
-| Skills and the `agent_implement` instruction | Embedded in the installed binary (`crates/orbit-runtime/src/assets.rs`) | **Not pinned.** Every arm runs under today's harness |
+| Project learnings | Retired; `.orbit/learnings/` is no longer read ([project-learnings](../_archived/project-learnings/4_decisions.md)) | Nothing to do |
+| Skills and the `agent_implement` instruction | Embedded in the installed binary (`crates/orbit-runtime/src/host/exec/assets.rs`) | **Not pinned.** Every arm runs under today's harness |
 | User-level provider files (`~/.claude`) | Live host files | Not pinned; same for every arm |
 
 **Skills and the implementer prompt are today's, on purpose.** Replay answers "which crew does this work best under the Orbit we run now", not "what would have happened then". All arms share the same harness, so the comparison between arms is fair, and each run records the Orbit version. The consequence: results from different Orbit versions are not comparable, and the readout refuses to merge them.
@@ -163,7 +169,7 @@ What reaches an implementer besides the task, and what replay does about each:
 2. **The network.** The repository is on GitHub; a candidate with network access can read the merged pull request.
 3. **Training data.** A model trained after the merge may have seen the fix. Recent tasks are the least exposed, and the audit-blob limit already forces recent tasks.
 
-For the first two, the first version detects and does not prevent. Each invocation records its tool calls (`InvocationRecord`, `crates/orbit-store/src/contracts/invocation.rs`); the scorer scans them for history reads beyond the base and for forge or web access to the repository, and marks the run `contaminated`. Contaminated runs are listed in the readout and left out of every rate. Prevention (a per-run clone containing only ancestors of the base, and a network-denied sandbox profile) is task 10 of §13, to be built if the contamination rate shows it is needed.
+For the first two, the first version detects and does not prevent. Each invocation records its tool calls (`InvocationRecord`, `crates/orbit-store/src/contract/invocation.rs`); the scorer scans them for history reads beyond the base and for forge or web access to the repository, and marks the run `contaminated`. Contaminated runs are listed in the readout and left out of every rate. Prevention (a per-run clone containing only ancestors of the base, and a network-denied sandbox profile) is task 10 of §13, to be built if the contamination rate shows it is needed.
 
 ---
 
@@ -171,7 +177,7 @@ For the first two, the first version detects and does not prevent. Each invocati
 
 ### 5.1 The job
 
-Each candidate task carries a `delivery:eval_replay_candidate` tag, which routes it to the plugin's delivery job through the same gate as the shipped pipelines ([plugins 1_scope.md §4.5](../plugins/1_scope.md)). The job declares `task_delivery: { modes: [local] }` and `owns_task_worktree: true`. Its step sequence and the candidate task's lifecycle status at each step:
+Each candidate task carries a `delivery:eval_replay_candidate` tag, which routes it to the plugin's delivery job through the same gate as the shipped pipelines ([plugins 2_design.md §4.5](../plugins/2_design.md)). The job declares `task_delivery: { modes: [local] }` and `owns_task_worktree: true`. Its step sequence and the candidate task's lifecycle status at each step:
 
 1. `worktree_setup` at the entry's base commit (§1.4). Admission moves the candidate from `backlog` to `in-progress` and binds the run ID (`setup.rs:195-204`).
 2. `agent_implement`, the shipped activity, unchanged (`in-progress`).
@@ -247,7 +253,8 @@ A set is a directory in the plugin's state (`~/.orbit/state/plugins/eval/sets/<n
 One run per task and arm is not enough: the same crew on the same task does not always produce the same result. The unit of analysis is the task, and the statistics follow from that:
 
 - **Repeats: 3 per task and arm** by default. Each task's score for an arm is its pass fraction over the repeats. More than three adds little, because the spread between tasks is larger than the spread between repeats.
-- **Comparison: paired by task.** Every arm runs every task, so the difference between two arms is the mean of per-task differences, with a bootstrap interval that resamples tasks, not runs. This is the method the experiment readout uses for its intervals (percentile bootstrap, 2,000 resamples, fixed seed: `crates/orbit-core/src/application/experiment/readout/stats.rs`).
+- **Replay comparison: paired by task.** Every arm runs every task, so the difference between two arms is the mean of per-task differences, with a bootstrap interval that resamples tasks, not runs.
+- **Live experiment readout: independent arm resampling.** Its mean-difference intervals compute treatment-minus-control within each complexity stratum, weight the stratum differences by their share of tasks across both arms, then resample control and treatment tasks independently within each stratum. Per-line ratio differences also resample the two arms independently. Within an arm, each task's numerator and reviewable-line denominator stay together as a pair; that pairing is not between the same task across arms. Both readouts use percentile-bootstrap intervals with 2,000 resamples, but their comparison units differ (`crates/orbit-core/src/app/experiment/readout/stats.rs`).
 - **What 25 tasks can show.** A rough estimate, not a measurement: with 25 tasks and 3 repeats, a difference in pass rate between two arms has to be around 15 to 20 points before its interval excludes zero. A single arm's pass rate carries an interval of about ±19 points at 25 tasks. Smaller differences need more tasks, not more repeats.
 - **Cost of a replay.** 25 tasks × 3 repeats × n arms: 225 candidate runs for three arms. A first replay with one repeat measures the cost per run before the full one is paid for.
 
@@ -316,7 +323,7 @@ A person picks. `eval.bakeoff-pick` (mutating, so operator-only under the plugin
 2. rejects each losing candidate with a note naming the winner. Rejection is a terminal decision, on which Orbit closes the candidate's delivery PR (the terms are documented at `superseded.rs:84-99`), and a `rejected` task's worktree and branch are removed by worktree GC (`sweep.rs:29-34`). Task 7 of §13 confirms the PR close on rejection and adds remote-branch deletion if GC leaves the pushed branch;
 3. returns the winner's task id and PR for landing.
 
-The tool does not merge. Landing is `orbit.workflow.land`, an operator-only operation (`crates/orbit-common/src/governance/authorization/catalog/operations.rs`), and a plugin callback holds no operator capability; the operator lands the winner the usual way. When the winner's task reaches `done`, a plugin routine (or the next `bakeoff-status` call) completes T with a verdict citing the winner's merge commit and removes `no-drain`.
+The tool does not merge. Landing is `orbit.workflow.land`, an operator-only operation (`crates/orbit-common/src/governance/authorization/catalog/operation.rs`), and a plugin callback holds no operator capability; the operator lands the winner the usual way. When the winner's task reaches `done`, a plugin routine (or the next `bakeoff-status` call) completes T with a verdict citing the winner's merge commit and removes `no-drain`.
 
 **A judge is advisory.** An optional `eval_bakeoff_judge` activity (read-only, no worktree writes) reads the n diffs without crew names and the acceptance criteria, and writes `eval/judgement.json` on T: a ranking with reasons. It is shown beside the candidates in `bakeoff-status`. It never picks; §14 Q4 asks whether it ever should.
 
@@ -330,7 +337,7 @@ For every candidate, winner or not, the plugin keeps: the arm, the head commit, 
 
 Each pick feeds replay in two ways:
 
-1. **A ready eval entry.** Once the winner merges, `eval.set-build --from-bakeoffs` offers T as an entry: the snapshot is exact, the base is the winner's merge parent, the reference is the winner's merged diff, and it goes through the same fail-then-pass admission as any entry if it carries tests.
+1. **A ready eval entry.** Once the winner merges, `eval.set-build --from-bakeoffs` offers T as an entry: the snapshot is exact, the base is the winner's recorded landing base (§3.2), the reference is the winner's merged diff, and it goes through the same fail-then-pass admission as any entry if it carries tests.
 2. **Calibration for the blind judge.** A pick says "this diff over those, for this task". Replaying the judge over stored bake-offs and counting how often it ranks the picked diff first gives the judge an agreement rate with a person. That number decides whether the blind review signal (§5.3) can be trusted as a headline score, and whether a judge could ever pick.
 
 Losing candidates are not a regression record and not an escaped defect. They are excluded from scorecards (core addition 3 of §1.4).
@@ -339,7 +346,7 @@ Losing candidates are not a regression record and not an escaped defect. They ar
 
 ## 9. Capacity and spend
 
-**Hosts.** Every candidate task carries exactly one `os:` tag, `os:linux` (§1.3). Admission reads `os:` tags as any-of and intersects them with the crew executor's `host_os`, on local and pull drains alike ([CONFIG.md](../../CONFIG.md)). A candidate's any-of set is therefore exactly `{linux}`, and no candidate is ever admitted on the Mac: the OS rule refuses every source that carries another `os:` tag, so no source can widen the set. The evaluation workspace exists only on a box.
+**Hosts.** Every candidate task carries exactly one `os:` tag, `os:linux` (§1.3). Admission reads `os:` tags as any-of and intersects them with the crew executor's `host_os`, on local and pull drains alike ([configuration reference](../../config/08-providers.md#executor-host_os)). A candidate's any-of set is therefore exactly `{linux}`, and no candidate is ever admitted on the Mac: the OS rule refuses every source that carries another `os:` tag, so no source can widen the set. The evaluation workspace exists only on a box.
 
 **Admission.** Candidates are ordinary tasks, so they run only when a drain admits them: there is no separate launcher and no synthetic load.
 
@@ -349,8 +356,8 @@ Losing candidates are not a regression record and not an escaped defect. They ar
 **Priority below delivery.** Within one workspace a `low` task sorts last (`automatic_dispatch_cmp_with_affinity`, `crates/orbit-types/src/task/model/task.rs:848-912`), but no slots are reserved and nothing relates two workspaces' drains. Orbit has no job class or lane below delivery. So for replay, "below delivery" is achieved by three existing limits, and one honest gap:
 
 - the evaluation drain's concurrency is small (default 2) and it runs in an operator-chosen window (`--for`), by default at night;
-- the host resource throttle zeroes free slots under CPU, memory, disk or I/O pressure for every drain on the host ([CONFIG.md](../../CONFIG.md));
-- builds from both workspaces queue in the one host-wide build budget, which also runs them at low CPU and I/O priority ([build-budget runbook](../../runbooks/build-budget.md));
+- the host resource throttle zeroes free slots under CPU, memory, disk or I/O pressure for every drain on the host ([configuration reference](../../config/03-workflow.md#workflowresource_throttle--host-pressure));
+- builds from both workspaces queue in the one host-wide build budget, which also runs them at low CPU and I/O priority ([build-budget runbook](../../runbooks/RB-02-build-budget.md));
 - **gap:** when both drains want capacity at once, neither yields. If measurement shows replay slowing delivery, the generic fix is a drain option that admits only while the host's other drains have free slots; §14 Q5.
 
 **Spend.** Orbit has no per-run or per-job dollar cap. The only budget is `workflow.provider_limit_budgets`, a rolling window per provider account that removes a crew from delivery draws near its limit (`crates/orbit-config/src/provider_limit/budget.rs`). The plugin adds a cap of its own:
@@ -380,8 +387,8 @@ They answer different questions and are meant to be used in sequence: replay scr
 **What they share:**
 
 - *Records.* Cost, tokens, duration and tool calls come from the same invocation rows; price from the same table; landed size and the test-path classification from `landed_diff_stats`. The plugin reads them through read-only tools and adds no second accounting.
-- *Metric names.* The readout uses the experiment metric names where the meaning is the same (`cost_usd`, `total_tokens`, `lines_changed`: `METRIC_SPECS`, `crates/orbit-core/src/application/experiment/definition.rs`).
-- *Method.* Paired bootstrap intervals and "never call a winner inside the interval", as in the experiment readout. The code is not shared: a plugin is a separate executable and cannot link `orbit-core`. The plugin reimplements the bootstrap with the same resample count and a recorded seed.
+- *Metric names.* The readout uses the experiment metric names where the meaning is the same (`cost_usd`, `total_tokens`, `lines_changed`: `METRIC_SPECS`, `crates/orbit-core/src/app/experiment/definition.rs`).
+- *Method.* Replay uses paired-by-task bootstrap intervals: each resample draws tasks and compares the arms on the same task. The live experiment readout instead resamples control and treatment tasks independently within each complexity stratum for mean differences. Its per-line ratio differences also resample arms independently, keeping each task's numerator and reviewable-line denominator paired within its own arm. Both use percentile intervals and do not call a winner when the interval includes zero, but the resampling units differ. The code is not shared: a plugin is a separate executable and cannot link `orbit-core`. The plugin reimplements replay's paired-by-task bootstrap with the same resample count and a recorded seed.
 - *Treatments.* Experiments can overlay instructions, skills and tools as well as crews. Replay arms are crews only in the first version. Prompt and skill arms are the natural next step and should reuse the experiment overlay definition and its capture format, not a second one; §14 Q6.
 
 **What they must not share:** populations. Candidate tasks carry an explicit crew, which already excludes them from crew-bearing experiments, and replay candidates are in another workspace entirely.
@@ -397,9 +404,9 @@ Two earlier mechanisms covered nearby ground and were removed. This design shoul
 
 ## 11. Plugin shape
 
-**Location.** Its own repository, `constellation-works/orbit-eval`, checked out under `codebases/` like other components. Plugin trees are never vendored into a workspace repository and a `source:` inside it is refused ([plugins 1_scope.md §3](../plugins/1_scope.md)). Namespace `eval`; tools are `eval.<verb>`, CLI `orbit eval <verb>`. Installed once per host with `orbit plugin add`, pinned per workspace in `.orbit/plugins.yaml`.
+**Location.** Its own repository, `constellation-works/orbit-eval`, checked out under `codebases/` like other components. Plugin trees are never vendored into a workspace repository and a `source:` inside it is refused ([plugins 2_design.md §3](../plugins/2_design.md)). Namespace `eval`; tools are `eval.<verb>`, CLI `orbit eval <verb>`. Installed once per host with `orbit plugin add`, pinned per workspace in `.orbit/plugins.yaml`.
 
-**Backend.** `exec`, Python, one process per call. A plugin tool call is capped at 300 seconds (`PLUGIN_TIMEOUT_CEILING_MS`, `crates/orbit-tools/src/plugin/backend/model.rs:4`), so no tool builds or tests anything itself. Long work (the implementer, validation, held-out tests) runs as job steps; tools only file tasks, capture artifacts and compute readouts. The held-out test step is a [script step](../script-steps/1_scope.md) or the shipped validation activity with the entry's command; task 3 of §13 picks one.
+**Backend.** `exec`, Python, one process per call. A plugin tool call is capped at 300 seconds (`PLUGIN_TIMEOUT_CEILING_MS`, `crates/orbit-tools/src/plugin/backend/model.rs:4`), so no tool builds or tests anything itself. Long work (the implementer, validation, held-out tests) runs as job steps; tools only file tasks, capture artifacts and compute readouts. The held-out test step is a [script step](../script-steps/2_design.md) or the shipped validation activity with the entry's command; task 3 of §13 picks one.
 
 **Which workspaces enable it.**
 
@@ -425,7 +432,7 @@ Two earlier mechanisms covered nearby ground and were removed. This design shoul
 | `eval.set-build` | mut | `name`, `source_workspace`, `query?` {`type`, `landed_after`, `min_lines`, `max_lines`}, `task_ids?`, `quota`, `seed?`, `from_bakeoffs?` | `set` {`name`, `revision`, `digest`}, `admitted[]` {`task_id`, `base`, `reference`, `held_out_command`}, `refused[]` {`task_id`, `reason`} |
 | `eval.set-show` | ro | `name`, `revision?` | the set file, without snapshots unless `full` |
 | `eval.set-export` / `eval.set-import` | ro / mut | `name`, `revision?`, `path` | `path`, `digest` |
-| `eval.replay-start` | mut | `set` (`<name>/<revision>`, matching `sets/<name>/<revision>/`; unlike `eval.set-show`, which takes `name` and optional `revision` separately), `arms[]` (crew or `<crew>@<effort>` per the Crew references section of [CONFIG.md](../../CONFIG.md)), `repeats`, `max_usd`, `signals[]`, `for_task?` | `replay_id`, `planned_runs`, `first_wave[]` (candidate task ids), `refused[]` {`task_id`, `reason`} (sources refused by the OS rule or the snapshot checks, §3.1) |
+| `eval.replay-start` | mut | `set` (`<name>/<revision>`, matching `sets/<name>/<revision>/`; unlike `eval.set-show`, which takes `name` and optional `revision` separately), `arms[]` (crew or `<crew>@<effort>` per the crew references in [the configuration reference](../../config/06-crews.md#crewsname--which-provider-model-runs-the-task)), `repeats`, `max_usd`, `signals[]`, `for_task?` | `replay_id`, `planned_runs`, `first_wave[]` (candidate task ids), `refused[]` {`task_id`, `reason`} (sources refused by the OS rule or the snapshot checks, §3.1) |
 | `eval.replay-advance` | mut | `replay_id` | `filed[]`, `state` (`running`, `capped`, `complete`), `spent_usd` |
 | `eval.replay-status` | ro | `replay_id?` | per-arm progress, `spent_usd`, `state` |
 | `eval.replay-readout` | ro | `replay_id`, `format?` | the readout (§7) |
@@ -472,7 +479,7 @@ Two reads need a decision in task 2 of §13 because they are not exposed as tool
 
 Not filed. Each line is one implementation task: outcome, then what it depends on. Tasks 1 to 5 deliver a first replay; 6 to 8 deliver bake-off; the rest follow evidence.
 
-1. **Spike: one replay candidate end to end, by hand.** In a scratch workspace, a hand-written job runs one closed bug task's snapshot at its merge parent with an explicit crew and captures the diff, using the local-branch base workaround. Outcome: a written list of what failed, which settles whether core addition 1 is needed. Depends on: Q1.
+1. **Spike: one replay candidate end to end, by hand.** In a scratch workspace, a hand-written job runs one closed bug task's snapshot at its recorded landing base (§3.2) with an explicit crew and captures the diff, using the local-branch base workaround. Outcome: a written list of what failed, which settles whether core addition 1 is needed. Depends on: Q1.
 2. **Core: `base_sha` on `worktree_setup`, and read tools for the dispatched task scope and a task's landed diff.** Outcome: a job can start a worktree at a commit; a plugin can read both records without a store grant. Depends on: 1 (drop the first half if the workaround holds).
 3. **Plugin skeleton and eval sets.** Repository, manifest, `set-build` with the fail-then-pass admission, `set-show`, export and import. Outcome: a frozen 25-task set for `orbit`. Depends on: 2.
 4. **Replay job with held-out tests and free metrics.** `eval_replay_candidate`, `candidate-capture`, `candidate-score`, `replay-start`, `replay-advance` with the spend cap, `replay-status`. Outcome: a replay of the set over two crews completes under a cap. Depends on: 3, and the evaluation workspace existing (Q1, Q2).

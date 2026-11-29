@@ -1,17 +1,13 @@
+use orbit_exec::compile_macos_sandbox_profile;
+use orbit_types::policy::ResolvedFsProfile;
 #[cfg(target_os = "macos")]
 use std::path::{Path, PathBuf};
 
-use orbit_types::policy::ResolvedFsProfile;
-
-use orbit_exec::compile_macos_sandbox_profile;
-
-pub(super) fn profile(name: &str, read: &[&str], modify: &[&str]) -> ResolvedFsProfile {
-    ResolvedFsProfile {
-        name: name.to_string(),
-        read: read.iter().map(|s| s.to_string()).collect(),
-        modify: modify.iter().map(|s| s.to_string()).collect(),
-    }
-}
+/// Provider used by profile tests that are not about the per-provider
+/// credential carve-out. Codex keeps every default credential deny, so a test
+/// asserting the shared clauses sees them unmodified.
+#[cfg(target_os = "macos")]
+pub(super) const NEUTRAL_PROVIDER: &str = "codex";
 
 #[derive(Default)]
 pub(super) struct EnvOverrides<'a> {
@@ -27,11 +23,13 @@ pub(super) struct EnvOverrides<'a> {
     pub(super) cargo_home: Option<&'a str>,
 }
 
-/// Provider used by profile tests that are not about the per-provider
-/// credential carve-out. Codex keeps every default credential deny, so a test
-/// asserting the shared clauses sees them unmodified.
-#[cfg(target_os = "macos")]
-pub(super) const NEUTRAL_PROVIDER: &str = "codex";
+pub(super) fn profile(name: &str, read: &[&str], modify: &[&str]) -> ResolvedFsProfile {
+    ResolvedFsProfile {
+        name: name.to_string(),
+        read: read.iter().map(|s| s.to_string()).collect(),
+        modify: modify.iter().map(|s| s.to_string()).collect(),
+    }
+}
 
 pub(super) fn compile_with_env(
     resolved: &ResolvedFsProfile,
@@ -50,7 +48,8 @@ pub(super) fn compile_with_env(
         ("XDG_STATE_HOME", env.xdg_state_home),
         ("CARGO_HOME", env.cargo_home),
     ]);
-    compile_macos_sandbox_profile(resolved, provider).expect("compile")
+    compile_macos_sandbox_profile(&orbit_common::Env::capture(), resolved, provider)
+        .expect("compile")
 }
 
 #[cfg(target_os = "macos")]

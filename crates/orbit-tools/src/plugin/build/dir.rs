@@ -1,10 +1,9 @@
 //! Plugin build directory lifecycle.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::security::token;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use super::env::PLUGIN_BUILD_DIR_PREFIX;
 

@@ -4,17 +4,17 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::context::RuntimeHost;
+use crate::context::HostEnvironment;
 
 use super::super::handoff::HandoffContext;
 use super::super::operations;
 
-pub(super) fn apply_task_labels<H: RuntimeHost + ?Sized>(
+pub(super) fn apply_task_labels<H: HostEnvironment + ?Sized>(
     host: &H,
     context: &HandoffContext,
     output: &mut Value,
 ) {
-    let conventions = host.pr_config().conventions;
+    let conventions = &host.run_settings().pr_config.conventions;
     let mut labels = BTreeSet::new();
     for task in &context.tasks {
         labels.extend(

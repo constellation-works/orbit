@@ -1,14 +1,13 @@
 //! Resolved configuration construction and admitted consumer settings.
 
+use orbit_common::OrbitError;
+use orbit_types::identity::{Crew, HumanCrew};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use orbit_common::OrbitError;
-use orbit_types::identity::{Crew, HumanCrew};
-
 use super::compatibility::{
-    CompatibilityKeys, RETIRED_BACKEND_ENV, deprecated_keys_present,
-    reject_retired_backend_overrides, removed_keys_present,
+    CompatibilityKeys, deprecated_keys_present, reject_retired_backend_overrides,
+    removed_keys_present,
 };
 use super::crew::{
     IgnoredCrewProperty, crews_from_raw, explain_human_crew_reference, human_crews_from_raw,
@@ -115,6 +114,9 @@ pub struct ResolvedConfig {
     /// Trusted file mappings: `[workflow.tag_instructions.<tag>]` for tag
     /// instructions and `[workflow.agent_corpus]` for activity index rows.
     pub tag_instructions: crate::TagInstructionSettings,
+    /// `[workflow.pilot_notes.<label>]`: repository instruction files mapped
+    /// for the `task_pilot` prompt.
+    pub pilot_notes: crate::PilotNoteSettings,
     /// `[workflow.review_skip_tags.<tag>]`: path allow-list and optional
     /// guard under which a candidate carrying `<tag>` skips agent review.
     pub review_skip_tags: crate::ReviewSkipSettings,
@@ -174,7 +176,7 @@ impl ResolvedConfig {
     /// Built-in defaults for every setting, with caller-supplied persistence
     /// paths. There is no cwd-derived variant: persistence is always a
     /// function of the roots the caller resolved.
-    pub fn built_in(persistence: PersistenceConfig) -> Self {
+    pub fn built_in(env: &orbit_common::Env, persistence: PersistenceConfig) -> Self {
         let snapshot = ConfigSnapshot::default();
         let SnapshotProjection {
             pr,
@@ -186,8 +188,10 @@ impl ResolvedConfig {
             tasks_id_start,
             codex_execution,
         } = SnapshotProjection::from_snapshot(&snapshot);
+        let execution_env = ExecutionEnvPolicy::from_snapshot(env, &snapshot);
         Self {
-            execution_env: ExecutionEnvPolicy::from_snapshot(&snapshot),
+            snapshot,
+            execution_env,
             codex_execution,
             persistence,
             pr,
@@ -204,8 +208,8 @@ impl ResolvedConfig {
             plugins: BTreeMap::new(),
             plugin_enablement: BTreeMap::new(),
             tag_instructions: crate::TagInstructionSettings::default(),
+            pilot_notes: crate::PilotNoteSettings::default(),
             review_skip_tags: crate::ReviewSkipSettings::default(),
-            snapshot,
         }
     }
 
@@ -219,8 +223,8 @@ impl ResolvedConfig {
     /// Sandbox mode, approval policy, and the environment allowlist are the
     /// exception: whenever a distinct workspace file exists, omissions for
     /// those keys resolve to built-in defaults rather than global values.
-    pub fn load(roots: &ConfigRoots) -> Result<Self, OrbitError> {
-        load_layered_resolved(roots).map(|loaded| loaded.resolved)
+    pub fn load(env: &orbit_common::Env, roots: &ConfigRoots) -> Result<Self, OrbitError> {
+        load_layered_resolved(env, roots).map(|loaded| loaded.resolved)
     }
 
     /// Parse and validate a raw `config.toml` document string into a fully
@@ -234,6 +238,7 @@ impl ResolvedConfig {
     /// persistence paths are derived from the two data roots, not from the
     /// config document itself.
     pub(crate) fn from_raw_str(
+        env: &orbit_common::Env,
         raw: &str,
         config_path: &Path,
         persistence: PersistenceConfig,
@@ -241,8 +246,9 @@ impl ResolvedConfig {
     ) -> Result<Self, OrbitError> {
         let mut document = toml::from_str::<toml::Value>(raw)
             .map_err(|err| config_document::invalid_runtime_config(config_path, err))?;
-        crate::aliases::translate_deprecated_keys(&mut document, None, config_path)?;
+        crate::alias::translate_deprecated_keys(&mut document, None, config_path)?;
         let resolved = Self::from_document_with_warnings(
+            env,
             document,
             config_path,
             &|_, _| config_path.to_path_buf(),
@@ -271,6 +277,7 @@ impl ResolvedConfig {
     /// and never re-parsed here. `config_path` is the merged document's path;
     /// `crew_field_path` attributes an ignored crew field to the layer that set it.
     pub(crate) fn from_layered_value(
+        env: &orbit_common::Env,
         document: toml::Value,
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
@@ -278,6 +285,7 @@ impl ResolvedConfig {
         global_memory_high_percent: u8,
     ) -> Result<Self, OrbitError> {
         Self::from_document_with_warnings(
+            env,
             document,
             config_path,
             crew_field_path,
@@ -296,12 +304,14 @@ impl ResolvedConfig {
     /// Admit a file snapshot with contextual crews, without requiring the
     /// scoped file to choose a runtime default crew when it omits that key.
     pub(crate) fn from_scoped_value(
+        env: &orbit_common::Env,
         document: toml::Value,
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
         persistence: PersistenceConfig,
     ) -> Result<Self, OrbitError> {
         Self::from_document_with_warnings(
+            env,
             document,
             config_path,
             crew_field_path,
@@ -316,6 +326,7 @@ impl ResolvedConfig {
     }
 
     fn from_document_with_warnings(
+        env: &orbit_common::Env,
         document: toml::Value,
         config_path: &Path,
         crew_field_path: &dyn Fn(&str, &str) -> PathBuf,
@@ -329,21 +340,25 @@ impl ResolvedConfig {
 
         reject_retired_backend_overrides(
             &document,
-            std::env::var(RETIRED_BACKEND_ENV).ok().as_deref(),
+            env.orbit_backend().and_then(std::ffi::OsStr::to_str),
         )?;
         let human_crews = human_crews_from_raw(parsed.crews.as_ref(), config_path)?;
         let (crews, ignored_crew_properties) =
             crews_from_raw(parsed.crews.as_ref(), config_path, crew_field_path)?;
         reject_human_crew_name_collisions(&crews, &human_crews)?;
+        let env_default = env
+            .constellation_default_provider()
+            .and_then(std::ffi::OsStr::to_str);
         let admitted = if options.scoped {
-            ConfigSnapshot::admit_scoped(&document, config_path, &crews)
+            ConfigSnapshot::admit_scoped(env_default, &document, config_path, &crews)
         } else {
             match options.auto_memory_threshold {
                 AutoConcurrencyMemoryThreshold::EffectiveLayer => {
-                    ConfigSnapshot::admit(&document, config_path, &crews)
+                    ConfigSnapshot::admit(env_default, &document, config_path, &crews)
                 }
                 AutoConcurrencyMemoryThreshold::Global(memory_high) => {
                     ConfigSnapshot::admit_with_global_memory_high(
+                        env_default,
                         &document,
                         config_path,
                         &crews,
@@ -351,7 +366,7 @@ impl ResolvedConfig {
                     )
                 }
                 AutoConcurrencyMemoryThreshold::Skip => {
-                    ConfigSnapshot::admit_workspace(&document, config_path, &crews)
+                    ConfigSnapshot::admit_workspace(env_default, &document, config_path, &crews)
                 }
             }
         };
@@ -386,6 +401,7 @@ impl ResolvedConfig {
             crate::plugin_enablement::plugin_enablement_from_document(&document, config_path)?;
         let tag_instructions =
             crate::tag_instructions::tag_instructions_from_document(&document, config_path)?;
+        let pilot_notes = crate::pilot_note::pilot_notes_from_document(&document, config_path)?;
         let review_skip_tags =
             crate::review_skip_tags::review_skip_tags_from_document(&document, config_path)?;
 
@@ -399,9 +415,11 @@ impl ResolvedConfig {
             tasks_id_start,
             codex_execution,
         } = SnapshotProjection::from_snapshot(&snapshot);
+        let execution_env = ExecutionEnvPolicy::from_snapshot(env, &snapshot)
+            .with_crew_env_sources(crews.values().flat_map(|crew| &crew.env));
         Ok(Self {
-            execution_env: ExecutionEnvPolicy::from_snapshot(&snapshot)
-                .with_crew_env_sources(crews.values().flat_map(|crew| &crew.env)),
+            snapshot,
+            execution_env,
             codex_execution,
             persistence,
             pr,
@@ -418,8 +436,8 @@ impl ResolvedConfig {
             plugins,
             plugin_enablement,
             tag_instructions,
+            pilot_notes,
             review_skip_tags,
-            snapshot,
         })
     }
 }
@@ -442,8 +460,8 @@ fn plugin_sections_from_raw(
             return Err(config_document::invalid_runtime_config(
                 config_path,
                 format!(
-                    "'[plugins.{namespace}]' is not a plugin namespace: \
-                     use lowercase letters, digits, '_' or '-', starting with a letter"
+                    "'[plugins.{namespace}]' is not a plugin namespace: {}",
+                    orbit_types::plugin::namespace_refusal(namespace)
                 ),
             ));
         }

@@ -28,7 +28,11 @@ pub use base_update::{
     PrBaseUpdateRefusal, PrBaseUpdateReservation, decide_pr_base_update,
     pr_base_update_reservations,
 };
-pub use completion::{PR_COMPLETION_MUTATION_STARTED_EVENT, pr_completion_has_mutation_provenance};
+pub use completion::{
+    PR_COMPLETION_MUTATION_STARTED_EVENT, PR_COMPLETION_MUTATION_UNSENT_EVENT,
+    PrCompletionMutationUnsent, pr_completion_has_merge_provenance,
+    pr_completion_has_mutation_provenance, pr_completion_mutation_attempts,
+};
 pub use delivery_refresh::{
     DeliveryRefreshRequest, PR_BASE_INHERITED_REFRESH_CAUSE, PullRequestRefreshOutcome,
 };
@@ -49,9 +53,10 @@ pub use ci_failure::{
 };
 pub use ci_rerun::{
     CI_BASE_SUSPECT_EVENT, CI_CHECK_RERUN_EVENT, CI_HANDOFF_STEP_SIGNATURE_PREFIX,
-    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CI_RERUN_RESERVED_EVENT, CiBaseSuspectIdentity,
-    CiBaseSuspectLegacy, CiBaseSuspectRecord, CiCheckRerunEvent, CiCheckRerunJob,
-    CiCheckRerunRecord, CiInfrastructureRetryBackoffClass, CiInfrastructureRetryBackoffField,
+    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CI_RERUN_RESERVED_EVENT,
+    CI_UNREADABLE_LOG_CLASSIFICATION, CiBaseSuspectIdentity, CiBaseSuspectLegacy,
+    CiBaseSuspectRecord, CiCheckRerunEvent, CiCheckRerunJob, CiCheckRerunRecord,
+    CiInfrastructureRetryBackoffClass, CiInfrastructureRetryBackoffField,
     CiInfrastructureRetryBackoffRecord, CiInfrastructureRetryPolicy, CiRerunAdmission, CiRerunPlan,
     CiRerunRefusal, CiRerunRoot, ci_handoff_step_matches, ci_handoff_step_signature,
     ci_rerun_is_infrastructure, decide_ci_rerun_with_policy,

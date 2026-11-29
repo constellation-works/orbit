@@ -7,7 +7,8 @@ doc_role: scope
 type: design
 summary: "Scope: weight crew pool draws by each crew's implementer score on the task's type within its complexity tier, either toward the crew that does that type best (absolute) or toward the type each crew does best relative to its own work (comparative)"
 tags: [crew-performance, crews, crew-pools, agent-scorecards, admission]
-last_updated: 2026-11-07
+created_date: 2026-10-23
+updated_date: 2026-11-07
 last_validated: 2026-11-07
 ---
 
@@ -18,7 +19,7 @@ Status: deprecated. Crew-performance weighting, its snapshot, refresh routine an
 History: phases 1–4 shipped — type list and cell report [ORB-17814], hourly snapshot [ORB-17816], weighted draws [ORB-17817], and the shadow share report [ORB-17818].
 Bearing: complexity and purpose pools (`workflow.<complexity>_complexity_crews`,
 `workflow.purpose_crews.*`) decide which crews may run a task, and their weights express the
-operator's preference among them. [Usage pressure](../../usage-pressure/1_scope.md) scales those
+operator's preference among them. [Usage pressure](../../usage-pressure/1_overview.md) scales those
 weights by how much provider capacity is about to expire. The implementer scorecard
 ([agent scorecards §5.2](../../agent-scorecards/2_design.md#52-implementers), [ORB-17779]) already
 scores every crew against the fleet's rates for the same complexity tier. This scope adds a

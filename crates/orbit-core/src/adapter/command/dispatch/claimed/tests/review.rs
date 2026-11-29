@@ -10,16 +10,11 @@
 //! retried without a second effect. The client is this test process,
 //! anchored by ancestry, as in the plugin broker's own tests.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::process::ancestry::process_start_key;
 use orbit_engine::{PluginBrokerHandle, PluginBrokerRun};
-use orbit_store::contracts::{ReviewInvocationRecord, ReviewReserveRequest};
+use orbit_store::contract::{ReviewInvocationRecord, ReviewReserveRequest};
 use orbit_tools::OwnerCoordinator;
 use orbit_tools::plugin::BrokeredCaller;
 use orbit_types::policy::ResolvedFsProfile;
@@ -33,12 +28,18 @@ use orbit_types::workflow::{
     ReviewReservation, ReviewerInvocationEvent,
 };
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
-use super::super::owner::{ClaimedOwnerRoute, bridge_through};
 use super::owner::broker::raw_call;
 use crate::OrbitRuntime;
 use crate::adapter::command::dispatch::brokered::RunDispatch;
+use crate::adapter::command::dispatch::claimed::owner::{
+    ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
+};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 use crate::runtime::plugin::broker::{PeerAnchor, PluginBroker};
 
@@ -190,23 +191,26 @@ impl Fixture {
             .with_worker_invocation(binding.clone(), owner.clone())
             .unwrap();
         let workspace = runtime.workspace_id().unwrap();
-        let store = runtime.review_store().unwrap();
+        let store = runtime.sqlite_store().unwrap();
         let (reservation, _) = store
-            .review_reserve(
-                &workspace,
-                &ReviewReserveRequest {
-                    lineage_key: LINEAGE,
-                    task_ids: &[TASK.to_string()],
-                    run_id: LEAF,
-                    task_meaning_digest: "digest",
-                    candidate: &SourceRevision {
-                        commit: "a".repeat(40),
-                        tree: "b".repeat(40),
+            .write(|tx| {
+                crate::app::review::ledger::reserve(
+                    tx,
+                    &workspace,
+                    &ReviewReserveRequest {
+                        lineage_key: LINEAGE,
+                        task_ids: &[TASK.to_string()],
+                        run_id: LEAF,
+                        task_meaning_digest: "digest",
+                        candidate: &SourceRevision {
+                            commit: "a".repeat(40),
+                            tree: "b".repeat(40),
+                        },
+                        budget: ReviewBudget::default(),
+                        now: Utc::now(),
                     },
-                    budget: ReviewBudget::default(),
-                    now: Utc::now(),
-                },
-            )
+                )
+            })
             .unwrap();
         let ReviewReservation::Reserved { attempt } = reservation else {
             panic!("a fresh lineage reserves: {reservation:?}");
@@ -231,18 +235,21 @@ impl Fixture {
 
     fn reviewer_at(&self, event: ReviewerInvocationEvent, now: chrono::DateTime<Utc>) {
         self.runtime
-            .review_store()
+            .sqlite_store()
             .unwrap()
-            .review_record_invocation(
-                &self.runtime.workspace_id().unwrap(),
-                &ReviewInvocationRecord {
-                    lineage_key: LINEAGE,
-                    attempt_id: &self.attempt_id,
-                    run_id: LEAF,
-                    event,
-                    now,
-                },
-            )
+            .write(|tx| {
+                crate::app::review::ledger::record_invocation(
+                    tx,
+                    &self.runtime.workspace_id().unwrap(),
+                    &ReviewInvocationRecord {
+                        lineage_key: LINEAGE,
+                        attempt_id: &self.attempt_id,
+                        run_id: LEAF,
+                        event,
+                        now,
+                    },
+                )
+            })
             .unwrap();
     }
 
@@ -312,13 +319,15 @@ impl Fixture {
         bridge_through(
             socket,
             &self.global_root,
-            Some(&self.binding),
-            Some(FOLLOWER),
-            name,
-            &input,
-            &self.worktree,
-            &self.worktree,
-            ToolEntryPoint::Cli,
+            ClaimedOwnerCall {
+                binding: Some(&self.binding),
+                process_machine_id: Some(FOLLOWER),
+                name,
+                input: &input,
+                cwd: &self.worktree,
+                workspace_root: &self.worktree,
+                entry_point: ToolEntryPoint::Cli,
+            },
         )
     }
 
@@ -450,10 +459,15 @@ fn the_running_reviewer_reads_its_manifest_and_attaches_its_report_through_the_b
         );
     }
 
-    let rows = fixture
-        .runtime
-        .list_audit_events(None, Some(PUT.to_string()), None, None, 10)
-        .unwrap();
+    let rows = crate::app::audit::list_audit_events(
+        &fixture.runtime,
+        None,
+        Some(PUT.to_string()),
+        None,
+        None,
+        10,
+    )
+    .unwrap();
     assert_eq!(
         rows.len(),
         4,
@@ -620,10 +634,8 @@ fn the_broker_refuses_what_its_records_do_not_admit_without_reaching_the_owner()
     assert!(ended.contains("review_attempt_stale"), "{ended}");
     assert!(fixture.owner.puts().is_empty());
 
-    let rows = fixture
-        .runtime
-        .list_audit_events(None, None, None, None, 50)
-        .unwrap();
+    let rows =
+        crate::app::audit::list_audit_events(&fixture.runtime, None, None, None, None, 50).unwrap();
     let brokered: Vec<_> = rows.iter().filter(|row| row.brokered).collect();
     assert!(
         !brokered.is_empty()
@@ -823,39 +835,45 @@ fn a_reviewer_past_its_deadline_without_finishing_reaches_nothing() {
 fn a_run_two_open_attempts_name_reaches_nothing() {
     let fixture = Fixture::new();
     let broker = fixture.serve("agent_review_repair");
-    let store = fixture.runtime.review_store().unwrap();
+    let store = fixture.runtime.sqlite_store().unwrap();
     let workspace = fixture.runtime.workspace_id().unwrap();
     let (reservation, _) = store
-        .review_reserve(
-            &workspace,
-            &ReviewReserveRequest {
-                lineage_key: "lineage-2",
-                task_ids: &[TASK.to_string()],
-                run_id: LEAF,
-                task_meaning_digest: "digest",
-                candidate: &SourceRevision {
-                    commit: "a".repeat(40),
-                    tree: "b".repeat(40),
+        .write(|tx| {
+            crate::app::review::ledger::reserve(
+                tx,
+                &workspace,
+                &ReviewReserveRequest {
+                    lineage_key: "lineage-2",
+                    task_ids: &[TASK.to_string()],
+                    run_id: LEAF,
+                    task_meaning_digest: "digest",
+                    candidate: &SourceRevision {
+                        commit: "a".repeat(40),
+                        tree: "b".repeat(40),
+                    },
+                    budget: ReviewBudget::default(),
+                    now: Utc::now(),
                 },
-                budget: ReviewBudget::default(),
-                now: Utc::now(),
-            },
-        )
+            )
+        })
         .unwrap();
     let ReviewReservation::Reserved { attempt } = reservation else {
         panic!("a second lineage reserves: {reservation:?}");
     };
     store
-        .review_record_invocation(
-            &workspace,
-            &ReviewInvocationRecord {
-                lineage_key: "lineage-2",
-                attempt_id: &attempt.attempt_id,
-                run_id: LEAF,
-                event: ReviewerInvocationEvent::Started,
-                now: Utc::now(),
-            },
-        )
+        .write(|tx| {
+            crate::app::review::ledger::record_invocation(
+                tx,
+                &workspace,
+                &ReviewInvocationRecord {
+                    lineage_key: "lineage-2",
+                    attempt_id: &attempt.attempt_id,
+                    run_id: LEAF,
+                    event: ReviewerInvocationEvent::Started,
+                    now: Utc::now(),
+                },
+            )
+        })
         .unwrap();
     let (source, _) = fixture.report("report.json", &fixture.attempt_id);
     for (name, input) in [

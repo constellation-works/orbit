@@ -19,6 +19,36 @@ pub const CLOCK_ENV_FILE_NAME: &str = "clock.env";
 /// Upper bound on the file size read; a credential file is a few lines.
 const MAX_ENV_FILE_BYTES: u64 = 64 * 1024;
 
+/// Why a crew's `file:` credential source supplies no value. Describes the
+/// file's state only, never its contents; the caller names the crew and path.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SecretFileError {
+    /// Nothing exists at the path.
+    #[error("the file does not exist")]
+    Missing,
+    /// The path is a symlink, which could redirect the read elsewhere.
+    #[error("refusing a symlink; point the config at the real file")]
+    Symlink,
+    /// The path exists but is not a regular file.
+    #[error("it is not a regular file")]
+    NotRegular,
+    /// Group or others can read the file.
+    #[error("refusing mode {mode:03o}: it lets other users read it; run `chmod 600`")]
+    Shared {
+        /// The permission bits found.
+        mode: u32,
+    },
+    /// Another user owns the file.
+    #[error("refusing it: it is not owned by the user running this process")]
+    ForeignOwner,
+    /// The file holds nothing but whitespace.
+    #[error("the file is empty")]
+    Empty,
+    /// The file could not be opened or read.
+    #[error("it cannot be read: {0}")]
+    Unreadable(String),
+}
+
 /// The clock environment file for a global Orbit root.
 pub fn clock_env_file_path(global_root: &Path) -> PathBuf {
     global_root.join(CLOCK_ENV_FILE_NAME)
@@ -59,36 +89,6 @@ pub fn read_env_file(
     Ok(Some(parse_env_text(&text, pass)))
 }
 
-/// Why a crew's `file:` credential source supplies no value. Describes the
-/// file's state only, never its contents; the caller names the crew and path.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SecretFileError {
-    /// Nothing exists at the path.
-    #[error("the file does not exist")]
-    Missing,
-    /// The path is a symlink, which could redirect the read elsewhere.
-    #[error("refusing a symlink; point the config at the real file")]
-    Symlink,
-    /// The path exists but is not a regular file.
-    #[error("it is not a regular file")]
-    NotRegular,
-    /// Group or others can read the file.
-    #[error("refusing mode {mode:03o}: it lets other users read it; run `chmod 600`")]
-    Shared {
-        /// The permission bits found.
-        mode: u32,
-    },
-    /// Another user owns the file.
-    #[error("refusing it: it is not owned by the user running this process")]
-    ForeignOwner,
-    /// The file holds nothing but whitespace.
-    #[error("the file is empty")]
-    Empty,
-    /// The file could not be opened or read.
-    #[error("it cannot be read: {0}")]
-    Unreadable(String),
-}
-
 /// Read one credential from an owner-only file: the contents, with trailing
 /// newlines (and carriage returns) trimmed. `path` may start with `~/`, which
 /// expands to the invoking user's home directory.
@@ -97,8 +97,8 @@ pub enum SecretFileError {
 /// a symlink, a non-regular file, a file owned by another user, one readable
 /// by group or others, and a missing or empty one. The value never appears in
 /// an error.
-pub fn read_secret_file(path: &str) -> Result<String, SecretFileError> {
-    let path = expand_home(path);
+pub fn read_secret_file(env: &crate::Env, path: &str) -> Result<String, SecretFileError> {
+    let path = expand_home(env, path);
     match std::fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_symlink() => return Err(SecretFileError::Symlink),
         Ok(metadata) if !metadata.is_file() => return Err(SecretFileError::NotRegular),
@@ -131,11 +131,10 @@ pub fn read_secret_file(path: &str) -> Result<String, SecretFileError> {
 
 /// `path` with a leading `~/` replaced by the home directory. A path that
 /// cannot be expanded is returned as written and reads as missing.
-fn expand_home(path: &str) -> PathBuf {
+fn expand_home(env: &crate::Env, path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
-        Some(rest) => {
-            crate::fs::path::home_dir().map_or_else(|_| PathBuf::from(path), |home| home.join(rest))
-        }
+        Some(rest) => crate::fs::path::home_dir(env)
+            .map_or_else(|_| PathBuf::from(path), |home| home.join(rest)),
         None => PathBuf::from(path),
     }
 }
@@ -238,13 +237,14 @@ fn unquote(value: &str) -> &str {
 /// Callers must pass the returned values as child-environment data and report
 /// only their names; no credential is exported into the ambient process.
 pub fn load_clock_env(
+    env: &crate::Env,
     global_root: &Path,
     pass: &[String],
 ) -> Result<Vec<(String, String)>, OrbitError> {
     Ok(read_env_file(&clock_env_file_path(global_root), pass)?
         .unwrap_or_default()
         .into_iter()
-        .filter(|(name, _)| std::env::var_os(name).is_none_or(|held| held.is_empty()))
+        .filter(|(name, _)| env.var(name).is_none_or(|held| held.is_empty()))
         .collect())
 }
 

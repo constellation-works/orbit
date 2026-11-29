@@ -6,6 +6,11 @@ use super::{PRESERVED, PreservedPublication};
 use orbit_common::SourceRepairRunStateRefusal;
 use orbit_types::workflow::{self, HeldFailure, JobRunStep};
 
+/// Checkpoints by which a run published to the remote or the forge itself.
+/// A local `commit` is not one: the next adoption re-applies the publication.
+pub(super) const OWN_PUBLICATION_KEYS: [&str; 5] =
+    ["push", "pr_open", "landing_push", "re_push", "re_push_2"];
+
 pub(super) fn preserved_entry(
     record: &PreservedPublication,
 ) -> Result<TaskHistoryEntry, OrbitError> {
@@ -18,6 +23,8 @@ pub(super) fn preserved_entry(
         to_status: None,
         operation_id: None,
         decision: None,
+        surface: None,
+        caller: None,
     })
 }
 
@@ -57,11 +64,6 @@ fn repairable_stopped_source(source: &JobRun) -> bool {
         && (source.state == JobRunState::Failed || held_for_review_decision(source))
 }
 
-/// Checkpoints by which a run published to the remote or the forge itself.
-/// A local `commit` is not one: the next adoption re-applies the publication.
-pub(super) const OWN_PUBLICATION_KEYS: [&str; 5] =
-    ["push", "pr_open", "landing_push", "re_push", "re_push_2"];
-
 /// `run` stopped `held` because its deferred footprint stayed busy
 /// ([`HeldFailure::FootprintUnavailable`]): no editor started.
 pub(in crate::application::job::resume::source_repair) fn footprint_held(run: &JobRun) -> bool {
@@ -72,6 +74,17 @@ pub(in crate::application::job::resume::source_repair) fn footprint_held(run: &J
             HeldFailure::of(step.error_code.as_deref(), step.error_message.as_deref())
                 == Some(HeldFailure::FootprintUnavailable)
         })
+}
+
+/// `run` is a stopped task delivery held because completion could not read
+/// the forge ([`workflow::DeliveryRefusal::ForgeObservationUnavailable`]):
+/// nothing changed on the forge, and `orbit job resume` reads it again.
+pub(super) fn held_on_forge_observation(run: &JobRun) -> bool {
+    run.job_id == workflow::TASK_PR_PIPELINE_JOB
+        && run.state == JobRunState::Held
+        && source_owner_is_gone(run)
+        && run.steps.last().and_then(|step| step.error_code.as_deref())
+            == Some(workflow::DeliveryRefusal::ForgeObservationUnavailable.error_code())
 }
 
 /// A publication the next run may adopt: a stopped failed, cancelled, or

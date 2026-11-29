@@ -3,11 +3,12 @@
 use orbit_common::{OrbitError, PrivateVcsFailure, PrivateVcsFailureClass};
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{
-    DeliveryRefusal, PR_COMPLETION_MUTATION_STARTED_EVENT, pr_completion_has_mutation_provenance,
+    DeliveryRefusal, PR_COMPLETION_MUTATION_STARTED_EVENT, pr_completion_has_merge_provenance,
+    pr_completion_has_mutation_provenance,
 };
 use serde_json::{Value, json};
 
-use crate::context::RuntimeHost;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::commit::squash_merge_fields;
@@ -15,6 +16,20 @@ use super::super::super::handoff::load_handoff_context;
 use super::super::super::operations;
 use super::super::answers::ReviewedMergeOutcome;
 use super::super::merge::{MergeStrategy, PermittedMerge, resolve_permitted_merge};
+use super::merge_quota::record_unsent_merge;
+
+/// What completion's durable task history allows a failed read to become.
+enum CompletionHistory {
+    /// No repair or completion mutation provenance: the host may authenticate
+    /// the unchanged publication and retry.
+    ReadOnly,
+    /// Repair, reservation, completion rebase or source-repair provenance,
+    /// but no merge or auto-merge mutation: no authenticated retry, though no
+    /// merge was requested on the forge.
+    Repaired,
+    /// A merge or auto-merge mutation whose outcome must be reconciled.
+    Mutated,
+}
 
 /// [ORB-16307] A failed authenticated read made before any completion mutation:
 /// the PR status, required-check and merge-policy reads, and the base-refresh
@@ -26,13 +41,14 @@ use super::super::merge::{MergeStrategy, PermittedMerge, resolve_permitted_merge
 /// carries [`PrivateVcsFailureClass::CompletionObservationUnavailable`] beside
 /// its unchanged message.
 ///
-/// [ORB-19430] The same transport failure past the budget, or after repair
-/// provenance that rules out the authenticated retry, holds the run as
-/// [`DeliveryRefusal::ForgeObservationUnavailable`]: nothing was mutated, so
-/// the held run can read again once the forge answers. A mutation in this
-/// invocation or recorded write-ahead completion mutation provenance keeps the
-/// failure, as does every other failure class.
-pub(super) fn observation_failure<H: RuntimeHost + ?Sized>(
+/// [ORB-19430] The same transport failure past the budget, or after repair or
+/// completion-rebase provenance that rules out the authenticated retry, holds
+/// the run as [`DeliveryRefusal::ForgeObservationUnavailable`]: no merge was
+/// requested on the forge, so the held run can read again once the forge
+/// answers. A merge or auto-merge mutation in this invocation or recorded
+/// write-ahead merge-mutation provenance keeps the failure, as does every other
+/// failure class.
+pub(super) fn observation_failure<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
     mutated: bool,
@@ -68,16 +84,16 @@ pub(super) fn observation_failure<H: RuntimeHost + ?Sized>(
 }
 
 /// [ORB-21766] A transient required-checks read failure routed through
-/// [`observation_failure`] that it deliberately kept — because a completion
-/// mutation happened in this invocation or is recorded in durable history —
-/// still holds auto-fix as inconclusive check evidence. The required-checks
-/// read is read-only: holding does not claim nothing changed on the forge
+/// [`observation_failure`] that it deliberately kept — because this invocation
+/// requested a merge or auto-merge, or recorded mutation history stays
+/// fail-closed — still holds auto-fix as inconclusive check evidence. The required-checks
+/// read is read-only: this hold does not claim that no merge or auto-merge request was sent
 /// (unlike [`DeliveryRefusal::ForgeObservationUnavailable`]), and the next
 /// auto-fix pass re-reads the PR status, reconciling any earlier mutation
 /// from the forge. Every outcome `observation_failure` already decided
 /// (a resumable read-only observation, a forge hold, a typed refusal, or a
 /// non-transient failure) is returned unchanged.
-pub(super) fn checked_required_check_observation_failure<H: RuntimeHost + ?Sized>(
+pub(super) fn checked_required_check_observation_failure<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
     mutated: bool,
@@ -102,31 +118,18 @@ pub(super) fn checked_required_check_observation_failure<H: RuntimeHost + ?Sized
 /// failure's original text.
 pub(crate) fn forge_observation_hold_message(cause: &str) -> String {
     format!(
-        "{}: completion could not read the forge before any completion mutation ({cause}); \
-         nothing changed on the forge, the task stays in review and resuming the held run \
-         reads it again",
+        "{}: completion could not read the forge before sending a merge or auto-merge request ({cause}); \
+         no merge or auto-merge request was sent; the task stays in review and resuming the held run \
+         reads the forge again",
         DeliveryRefusal::ForgeObservationUnavailable.error_code()
     )
-}
-
-/// What completion's durable task history allows a failed read to become.
-enum CompletionHistory {
-    /// No repair or completion mutation provenance: the host may authenticate
-    /// the unchanged publication and retry.
-    ReadOnly,
-    /// Repair, reservation or source-repair provenance, but no completion
-    /// mutation: no authenticated retry, though the forge is unchanged by
-    /// completion itself.
-    Repaired,
-    /// A merge, auto-merge or rebase whose outcome must be reconciled.
-    Mutated,
 }
 
 /// Read reservations after pre-observation repair adoption/publication as well
 /// as after polling. `ReadOnly` is only eligibility: the host still
 /// authenticates the exact original publication, native receipts and current
 /// policy.
-fn completion_history<H: RuntimeHost + ?Sized>(
+fn completion_history<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<CompletionHistory, OrbitError> {
@@ -134,10 +137,7 @@ fn completion_history<H: RuntimeHost + ?Sized>(
     let mut answer = CompletionHistory::ReadOnly;
     for task in context.tasks {
         let history = host.get_task_history(&task.id)?;
-        if history
-            .iter()
-            .any(|entry| entry.event == PR_COMPLETION_MUTATION_STARTED_EVENT)
-        {
+        if pr_completion_has_merge_provenance(&history) {
             return Ok(CompletionHistory::Mutated);
         }
         if pr_completion_has_mutation_provenance(&history) {
@@ -149,27 +149,36 @@ fn completion_history<H: RuntimeHost + ?Sized>(
 
 /// Persist before entering a mutation boundary. In particular an unknown merge
 /// reply must remain disqualified when a later invocation's local flags reset.
-pub(super) fn record_completion_mutation<H: RuntimeHost + ?Sized>(
+pub(super) fn record_completion_mutation<H: RunLifecycle + ?Sized>(
     host: &H,
     input: &Value,
     operation: &str,
 ) -> Result<(), OrbitError> {
     let context = load_handoff_context(host, input, "pr_complete")?;
-    for task in context.tasks {
+    append_completion_history(
+        host,
+        &context.tasks,
+        PR_COMPLETION_MUTATION_STARTED_EVENT,
+        json!({"run_id":context.batch_id,"operation":operation,
+            "pr_number":input["pr_number"],"head_sha":input["published_head_sha"]})
+        .to_string(),
+    )
+}
+
+pub(super) fn append_completion_history<H: RunLifecycle + ?Sized>(
+    host: &H,
+    tasks: &[Task],
+    event: &str,
+    note: String,
+) -> Result<(), OrbitError> {
+    let at = chrono::Utc::now();
+    for task in tasks {
         host.apply_task_automation_update(
             &task.id,
             crate::context::TaskAutomationUpdate {
                 append_history: vec![
-                    orbit_types::task::TaskHistoryEntry::new(
-                        chrono::Utc::now(),
-                        "system",
-                        PR_COMPLETION_MUTATION_STARTED_EVENT,
-                    )
-                    .with_note(Some(
-                        json!({"run_id":context.batch_id,"operation":operation,
-                        "pr_number":input["pr_number"],"head_sha":input["published_head_sha"]})
-                        .to_string(),
-                    )),
+                    orbit_types::task::TaskHistoryEntry::new(at, "system", event)
+                        .with_note(Some(note.clone())),
                 ],
                 ..Default::default()
             },
@@ -178,7 +187,9 @@ pub(super) fn record_completion_mutation<H: RuntimeHost + ?Sized>(
     Ok(())
 }
 
-pub(super) fn request_merge<H: RuntimeHost + ?Sized>(
+pub(super) fn request_merge<
+    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     input: &Value,
     workspace_path: &str,
@@ -187,7 +198,21 @@ pub(super) fn request_merge<H: RuntimeHost + ?Sized>(
     auto: bool,
     reviewed_head_sha: Option<&str>,
 ) -> Result<ReviewedMergeOutcome, OrbitError> {
-    record_completion_mutation(host, input, if auto { "auto_merge" } else { "merge" })?;
+    let context = load_handoff_context(host, input, "pr_complete")?;
+    let attempt_id = orbit_common::security::token::random_hex(16)?;
+    append_completion_history(
+        host,
+        &context.tasks,
+        PR_COMPLETION_MUTATION_STARTED_EVENT,
+        json!({
+            "run_id": context.batch_id,
+            "attempt_id": attempt_id,
+            "operation": if auto { "auto_merge" } else { "merge" },
+            "pr_number": pr_number,
+            "head_sha": reviewed_head_sha.or_else(|| input["published_head_sha"].as_str()),
+        })
+        .to_string(),
+    )?;
     let mut request = json!({
         "pr": pr_number,
         "strategy": strategy.as_str(),
@@ -195,6 +220,7 @@ pub(super) fn request_merge<H: RuntimeHost + ?Sized>(
         "reviewed_head_sha": reviewed_head_sha,
         "report_base_modified": reviewed_head_sha.is_some(),
         "report_ambiguous": reviewed_head_sha.is_some(),
+        "report_conflict": reviewed_head_sha.is_some(),
         "workspace_path": workspace_path,
         (super::super::super::PR_MERGE_ATTRIBUTION_FIELD):
             super::super::super::pr_merge_attribution(input),
@@ -210,11 +236,18 @@ pub(super) fn request_merge<H: RuntimeHost + ?Sized>(
             pr_number,
         )?);
     }
-    let response = host.run_private_vcs_operation(operations::PR_MERGE, request)?;
+    let response = match host.run_private_vcs_operation(operations::PR_MERGE, request) {
+        Ok(response) => response,
+        Err(error) => {
+            return Err(record_unsent_merge(
+                host, &context, attempt_id, pr_number, error,
+            ));
+        }
+    };
     Ok(ReviewedMergeOutcome::from_response(&response))
 }
 
-pub(super) fn resolved_capabilities<H: RuntimeHost + ?Sized>(
+pub(super) fn resolved_capabilities<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &str,
     pr_number: &str,

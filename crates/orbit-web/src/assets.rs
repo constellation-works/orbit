@@ -1,5 +1,4 @@
-use std::io::Write;
-use std::sync::Arc;
+//! Embedded dashboard HTML, CSS, JS, and font asset routes with gzip compression; imports `state` and `orbit-core`.
 
 use axum::Router;
 use axum::body::Bytes;
@@ -7,7 +6,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use flate2::{Compression, write::GzEncoder};
-use orbit_core::OrbitError;
+use orbit_common::OrbitError;
+use std::io::Write;
+use std::sync::Arc;
 
 use crate::state;
 
@@ -265,6 +266,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         "/static/js/friction-detail.js",
         JS,
         include_bytes!("../assets/dashboard/js/friction-detail.js"),
+    ),
+    (
+        "/static/js/decision-history.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/decision-history.js"),
     ),
     (
         "/static/js/audit.js",
@@ -547,6 +553,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/operations-auto-tasks.js"),
     ),
     (
+        "/static/js/auto-task-create.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/auto-task-create.js"),
+    ),
+    (
         "/static/js/operations-scripts.js",
         JS,
         include_bytes!("../assets/dashboard/js/operations-scripts.js"),
@@ -577,6 +588,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/plugins.js"),
     ),
     (
+        "/static/js/plugin-page.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/plugin-page.js"),
+    ),
+    (
         "/static/js/leases.js",
         JS,
         include_bytes!("../assets/dashboard/js/leases.js"),
@@ -587,13 +603,16 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/notices.js"),
     ),
 ];
-pub(super) const DASHBOARD_CSP: &str = concat!(
+
+pub(crate) const DASHBOARD_CSP: &str = concat!(
     "default-src 'self'; ",
     "script-src 'self'; ",
     "style-src 'self' 'unsafe-inline'; ",
     "font-src 'self'; ",
     "img-src 'self' data: blob:; ",
     "connect-src 'self'; ",
+    "frame-src 'self'; ",
+    "child-src 'self'; ",
     "object-src 'none'; ",
     "base-uri 'none'; ",
     "frame-ancestors 'none'"

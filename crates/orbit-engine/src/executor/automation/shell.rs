@@ -27,7 +27,7 @@
 //! allowlist, and none of the Orbit registry/workspace identity variables a
 //! CLI agent is launched with. Its environment is the allowlisted one with
 //! PATH and toolchain locators resolved the way required validation resolves
-//! them ([`RuntimeHost::validation_subprocess_environment`]), so a step finds
+//! them ([`crate::HostEnvironment::validation_subprocess_environment`]), so a step finds
 //! the same tools whether the worker was launched from ssh, a service unit or
 //! launchd [ORB-13987].
 
@@ -39,8 +39,8 @@ use orbit_common::security::redaction::redact_all;
 use orbit_exec::spawn_owned_supervised_cancellable;
 use serde_json::{Value, json};
 
-use crate::context::RuntimeHost;
 use crate::context::dispatch_contract::{DispatchError, ResolvedShellExecutor};
+use crate::context::{Dispatch, HostEnvironment, RuntimeHostProcessEnvironment};
 use crate::sandbox_spawn::{prepare_sandbox_for_dispatch, spawn_child_with_optional_sandbox};
 
 use super::StateExecutionContext;
@@ -84,7 +84,8 @@ struct ShellConfig {
     allow_nonzero_exit: bool,
 }
 
-pub(super) fn local_shell<H: RuntimeHost + Sync + ?Sized>(
+/// Run a local shell action and map an unsuccessful outcome to an execution error.
+pub fn local_shell<H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     config: &Value,
     input: &Value,
@@ -98,7 +99,9 @@ pub(super) fn local_shell<H: RuntimeHost + Sync + ?Sized>(
 }
 
 /// Preserve a failed command's summary without turning it into a success.
-pub(crate) fn dispatch_local_shell<H: RuntimeHost + Sync + ?Sized>(
+pub(crate) fn dispatch_local_shell<
+    H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     config: &Value,
     input: &Value,
@@ -120,7 +123,7 @@ pub(crate) fn dispatch_local_shell<H: RuntimeHost + Sync + ?Sized>(
     Ok(output)
 }
 
-fn execute_local_shell<H: RuntimeHost + Sync + ?Sized>(
+fn execute_local_shell<H: HostEnvironment + Dispatch + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     config: &Value,
     input: &Value,
@@ -167,7 +170,9 @@ fn execute_local_shell<H: RuntimeHost + Sync + ?Sized>(
     let prepared = prepare_sandbox_for_dispatch(sandbox.as_ref())
         .map_err(|error| OrbitError::Execution(error.to_string()))?;
 
-    let spawned = spawn_child_with_optional_sandbox(
+    let process_env = host.process_env();
+    let mut spawned = spawn_child_with_optional_sandbox(
+        &process_env,
         &program,
         &args,
         &environment,
@@ -176,16 +181,23 @@ fn execute_local_shell<H: RuntimeHost + Sync + ?Sized>(
         &config.executor,
     )
     .map_err(|error| OrbitError::Execution(error.to_string()))?;
+    let guard = spawned.take_linux_post_run_guard();
 
     // An empty stdin payload closes the pipe immediately. A shell step is
     // non-interactive, and a child left reading an open-but-silent stdin would
     // only ever end at the deadline.
     let outcome = spawn_owned_supervised_cancellable(
+        &process_env,
         || Ok(spawned.child),
         Some(timeout_ms),
         Some(Vec::new()),
         None,
     )?;
+    if let Some(guard) = guard {
+        // A local_shell step is given no scratch directory, so any new
+        // denyModify match fails it even when `allow_nonzero_exit` is set.
+        guard.verify(None)?;
+    }
     let result = outcome.result;
     let (log_tail, log_tail_truncated) = command_log_tail(&result.stdout, &result.stderr);
 
@@ -382,13 +394,13 @@ fn compose_argv(
 /// supplied one, otherwise the registered repository root. Same selector the
 /// deterministic VCS actions use, so a shell step and a `git_commit` step in
 /// one job always agree on which checkout they are looking at.
-fn resolve_workspace_root<H: RuntimeHost + ?Sized>(
+fn resolve_workspace_root<H: HostEnvironment + ?Sized>(
     host: &H,
     input: &Value,
 ) -> Result<PathBuf, OrbitError> {
     match input_string_field(input, "workspace_path") {
         Some(path) => canonicalize_existing_dir(&path, "workspace_path"),
-        None => canonicalize_existing_dir(&host.repo_root()?, "repo_root"),
+        None => canonicalize_existing_dir(host.run_settings().repo_root()?, "repo_root"),
     }
 }
 

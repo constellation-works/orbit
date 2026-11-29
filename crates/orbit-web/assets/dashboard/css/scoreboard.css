@@ -178,7 +178,8 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
-.cost-window-range { font-family: var(--font-mono); }
+.cost-band-scope > span:not([class]) { font-size: var(--text-sm); }
+.cost-window-range { font-family: var(--font-mono); font-size: var(--text-sm); }
 .cost-window-range:empty { display: none; }
 
 #scoreboard-orchestration-panel {

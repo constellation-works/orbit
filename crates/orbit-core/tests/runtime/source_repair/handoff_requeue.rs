@@ -6,14 +6,18 @@
 //! specification is refused with an explicit discard-and-rerun exit. Nothing
 //! is requeued while the run that published is still live, and a human's
 //! word on a transient block stands over the automatic requeue.
-use super::failed_publication::{escalated_handoff_fixture, escalated_handoff_fixture_with};
+use super::failed_publication::{
+    configure_before_pr_review, escalated_handoff_fixture, escalated_handoff_fixture_with,
+    failed_sync_handoff_fixture,
+};
 use super::published_owner::{checkpoint, next, save_run};
 use super::*;
-use orbit_core::application::routines::loader::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
-use orbit_core::application::routines::{
-    RoutineMachineIdentity, SweepOptions, run_sweep_at_with_providers,
-};
+use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
+use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions};
+use orbit_core::application::job::JobRunListParams;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, TaskPrForge};
+use orbit_engine::ReviewGate;
+use orbit_engine::RunLifecycle;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::{
     TRANSIENT_INFRA_REQUEUE_DEFERRED_EVENT, TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT,
@@ -34,7 +38,7 @@ impl TaskPrForge for Forge {
     fn open_pull_requests(
         &self,
         _: &Path,
-    ) -> Result<Vec<ForgePullRequest>, orbit_core::OrbitError> {
+    ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
         let closed = self.closed.lock().unwrap();
         Ok(
             (!closed.iter().any(|(number, _)| *number == self.open.number))
@@ -43,7 +47,8 @@ impl TaskPrForge for Forge {
                 .collect(),
         )
     }
-    fn authenticated_login(&self, _: &Path) -> Result<String, orbit_core::OrbitError> {
+
+    fn authenticated_login(&self, _: &Path) -> Result<String, orbit_common::OrbitError> {
         Ok(self.open.author.clone())
     }
     fn close_pull_request(
@@ -51,7 +56,7 @@ impl TaskPrForge for Forge {
         _: &Path,
         number: u64,
         comment: &str,
-    ) -> Result<(), orbit_core::OrbitError> {
+    ) -> Result<(), orbit_common::OrbitError> {
         self.closed.lock().unwrap().push((number, comment.into()));
         Ok(())
     }
@@ -70,13 +75,13 @@ pub(super) fn delivery_forge(f: &Fixture) -> Forge {
     }
 }
 
-struct SingleWorkspace(orbit_core::OrbitRuntime);
+struct SingleWorkspace(orbit_core::runtime::OrbitRuntime);
 
 impl RoutineWorkspaceProvider for SingleWorkspace {
     fn discover_workspaces(
         &self,
         _: &Path,
-    ) -> Result<DiscoveredWorkspaces, orbit_core::OrbitError> {
+    ) -> Result<DiscoveredWorkspaces, orbit_common::OrbitError> {
         let workspace = Workspace {
             id: self.0.workspace_id()?,
             name: "fixture".into(),
@@ -97,7 +102,7 @@ impl RoutineWorkspaceProvider for SingleWorkspace {
 
 /// One owner clock tick over the fixture's workspace.
 fn tick(f: &Fixture) {
-    let sweep = run_sweep_at_with_providers(
+    let sweep = orbit_core::test_support::run_sweep_at(
         &f._root.path().join("global"),
         SweepOptions::default(),
         RoutineMachineIdentity {
@@ -105,12 +110,13 @@ fn tick(f: &Fixture) {
             machine_name: "fixture".into(),
         },
         &SingleWorkspace(f.runtime.clone()),
+        chrono::Utc::now(),
     )
     .unwrap();
     assert!(!sweep.lock_busy);
 }
 
-pub(super) fn requeue(f: &Fixture, discard: bool) -> Result<Value, orbit_core::OrbitError> {
+pub(super) fn requeue(f: &Fixture, discard: bool) -> Result<Value, orbit_common::OrbitError> {
     f.runtime.run_tool_as_human(
         "orbit.task.requeue",
         json!({"id": f.task, "workspace": f.repo, "reason": "the publication is sound; resume it",
@@ -289,8 +295,7 @@ fn requeue_keeps_the_published_owner_refusals() {
     set_origin(&foreign);
     refused(&f, false, "foreign");
     set_origin(&stopped);
-    let newer = f
-        .runtime
+    let newer = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run(
             "task_pr_pipeline",
             1,
@@ -308,8 +313,7 @@ fn requeue_keeps_the_published_owner_refusals() {
 fn requeue_refuses_a_newer_different_publication() {
     for (pr, head) in [("18", "old-head"), ("17", "different-head")] {
         let (f, _) = escalated_handoff_fixture(None, None);
-        let mut newer = f
-            .runtime
+        let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
             .insert_job_run(
                 "task_pr_pipeline",
                 1,
@@ -341,8 +345,7 @@ fn requeue_refuses_a_newer_different_publication() {
 
 fn requeue_names_the_held_completion_resume() {
     let (f, _) = escalated_handoff_fixture(None, None);
-    let mut newer = f
-        .runtime
+    let mut newer = orbit_core::test_support::EngineHost::new(&f.runtime)
         .insert_job_run(
             "task_pr_pipeline",
             2,
@@ -356,10 +359,10 @@ fn requeue_names_the_held_completion_resume() {
     newer.finished_at = Some(Utc::now());
     save_run(&f, &newer);
     let now = Utc::now();
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .complete_job_run_step(
             &newer.run_id,
-            &orbit_store::contracts::JobRunStepParams {
+            &orbit_store::contract::JobRunStepParams {
                 step_index: 9,
                 // Match the finalizer's appended Job diagnostic, rather than
                 // the completion activity's audit row.
@@ -499,8 +502,10 @@ fn transient_requeues_are_bounded_per_publication() {
         to_status: None,
         operation_id: None,
         decision: None,
+        surface: None,
+        caller: None,
     };
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -737,7 +742,7 @@ fn automatic_authentication_failures_are_bounded() {
 fn a_refused_publication_is_recorded_once() {
     use orbit_types::workflow::TRANSIENT_INFRA_REQUEUE_REFUSED_EVENT;
     let (f, _) = escalated_handoff_fixture(None, Some(TransientInfrastructure::LockBusy));
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -750,6 +755,8 @@ fn a_refused_publication_is_recorded_once() {
                     to_status: None,
                     operation_id: None,
                     decision: None,
+                    surface: None,
+                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -840,7 +847,7 @@ fn a_requeue_without_a_receipt_refuses_an_unbound_pull_request() {
 
 /// A plain status update through the public task-update tool, as an
 /// operator or agent would move a blocked task back to backlog.
-pub(super) fn plain_backlog(f: &Fixture, discard: bool) -> Result<(), orbit_core::OrbitError> {
+pub(super) fn plain_backlog(f: &Fixture, discard: bool) -> Result<(), orbit_common::OrbitError> {
     if discard {
         // The tool host carries `discard_candidate` as a CLI-style option;
         // the human surface below is the same shared core operation.
@@ -1002,8 +1009,7 @@ fn plain_status_update_refuses_an_unbound_pull_request() {
     f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
     let error = plain_refused(&f, "unbound pull request");
     assert!(error.contains("--discard-candidate"), "{error}");
-    let resume_error = f
-        .runtime
+    let resume_error = orbit_core::test_support::EngineHost::new(&f.runtime)
         .owner_published_candidate(&f.task, Some(&f.source.run_id))
         .expect_err("an unbound publication refuses candidate resume")
         .to_string();
@@ -1145,6 +1151,217 @@ fn requeue_resumes_a_validate_failure_handoff_whose_failed_step_has_no_recorded_
     assert_next_run_resumes_the_published_candidate(&f);
 }
 
+fn task_run_count(f: &Fixture) -> u64 {
+    f.runtime
+        .count_job_runs_observed(JobRunListParams {
+            task_id: Some(f.task.clone()),
+            ..Default::default()
+        })
+        .unwrap()
+}
+
+fn requeue_recovers_the_owner_commit_after_sync_fails_with_output() {
+    use orbit_types::workflow::{REVIEW_CONTRACT_VERSION, REVIEW_REPORT_ARTIFACT};
+
+    let (f, owner_commit) = failed_sync_handoff_fixture();
+    assert_eq!(f.state.step_states[&3], JobRunState::Failed);
+    assert!(f.state.pipeline["sync_base"]["error"].is_string());
+    assert_eq!(f.state.pipeline["commit"]["commit_sha"], owner_commit);
+
+    let runs = task_run_count(&f);
+    let answer = requeue(&f, false).unwrap();
+    assert_eq!(answer["status"], "backlog");
+    assert_eq!(answer["source_run_id"], f.source.run_id);
+    assert_eq!(answer["resumes"]["head_sha"], f.head);
+    assert_eq!(answer["resumes"]["pull_request"], "17");
+    refused(&f, false, "duplicate requeue");
+    reblock(&f);
+    assert_eq!(requeue(&f, false).unwrap()["resumes"], answer["resumes"]);
+    assert_eq!(recorded(&f, "published_owner_requeued"), 1);
+    assert_eq!(task_run_count(&f), runs, "requeue only records admission");
+
+    let current_base = git(&f.repo, &["rev-parse", "main"]);
+    assert_ne!(current_base, f.state.pipeline["prepare_branch"]["base_sha"]);
+    let (run, setup) = next(&f);
+    assert_eq!(task_run_count(&f), runs + 1);
+    assert_eq!(setup["base_sha"], current_base);
+    configure_before_pr_review(&f, &run.run_id);
+    let checkout = PathBuf::from(setup["workspace_path"].as_str().unwrap());
+    let resumed = f.action(
+        "candidate_resume",
+        json!({"job_run_id":run.run_id,"task_ids":[f.task],
+        "workspace_path":checkout,"base_sha":setup["base_sha"]}),
+    );
+    assert_eq!(resumed["outcome"], "resumed_carried");
+    assert_eq!(resumed["implement"], false);
+    assert_eq!(resumed["reused_branch"], f.branch);
+    assert_eq!(resumed["reused_head_sha"], f.head);
+    assert_eq!(resumed["prior_pull_request"], "17");
+    checkpoint(
+        &f,
+        &run.run_id,
+        step_index(&f, "resume_candidate"),
+        "resume_candidate",
+        resumed,
+    );
+
+    let commit = f.action(
+        "git_commit",
+        json!({"job_run_id":run.run_id,"scope":"all","workspace_path":checkout,
+        "base_sha":setup["base_sha"],"base_ref":setup["base_ref"]}),
+    );
+    assert_eq!(commit["base_sha"], current_base);
+    let delivery_head = commit["commit_sha"].clone();
+    let original_base = f.state.pipeline["worktree"]["base_sha"].as_str().unwrap();
+    assert_eq!(
+        git(&checkout, &["diff", &current_base, "HEAD"]),
+        git(&f.repo, &["diff", original_base, &f.head]),
+        "the successor carries the exact preserved patch onto the current base"
+    );
+    checkpoint(&f, &run.run_id, 1, "commit", commit);
+    let prepared = f.action(
+        "pr_prepare",
+        json!({"job_run_id":run.run_id,"completed_task_ids":[f.task],"workspace_path":checkout,
+        "authenticate_preparation":true,"base":"main","base_sync":"remote"}),
+    );
+    assert_eq!(prepared["base_sha"], current_base);
+    assert_eq!(prepared["head_sha"], delivery_head);
+    assert_eq!(prepared["remote_sha"], f.head);
+    checkpoint(&f, &run.run_id, 2, "prepare_branch", prepared.clone());
+    let mut input = prepared.clone();
+    input["preparation"] = prepared;
+    input["step_id"] = json!("sync_base");
+    input["job_run_id"] = json!(run.run_id);
+    input["completed_task_ids"] = json!([f.task]);
+    input["workspace_path"] = json!(checkout);
+    let sync = f.action("git_rebase", input);
+    assert_eq!(sync["decision"], "skipped_current");
+    assert_eq!(sync["base_sha"], current_base);
+    assert_eq!(sync["head_sha_before"], delivery_head);
+    assert_eq!(sync["remote_sha_before"], f.head);
+    checkpoint(&f, &run.run_id, 3, "sync_base", sync.clone());
+
+    let mut gate = json!({"job_run_id":run.run_id,"completed_task_ids":[f.task],
+        "workspace_path":checkout,"base_sha":sync["base_sha"],"base_ref":sync["base_ref"]});
+    let validated = f.action("candidate_validate", gate.clone());
+    assert_eq!(validated["decision"], "passed");
+    assert_eq!(validated["tested_head"], sync["head_sha"]);
+    assert_eq!(validated["base_sha"], current_base);
+    checkpoint(
+        &f,
+        &run.run_id,
+        step_index(&f, "validate"),
+        "validate",
+        validated,
+    );
+    gate["base"] = json!("main");
+    gate["base_sync"] = json!("remote");
+    gate["mode"] = json!("pr");
+    let review = f.action("review_gate_admit", gate.clone());
+    assert_eq!(review["applies"], true);
+    assert_eq!(review["head_sha"], sync["head_sha"]);
+    assert_eq!(review["base_sha"], current_base);
+    let report = json!({"schema_version":REVIEW_CONTRACT_VERSION,"attempt_id":review["attempt_id"],
+        "verdict":"accept","summary":"Checked the preserved patch on the current base","findings":[],
+        "validation":[{"id":"V1","command":"true","outcome":"passed","role":"required"}],
+        "escalation":null});
+    let path = f.repo.join(".orbit/tmp/recovered-review.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, report.to_string()).unwrap();
+    f.runtime
+        .run_tool(
+            "orbit.task.artifact.put",
+            json!({"id":f.task,"model":"codex","path":REVIEW_REPORT_ARTIFACT,"source_path":path}),
+        )
+        .unwrap();
+    gate["admission"] = review;
+    let settled = f.action("review_gate_settle", gate);
+    assert_eq!(settled["gate"], "passed");
+    assert_eq!(settled["reviewed_head_sha"], delivery_head);
+
+    f.assert_original();
+}
+
+fn failed_sync_handoff_still_requires_owner_evidence_and_publication_identity() {
+    let (f, owner_commit) = failed_sync_handoff_fixture();
+    let runs = task_run_count(&f);
+    let forge: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
+    for (field, value, expected) in [
+        (
+            "checkpoint_owner",
+            json!("jrun-another-owner"),
+            "ownership disagrees",
+        ),
+        (
+            "task_spec_digest",
+            json!("0".repeat(64)),
+            "task specification changed",
+        ),
+        ("branch", json!("orbit/other-branch"), "publication branch"),
+        ("pr_number", json!("18"), "task PR association"),
+    ] {
+        tamper_receipt(&f, field, value);
+        let error = refused(&f, false, field);
+        assert!(error.contains(expected), "{field}: {error}");
+        f.runtime
+            .write_run_state(&f.source.run_id, &f.state)
+            .unwrap();
+    }
+    let mut changed_forge = forge.clone();
+    changed_forge["headRefOid"] = json!(owner_commit);
+    std::fs::write(&f.answer, changed_forge.to_string()).unwrap();
+    let error = refused(&f, false, "changed PR head lease");
+    assert!(error.contains("provider PR identity changed"), "{error}");
+    std::fs::write(&f.answer, forge.to_string()).unwrap();
+
+    let reference = format!("refs/heads/{}", f.branch);
+    git(
+        &f.repo,
+        &[
+            "push",
+            "-q",
+            &format!("--force-with-lease={reference}:{}", f.head),
+            "origin",
+            &format!("{owner_commit}:{reference}"),
+        ],
+    );
+    let error = refused(&f, false, "changed remote head lease");
+    assert!(error.contains("published branch lease drifted"), "{error}");
+    git(
+        &f.repo,
+        &["push", "-q", "origin", &format!("{}:{reference}", f.head)],
+    );
+
+    let mut state = f.state.clone();
+    state.pipeline.as_object_mut().unwrap().remove("commit");
+    state.step_states.remove(&1);
+    state.step_outputs.remove(&1);
+    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    let error = refused(&f, false, "missing owner commit");
+    assert!(
+        error.contains("lacks an authenticated preservation parent"),
+        "{error}"
+    );
+
+    let mut state = f.state.clone();
+    let receipt = &mut state.failure_activity_checkpoint.as_mut().unwrap().output;
+    receipt["preservation_commit_created"] = json!(false);
+    receipt["committed_files"] = json!([]);
+    let prepared = &state.pipeline["prepare_branch"];
+    let alleged_sync = json!({"phase":"rebase","decision":"rebased","head":f.branch,
+        "base":"main","base_sha":prepared["base_sha"],"head_sha_before":owner_commit,
+        "head_sha":f.head,"rewritten":true});
+    state.step_outputs.insert(3, alleged_sync.clone());
+    state.record_pipeline_output("sync_base", alleged_sync);
+    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    let error = refused(&f, false, "head supported only by failed sync output");
+    assert!(
+        error.contains("sync_base checkpoint is not authenticated success"),
+        "{error}"
+    );
+    assert_eq!(task_run_count(&f), runs, "refusals create no repair run");
+}
+
 /// The final-recovery decision's own `requeue` answer takes the same route.
 fn the_final_recovery_requeue_answer_resumes_a_validate_failure_handoff() {
     let (f, _) = escalated_handoff_fixture(None, None);
@@ -1226,6 +1443,8 @@ fn a_refused_handoff_names_the_condition_that_disagreed() {
 
 crate::scenario_table!(
     handoff_requeue_scenarios,
+    requeue_recovers_the_owner_commit_after_sync_fails_with_output,
+    failed_sync_handoff_still_requires_owner_evidence_and_publication_identity,
     requeue_resumes_a_validate_failure_handoff_whose_failed_step_has_no_recorded_state,
     the_final_recovery_requeue_answer_resumes_a_validate_failure_handoff,
     a_refused_handoff_names_the_condition_that_disagreed,

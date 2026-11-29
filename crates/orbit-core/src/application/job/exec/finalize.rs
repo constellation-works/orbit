@@ -1,40 +1,18 @@
 use super::entry::V2JobRunResult;
 use crate::OrbitRuntime;
+use crate::app::gc;
 use crate::application::job::log_best_effort;
 use crate::application::job::resume::ResumePlan;
 use crate::runtime::audit::run::AuditStepOutcome;
 use orbit_common::OrbitError;
 use orbit_engine::JobOutcome;
-use orbit_store::contracts::{JobRunStepParams, TaskReservationReleaseReason};
+use orbit_store::contract::{JobRunStepParams, TaskReservationReleaseReason};
 use orbit_types::record::OrbitEvent;
 use orbit_types::workflow::{
     HeldFailure, JobRun, JobRunState, JobRunTrigger, JobTargetType, PipelineState,
     ReviewGateRefusal,
 };
 use serde_json::{Value, json};
-
-/// The hold an unsuccessful run of `job_id` ends on instead of failing, if
-/// its typed `error_code` or failure `message` names one. Owner-local runs hold on provider
-/// capacity, usage limits and unavailability; claimed leaves hold on usage limits.
-fn held_failure(
-    job_id: &str,
-    error_code: Option<&str>,
-    message: Option<&str>,
-) -> Option<HeldFailure> {
-    if orbit_types::workflow::is_claimed_delivery_leaf_job(job_id) {
-        HeldFailure::of_claimed_leaf(error_code, message)
-    } else {
-        HeldFailure::of_local(error_code, message)
-    }
-}
-
-/// The refusal identity retained across the engine/core error boundary.
-fn delivery_refusal_code(error: &OrbitError) -> Option<&'static str> {
-    match error {
-        OrbitError::DeliveryRefused { refusal, .. } => Some(refusal.error_code()),
-        _ => None,
-    }
-}
 
 /// Path-specific durable records retained while finalizing a v2 run.
 ///
@@ -346,7 +324,7 @@ impl OrbitRuntime {
     /// visible to `run show`, while the hourly GC routine remains the backstop
     /// for an infrastructure error here.
     fn record_delivered_worktree_cleanup(&self, run_id: &str) {
-        let cleanup = match self.cleanup_delivered_worktree(run_id) {
+        let cleanup = match gc::cleanup_delivered_worktree(self, run_id) {
             Ok(Some(result)) => serde_json::to_value(result).unwrap_or_else(|error| {
                 json!({
                     "dry_run": false,
@@ -516,6 +494,29 @@ impl OrbitRuntime {
             )?;
         }
         Ok(())
+    }
+}
+
+/// The hold an unsuccessful run of `job_id` ends on instead of failing, if
+/// its typed `error_code` or failure `message` names one. Owner-local runs hold on provider
+/// capacity, usage limits and unavailability; claimed leaves hold on usage limits.
+fn held_failure(
+    job_id: &str,
+    error_code: Option<&str>,
+    message: Option<&str>,
+) -> Option<HeldFailure> {
+    if orbit_types::workflow::is_claimed_delivery_leaf_job(job_id) {
+        HeldFailure::of_claimed_leaf(error_code, message)
+    } else {
+        HeldFailure::of_local(error_code, message)
+    }
+}
+
+/// The refusal identity retained across the engine/core error boundary.
+fn delivery_refusal_code(error: &OrbitError) -> Option<&'static str> {
+    match error {
+        OrbitError::DeliveryRefused { refusal, .. } => Some(refusal.error_code()),
+        _ => None,
     }
 }
 

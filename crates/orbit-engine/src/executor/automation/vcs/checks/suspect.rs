@@ -6,7 +6,9 @@ use std::path::Path;
 use orbit_common::OrbitError;
 use serde_json::json;
 
-use crate::context::{RuntimeHost, TaskAutomationUpdate};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_EVENT, CI_CHECK_RERUN_EVENT, CiBaseSuspectLegacy, CiBaseSuspectRecord,
     CiCheckRerunRecord,
@@ -30,15 +32,58 @@ pub(super) enum UntouchedBaseEvidence {
     PassingBaseRun,
 }
 
+/// One failed job with its read log and normalized signature.
+pub(super) struct LoggedFailure<'a> {
+    pub(super) job: &'a CiCommitJobEvidence,
+    pub(super) log: &'a str,
+    pub(super) signature: &'a str,
+}
+
+/// The commits a base re-check compares: the pull request head, the base it
+/// forked from, the base branch and its tip.
+pub(super) struct BaseRecheck<'a, H: ?Sized> {
+    pub(super) host: &'a H,
+    pub(super) workspace: &'a Path,
+    pub(super) head: &'a str,
+    pub(super) base: &'a str,
+    pub(super) tip: &'a str,
+    pub(super) base_branch: &'a str,
+}
+
+/// The earlier failed attempt a rerun receipt or base-suspect note records.
+struct PriorFailure {
+    head: Option<String>,
+    run: Option<u64>,
+    completed: Option<chrono::DateTime<chrono::FixedOffset>>,
+    attempt: Option<u64>,
+}
+
+/// [ORB-25926] A same-check base-branch pass that proves a base-suspect
+/// failure's base innocent.
+pub(super) struct GreenBaseProof {
+    /// The push run whose same check passed.
+    pub(super) run_id: Option<u64>,
+    /// The base-branch commit that run tested; it contains the candidate's base.
+    pub(super) base_sha: String,
+    /// The base-branch tip read for a same-check failure.
+    pub(super) tip: String,
+}
+
 /// A mixed failure's candidate attribution needs its own changed source.
 pub(super) fn cites_changed_candidate(
+    process_env: &orbit_common::Env,
     workspace: &Path,
     head: &str,
     base: &str,
     log: &str,
 ) -> Result<bool, OrbitError> {
-    let cited = repository_citations(workspace, head, log).map_err(OrbitError::Execution)?;
-    let changed = git_output_paths(workspace, &["diff", "--name-only", "-z", base, head])?;
+    let cited =
+        repository_citations(process_env, workspace, head, log).map_err(OrbitError::Execution)?;
+    let changed = git_output_paths(
+        process_env,
+        workspace,
+        &["diff", "--name-only", "-z", base, head],
+    )?;
     Ok(cited.iter().any(|path| changed.contains(path)))
 }
 
@@ -85,28 +130,30 @@ pub(super) fn base_suspect_legacy_event(
 }
 
 /// Independently guard the repair evidence path, including job-level recovery.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "suspicion checks the job log, signature and pull number against the candidate diff in one pass"
-)]
-pub(super) fn watcher_suspicion<H: RuntimeHost + ?Sized>(
+pub(super) fn watcher_suspicion<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     workspace: &Path,
     tasks: &[String],
     head: &str,
     base_branch: Option<&str>,
-    job: &CiCommitJobEvidence,
-    log: &str,
-    signature: &str,
+    failure: LoggedFailure<'_>,
     pr_number: Option<u64>,
 ) -> Result<Option<String>, String> {
-    let paths = repository_citations(workspace, head, log)?;
+    let LoggedFailure {
+        job,
+        log,
+        signature,
+    } = failure;
+    let paths = repository_citations(&host.process_env(), workspace, head, log)?;
     if paths.is_empty() {
         return Ok(None);
     }
     let branch = base_branch.ok_or("the failed check's base branch could not be established")?;
     let branch = branch.strip_prefix("origin/").unwrap_or(branch);
     let tip = git_output(
+        &host.process_env(),
         workspace,
         &[
             "rev-parse",
@@ -116,6 +163,7 @@ pub(super) fn watcher_suspicion<H: RuntimeHost + ?Sized>(
     )
     .or_else(|_| {
         git_output(
+            &host.process_env(),
             workspace,
             &[
                 "rev-parse",
@@ -125,15 +173,21 @@ pub(super) fn watcher_suspicion<H: RuntimeHost + ?Sized>(
         )
     })
     .map_err(|error| format!("the failed check's base could not be read: {error}"))?;
-    let base = git_output(workspace, &["merge-base", head, tip.trim()])
-        .map_err(|error| error.to_string())?;
-    let evidence = untouched_base_evidence(
-        host,
+    let base = git_output(
+        &host.process_env(),
         workspace,
-        head,
-        base.trim(),
-        tip.trim(),
-        branch,
+        &["merge-base", head, tip.trim()],
+    )
+    .map_err(|error| error.to_string())?;
+    let evidence = untouched_base_evidence(
+        BaseRecheck {
+            host,
+            workspace,
+            head,
+            base: base.trim(),
+            tip: tip.trim(),
+            base_branch: branch,
+        },
         job,
         paths,
     )?;
@@ -194,6 +248,7 @@ pub(super) fn watcher_suspicion<H: RuntimeHost + ?Sized>(
 /// a citation outside the checkout that happens to match one only delays a
 /// repair until the base's fresh run decides.
 fn repository_citations(
+    process_env: &orbit_common::Env,
     workspace: &Path,
     head: &str,
     log: &str,
@@ -203,6 +258,7 @@ fn repository_citations(
         return Ok(BTreeSet::new());
     }
     let blobs = git_output_paths(
+        process_env,
         workspace,
         &["ls-tree", "-r", "-z", "--name-only", "--full-tree", head],
     )
@@ -226,37 +282,36 @@ fn repository_citations(
 /// Whether a matching base check passes. A pass alone only authorizes one
 /// unchanged-head pull-request rerun; only a repeated signature on that
 /// rerun can attribute the failure to the candidate.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "an untouched failure compares head, base and tip with the job log before any rerun"
-)]
-pub(super) fn stale_untouched_failure<H: RuntimeHost + ?Sized>(
-    host: &H,
-    workspace: &Path,
-    head: &str,
-    base: &str,
-    tip: &str,
-    base_branch: &str,
+pub(super) fn stale_untouched_failure<
+    H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
+    recheck: BaseRecheck<'_, H>,
     job: &CiCommitJobEvidence,
     log: &str,
 ) -> Result<UntouchedBaseEvidence, String> {
-    let paths = repository_citations(workspace, head, log)?;
-    untouched_base_evidence(host, workspace, head, base, tip, base_branch, job, paths)
+    let paths = repository_citations(
+        &recheck.host.process_env(),
+        recheck.workspace,
+        recheck.head,
+        log,
+    )?;
+    untouched_base_evidence(recheck, job, paths)
 }
 
 /// Whether `log` cites only repository files the candidate did not change
 /// from `base` to `head`: the precondition for a base-suspect failure.
 pub(super) fn is_untouched_failure(
+    process_env: &orbit_common::Env,
     workspace: &Path,
     head: &str,
     base: &str,
     log: &str,
 ) -> Result<bool, String> {
-    let paths = repository_citations(workspace, head, log)?;
+    let paths = repository_citations(process_env, workspace, head, log)?;
     if paths.is_empty() {
         return Ok(false);
     }
-    let changed = annotations::candidate_changed_paths(workspace, base, head)?;
+    let changed = annotations::candidate_changed_paths(process_env, workspace, base, head)?;
     Ok(paths.is_disjoint(&changed))
 }
 
@@ -274,24 +329,23 @@ pub(super) fn started_after_completion(
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "base evidence takes the cited paths plus head, base, tip and the job that failed"
-)]
-fn untouched_base_evidence<H: RuntimeHost + ?Sized>(
-    host: &H,
-    workspace: &Path,
-    head: &str,
-    base: &str,
-    tip: &str,
-    base_branch: &str,
+fn untouched_base_evidence<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
+    recheck: BaseRecheck<'_, H>,
     job: &CiCommitJobEvidence,
     paths: BTreeSet<String>,
 ) -> Result<UntouchedBaseEvidence, String> {
+    let BaseRecheck {
+        host,
+        workspace,
+        head,
+        base,
+        tip,
+        base_branch,
+    } = recheck;
     if paths.is_empty() {
         return Ok(UntouchedBaseEvidence::Unrelated);
     }
-    let changed = annotations::candidate_changed_paths(workspace, base, head)?;
+    let changed = annotations::candidate_changed_paths(&host.process_env(), workspace, base, head)?;
     if !paths.is_disjoint(&changed) {
         return Ok(UntouchedBaseEvidence::Unrelated);
     }
@@ -356,7 +410,7 @@ pub(super) fn is_verified_pull_request_job(
 /// recognize the same evidence as an in-process rerun; a durable
 /// `ci_check_rerun` note written before PR identity was recorded still
 /// qualifies when the current job itself carries that identity.
-pub(super) fn has_matching_candidate_rerun<H: RuntimeHost + ?Sized>(
+pub(super) fn has_matching_candidate_rerun<H: RunLifecycle + ?Sized>(
     host: &H,
     tasks: &[String],
     head: &str,
@@ -510,14 +564,6 @@ pub(super) fn has_matching_candidate_rerun<H: RuntimeHost + ?Sized>(
     false
 }
 
-/// The earlier failed attempt a rerun receipt or base-suspect note records.
-struct PriorFailure {
-    head: Option<String>,
-    run: Option<u64>,
-    completed: Option<chrono::DateTime<chrono::FixedOffset>>,
-    attempt: Option<u64>,
-}
-
 /// Whether a note names PR numbers and none of them is `pr_number`.
 fn names_other_pull_request(noted: impl Iterator<Item = u64>, pr_number: Option<u64>) -> bool {
     let noted = noted.collect::<Vec<_>>();
@@ -527,7 +573,7 @@ fn names_other_pull_request(noted: impl Iterator<Item = u64>, pr_number: Option<
 /// Surface the base-wide suspicion once per owning task and exact failure,
 /// keyed by head, check and signature, even when the base advances.
 /// This spends no repair reservation.
-pub(super) fn record_base_suspect<H: RuntimeHost + ?Sized>(
+pub(super) fn record_base_suspect<H: RunLifecycle + ReviewGate + ?Sized>(
     host: &H,
     tasks: &[String],
     evidence: &CiBaseSuspectRecord,
@@ -569,22 +615,11 @@ pub(super) fn record_base_suspect<H: RuntimeHost + ?Sized>(
     Ok(())
 }
 
-/// [ORB-25926] A same-check base-branch pass that proves a base-suspect
-/// failure's base innocent.
-pub(super) struct GreenBaseProof {
-    /// The push run whose same check passed.
-    pub(super) run_id: Option<u64>,
-    /// The base-branch commit that run tested; it contains the candidate's base.
-    pub(super) base_sha: String,
-    /// The base-branch tip read for a same-check failure.
-    pub(super) tip: String,
-}
-
 /// Whether `check` passed on a base-branch push run at a commit from `base`
 /// through `tip`, with no same-check failure on that commit or on `tip`.
 /// `Ok(None)` is an unproven base: no such pass, or a red tip. A read the
 /// provider refused is an `Err`, and proves nothing either.
-pub(super) fn green_base_proof<H: RuntimeHost + ?Sized>(
+pub(super) fn green_base_proof<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     base: &str,

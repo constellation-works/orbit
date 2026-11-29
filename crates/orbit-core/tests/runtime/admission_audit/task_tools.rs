@@ -1,10 +1,3 @@
-use orbit_engine::RuntimeHost;
-use orbit_types::task::TaskStatus;
-use orbit_types::tool::ToolSessionContext;
-use serde_json::json;
-
-use crate::admission_audit::tool_support::{create_task, test_runtime};
-
 /// End-to-end coverage for the artifact read surface: attach through the
 /// canonical put tool, list compact metadata, then retrieve the payload.
 mod artifact_get {
@@ -14,7 +7,7 @@ mod artifact_get {
     use serde_json::{Value, json};
 
     use crate::admission_audit::tool_support::{create_task, run_tool_as_operator, test_runtime};
-    use orbit_core::OrbitRuntime;
+    use orbit_core::runtime::OrbitRuntime;
 
     fn attach(runtime: &OrbitRuntime, task_id: &str, path: &str, content: Vec<u8>) {
         let source = runtime.paths().repo_root.join(format!(
@@ -119,6 +112,14 @@ mod artifact_get {
     }
 }
 
+use orbit_engine::HostEnvironment;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::TaskStatus;
+use orbit_types::tool::ToolSessionContext;
+use serde_json::json;
+
+use crate::admission_audit::tool_support::{create_task, test_runtime};
+
 fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution() {
     use orbit_tools::ToolContext;
     use orbit_types::tool::{McpCapability, McpTransport};
@@ -146,7 +147,7 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
         caller_machine_name: Some("untrusted-caller-host".into()),
         ..Default::default()
     };
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             json!({
@@ -172,7 +173,7 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
         caller_machine_id: Some("untrusted-caller-box".into()),
         ..Default::default()
     };
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             json!({
@@ -199,7 +200,7 @@ fn task_artifacts_retain_trusted_local_provenance_and_reject_ssh_mcp_attribution
         caller_machine_name: Some("remote-spoke-host".into()),
         ..Default::default()
     };
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             json!({
@@ -384,7 +385,7 @@ fn artifact_put_refuses_malformed_coverage_evidence_with_the_parse_error() {
 }
 
 fn seed_open_delivery_batch_attempt(
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     machine_id: &str,
     task_id: &str,
 ) -> orbit_types::workflow::automation::BatchAttempt {
@@ -468,11 +469,15 @@ fn seed_open_delivery_batch_attempt(
     admitted.pending_commits = vec!["c1".into()];
     admitted.pending = vec![delivery];
     admitted.active = Some(attempt.clone());
-    let store = runtime.automation_store().expect("automation store");
-    assert!(store.automation_initialize(&baseline).expect("init state"));
+    let store = runtime.sqlite_store().expect("automation store");
     assert!(
         store
-            .automation_commit(&baseline, &admitted, None)
+            .write(|tx| orbit_automation::checkpoint::initialize(tx, &baseline))
+            .expect("init state")
+    );
+    assert!(
+        store
+            .write(|tx| orbit_automation::checkpoint::commit_state(tx, &baseline, &admitted, None))
             .expect("admit attempt")
     );
     attempt
@@ -501,8 +506,8 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
     );
     let attempt = seed_open_delivery_batch_attempt(&runtime, machine_id, &task.id);
 
-    let own_run = RuntimeHost::insert_job_run(
-        &runtime,
+    let own_run = RunLifecycle::insert_job_run(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         "task_local_pipeline",
         1,
         chrono::Utc::now(),
@@ -510,8 +515,8 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         None,
     )
     .expect("insert own run");
-    let other_run = RuntimeHost::insert_job_run(
-        &runtime,
+    let other_run = RunLifecycle::insert_job_run(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         "task_local_pipeline",
         1,
         chrono::Utc::now(),
@@ -519,8 +524,8 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
         None,
     )
     .expect("insert other run");
-    RuntimeHost::apply_task_automation_update(
-        &runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &task.id,
         TaskAutomationUpdate {
             job_run_id: Some(own_run.run_id.clone()),
@@ -571,7 +576,7 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
     );
 
     // 2. A different Orbit run is also refused.
-    let other_err = runtime
+    let other_err = orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             put_input.clone(),
@@ -606,7 +611,7 @@ fn delivery_coverage_write_refuses_outside_own_orbit_run_and_accepts_own_run() {
     );
 
     // 3. The task's own Orbit run succeeds and records the evidence authority.
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .run_tool_with_context(
             "orbit.task.artifact.put",
             put_input,

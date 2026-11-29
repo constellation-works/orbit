@@ -22,36 +22,42 @@ VCS = "crates/orbit-engine/src/executor/automation/vcs"
 
 # Directories the architecture scan walks, even in a small manifest fixture.
 SCAN_DIRECTORIES = (
-    f"{CORE_APPLICATION}/agents",
-    f"{CORE_APPLICATION}/experiment",
+    "crates/orbit-core/src/app/agent",
+    "crates/orbit-core/src/app/experiment",
+    "crates/orbit-core/src/app/review/gate",
     f"{CORE_APPLICATION}/contracts",
     f"{CORE_APPLICATION}/task",
     f"{CORE_APPLICATION}/job",
     f"{CORE_APPLICATION}/job/run",
-    f"{CORE_APPLICATION}/automation",
-    f"{CORE_APPLICATION}/auto_tasks",
-    f"{CORE_APPLICATION}/review",
-    f"{CORE_APPLICATION}/distributed",
-    f"{CORE_APPLICATION}/pull_drain",
-    f"{CORE_APPLICATION}/admission",
-    f"{CORE_APPLICATION}/workspace_auto",
-    f"{CORE_APPLICATION}/backlog_forecast",
-    f"{CORE_APPLICATION}/codebase",
-    f"{CORE_APPLICATION}/resident",
-    f"{CORE_APPLICATION}/search",
-    f"{CORE_APPLICATION}/sweep_filing",
-    f"{CORE_APPLICATION}/notice",
-    f"{CORE_APPLICATION}/evolution",
-    f"{CORE_APPLICATION}/landing",
-    f"{CORE_APPLICATION}/routines",
+    "crates/orbit-core/src/app/auto_task",
+    "crates/orbit-core/src/app/automation",
+    "crates/orbit-core/src/unit/distributed",
+    "crates/orbit-core/src/unit/pull_drain",
+    "crates/orbit-core/src/unit/admission",
+    "crates/orbit-core/src/unit/workspace_auto",
+    "crates/orbit-core/src/unit/backlog_forecast",
+    "crates/orbit-core/src/app/codebase",
+    "crates/orbit-core/src/app/resident",
+    "crates/orbit-core/src/app/gc",
+    "crates/orbit-core/src/unit/landing",
+    "crates/orbit-core/src/unit/managed_asset",
+    "crates/orbit-core/src/unit/sweep_filing",
+    "crates/orbit-core/src/app/routine",
     f"{CORE_APPLICATION}/job/pipeline",
+    "crates/orbit-core/src/app/notice",
+    "crates/orbit-core/src/app/search",
+    "crates/orbit-core/src/app/evolution",
+    "crates/orbit-core/src/app/crew_memory",
     "crates/orbit-core/src/composition",
     "crates/orbit-core/src/runtime",
     "crates/orbit-core/src/adapter",
     "crates/orbit-core/src/bootstrap",
     "crates/orbit-runtime/src",
+    "crates/orbit-runtime/src/base",
+    "crates/orbit-runtime/src/stored",
+    "crates/orbit-runtime/src/host",
     "crates/orbit-automation/src",
-    "crates/orbit-store/src/contracts",
+    "crates/orbit-store/src/contract",
     "crates/orbit-store/src/driver/file",
     "crates/orbit-store/src/driver/sqlite",
     "crates/orbit-store/src/fs",
@@ -71,17 +77,16 @@ SCAN_DIRECTORIES = (
     "crates/orbit-engine/src/activity_job/job_executor",
 )
 
-# Single-file modules scanned directly. tag_instructions and agent_corpus are
+# Single-file modules scanned directly. tag_instructions is
 # named without the .rs suffix in the upper-module list [ORB-23019].
 SCAN_FILES = (
     f"{CORE_APPLICATION}/tag_instructions.rs",
-    f"{CORE_APPLICATION}/agent_corpus.rs",
     # The vcs conventions guard scans these engine files directly [ORB-24097].
     f"{VCS}/conventions.rs",
     f"{VCS}/handoff.rs",
     f"{VCS}/commit/actions.rs",
     f"{VCS}/commit/summary.rs",
-    f"{VCS}/commit/already_resolved.rs",
+    f"{VCS}/commit/already/resolved.rs",
     f"{VCS}/push.rs",
     f"{VCS}/claim/published.rs",
     "crates/orbit-engine/src/context/dispatch_contract.rs",
@@ -91,22 +96,21 @@ SCAN_FILES = (
 )
 
 CONFIG_FILES = (
-    "aliases.rs", "seeding.rs", "config_document.rs", "plugin_enablement.rs",
-    "unknown.rs", "config_io.rs", "crew_defaults.rs", "resolved/compatibility.rs",
+    "alias.rs", "seeding.rs", "document/paths.rs", "plugin_enablement.rs",
+    "unknown.rs", "document/io.rs", "crew_defaults.rs", "resolved/compatibility.rs",
 )
 CONFIG_DIRECTORIES = ("crew", "operation", "provider_limit", "layering", "registry")
 
 # The orbit-web module-direction scan [ORB-25492].
 WEB_DIRECTORIES = ("state", "lease")
 WEB_FILES = (
-    "why_stuck.rs", "projections.rs", "connect.rs", "host_tunnels.rs",
-    "health.rs", "assets.rs", "run_failure.rs", "shutdown.rs",
-    "runtime_memo.rs",
+    "projections.rs", "connect.rs", "host_tunnels.rs", "health.rs",
+    "assets.rs", "shutdown.rs", "runtime_memo.rs",
 )
 
-# The orbit-tools module-direction scan [ORB-26098]: `builtin` is the mandatory
-# root (the guard fails closed without it); crate-root modules are enumerated.
-TOOLS_DIRECTORIES = ("builtin",)
+# The orbit-tools guard enumerates consumers of builtin and checks mcp and
+# plugin for registry edges. All three roots are mandatory.
+TOOLS_DIRECTORIES = ("builtin", "mcp", "plugin")
 
 
 def _touch(path: Path) -> None:

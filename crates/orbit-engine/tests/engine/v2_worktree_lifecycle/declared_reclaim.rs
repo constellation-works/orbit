@@ -1,6 +1,7 @@
 //! Reclaim through the shipped deterministic boundary and resume through a fake CLI.
 
 use super::*;
+use orbit_engine::HostEnvironment;
 use std::os::unix::fs::symlink;
 
 fn sweep_reclaims_declared_paths_in_kept_worktrees_and_preserves_candidates() {
@@ -445,8 +446,12 @@ fn host_validation_output_is_reclaimed_only_for_terminal_inactive_attributed_che
                         let script = "mkdir -p \"$BUILD_OUTPUT_DIR/debug\" && printf 'host build' > \"$BUILD_OUTPUT_DIR/debug/output\"\n";
                         let commit = commit_file(&author, "host-build.sh", script);
                         detach(&author);
-                        let candidate =
-                            orbit_engine::review_gate::revision(&fixture.repo, &commit).unwrap();
+                        let candidate = orbit_engine::review_gate::revision(
+                            &orbit_common::Env::capture(),
+                            &fixture.repo,
+                            &commit,
+                        )
+                        .unwrap();
                         let command = orbit_types::workflow::HostSandboxCommand::admit(
                             "sh host-build.sh",
                             &["sh host-build.sh".to_string()],
@@ -489,6 +494,7 @@ fn host_validation_output_is_reclaimed_only_for_terminal_inactive_attributed_che
                         attach(&checkout, BASE);
                         let source = checkout.canonicalize().unwrap();
                         let lease = orbit_engine::review_gate::lease_scratch_host_target(
+                            &orbit_common::Env::capture(),
                             &checkout,
                             orbit_engine::review_gate::ScratchHostTarget::Recovery,
                         )
@@ -806,6 +812,7 @@ fn a_reclaimed_candidate_resumes_rebuilds_with_a_fake_agent_and_completes() {
         || {
             let preserved = PreservedCandidate::new("feature.txt", "feature\n");
             let paths = orbit_engine::run_worktree_paths(
+                &orbit_common::Env::capture(),
                 &preserved.fixture.repo,
                 &preserved.host.runs.lock().unwrap()[0],
             )

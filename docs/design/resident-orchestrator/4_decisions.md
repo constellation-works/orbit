@@ -1,15 +1,16 @@
 ---
 title: Resident Orchestrator — Decisions
 owner: claude
-last_updated: 2026-11-22
-last_validated: 2026-11-02
+created_date: 2026-07-17
+updated_date: 2026-11-27
+last_validated: 2026-11-27
 status: Draft
 feature: resident-orchestrator
 doc_role: decisions
 type: design
 summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, and bounds review-only recovery under `recover`"
 tags: [resident-orchestrator]
-paths: ["crates/orbit-core/src/application/resident/**", "crates/orbit-core/assets/jobs/**"]
+paths: ["crates/orbit-core/src/app/resident/**", "crates/orbit-core/assets/jobs/**"]
 related_features: [distributed-drain, routines, activity-job, human-decision-channel, fleet-notices]
 related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834]
 ---
@@ -244,7 +245,7 @@ of 2026-11-20 (the chief's ruling on on-call [ORB-25951]); not Daniel's own appr
 
 **Code anchors:** `crates/orbit-runtime/src/authorization.rs` `RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS`;
 `crates/orbit-tools/src/builtin/orbit/task/operation.rs` `TaskVerb::preempt`;
-`crates/orbit-core/src/adapter/tool_host/task/operation.rs` `dispatch`
+`crates/orbit-core/src/app/task/operation.rs` `dispatch`
 
 ### Context
 
@@ -309,11 +310,11 @@ the ability to discard a candidate through requeue.
 ## Live resident cycles read drain status without operator capability
 
 **Recorded:** 2026-11-22 · [ORB-26832] · Approved by Daniel in the chief's chat
-(2026-11-22, `ORB-26762` follow-up)
+(2026-11-22, [ORB-26762] follow-up)
 
 **Code anchors:** `crates/orbit-runtime/src/tool_exec.rs` `RuntimeKernel::authorize_registered_tool`;
 `crates/orbit-tools/src/builtin/orbit/workflow.rs` `WorkflowVerb::preempt`;
-`crates/orbit-core/src/application/resident/guard.rs` `OrbitRuntime::resident_cycle_drain_status_allowed`;
+`crates/orbit-core/src/app/resident/guard.rs` `resident_cycle_drain_status_allowed`;
 `crates/orbit-core/src/adapter/tool_host/resident_guard.rs` `resident_guard_class`
 
 ### Context
@@ -359,12 +360,12 @@ operator requirement (`capability_denied`).
 ## Resident cycles update friction records without a right, without re-homing
 
 **Recorded:** 2026-11-22 · [ORB-26833] · Requested by Daniel in the chief's chat
-(2026-11-22, `ORB-26762` follow-up); re-homing refusal decided by the formation
+(2026-11-22, [ORB-26762] follow-up); re-homing refusal decided by the formation
 chief (2026-11-22)
 
 **Code anchors:** `crates/orbit-core/assets/activities/resident_cycle.yaml` `tool_disallow_list`;
 `crates/orbit-core/src/adapter/tool_host/resident_guard.rs` `resident_guard_class`;
-`crates/orbit-core/src/application/resident/guard.rs` `OrbitRuntime::check_resident_cycle_grant_for`
+`crates/orbit-core/src/app/resident/guard.rs` `check_resident_cycle_grant_for`
 
 ### Context
 
@@ -412,7 +413,7 @@ ledger row there.
 ## Refresh merges base into the PR head without re-review
 
 **Recorded:** 2026-11-22 · [ORB-26834] · Requested by Daniel in the chief's chat
-(2026-11-22, `ORB-26762` follow-up); merge-commit and review-carry-over rules
+(2026-11-22, [ORB-26762] follow-up); merge-commit and review-carry-over rules
 decided by the formation chief on Daniel's request (2026-11-22)
 
 **Code anchors:** `crates/orbit-types/src/workflow/resident/mandate.rs` `ResidentRight::Refresh`;
@@ -420,7 +421,7 @@ decided by the formation chief on Daniel's request (2026-11-22)
 `crates/orbit-core/src/adapter/tool_host/resident_guard.rs` `resident_guard_class`;
 `crates/orbit-core/src/application/task/external_merge/refresh.rs` `OrbitRuntime::refresh_task_pull_request`;
 `crates/orbit-engine/src/executor/automation/vcs/checks/base_update.rs` `verify_refreshed_head_from_base`;
-`crates/orbit-core/src/application/review/task_port.rs` `OrbitRuntime::handoff_landing_review_ready`;
+`crates/orbit-core/src/app/review/task_port.rs` `TaskPort::handoff_landing_review_ready`;
 `crates/orbit-core/src/application/task/external_merge/land.rs` `OrbitRuntime::merge_delivery_pull_request`
 
 ### Context
@@ -475,22 +476,37 @@ the run's broker with the host's credentials like `land`:
   first-parent merge chain in the owner's Git object store whenever the PR head
   moved past the reviewed commit.
 
-## Task References
+## Held proposals require a separate resident promotion grant
 
-- [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
-- [ORB-25959] — let resident cycles with `dispatch` re-pilot and requeue
-- [ORB-26184] — refuse resident cycles' candidate discards during requeue
-- [ORB-26832] — admit `orbit.workflow.auto` `status` reads for live resident cycles without operator capability
-- [ORB-26833] — let resident cycles update friction records in covered workspaces without a right and without re-homing
-- [ORB-26834] — add the `refresh` right to merge base into a held or review delivery pull request head and re-run required checks without re-review
-- [ORB-25951] — on-call whose chief ruling delegated and conditioned that change
-- [ORB-12488] — removed the epic pipeline and the earlier resident-orchestrator folder
-- [ORB-10815] — revised the earlier design to v2: epic-owned worktree and windowed drain
-- [ORB-10776] — moved the earlier design's fire clock outside Orbit and added its session log
+**Recorded:** 2026-11-23 · [ORB-27598] · Approved by Daniel on 2026-11-23; the assignment's approval comment
+records his direction to implement the per-mandate right.
 
-> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
+A live resident cycle can use `promote_held` to move a `no-auto-approve`
+proposal to backlog when its latest pilot is current and clean. Eligible
+proposals are bugs, refactors and chores. The `breaking-change`, `design`
+and `no-drain` tags exclude a proposal. The update checks the proposal and
+pilot under the task write lock and records the assessment and cycle grant
+in a task comment with the approval.
+
+The grant applies to eligible proposals in the mandate's own workspace,
+including proposals filed by someone else. Ordinary resident promotion,
+drain approval and human approval keep their existing authority.
+
+One alternative was to limit the grant to proposals filed by the mandate
+within its window. Another was to raise a human decision on each proposal.
+The approved option gives the operator control at the mandate level and
+uses the current pilot to bound each approval.
+
+Cost: Every use needs a reusable pilot receipt and a separate grant.
+Proposals with stale or warning assessments wait for a fresh pilot or
+human approval.
+
+**Code anchors:** `crates/orbit-core/src/application/task/pilot/promotion.rs::resident_promotion_assessment`,
+`crates/orbit-core/src/app/resident/guard.rs::resident_task_update_audit`.
 
 ## Residents may start review-only delivery recovery under recover
+
+**Recorded:** 2026-11-23 · [ORB-26835]
 
 ### Context
 
@@ -502,10 +518,13 @@ to a later dispatch.
 
 Add `recover` for `orbit.task.recover` action `resume_delivery`. The authenticated
 cycle broker records the action and starts the source-repair pipeline for a blocked
-task's stopped failed or held publication in a covered local workspace. The leaf
-continues the authenticated candidate on the current base, validates it, and sends it
-through fresh review. Landing still requires `merge` and the current head's evidence
-and required checks.
+task's stopped failed or held publication in a covered local workspace with
+before-PR or before-landing review policy. The leaf continues the authenticated
+candidate on the current base, makes its source changes and submits it through the
+normal PR pipeline with review as the completion target. Fresh validation and review
+run where their normal gates apply; light-delivery exemptions may make either gate
+not applicable. Landing still requires a separate `merge` action and applicable
+landing checks.
 
 The operator retains decision answers, live-claim recovery, review resets and
 reconciliation, handoff retry and revocation, and general source-repair submission
@@ -523,4 +542,46 @@ source-repair and review budgets also apply.
 - Cost: stopped owner-local published candidates only. Cases requiring more time or
   authority remain visible to the operator with the preserved candidate intact.
 
-**Provenance:** ORB-26835.
+## Recover also repairs a review delivery whose pull request conflicts
+
+**Recorded:** 2026-11-28 · [ORB-29981]
+
+### Context
+
+A completion that finds its pull request in conflict with its base stops held and
+leaves the task in `review`. `resume_delivery` admitted only blocked tasks, so a
+resident with `recover` was refused, `refresh` refuses any conflict, and the
+delivery waited for an operator although waiting never clears a conflict.
+
+### Decision
+
+`resume_delivery` also admits a task in `review` when the forge reports the stopped
+run's published pull request conflicting with its base on exactly the authenticated
+published head. Everything else in the decision above still applies: the same
+leaf, fresh validation and review where their gates apply, before-PR or
+before-landing review policy, and the rolling 24-hour resident reservation. A
+review task whose pull request does not conflict, whose head moved, that is tagged
+`security` or `security-review`, or that already holds a resident reservation is
+refused with nothing written.
+
+- Cost: one more review-state stop leaves the operator queue. Review-state stops
+  for any other reason still need the operator.
+
+## Task References
+
+- [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
+- [ORB-25959] — let resident cycles with `dispatch` re-pilot and requeue
+- [ORB-26184] — refuse resident cycles' candidate discards during requeue
+- [ORB-26762] — overnight mandate whose follow-ups motivated drain status, friction updates and PR refresh
+- [ORB-26832] — admit `orbit.workflow.auto` `status` reads for live resident cycles without operator capability
+- [ORB-26833] — let resident cycles update friction records in covered workspaces without a right and without re-homing
+- [ORB-26834] — add the `refresh` right to merge base into a held or review delivery pull request head and re-run required checks without re-review
+- [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery
+- [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
+- [ORB-27598] — add the `promote_held` right for eligible `no-auto-approve` proposals with a clean pilot
+- [ORB-25951] — on-call whose chief ruling delegated and conditioned that change
+- [ORB-12488] — removed the epic pipeline and the earlier resident-orchestrator folder
+- [ORB-10815] — revised the earlier design to v2: epic-owned worktree and windowed drain
+- [ORB-10776] — moved the earlier design's fire clock outside Orbit and added its session log
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

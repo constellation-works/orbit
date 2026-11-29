@@ -1,10 +1,10 @@
-use std::fs;
-
 use chrono::{DateTime, Duration, Utc};
-use orbit_core::{JobRun, JobRunState, OrbitRuntime};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_types::workflow::{JobRun, JobRunState};
 use orbit_types::workflow::{PipelineState, RunRootCause};
 use orbit_types::workspace::WorkspaceCheckout;
 use serde_json::{Value, json};
+use std::fs;
 
 use super::support::{Fixture, isolated, json_ok};
 
@@ -28,12 +28,9 @@ fn add_workspace(fixture: &Fixture) -> OrbitRuntime {
     registry.workspaces.push(workspace.clone());
     registry.checkouts.push(checkout.clone());
     orbit_registry::workspace_registry::save_registry_to(&registry, &path).unwrap();
-    orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_registered_checkout(
-        &fixture.global,
-        &workspace,
-        &checkout,
-    )
-    .unwrap()
+    orbit_cmd::test_support::open_registered_checkout(&fixture.global, &workspace, &checkout)
+        .map(orbit_core::composition::Opening::into_runtime)
+        .unwrap()
 }
 
 fn seed_run(runtime: &OrbitRuntime, id: &str, state: JobRunState) {
@@ -67,7 +64,7 @@ fn seed_job_run(runtime: &OrbitRuntime, id: &str, job_id: &str, state: JobRunSta
     runtime
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&workspace_id, &run, None)
+        .write(|tx| tx.job_run().put(&workspace_id, &run, None))
         .unwrap();
 }
 
@@ -82,7 +79,7 @@ fn set_created_at(runtime: &OrbitRuntime, id: &str, at: DateTime<Utc>) {
                     "UPDATE job_runs SET created_at = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
                     (at.to_rfc3339(), workspace_id.as_str(), id),
                 )
-                .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))
         })
         .unwrap();
 }
@@ -111,7 +108,7 @@ fn set_unknown_state(runtime: &OrbitRuntime, id: &str) {
                     "UPDATE job_runs SET state = ?1 WHERE workspace_id = ?2 AND run_id = ?3",
                     ("future_state", workspace_id.as_str(), id),
                 )
-                .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))
+                .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))
         })
         .unwrap();
 }

@@ -11,16 +11,13 @@ use std::time::{Duration as StdDuration, Instant};
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use orbit_config::AUTO_CONCURRENCY_HORIZON_CAP_MINUTES;
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::forecast::{
     AdmissionReservationRequest, ForecastDecision, HostLoadForecast,
 };
 use orbit_core::runtime::host_resource::profile::{ProfileLookup, ProfileSource};
 use orbit_store::Store;
-use orbit_store::contracts::{
-    AdmissionLoadQuery, AdmissionLoadStoreBackend, HostResourceMinute, NewAdmissionReservation,
-    ResourceUsageStoreBackend, RunResourceMinute,
-};
+use orbit_store::contract::{HostResourceMinute, NewAdmissionReservation, RunResourceMinute};
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -123,7 +120,7 @@ impl Fixture {
             steps: Vec::new(),
         };
         self.store
-            .upsert_job_run_for_workspace(workspace, &run, None)
+            .write(|tx| tx.job_run().put(workspace, &run, None))
             .unwrap();
         run.run_id
     }
@@ -140,22 +137,24 @@ impl Fixture {
         for (index, (cores, bytes)) in series.cpu_cores.iter().zip(series.memory_bytes).enumerate()
         {
             self.store
-                .record_run_resource_minute(&RunResourceMinute {
-                    workspace_id: workspace.to_string(),
-                    run_id: run_id.to_string(),
-                    minute_index: index as u32,
-                    minute_started_at: admitted + Duration::minutes(index as i64),
-                    task_id: task.to_string(),
-                    work_class: "change".to_string(),
-                    complexity: complexity.map(str::to_string),
-                    resumed: false,
-                    delivery_admitted_at: Some(admitted),
-                    cpu_cores: *cores,
-                    cpu_accounting: Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.into()),
-                    memory_bytes: *bytes,
-                    samples: 12,
-                    crew_model: None,
-                    orbit_version: None,
+                .write(|tx| {
+                    tx.resource_usage().put_run_minute(&RunResourceMinute {
+                        workspace_id: workspace.to_string(),
+                        run_id: run_id.to_string(),
+                        minute_index: index as u32,
+                        minute_started_at: admitted + Duration::minutes(index as i64),
+                        task_id: task.to_string(),
+                        work_class: "change".to_string(),
+                        complexity: complexity.map(str::to_string),
+                        resumed: false,
+                        delivery_admitted_at: Some(admitted),
+                        cpu_cores: *cores,
+                        cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
+                        memory_bytes: *bytes,
+                        samples: 12,
+                        crew_model: None,
+                        orbit_version: None,
+                    })
                 })
                 .unwrap();
         }
@@ -172,22 +171,24 @@ impl Fixture {
         sample: RunMinuteSample,
     ) {
         self.store
-            .record_run_resource_minute(&RunResourceMinute {
-                workspace_id: self.workspace.clone(),
-                run_id: run_id.to_string(),
-                minute_index: index,
-                minute_started_at: started,
-                task_id: task.to_string(),
-                work_class: "change".to_string(),
-                complexity: Some("medium".to_string()),
-                resumed: false,
-                delivery_admitted_at: Some(admitted),
-                cpu_cores: sample.cpu_cores,
-                cpu_accounting: Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.into()),
-                memory_bytes: sample.memory_bytes,
-                samples: sample.samples,
-                crew_model: None,
-                orbit_version: None,
+            .write(|tx| {
+                tx.resource_usage().put_run_minute(&RunResourceMinute {
+                    workspace_id: self.workspace.clone(),
+                    run_id: run_id.to_string(),
+                    minute_index: index,
+                    minute_started_at: started,
+                    task_id: task.to_string(),
+                    work_class: "change".to_string(),
+                    complexity: Some("medium".to_string()),
+                    resumed: false,
+                    delivery_admitted_at: Some(admitted),
+                    cpu_cores: sample.cpu_cores,
+                    cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
+                    memory_bytes: sample.memory_bytes,
+                    samples: sample.samples,
+                    crew_model: None,
+                    orbit_version: None,
+                })
             })
             .unwrap();
     }
@@ -195,14 +196,16 @@ impl Fixture {
     /// The host minute a worker recorded at `at`.
     fn host_minute(&self, at: DateTime<Utc>, cores: f64, bytes: u64) {
         self.store
-            .offer_host_resource_minute(&HostResourceMinute {
-                minute_at: at,
-                cpu_cores: cores,
-                cpu_count: 15,
-                memory_bytes: bytes,
-                memory_total_bytes: 32 * GIB,
-                samples: 12,
-                recorded_by_run_id: None,
+            .write(|tx| {
+                tx.resource_usage().put_host_minute(&HostResourceMinute {
+                    minute_at: at,
+                    cpu_cores: cores,
+                    cpu_count: 15,
+                    memory_bytes: bytes,
+                    memory_total_bytes: 32 * GIB,
+                    samples: 12,
+                    recorded_by_run_id: None,
+                })
             })
             .unwrap();
     }
@@ -845,23 +848,22 @@ fn every_call_reads_running_reservations_and_baseline_fresh() {
     // Another drain's own connection to the same database.
     let other = Store::open(&fixture.runtime.global_root().join("orbit.db")).unwrap();
     other
-        .admit_under_host_lock(
-            &AdmissionLoadQuery {
-                now,
-                delivery_jobs: &["task_pr_pipeline"],
-                reservations_expire_before: now - Duration::minutes(5),
-                resource_minutes_since: None,
-            },
-            &mut |_| {
-                Ok(vec![NewAdmissionReservation {
+        .write(|tx| {
+            let repo = tx.admission_load();
+            repo.delete_expired_reservations(now - Duration::minutes(5))?;
+            repo.delete_task_reservations(OTHER_WORKSPACE, "ORB-elsewhere")?;
+            repo.put_reservation(
+                &NewAdmissionReservation {
                     workspace_id: OTHER_WORKSPACE.to_string(),
                     task_id: "ORB-elsewhere".to_string(),
                     work_class: "change".to_string(),
                     complexity: Some("small".to_string()),
                     base_class: "change".to_string(),
-                }])
-            },
-        )
+                },
+                now,
+            )?;
+            Ok(())
+        })
         .unwrap();
     fixture.write_proc(10_000, 90_000, 10 * GIB);
 

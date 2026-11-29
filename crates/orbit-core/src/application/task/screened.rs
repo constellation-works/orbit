@@ -12,18 +12,19 @@ use orbit_common::OrbitError;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_types::task::{
     RegressionClassification, SeveritySource, Task, TaskRelation, TaskRelationType, TaskStatus,
-    backlog_footprint_warning, canonical_artifact_path,
+    backlog_footprint_warning, canonical_artifact_path, normalize_task_tags,
 };
 use orbit_types::workflow::automation::COVERAGE_ARTIFACT;
+use orbit_types::workflow::{RESIDENT_MANDATE_ARTIFACT, RESIDENT_TAG};
 
 use crate::OrbitRuntime;
-use crate::application::task::TaskAutomationPort;
+use crate::application::task::{TaskAutomationPort, TaskResidentPort};
 use crate::runtime::run_input::managed_run_context_run_id_from_env;
 
-use super::TaskRow;
 use super::human_format::human_task_format_warnings;
 use super::params::{TaskAddParams, TaskUpdateParams};
 use super::paths::{ContextCreationAuthorization, compute_task_add_warnings};
+use super::{ResidentMandateAttachment, TaskRow};
 
 /// How a surface's task write screens its `context_files`, and the managed
 /// run its caller is bound to.
@@ -50,8 +51,11 @@ impl TaskWriteScreen {
     /// A caller running in this process, bound to the managed run Orbit
     /// stamped into its environment when it spawned it (the same envelope
     /// `orbit tool run` trusts). Outside a managed run it is unbound.
-    pub fn from_process(allow_missing_context: bool) -> Self {
-        Self::bound(allow_missing_context, managed_run_context_run_id_from_env())
+    pub fn from_process(env: &orbit_common::Env, allow_missing_context: bool) -> Self {
+        Self::bound(
+            allow_missing_context,
+            managed_run_context_run_id_from_env(env),
+        )
     }
 
     /// A caller bound to `owner_run_id` by the tool host's dispatch.
@@ -82,6 +86,8 @@ pub struct ScreenedTaskWrite {
     /// task's owning run declared them from its worktree. Empty for every
     /// strict write and for an explicit `allow_missing_context`.
     pub context_files_unverified: Vec<String>,
+    /// Cycle-routine status for a written mandate, if any.
+    pub(crate) resident_mandate_attachment: Option<ResidentMandateAttachment>,
 }
 
 impl From<Task> for ScreenedTaskWrite {
@@ -92,6 +98,7 @@ impl From<Task> for ScreenedTaskWrite {
             row: None,
             warnings: Vec::new(),
             context_files_unverified: Vec::new(),
+            resident_mandate_attachment: None,
         }
     }
 }
@@ -105,6 +112,15 @@ pub enum TaskUpdateAuthority {
     /// A human overrides the table (`orbit task update --force`, the
     /// dashboard's `force`); the tool surface never offers it.
     Forced,
+}
+
+/// Who an update names as its writer: the agent and model, when known.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskUpdateIdentity {
+    /// The writing agent.
+    pub agent: Option<String>,
+    /// The writing model.
+    pub model: Option<String>,
 }
 
 impl OrbitRuntime {
@@ -155,6 +171,7 @@ impl OrbitRuntime {
         warnings.extend(parent_warning);
         warnings.extend(dependency_warnings);
         warnings.extend(compute_task_add_warnings(&requested_context_files, &task));
+        warnings.extend(self.missing_resident_mandate_warning(&task));
         // [ORB-15191] Filed straight into the backlog with no footprint, a
         // live drain admits it before a pilot can prepare one.
         warnings.extend(backlog_footprint_warning(&task));
@@ -166,6 +183,7 @@ impl OrbitRuntime {
             row: None,
             warnings,
             context_files_unverified: Vec::new(),
+            resident_mandate_attachment: None,
         })
     }
 
@@ -179,13 +197,42 @@ impl OrbitRuntime {
         agent: Option<String>,
         model: Option<String>,
     ) -> Result<ScreenedTaskWrite, OrbitError> {
+        self.update_task_screened_with_note(
+            id,
+            params,
+            screen,
+            authority,
+            TaskUpdateIdentity { agent, model },
+            None,
+        )
+    }
+
+    /// Update a task for an operator surface with an optional status-change note.
+    pub fn update_task_screened_with_note(
+        &self,
+        id: &str,
+        params: TaskUpdateParams,
+        screen: &TaskWriteScreen,
+        authority: TaskUpdateAuthority,
+        identity: TaskUpdateIdentity,
+        status_note: Option<String>,
+    ) -> Result<ScreenedTaskWrite, OrbitError> {
+        let TaskUpdateIdentity { agent, model } = identity;
         self.write_screened_update(id, params, screen, false, |params| match authority {
-            TaskUpdateAuthority::Lifecycle => {
-                self.update_task_with_identity_applied(id, params, agent, model)
-            }
-            TaskUpdateAuthority::Forced => {
-                self.force_update_task_with_identity_applied(id, params, agent, model)
-            }
+            TaskUpdateAuthority::Lifecycle => self.update_task_with_identity_and_note_applied(
+                id,
+                params,
+                agent,
+                model,
+                status_note,
+            ),
+            TaskUpdateAuthority::Forced => self.force_update_task_with_identity_and_note_applied(
+                id,
+                params,
+                agent,
+                model,
+                status_note,
+            ),
         })
     }
 
@@ -221,14 +268,16 @@ impl OrbitRuntime {
         self.write_screened_update(id, params, screen, true, |params| {
             self.start_task_with_identity_and_crew(
                 id,
-                note,
-                params.comment.clone(),
-                agent,
-                model,
-                params.crew.clone().flatten(),
-                params.plan.clone(),
-                params,
-                owner,
+                super::TaskStartRequest {
+                    note,
+                    comment: params.comment.clone(),
+                    agent,
+                    model,
+                    crew_override: params.crew.clone().flatten(),
+                    plan: params.plan.clone(),
+                    field_edits: params,
+                    artifact_owner: owner,
+                },
             )
             .map(|task| (task, None))
         })
@@ -250,6 +299,20 @@ impl OrbitRuntime {
     ) -> Result<ScreenedTaskWrite, OrbitError> {
         let warnings = self.approval_blocker_warnings(id)?;
         let task = self.approve_task_guarding_run_ownership(id, note, comment, agent, model)?;
+        Ok(Self::approval_write(task, warnings))
+    }
+
+    /// Dashboard approval preserves an open revision-bound decision.
+    pub fn approve_task_dashboard_screened(
+        &self,
+        id: &str,
+        note: Option<String>,
+        comment: Option<String>,
+        agent: Option<String>,
+        model: Option<String>,
+    ) -> Result<ScreenedTaskWrite, OrbitError> {
+        let warnings = self.approval_blocker_warnings(id)?;
+        let task = self.approve_task_for_dashboard(id, note, comment, agent, model)?;
         Ok(Self::approval_write(task, warnings))
     }
 
@@ -289,23 +352,51 @@ impl OrbitRuntime {
         let writes_coverage = params.upsert_artifacts.iter().any(|artifact| {
             canonical_artifact_path(&artifact.path).ok().as_deref() == Some(COVERAGE_ARTIFACT)
         });
+        let mandate_artifact = params.upsert_artifacts.iter().rev().find(|artifact| {
+            canonical_artifact_path(&artifact.path).ok().as_deref()
+                == Some(RESIDENT_MANDATE_ARTIFACT)
+        });
+        let attaches_mandate = mandate_artifact.is_some();
+        let mandate_crew = mandate_artifact.and_then(|artifact| {
+            crate::app::port::TaskResident(self).resident_crew_from_mandate(&artifact.content)
+        });
         let needs_prior_task = params.relations.is_some()
             || params.status == Some(TaskStatus::InProgress)
-            || writes_coverage;
+            || params.tags.is_some()
+            || writes_coverage
+            || mandate_crew.is_some();
         let stored = if needs_prior_task {
             Some(self.get_task(id)?)
         } else {
             None
         };
+        // Keep the crew change in the same write as the mandate artifact, for
+        // the tags the task holds after this write: a replacement tag list
+        // wins over the stored one.
+        let resident_after_write = match params.tags.clone() {
+            Some(tags) => normalize_task_tags(tags),
+            None => stored
+                .as_ref()
+                .map(|task| task.tags.clone())
+                .unwrap_or_default(),
+        }
+        .iter()
+        .any(|tag| tag == RESIDENT_TAG);
+        if let Some(crew) = mandate_crew
+            && resident_after_write
+        {
+            params.crew = Some(Some(crew));
+        }
         if let (Some(relations), Some(stored)) = (params.relations.as_mut(), stored.as_ref()) {
             self.admit_regression_sites(Some(relations), Some(&stored.relations))?;
         }
         if writes_coverage
             && let Some(stored) = stored.as_ref()
-            && self.has_open_delivery_batch_attempt(id)?
+            && crate::app::port::TaskAutomation(self).has_open_delivery_batch_attempt(id)?
         {
             let own_run = records_artifact_owner
-                && self.is_task_own_orbit_run(stored, screen.owner_run_id())?;
+                && crate::app::port::TaskAutomation(self)
+                    .is_task_own_orbit_run(stored, screen.owner_run_id())?;
             if !own_run {
                 let caller = match screen.owner_run_id() {
                     Some(run_id) => format!("run '{run_id}'"),
@@ -356,14 +447,21 @@ impl OrbitRuntime {
             && stored
                 .as_ref()
                 .is_some_and(|task| task.status != TaskStatus::InProgress);
-        let (task, row) = write(params)?;
+        let (mut task, mut row) = write(params)?;
+        if stored
+            .as_ref()
+            .is_some_and(|prior| !prior.tags.iter().any(|tag| tag == RESIDENT_TAG))
+        {
+            warnings.extend(self.missing_resident_mandate_warning(&task));
+        }
         if updates_readiness {
             warnings.extend(backlog_footprint_warning(&task));
         }
         if started_from_other_status
             && task.status == TaskStatus::InProgress
-            && !self.is_task_own_orbit_run(&task, screen.owner_run_id())?
-            && self.has_open_delivery_batch_attempt(id)?
+            && !crate::app::port::TaskAutomation(self)
+                .is_task_own_orbit_run(&task, screen.owner_run_id())?
+            && crate::app::port::TaskAutomation(self).has_open_delivery_batch_attempt(id)?
         {
             warnings.push(format!(
                 "task '{id}' owes a delivery batch attempt: `{COVERAGE_ARTIFACT}` is accepted \
@@ -372,11 +470,23 @@ impl OrbitRuntime {
                  drain needed)"
             ));
         }
+        let resident_mandate_attachment = attaches_mandate.then(|| {
+            let (activated, attachment) =
+                crate::app::port::TaskResident(self).apply_task_mandate_attachment(&task.id);
+            if let Some(activated) = activated {
+                task = activated;
+                // A row captured before activation no longer represents the task.
+                row = None;
+            }
+            warnings.extend(attachment.resident_task_warning(&task.id));
+            attachment
+        });
         Ok(ScreenedTaskWrite {
             task,
             row,
             warnings,
             context_files_unverified,
+            resident_mandate_attachment,
         })
     }
 
@@ -462,6 +572,29 @@ impl OrbitRuntime {
             row: None,
             warnings,
             context_files_unverified: Vec::new(),
+            resident_mandate_attachment: None,
+        }
+    }
+
+    fn missing_resident_mandate_warning(&self, task: &Task) -> Option<String> {
+        if !task.tags.iter().any(|tag| tag == RESIDENT_TAG) {
+            return None;
+        }
+        match crate::app::port::TaskResident(self).resident_mandate_error(&task.id) {
+            Ok(Some(reason)) => Some(format!(
+                "task '{}' has the `{RESIDENT_TAG}` tag without a valid `{RESIDENT_MANDATE_ARTIFACT}` \
+                 ({reason}); it is not a resident until its mandate is attached",
+                task.id
+            )),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(
+                    task_id = %task.id,
+                    %error,
+                    "failed to check resident mandate artifact for task write warning"
+                );
+                None
+            }
         }
     }
 }

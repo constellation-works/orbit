@@ -16,14 +16,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
-use orbit_store::contracts::FrictionLandingOutcome;
+use orbit_store::contract::FrictionLandingOutcome;
 use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{
     RESOLVES_TARGET_NOTE_PREFIX, ResolvesSideEffectRecord, ResolvesSideEffectState, Task,
     TaskHistoryEntry, TaskStatus, named_friction_targets, pending_resolves_entries,
     resolves_relation_targets,
 };
-use serde_json::Value;
+use orbit_types::workflow::RESIDENT_TAG;
+use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
 
 use super::{SYSTEM_ACTOR_LABEL, TaskCodebasePort, TaskNoticePort, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
@@ -62,15 +63,26 @@ impl OrbitRuntime {
     /// resolves nothing: without the landing evidence a target could only be
     /// dropped or resolved with less, and its committed pending entry keeps it.
     pub(crate) fn record_resolves_side_effects(&self, previous_status: TaskStatus, task: &Task) {
+        if task.tags.iter().any(|tag| tag == RESIDENT_TAG)
+            && matches!(
+                task.status,
+                TaskStatus::Review | TaskStatus::Done | TaskStatus::Archived | TaskStatus::Rejected
+            )
+        {
+            crate::app::port::TaskNotice(self)
+                .close_resident_status_line_for_ended_mandate(task.id.as_str());
+        }
         if task.status != TaskStatus::Done {
             return;
         }
         // Every writer of a transition into done runs these effects, so the
         // landing it names records its diff stats here too [ORB-18383].
-        self.record_landed_diff_stats_on_done(previous_status, task);
+        crate::app::port::TaskCodebase { rt: self }
+            .record_landed_diff_stats_on_done(previous_status, task);
         // ...and closes the fleet notices linked to the task.
         if previous_status != TaskStatus::Done {
-            self.close_linked_notices_for_done_transition(task.id.as_str());
+            crate::app::port::TaskNotice(self)
+                .close_linked_notices_for_done_transition(task.id.as_str());
         }
         let task_history = match self.resolves_task_history(&task.id) {
             Ok(history) => history,
@@ -159,6 +171,27 @@ impl OrbitRuntime {
         }
     }
 
+    /// Append system-authored side-effect bookkeeping to a task's history.
+    pub(crate) fn append_system_history(
+        &self,
+        task_id: &str,
+        history: Vec<TaskHistoryEntry>,
+    ) -> Result<(), OrbitError> {
+        self.stores()
+            .tasks()
+            .with_task_write_lock(task_id, &mut || {
+                self.stores().task_records().update(
+                    task_id,
+                    TaskRecordUpdateParams {
+                        actor: SYSTEM_ACTOR_LABEL.to_string(),
+                        append_history: history.clone(),
+                        ..Default::default()
+                    },
+                )?;
+                Ok(())
+            })
+    }
+
     fn resolves_task_history(&self, task_id: &str) -> Result<Vec<TaskHistoryEntry>, OrbitError> {
         #[cfg(test)]
         if FAIL_HISTORY_READ.with(|fail| fail.replace(false)) {
@@ -175,7 +208,7 @@ impl OrbitRuntime {
         targets: &[&'a str],
         landing: Option<&LandingResolution>,
     ) -> Vec<(&'a str, ResolvesSideEffectOutcome)> {
-        let frictions = match crate::runtime::friction::store_for(self) {
+        let frictions = match crate::runtime::stored::friction::store_for(self) {
             Ok(store) => store,
             // Without a store there is no per-relation verdict to give, so
             // report the failure once against each target.
@@ -223,27 +256,15 @@ impl OrbitRuntime {
             })
             .collect()
     }
+}
 
-    /// Append system-authored side-effect bookkeeping to a task's history.
-    pub(in crate::application) fn append_system_history(
-        &self,
-        task_id: &str,
-        history: Vec<TaskHistoryEntry>,
-    ) -> Result<(), OrbitError> {
-        self.stores()
-            .tasks()
-            .with_task_write_lock(task_id, &mut || {
-                self.stores().task_records().update(
-                    task_id,
-                    TaskRecordUpdateParams {
-                        actor: SYSTEM_ACTOR_LABEL.to_string(),
-                        append_history: history.clone(),
-                        ..Default::default()
-                    },
-                )?;
-                Ok(())
-            })
-    }
+/// How far an unfinished target got.
+#[derive(PartialEq)]
+enum UnfinishedResolve {
+    /// Committed with the transition; no attempt has been recorded.
+    Pending,
+    /// An attempt failed and its reason is on the task.
+    Failed,
 }
 
 /// Landing closes every explicitly named local friction. Scan description and
@@ -270,12 +291,11 @@ fn landing_resolution(history: &[TaskHistoryEntry]) -> Option<LandingResolution>
             pr_number: None,
         });
     }
-    if entry.event == "landing_completed" {
-        let value: Value = serde_json::from_str(note).ok()?;
-        let resolution = value.get("friction_resolution")?;
+    if entry.event == LANDING_COMPLETED_EVENT {
+        let resolution = LandingCompletedNote::from_history_entry(entry)?.friction_resolution?;
         return Some(LandingResolution {
-            commit: resolution.get("commit")?.as_str()?.to_string(),
-            pr_number: resolution.get("pr_number").and_then(Value::as_u64),
+            commit: resolution.commit,
+            pr_number: resolution.pr_number,
         });
     }
     let (pr_number, commit) = pull_request_delivery(note)?;
@@ -296,15 +316,6 @@ pub(crate) fn pull_request_delivery(note: &str) -> Option<(u64, &str)> {
         return None;
     }
     Some((pr.parse().ok()?, commit))
-}
-
-/// How far an unfinished target got.
-#[derive(PartialEq)]
-enum UnfinishedResolve {
-    /// Committed with the transition; no attempt has been recorded.
-    Pending,
-    /// An attempt failed and its reason is on the task.
-    Failed,
 }
 
 /// The commit a final recovery's completion note verified on its base, as

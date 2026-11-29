@@ -14,13 +14,14 @@
 // `payload.text` is the final answer.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orbit_core::OrbitRuntime;
-use orbit_engine::{
-    DispatchOutcome, RuntimeHost, V2AuditWriter, V2DispatchInput, dispatch_v2_activity,
-};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
+use orbit_engine::DispatchOutcome;
+use orbit_engine::V2AuditWriter;
+use orbit_engine::V2DispatchInput;
+use orbit_engine::dispatch_v2_activity;
 use orbit_types::identity::ReasoningEffort;
 use orbit_types::resource::{EXECUTOR_RESOURCE_SCHEMA_VERSION, ExecutorResource};
 use orbit_types::workflow::activity_job::{ActivityV2Spec, AgentLoopSpec, Provider};
@@ -44,42 +45,6 @@ const STATIC_ARGS: &[&str] = &[
     "--disable-reminders",
     "--no-session-log",
 ];
-
-/// Records argv, stdin, cwd, environment, and the prompt file (its bytes, path
-/// and mode) before running `body`.
-fn fake_muse(dir: &Path, body: &str) -> PathBuf {
-    let program = dir.join("muse");
-    let script = format!(
-        r#"#!/bin/sh
-out='{out}'
-: > "$out/argv.txt"
-for arg in "$@"; do printf '%s\n' "$arg" >> "$out/argv.txt"; done
-pwd > "$out/cwd.txt"
-env > "$out/env.txt"
-cat > "$out/stdin.txt"
-prompt=''
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = '--prompt-file' ]; then prompt="$2"; fi
-  shift
-done
-if [ -n "$prompt" ]; then
-  printf '%s' "$prompt" > "$out/prompt-path.txt"
-  cat "$prompt" > "$out/prompt.txt"
-  if stat -c %a "$prompt" > "$out/prompt-mode.txt" 2>/dev/null; then :; else stat -f %Lp "$prompt" > "$out/prompt-mode.txt"; fi
-fi
-{body}
-"#,
-        out = dir.display(),
-    );
-    std::fs::write(&program, script).expect("write fake muse");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod fake muse");
-    }
-    program
-}
 
 struct Harness {
     dir: tempfile::TempDir,
@@ -142,6 +107,42 @@ impl Harness {
     }
 }
 
+/// Records argv, stdin, cwd, environment, and the prompt file (its bytes, path
+/// and mode) before running `body`.
+fn fake_muse(dir: &Path, body: &str) -> PathBuf {
+    let program = dir.join("muse");
+    let script = format!(
+        r#"#!/bin/sh
+out='{out}'
+: > "$out/argv.txt"
+for arg in "$@"; do printf '%s\n' "$arg" >> "$out/argv.txt"; done
+pwd > "$out/cwd.txt"
+env > "$out/env.txt"
+cat > "$out/stdin.txt"
+prompt=''
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = '--prompt-file' ]; then prompt="$2"; fi
+  shift
+done
+if [ -n "$prompt" ]; then
+  printf '%s' "$prompt" > "$out/prompt-path.txt"
+  cat "$prompt" > "$out/prompt.txt"
+  if stat -c %a "$prompt" > "$out/prompt-mode.txt" 2>/dev/null; then :; else stat -f %Lp "$prompt" > "$out/prompt-mode.txt"; fi
+fi
+{body}
+"#,
+        out = dir.display(),
+    );
+    std::fs::write(&program, script).expect("write fake muse");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod fake muse");
+    }
+    program
+}
+
 fn muse_resource() -> ExecutorResource {
     serde_yaml::from_str(include_str!("../../assets/executors/muse.yaml"))
         .expect("parse embedded Muse executor")
@@ -195,7 +196,7 @@ fn try_dispatch_activity(
     let audit_dir = tempfile::tempdir().expect("audit tempdir");
     let audit = V2AuditWriter::with_disk_sinks(
         audit_dir.path(),
-        Arc::new(orbit_store::Store::open_in_memory().expect("audit store")),
+        orbit_store::Store::open_in_memory().expect("audit store"),
         "ws_test",
         "muse-fake",
         format!("muse:{MODEL}"),
@@ -212,7 +213,7 @@ fn try_dispatch_activity(
         }),
         audit,
         run_id: "muse-fake",
-        host: Some(&harness.runtime),
+        host: Some(&orbit_core::test_support::EngineHost::new(&harness.runtime)),
     })
     .map_err(|error| error.to_string())
 }
@@ -413,8 +414,7 @@ fn assert_muse_state_roots_are_granted(harness: &Harness, roots: [&Path; 2]) {
         &harness.dir.path().join("muse"),
         Some(sandbox_kind),
     );
-    let sandbox = harness
-        .runtime
+    let sandbox = orbit_core::test_support::EngineHost::new(&harness.runtime)
         .resolve_executor_sandbox("muse", None, Some(harness.dir.path()))
         .expect("resolve Muse sandbox")
         .expect("Muse sandbox is configured");
@@ -434,8 +434,12 @@ fn assert_muse_state_roots_are_granted(harness: &Harness, roots: [&Path; 2]) {
 
     #[cfg(target_os = "macos")]
     {
-        let profile = orbit_exec::compile_macos_sandbox_profile(&sandbox.fs_profile, "muse")
-            .expect("compile Muse sandbox profile");
+        let profile = orbit_exec::compile_macos_sandbox_profile(
+            &orbit_common::Env::capture(),
+            &sandbox.fs_profile,
+            "muse",
+        )
+        .expect("compile Muse sandbox profile");
         for root in roots {
             assert!(
                 profile.contains(&root.display().to_string()),

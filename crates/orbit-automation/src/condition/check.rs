@@ -6,14 +6,13 @@
 //! arithmetic and accessors, and comprehensions over lists. Every failure
 //! names its clause and the line and column inside the expression.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::sync::Arc;
-
 use cel::IdedExpr;
 use cel::common::ast::{Expr, SourceInfo};
 use cel::parser::Parser;
 use orbit_types::workflow::automation::{ConditionScope, ConditionTrigger};
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
 
 use super::ast::{
     conjuncts, count_nodes, line_column, path_of, string_list_literal, string_literal,
@@ -104,6 +103,13 @@ pub struct CheckedCondition {
     pub rearm: Option<CheckedExpression>,
     /// Task scope only; empty for workspace scope.
     pub prefilter: TaskPrefilter,
+    pub reads: ConditionReads,
+}
+
+/// A checked `when:` guard beside a typed trigger kind.
+#[derive(Debug, Clone)]
+pub struct CheckedGuard {
+    pub when: CheckedExpression,
     pub reads: ConditionReads,
 }
 
@@ -216,13 +222,6 @@ pub(crate) fn check_expression(
         ast,
         info: Arc::new(info),
     })
-}
-
-/// A checked `when:` guard beside a typed trigger kind.
-#[derive(Debug, Clone)]
-pub struct CheckedGuard {
-    pub when: CheckedExpression,
-    pub reads: ConditionReads,
 }
 
 /// Check a `when:` guard beside `cron`, `every_minutes`, `deliveries_landed`

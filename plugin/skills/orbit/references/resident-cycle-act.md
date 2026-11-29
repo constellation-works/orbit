@@ -16,7 +16,7 @@ owns the assignment's status: `in-progress` while the mandate is active, then
 `review` on a `handoff` checkpoint or a stop.
 
 The clock fires one bounded cycle when the mandate is due; each cycle reads its
-brief from Orbit, does one unit of coordination, and writes exactly one
+brief from Orbit, does one unit of coordination, and writes exactly one accepted
 checkpoint. The next cycle trusts checkpoints, task state, decision records
 and the action ledger — never a previous cycle's final message.
 
@@ -30,7 +30,9 @@ authority and hands you:
 - the mandate and the effective authority (including
   `observe_only` and why it was narrowed),
 - the latest checkpoint in full and up
-  to four earlier summaries (cycle, outcome and at most 600 characters of notes),
+  to four earlier summaries (cycle, outcome and at most 600 characters of notes), both
+  skipping heartbeat `unchanged` records, which hold scheduling state only, so the full
+  checkpoint can be older than the `latest_checkpoint` that `orbit resident show` reports,
 - open requests
   with their answers,
 - comments since the last cycle (relays arrive as
@@ -103,13 +105,22 @@ friction between workspaces stays with the operator and the curation pass.
 | Right | What it permits in the mandate's own workspace |
 |---|---|
 | `dispatch` | Start a leaf run with `orbit.workflow` action `ship`; move work to `in-progress` |
-| `promote` | Move a `proposed` task to `backlog`; file tasks directly in `backlog` |
+| `promote` | Move an ordinary proposal to `backlog` or file a task directly in `backlog` |
+| `promote_held` | Move an eligible `no-auto-approve` proposal to `backlog` with `orbit.task.update` and `status: "backlog"` |
 | `merge` | Land a reviewed delivery with `orbit.workflow` action `land`; move a task with no open pull request to `done` |
 | `refresh` | Bring a held or review delivery pull request head up to its base branch with `orbit.workflow` action `refresh` and re-run required checks (conflict-free merge commit only; lands nothing) |
-| `recover` | Start a review-only recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host |
+| `recover` | With before-PR or before-landing review policy, start a recovery leaf with `orbit.task.recover` action `resume_delivery` in any covered workspace on this host, for a blocked task or a review task whose pull request conflicts with its base; the leaf may edit the preserved candidate and submits it to the normal PR pipeline with review as the completion target; fresh validation and review run where their gates apply, subject to normal light-delivery exemptions; handoff remains at review; for a quota-held task already in review, resume the exact held run with the same action instead
+| `answer_triage` | Answer a final-recovery `block_triage` request with `orbit.decision.answer` (`id`, the recommended answer, optional `note`). Refused as `resident_answer_refused` if it has no answers, the request or any answer has risk outside routine or reversible, it asks for a human action, an answer archives, rejects or lands the task, or the chosen answer is not recommended; those stay with the operator. |
 | (none yet) | `plugin_upgrade` maps to no tool yet; never improvise an install |
 
-`orbit.attention` reads the runtime kinds (`run_failed`, `run_stuck`, `claim_stale`) and `host_unhealthy` for the covered workspaces while the cycle's grant is live; any other workspace still reports them as `capability` degraded.
+Held promotion requires a bug, refactor or chore with a current task-pilot
+assessment free of holds and warnings. The `breaking-change`, `design` and
+`no-drain` tags exclude a proposal. Orbit records the assessment and the
+cycle's grant in a task comment when it approves the proposal.
+
+`orbit.attention` reads the runtime kinds (`run_failed`, `run_stuck`, `claim_stale`,
+`delivery_stale_base`) and `host_unhealthy` for the covered workspaces while the cycle's grant is
+live; any other workspace still reports them as `capability` degraded.
 
 `orbit.workflow` action `auto` with `mode: "status"` reads drain readiness for the covered workspaces while the cycle is live, with or without any granted right, and refuses any other workspace as `resident_scope_refused`. Both are reads only: they grant no write, and drain controls (`start`, `stop`, `resize`) stay operator-only.
 
@@ -178,17 +189,39 @@ when only conflict-free base refresh merges follow the reviewed head, while
 To continue a blocked delivery with source changes, call `orbit.task.recover`
 action `resume_delivery` with `id`, `run_id`, `workspace` and `diagnosis`.
 Use the stopped failed or held run that preserved the published candidate.
-Describe the failure and the work still needed. The leaf continues the
-candidate on the current base, runs fresh validation and review, and stops at
-review. Landing requires `merge`.
+A task still in `review` qualifies only when that run's pull request conflicts
+with its base on the published head; the leaf gets the conflict to reconcile.
+Describe the failure and the work still needed. Recovery requires before-PR or
+before-landing review policy. The leaf continues the candidate on the current
+base and makes all source changes it needs (the cycle itself makes none). It
+submits the candidate to the normal PR pipeline with review as the completion
+target and stops at review. Fresh validation and review run where their normal
+gates apply; light-delivery exemptions may make either gate not applicable.
+Landing remains a separate `merge` action.
+
+A task already in `review` whose delivery run is held on a GitHub core quota
+needs no source repair. Call the same `resume_delivery` with `id`, the exact
+held `run_id`, `workspace` and `diagnosis`, once the quota has verifiably reset
+and the original account has fresh capacity. Orbit continues that run with the
+reviewed publication unchanged and completes it at `done`; no `land` call
+follows. It requires an ordinary (non-security) task with no open decision,
+including a `block_triage` request, so the source-repair decision exception
+does not apply. Orbit refuses it while the quota stays exhausted or cannot be
+verified, after the run's checkpoints changed, or when the run already has a
+resumed run. Record a refusal as `refused`. The once-per-cycle limit covers
+this route too.
 
 A cycle can attempt delivery recovery once. A task can reserve one resident
 recovery per rolling 24 hours across mandates. The leaf shares a 120-minute
-deadline across its agent activities. An open final-recovery request permits
-the attempt only when every option is explicitly routine or reversible and
-the request requires no separate human action. Record a refusal and its
-decision reference for the operator. Decision answers and irreversible
-options require operator authority.
+deadline across its agent activities. An open decision permits source recovery
+only when it is a block-triage request raised by final recovery, has at least one
+answer, requires no human action, and both the request and every answer have
+routine or reversible risk.
+No answer may have an archive, reject or land action, even if its risk is
+reversible. Record a refusal and its decision reference for the operator.
+Decision answers remain operator authority, except that a resident holding
+`answer_triage` may answer this qualifying final-recovery request with its
+recommended answer.
 
 To land, call `orbit.workflow` action `land` with the mandate's own workspace and the
 `task_id` of a task in `review`. It

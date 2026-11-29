@@ -3,12 +3,14 @@
 //! release evidence; transient failures still release within a per-task budget.
 
 use orbit_core::application::job::JobRunCancelOutcome;
+use orbit_engine::Dispatch;
+use orbit_engine::HostEnvironment;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use orbit_core::application::distributed::{
+use orbit_core::unit::distributed::{
     FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PullCrewWindow,
 };
-use orbit_store::contracts::ClaimSettlementKind;
+use orbit_store::contract::ClaimSettlementKind;
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_EVENT, BaselineRedHold, ClaimFailureClass, CrewExclusion,
@@ -64,8 +66,7 @@ fn pushed() -> Value {
 
 /// The drain's crew window, as `orbit run show <drain>` reports it.
 fn window(pair: &Pair, drain: &str) -> PullCrewWindow {
-    pair.follower
-        .pull_drain_crew_window(drain)
+    orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, drain)
         .unwrap()
         .expect("a pull drain has a crew window")
 }
@@ -231,7 +232,7 @@ fn handoff_fetch_timeout_releases_the_owner_but_missing_ref_still_blocks() {
         let repo = &pair.follower_repo;
         let action = |name: &str, input: &Value| {
             orbit_engine::execute_deterministic_action(
-                &leaf.bound,
+                &orbit_core::test_support::EngineHost::new(&leaf.bound),
                 name,
                 &json!({}),
                 input,
@@ -331,8 +332,7 @@ fn handoff_fetch_timeout_releases_the_owner_but_missing_ref_still_blocks() {
         );
         assert_eq!(pair.owner_status(&leaf.task), status, "{pass}");
         assert_eq!(
-            pair.follower
-                .pull_leaf_claim(&leaf.leaf)
+            orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf.leaf)
                 .unwrap()
                 .unwrap()
                 .failure_class
@@ -379,9 +379,7 @@ fn released(
         "the release comment names the class: {}",
         pair.owner_task(&task)
     );
-    let claim = pair
-        .follower
-        .pull_leaf_claim(&leaf)
+    let claim = orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
         .unwrap()
         .expect("claimed leaf");
     assert_eq!(
@@ -503,6 +501,7 @@ fn an_upgrade_refused_agent_releases_the_claim_and_the_next_claim_resumes_it() {
             evidence: "cannot record the pending generation switch: Operation not permitted \
                        (os error 1)"
                 .to_string(),
+            requires_os: None,
         };
         let error = format!(
             "{}\noriginal error before recovery: the review report was never recorded",
@@ -543,7 +542,8 @@ fn an_upgrade_quiesced_leaf_settles_outside_the_failure_count() {
     assert_eq!(pair.run_state(&leaf), JobRunState::Interrupted);
     settle_only(&pair, &drain);
     assert_eq!(pair.owner_status(&task), "backlog");
-    let settlements = pair.wire.owner.leaf_settlements(None, false).unwrap();
+    let settlements =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
     let [settlement] = settlements.as_slice() else {
         panic!("one settled claim: {settlements:?}");
     };
@@ -563,7 +563,8 @@ fn an_upgrade_quiesced_leaf_settles_outside_the_failure_count() {
         "the worker process is gone: reason=process_not_found".into(),
     );
     settle_only(&pair, &drain);
-    let settlements = pair.wire.owner.leaf_settlements(None, false).unwrap();
+    let settlements =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
     let [settlement] = settlements.as_slice() else {
         panic!("one settled claim: {settlements:?}");
     };
@@ -580,7 +581,8 @@ fn an_upgrade_quiesced_leaf_settles_outside_the_failure_count() {
 fn the_owner_lists_a_follower_leaf_release_with_its_evidence_class() {
     let (pair, _, _) = a_released_failure(UNAUTHORIZED, "provider");
     let leaf = pair.leaf_runs()[0].clone();
-    let settlements = pair.wire.owner.leaf_settlements(None, false).unwrap();
+    let settlements =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
     let [settlement] = settlements.as_slice() else {
         panic!("one settled claim: {settlements:?}");
     };
@@ -627,9 +629,7 @@ fn the_owner_lists_a_follower_leaf_release_with_its_evidence_class() {
 
     let later = chrono::Utc::now() + chrono::Duration::minutes(1);
     assert!(
-        pair.wire
-            .owner
-            .leaf_settlements(Some(later), false)
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, Some(later), false)
             .unwrap()
             .is_empty(),
         "`since` bounds the scan window"
@@ -680,17 +680,18 @@ impl FollowerRunObserver for FollowerShow<'_> {
         self.asked
             .borrow_mut()
             .push((machine_id.to_string(), run_id.to_string()));
-        let mut answer = self.pair.follower.run_tool_with_context(
-            "orbit.workflow.run.observe",
-            json!({"id": run_id}),
-            ToolContext {
-                session_context: ToolSessionContext {
-                    effective_capabilities: BTreeSet::from([McpCapability::Operator]),
-                    ..ToolSessionContext::default()
+        let mut answer = orbit_core::test_support::EngineHost::new(&self.pair.follower)
+            .run_tool_with_context(
+                "orbit.workflow.run.observe",
+                json!({"id": run_id}),
+                ToolContext {
+                    session_context: ToolSessionContext {
+                        effective_capabilities: BTreeSet::from([McpCapability::Operator]),
+                        ..ToolSessionContext::default()
+                    },
+                    ..ToolContext::default()
                 },
-                ..ToolContext::default()
-            },
-        )?;
+            )?;
         // The fixture's drain run is created without its input and host; a
         // real one records the destination it pulls from and where it ran.
         if answer["job_id"] == "workspace_pull_pipeline" {
@@ -711,8 +712,13 @@ fn no_such_run(run: &str) -> OrbitError {
 }
 
 /// The settled claim's evidence as the owner lists it.
-fn run_evidence_of(pair: &Pair) -> orbit_core::application::distributed::LeafRunEvidenceView {
-    let [settlement] = &pair.wire.owner.leaf_settlements(None, false).unwrap()[..] else {
+fn run_evidence_of(pair: &Pair) -> orbit_core::unit::distributed::LeafRunEvidenceView {
+    let [settlement] = &orbit_core::unit::distributed::leaf_settlements(
+        &pair.wire.owner,
+        None,
+        false,
+    )
+    .unwrap()[..] else {
         panic!("one settled claim");
     };
     settlement.run_evidence.clone()
@@ -738,17 +744,15 @@ fn hydrate(
     observer: &FollowerShow<'_>,
     recheck: bool,
 ) -> Vec<(LeafHydrationOutcome, Option<String>)> {
-    let report = pair
-        .wire
-        .owner
-        .hydrate_leaf_run_evidence(
-            &LeafHydrationRequest {
-                recheck,
-                ..LeafHydrationRequest::default()
-            },
-            observer,
-        )
-        .unwrap();
+    let report = orbit_core::unit::distributed::hydrate_leaf_run_evidence(
+        &pair.wire.owner,
+        &LeafHydrationRequest {
+            recheck,
+            ..LeafHydrationRequest::default()
+        },
+        observer,
+    )
+    .unwrap();
     assert_eq!(report.remaining, 0);
     report
         .rows
@@ -782,9 +786,7 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
     );
     assert!(legacy.job_id.is_none() && legacy.build.is_none() && legacy.root_cause.is_none());
     assert!(
-        pair.wire
-            .owner
-            .leaf_settlements(None, false)
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false)
             .unwrap()
             .iter()
             .all(|settlement| settlement.run_evidence.build.is_none()),
@@ -794,9 +796,12 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
     // A bound worker is refused.
     let worker = bound_to(&pair.wire.owner, &pair, &leaf, Arc::new(NoWorkerRoute));
     let observer = FollowerShow::new(&pair);
-    let error = worker
-        .hydrate_leaf_run_evidence(&LeafHydrationRequest::default(), &observer)
-        .unwrap_err();
+    let error = orbit_core::unit::distributed::hydrate_leaf_run_evidence(
+        &worker,
+        &LeafHydrationRequest::default(),
+        &observer,
+    )
+    .unwrap_err();
     assert!(
         matches!(error, OrbitError::CapabilityRefused(_)),
         "{error:?}"
@@ -897,12 +902,14 @@ fn the_owner_hydrates_a_legacy_leaf_settlement_from_its_follower_once() {
 
     // A claim holding evidence is not observed again unless asked.
     assert!(
-        pair.wire
-            .owner
-            .hydrate_leaf_run_evidence(&LeafHydrationRequest::default(), &observer)
-            .unwrap()
-            .rows
-            .is_empty()
+        orbit_core::unit::distributed::hydrate_leaf_run_evidence(
+            &pair.wire.owner,
+            &LeafHydrationRequest::default(),
+            &observer
+        )
+        .unwrap()
+        .rows
+        .is_empty()
     );
     assert_eq!(
         hydrate(&pair, &observer, true),
@@ -941,7 +948,7 @@ fn hydration_observes_stored_runs_without_reconciliation() {
                 run.pid_start_time = None;
             }
             store
-                .upsert_job_run_for_workspace(&workspace, &run, None)
+                .write(|tx| tx.job_run().put(&workspace, &run, None))
                 .unwrap();
         };
         unfinish(&leaf, orphan);
@@ -973,11 +980,12 @@ fn hydration_observes_stored_runs_without_reconciliation() {
             before_reservations,
             vec![("fixture-reservation".to_string(), None)]
         );
-        let denied = pair.follower.run_tool_with_context(
-            "orbit.workflow.run.observe",
-            json!({"id": leaf}),
-            ToolContext::default(),
-        );
+        let denied = orbit_core::test_support::EngineHost::new(&pair.follower)
+            .run_tool_with_context(
+                "orbit.workflow.run.observe",
+                json!({"id": leaf}),
+                ToolContext::default(),
+            );
         assert!(
             denied.is_err(),
             "an agent without operator authority is refused"
@@ -1018,7 +1026,8 @@ fn hydration_continuation_visits_every_selected_claim_at_limit_one() {
     };
     assert_ne!(second, first);
 
-    let settlements = pair.wire.owner.leaf_settlements(None, false).unwrap();
+    let settlements =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
     assert_eq!(settlements.len(), 2, "{settlements:?}");
     let selected: BTreeSet<String> = settlements.iter().map(|s| s.claim_id.clone()).collect();
     forget_leaf_evidence(&pair, 2);
@@ -1044,18 +1053,17 @@ fn hydration_continuation_visits_every_selected_claim_at_limit_one() {
         }
     });
     let page = |after: Option<String>, recheck: bool| {
-        pair.wire
-            .owner
-            .hydrate_leaf_run_evidence(
-                &LeafHydrationRequest {
-                    limit: Some(1),
-                    recheck,
-                    after_claim_id: after,
-                    ..LeafHydrationRequest::default()
-                },
-                &observer,
-            )
-            .unwrap()
+        orbit_core::unit::distributed::hydrate_leaf_run_evidence(
+            &pair.wire.owner,
+            &LeafHydrationRequest {
+                limit: Some(1),
+                recheck,
+                after_claim_id: after,
+                ..LeafHydrationRequest::default()
+            },
+            &observer,
+        )
+        .unwrap()
     };
 
     // Two bounded pages visit both claims exactly once, whether they hydrate
@@ -1092,18 +1100,16 @@ fn hydration_continuation_visits_every_selected_claim_at_limit_one() {
     }
 
     // A continuation outside the selection is refused, not silently restarted.
-    let error = pair
-        .wire
-        .owner
-        .hydrate_leaf_run_evidence(
-            &LeafHydrationRequest {
-                limit: Some(1),
-                after_claim_id: Some("claim_not_selected".into()),
-                ..LeafHydrationRequest::default()
-            },
-            &observer,
-        )
-        .unwrap_err();
+    let error = orbit_core::unit::distributed::hydrate_leaf_run_evidence(
+        &pair.wire.owner,
+        &LeafHydrationRequest {
+            limit: Some(1),
+            after_claim_id: Some("claim_not_selected".into()),
+            ..LeafHydrationRequest::default()
+        },
+        &observer,
+    )
+    .unwrap_err();
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error:?}");
 
     assert_eq!(claims(), claims_before, "no claim changes");
@@ -1327,7 +1333,11 @@ fn a_leaf_whose_red_base_turned_green_keeps_its_candidate_without_a_hold() {
     // The host has already checked the moved base, as its hold refresh does;
     // settlement only reads that recorded result.
     assert!(matches!(
-        orbit_engine::baseline_hold_status(&pair.follower, repo, &hold),
+        orbit_engine::baseline_hold_status(
+            &orbit_core::test_support::EngineHost::new(&pair.follower),
+            repo,
+            &hold
+        ),
         orbit_engine::BaselineHoldStatus::Lifted(_)
     ));
     let drain = pair.run_drain();
@@ -1492,17 +1502,18 @@ fn a_candidate_failure_still_blocks_the_task() {
     let failed = &settlement_of(&pair, &leaf)["Fail"];
     assert_eq!(failed["failure"]["class"], "candidate", "{failed}");
     assert!(failed["failure"]["review_decision_pending"].is_null());
-    let legacy_failure: orbit_store::contracts::ClaimFailure =
+    let legacy_failure: orbit_store::contract::ClaimFailure =
         serde_json::from_value(failed["failure"].clone()).unwrap();
     assert!(!legacy_failure.review_decision_pending);
     assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
-    let owner_record = &pair.wire.owner.leaf_settlements(None, false).unwrap()[0];
+    let owner_record =
+        &orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap()[0];
     assert_eq!(
         serde_json::to_value(owner_record).unwrap()["review_decision_pending"],
         false,
         "the settlements JSON must distinguish markerless candidate failures"
     );
-    let legacy_record: orbit_store::contracts::ClaimSettlementRecord =
+    let legacy_record: orbit_store::contract::ClaimSettlementRecord =
         serde_json::from_value(json!({
             "kind": "fail", "evidence": "failure", "failure_class": "candidate",
             "reason": "cargo test: 3 tests failed", "settled_at": owner_record.settled_at,
@@ -1515,8 +1526,7 @@ fn a_candidate_failure_still_blocks_the_task() {
         "the owner keeps the failure settlement typed: {owner_record:?}"
     );
     assert_eq!(
-        pair.follower
-            .pull_leaf_claim(&leaf)
+        orbit_core::unit::distributed::pull_leaf_claim(&pair.follower, &leaf)
             .unwrap()
             .expect("claimed leaf")
             .failure_class,
@@ -1552,7 +1562,8 @@ fn a_candidate_failure_still_blocks_the_task() {
         )
         .unwrap();
     assert_eq!(rewritten, 1, "one settled claim");
-    let legacy = &pair.wire.owner.leaf_settlements(None, false).unwrap()[0];
+    let legacy =
+        &orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap()[0];
     assert_eq!((legacy.kind, legacy.evidence), (None, "unrecorded"));
     assert_eq!(
         serde_json::to_value(legacy).unwrap()["accounting"],
@@ -1571,7 +1582,7 @@ fn a_pending_decision_flag_on_a_release_stays_a_failure() {
     let claim = pair.admission(&leaf).receipt.unwrap().claim.unwrap();
     let settlement = ClaimMutation::Release(ClaimEvidence {
         summary: Some("released by follower drain".into()),
-        failure: Some(orbit_store::contracts::ClaimFailure {
+        failure: Some(orbit_store::contract::ClaimFailure {
             class: ClaimFailureClass::Transient,
             review_decision_pending: true,
             reason: "the pull request stays open and unmerged until a recorded decision lands it"
@@ -1582,6 +1593,7 @@ fn a_pending_decision_flag_on_a_release_stays_a_failure() {
             provider_refusal: false,
             owner_busy: false,
             delivery_hold: false,
+            os_requirement: None,
         }),
         ..ClaimEvidence::default()
     });
@@ -1592,7 +1604,9 @@ fn a_pending_decision_flag_on_a_release_stays_a_failure() {
             json!({"claim_id": claim.claim_id, "run_id": leaf, "settlement": settlement}),
         )
         .unwrap();
-    let [record] = &pair.wire.owner.leaf_settlements(None, false).unwrap()[..] else {
+    let [record] = &orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false)
+        .unwrap()[..]
+    else {
         panic!("one settlement");
     };
     assert!(record.review_decision_pending, "{record:?}");
@@ -1743,7 +1757,8 @@ fn cancelling_a_launched_claimed_leaf_returns_its_task_to_backlog_with_the_reaso
     let release = &settlement_of(&pair, &leaf)["Release"];
     assert_eq!(release["failure"]["class"], "operator_cancel", "{release}");
     // [ORB-21840] A cancellation keeps its own accounting outcome.
-    let listed = pair.wire.owner.leaf_settlements(None, false).unwrap();
+    let listed =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
     assert_eq!(
         serde_json::to_value(&listed[0]).unwrap()["accounting"],
         json!({"outcome": "operator_cancel", "counts_as_failure": false, "reason": "operator_cancel"}),
@@ -2069,8 +2084,8 @@ fn a_lost_owner_route_during_envelope_loading_fails_as_owner_route() {
     let (pair, drain, leaf, task) = claimed_sol();
     let bound = bound_to(&pair.follower, &pair, &leaf, Arc::new(Unreachable));
 
-    let error = RuntimeHost::task_context_for_agent_input(
-        &bound,
+    let error = Dispatch::task_context_for_agent_input(
+        &orbit_core::test_support::EngineHost::new(&bound),
         &leaf,
         "implement_one",
         &json!({"task_id": task}),
@@ -2103,8 +2118,8 @@ fn a_lost_owner_route_during_envelope_loading_fails_as_owner_route() {
     );
 
     let broken = bound_to(&pair.follower, &pair, &leaf, Arc::new(Broken));
-    let untyped = RuntimeHost::task_context_for_agent_input(
-        &broken,
+    let untyped = Dispatch::task_context_for_agent_input(
+        &orbit_core::test_support::EngineHost::new(&broken),
         &leaf,
         "implement_one",
         &json!({"task_id": task}),
@@ -2368,9 +2383,7 @@ model = \"gpt-luna\"
         );
 
         // The owner's own admission draws another provider, or waits.
-        let backlog = pair
-            .wire
-            .owner
+        let backlog = orbit_core::test_support::EngineHost::new(&pair.wire.owner)
             .run_deterministic(
                 "list_backlog_tasks",
                 &json!({}),
@@ -2498,7 +2511,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         Arc::new(super::claimed_review::ToOwner(pair.wire.owner.clone())),
     );
     let seeded = orbit_engine::execute_deterministic_action(
-        &bound_stale,
+        &orbit_core::test_support::EngineHost::new(&bound_stale),
         "worktree_setup",
         &json!({}),
         &json!({
@@ -2609,7 +2622,8 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
             && task_comments.contains("Inspect the leftover"),
         "owner task carries actionable inspection evidence: {task_comments}"
     );
-    let listed = pair.wire.owner.leaf_settlements(None, false).unwrap();
+    let listed =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
     let stale_record = listed
         .iter()
         .find(|row| row.task_id == task_stale)
@@ -2644,7 +2658,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         Arc::new(super::claimed_review::ToOwner(pair.wire.owner.clone())),
     );
     let valid_seeded = orbit_engine::execute_deterministic_action(
-        &bound_valid,
+        &orbit_core::test_support::EngineHost::new(&bound_valid),
         "worktree_setup",
         &json!({}),
         &json!({
@@ -2691,7 +2705,8 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
     assert_eq!(pair.run_state(&leaf_fail), JobRunState::Failed);
     settle_only(&pair, &drain);
     assert_eq!(pair.owner_status(&task_fail), "blocked");
-    let listed = pair.wire.owner.leaf_settlements(None, false).unwrap();
+    let listed =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
     let fail_record = listed
         .iter()
         .find(|row| row.task_id == task_fail)

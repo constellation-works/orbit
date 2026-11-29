@@ -1,3 +1,6 @@
+use std::ffi::OsStr;
+
+use orbit_common::Env;
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -17,7 +20,7 @@ use serde_json::Value;
 use super::DEFAULT_JOB_FILES;
 use super::projection::{JobCatalogEntry, JobCatalogFilter};
 use crate::OrbitRuntime;
-use crate::application::managed_assets::{
+use crate::unit::managed_asset::{
     ManagedAssetLayout, ManagedAssetReconciliation, reconcile_managed_assets,
 };
 
@@ -155,10 +158,10 @@ impl OrbitRuntime {
 
         // Standalone workspaces can explicitly configure integration identity.
         // The built-in "main" fallback is not evidence of that identity.
-        let config = orbit_config::load_effective_config(&orbit_config::ConfigRoots::new(
-            self.global_root(),
-            self.shared_root(),
-        ))?;
+        let config = orbit_config::load_effective_config(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(self.global_root(), self.shared_root()),
+        )?;
         config
             .values()
             .iter()
@@ -442,7 +445,9 @@ impl OrbitRuntime {
     }
 
     pub(super) fn v2_job_asset_dirs(&self) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
-        self.v2_job_asset_dirs_with_env(v2_job_env_dirs().as_deref())
+        self.v2_job_asset_dirs_with_env(
+            v2_job_env_dirs(self.execution_env_policy().process_env()).as_deref(),
+        )
     }
 
     pub(super) fn v2_job_asset_dirs_with_env(
@@ -467,7 +472,10 @@ impl OrbitRuntime {
         let mut dirs = CatalogDirectoryList::default();
         // Same layering as named execution, with the workspace dir always
         // present so one parse covers both default and custom job names.
-        push_v2_job_env_dirs(&mut dirs, v2_job_env_dirs().as_deref());
+        push_v2_job_env_dirs(
+            &mut dirs,
+            v2_job_env_dirs(self.execution_env_policy().process_env()).as_deref(),
+        );
         dirs.push(
             self.paths().global_dir.join("resources/jobs"),
             V2JobCatalogDirKind::Global,
@@ -515,13 +523,14 @@ impl OrbitRuntime {
             let (catalog, diagnostics) = self
                 .load_v2_job_catalog_with_diagnostics(dirs.clone())
                 .ok()?;
+            let workspace_index = dirs
+                .iter()
+                .position(|dir| *dir.kind() == V2JobCatalogDirKind::Workspace);
             Some(LoadedV2JobCatalog {
                 catalog,
                 diagnostics,
-                workspace_index: dirs
-                    .iter()
-                    .position(|dir| *dir.kind() == V2JobCatalogDirKind::Workspace),
                 dirs,
+                workspace_index,
             })
         });
         let resolved = match loaded.as_ref().map(|loaded| loaded.resolve(job_id)) {
@@ -545,7 +554,10 @@ impl OrbitRuntime {
         &self,
         job_id: &str,
     ) -> Vec<CatalogDirectory<V2JobCatalogDirKind>> {
-        self.v2_job_asset_dirs_for_execution_with_env(job_id, v2_job_env_dirs().as_deref())
+        self.v2_job_asset_dirs_for_execution_with_env(
+            job_id,
+            v2_job_env_dirs(self.execution_env_policy().process_env()).as_deref(),
+        )
     }
 
     pub(super) fn v2_job_asset_dirs_for_execution_with_env(
@@ -570,6 +582,13 @@ impl OrbitRuntime {
         }
         dirs.into_vec()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum V2JobCatalogDirKind {
+    Explicit,
+    Workspace,
+    Global,
 }
 
 /// Remove every job whose auto-task steps fail their load-time checks
@@ -649,10 +668,11 @@ pub(super) fn ci_branch_field(input: &Value, key: &str) -> Result<Option<String>
     }
 }
 
-pub(super) fn v2_job_env_dirs() -> Option<String> {
-    std::env::var("ORBIT_JOB_DIR")
-        .ok()
-        .or_else(|| std::env::var("ORBIT_V2_JOB_DIR").ok())
+pub(super) fn v2_job_env_dirs(env: &Env) -> Option<String> {
+    env.orbit_job_dir()
+        .and_then(OsStr::to_str)
+        .or_else(|| env.orbit_v2_job_dir().and_then(OsStr::to_str))
+        .map(ToOwned::to_owned)
 }
 
 pub(super) fn push_v2_job_env_dirs(
@@ -664,13 +684,6 @@ pub(super) fn push_v2_job_env_dirs(
             dirs.push(PathBuf::from(entry), V2JobCatalogDirKind::Explicit);
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum V2JobCatalogDirKind {
-    Explicit,
-    Workspace,
-    Global,
 }
 
 pub(in crate::application::job) fn is_default_job_name(job_id: &str) -> bool {

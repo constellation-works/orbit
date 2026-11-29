@@ -5,8 +5,9 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use orbit_common::OrbitError;
 use orbit_common::fs::io::{FileLockOptions, with_exclusive_file_lock_options};
-use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_core::runtime::OrbitRuntime;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 
 use orbit_core::application::task::TaskUpdateParams;
@@ -20,8 +21,8 @@ use orbit_types::workflow::{
 
 use super::{CODEQL, Fixture, Stub, artifact, held, latest_decision, seed_runtime_hold};
 use chrono::Utc;
-use orbit_core::TaskStatus;
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
+use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 
 #[test]
@@ -156,7 +157,7 @@ fn apply_findings_change(
             let status = runtime.get_task(task_id)?.status;
             runtime.stores().task_history().update_task_history(
                 task_id,
-                orbit_store::contracts::TaskHistoryUpdateParams {
+                orbit_store::contract::TaskHistoryUpdateParams {
                     actor: "system".into(),
                     append_history: vec![TaskHistoryEntry {
                         at: Utc::now(),
@@ -167,6 +168,8 @@ fn apply_findings_change(
                         to_status: Some(status),
                         operation_id: None,
                         decision: None,
+                        surface: None,
+                        caller: None,
                     }],
                     ..Default::default()
                 },
@@ -336,8 +339,7 @@ fn assert_findings_writer_exclusion(change: &'static str, test: &str) {
 }
 
 fn fulfil_findings(fixture: &Fixture, hold: &ReviewEvidenceHold) -> Value {
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "fulfil_review_evidence",
             &json!({}),

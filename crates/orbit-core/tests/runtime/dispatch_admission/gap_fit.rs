@@ -10,16 +10,17 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::host_resource::forecast::{ForecastDecision, HostLoadForecast};
-use orbit_core::{OrbitRuntime, TaskComplexity, TaskPriority, TaskStatus, TaskType};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::{
+use orbit_core::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
+use orbit_engine::Dispatch;
+use orbit_store::contract::{
     AdmissionForecastPoint, AdmissionRunContext, ExecutionClaim, ExecutionClaimPhase,
-    ExecutionLocation, FrictionListFilter, ResourceUsageStoreBackend, RunResourceMinute,
+    ExecutionLocation, FrictionListFilter, RunResourceMinute,
 };
-use orbit_store::friction_store::FrictionStore;
 use orbit_tools::ToolContext;
 use orbit_types::record::FrictionRecord;
+use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::{
     DrainAdmissionForecast, DrainPassCounters, DrainPassOutcome, JobRun, JobRunState,
 };
@@ -125,26 +126,28 @@ impl Fixture {
         let store = self.runtime.sqlite_store().unwrap();
         let workspace = self.workspace_id();
         store
-            .upsert_job_run_for_workspace(&workspace, &run, None)
+            .write(|tx| tx.job_run().put(&workspace, &run, None))
             .unwrap();
         for (minute, cores) in cpu.iter().enumerate() {
             store
-                .record_run_resource_minute(&RunResourceMinute {
-                    workspace_id: workspace.clone(),
-                    run_id: run.run_id.clone(),
-                    minute_index: minute as u32,
-                    minute_started_at: admitted + Duration::minutes(minute as i64),
-                    task_id: task.clone(),
-                    work_class: "change".to_string(),
-                    complexity: Some(complexity.to_string()),
-                    resumed: false,
-                    delivery_admitted_at: Some(admitted),
-                    cpu_cores: *cores,
-                    cpu_accounting: Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.into()),
-                    memory_bytes: memory,
-                    samples: 12,
-                    crew_model: None,
-                    orbit_version: None,
+                .write(|tx| {
+                    tx.resource_usage().put_run_minute(&RunResourceMinute {
+                        workspace_id: workspace.clone(),
+                        run_id: run.run_id.clone(),
+                        minute_index: minute as u32,
+                        minute_started_at: admitted + Duration::minutes(minute as i64),
+                        task_id: task.clone(),
+                        work_class: "change".to_string(),
+                        complexity: Some(complexity.to_string()),
+                        resumed: false,
+                        delivery_admitted_at: Some(admitted),
+                        cpu_cores: *cores,
+                        cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
+                        memory_bytes: memory,
+                        samples: 12,
+                        crew_model: None,
+                        orbit_version: None,
+                    })
                 })
                 .unwrap();
         }
@@ -184,7 +187,7 @@ impl Fixture {
 
     /// `run` ends, starting first if it had not.
     fn ended(&self, run: &str) {
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             self.runtime.sqlite_store().unwrap(),
             self.workspace_id(),
         );
@@ -201,7 +204,7 @@ impl Fixture {
     /// the host reading is all baseline. Returns its run.
     fn running_hard_delivery(&self) -> String {
         let task = self.task("running", TaskPriority::Low, TaskComplexity::Hard);
-        orbit_store::compose::workspace_job_run_store(
+        orbit_core::runtime::JobRuns::shared(
             self.runtime.sqlite_store().unwrap(),
             self.workspace_id(),
         )
@@ -293,7 +296,7 @@ fn write_proc(proc_root: &Path, used_gib: u64) {
 
 fn classify(runtime: &OrbitRuntime, drain: &str, slots: u32) -> Value {
     crate::scenarios::with_immutable_host_load(|| {
-        runtime
+        orbit_core::test_support::EngineHost::new(runtime)
             .run_deterministic(
                 "classify_workspace_auto_tasks",
                 &json!({}),
@@ -640,7 +643,7 @@ fn per_run_mode_overrides_the_host_and_survives_reopen() {
         let reopened = fixture.with_mode("shadow");
         let input = reopened.show_job_run(&drain).unwrap().input.unwrap();
         let pass = crate::scenarios::with_immutable_host_load(|| {
-            reopened.run_deterministic(
+            orbit_core::test_support::EngineHost::new(&reopened).run_deterministic(
             "classify_workspace_auto_tasks", &json!({}),
             &json!({"run_id":drain,"auto_concurrency":input["auto_concurrency"],"max_active_leaf_runs":4}),
             ToolContext::default()).unwrap()
@@ -656,11 +659,12 @@ fn per_run_mode_overrides_the_host_and_survives_reopen() {
         } else {
             assert_eq!(recorded(&reopened, &drain, &pass).mode, mode);
         }
-        assert_eq!(reopened.run_auto_concurrency(&drain).unwrap()["mode"], mode);
-        assert_eq!(
-            reopened.run_auto_concurrency(&other).unwrap()["mode"],
-            "shadow"
-        );
+        let drain_mode =
+            orbit_core::unit::workspace_auto::run_auto_concurrency(&reopened, &drain).unwrap();
+        assert_eq!(drain_mode["mode"], mode);
+        let other_mode =
+            orbit_core::unit::workspace_auto::run_auto_concurrency(&reopened, &other).unwrap();
+        assert_eq!(other_mode["mode"], "shadow");
         assert_eq!(
             std::fs::read(fixture.global.join("config.toml")).unwrap(),
             config
@@ -679,8 +683,7 @@ fn a_live_local_drain_refreshes_only_its_inherited_mode() {
         let drain = fixture.drain();
         let pass = |mode: &str, source: &str| {
             crate::scenarios::with_immutable_host_load(|| {
-                fixture
-                    .runtime
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
                     .run_deterministic(
                         "classify_workspace_auto_tasks",
                         &json!({}),
@@ -900,14 +903,27 @@ fn shadow_and_enforce_passes_record_their_forecast_and_off_records_none() {
 
     let off = classify(&fixture.runtime, &drain, 4);
     assert_eq!(admitted(&off), vec![heavy.clone(), light.clone()]);
-    assert!(store.admission_forecasts(since).unwrap().is_empty());
+    assert!(
+        store
+            .read()
+            .unwrap()
+            .resource_usage()
+            .forecasts(since)
+            .unwrap()
+            .is_empty()
+    );
 
     let shadow = classify(&fixture.with_mode("shadow"), &drain, 4);
     assert_eq!(admitted(&shadow), admitted(&off), "{shadow:#}");
     let enforce = classify(&fixture.with_mode("enforce"), &drain, 4);
     assert_eq!(admitted(&enforce), vec![light.clone()], "{enforce:#}");
 
-    let records = store.admission_forecasts(since).unwrap();
+    let records = store
+        .read()
+        .unwrap()
+        .resource_usage()
+        .forecasts(since)
+        .unwrap();
     let [shadow_record, enforce_record] = records.as_slice() else {
         panic!("{records:#?}");
     };
@@ -965,7 +981,7 @@ fn shadow_and_enforce_passes_record_their_forecast_and_off_records_none() {
         assert_eq!(record.fit_skipped, vec![heavy.clone()]);
     }
 
-    let report = fixture.runtime.forecast_accuracy().unwrap();
+    let report = orbit_core::unit::workspace_auto::forecast_accuracy(&fixture.runtime).unwrap();
     assert_eq!(report.forecasts, 2);
     let [decisions] = report.drains.as_slice() else {
         panic!("{report:#?}");
@@ -1046,9 +1062,14 @@ fn a_pass_records_its_forecast_hour_as_bucket_maxima() {
         assert_eq!(record.cpu_peak.as_ref().unwrap().minute, 22);
         assert_eq!(record.memory_peak.as_ref().unwrap().minute, 0);
 
-        let readiness = runtime
-            .workspace_auto_readiness(&[], Some(4), 50, &[])
-            .unwrap();
+        let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+            &runtime,
+            &[],
+            Some(4),
+            50,
+            &[],
+        )
+        .unwrap();
         assert_eq!(
             readiness["capacity"]["admission_forecast"]["series"],
             pass["admission_forecast"]["series"],

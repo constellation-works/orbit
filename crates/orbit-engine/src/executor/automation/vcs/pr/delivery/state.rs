@@ -2,7 +2,7 @@ use super::super::answers::{CheckState, PullRequestStatus, RequiredChecks};
 use super::super::auto_fix::UNSETTLED_BLOCKED_POLLS;
 use super::super::merge_state::{BlockedCheckRefusal, blocked_checks, has_failed_pr_check};
 use super::{PrMergeState, classify_pr_state};
-use crate::context::RuntimeHost;
+use crate::context::HostEnvironment;
 use crate::executor::automation::vcs::operations;
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::DeliveryRefusal;
@@ -167,10 +167,12 @@ impl CheckWaitRefusal {
             _ => None,
         });
         if let Some(refusal) = refusal {
-            return match wrapper {
-                OrbitError::Execution(message) => OrbitError::DeliveryRefused { refusal, message },
-                other => other,
-            };
+            let throttle = self
+                .cause
+                .as_deref()
+                .and_then(OrbitError::private_vcs_failure)
+                .and_then(|failure| failure.read_throttle.as_ref());
+            return operations::process::carry_read_hold(throttle, wrapper, refusal);
         }
         match &self.cause {
             Some(cause) => operations::carry_class(cause, wrapper),
@@ -211,6 +213,41 @@ impl std::fmt::Display for CheckWaitRefusal {
     }
 }
 
+/// What current branch policy still owes on the observed head, from the
+/// same authenticated current-gates read a base update is held to.
+struct PolicyRequiredAssessment {
+    failed_workflow_runs: Vec<orbit_types::workflow::PrInfrastructureEvidence>,
+    /// Policy-required checks the head has not reported at all.
+    missing: Vec<String>,
+    /// Policy-required checks the head reported still running, with no
+    /// failed report. The required-checks GraphQL read can settle before
+    /// such a check is reported as required (or name it differently), while
+    /// branch policy and the check-runs read already agree it is required
+    /// and running [ORB-21458]: that is a wait, not an unsatisfied refusal.
+    pending: Vec<String>,
+    /// Policy-required checks the head reported failed. A failed gate
+    /// keeps its existing recovery or stop, never a merge-state wait.
+    failed: Vec<String>,
+    /// Policy requires at least one check, and the head reported none of
+    /// them in any state [ORB-23812].
+    every_required_missing: bool,
+    /// The forge adapter reported a workflow run for this head [ORB-24457].
+    head_workflow_present: bool,
+}
+
+/// [ORB-15677] Where the owner-owed hosted checks stand on a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::executor::automation::vcs) enum OwedHostedChecks {
+    /// Every named check reported an explicit success, and none is still
+    /// running or finished without one.
+    Passed,
+    /// A named check has not reported yet, is still running, or completed
+    /// without an explicit success (skipped or neutral).
+    Waiting(Vec<String>),
+    /// A named check failed, or its state is unreadable.
+    Failed(String),
+}
+
 /// Require green required checks even on a provider-reported mergeable head.
 /// Refine BLOCKED from authenticated current policy on the observed head,
 /// an actually running owner-owed check, or an owner rollup still running
@@ -232,7 +269,7 @@ impl std::fmt::Display for CheckWaitRefusal {
 /// never reaches the pending dispatch that could arm auto-merge.
 /// `None` performs the bounded immediate read used by zero-wait completion;
 /// a watch always passes its original absolute deadline.
-pub(in crate::executor::automation::vcs) fn checked_pr_state<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn checked_pr_state<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     pr: &str,
@@ -521,33 +558,11 @@ pub(in crate::executor::automation::vcs) fn checked_pr_state<H: RuntimeHost + ?S
     }
 }
 
-/// What current branch policy still owes on the observed head, from the
-/// same authenticated current-gates read a base update is held to.
-struct PolicyRequiredAssessment {
-    failed_workflow_runs: Vec<orbit_types::workflow::PrInfrastructureEvidence>,
-    /// Policy-required checks the head has not reported at all.
-    missing: Vec<String>,
-    /// Policy-required checks the head reported still running, with no
-    /// failed report. The required-checks GraphQL read can settle before
-    /// such a check is reported as required (or name it differently), while
-    /// branch policy and the check-runs read already agree it is required
-    /// and running [ORB-21458]: that is a wait, not an unsatisfied refusal.
-    pending: Vec<String>,
-    /// Policy-required checks the head reported failed. A failed gate
-    /// keeps its existing recovery or stop, never a merge-state wait.
-    failed: Vec<String>,
-    /// Policy requires at least one check, and the head reported none of
-    /// them in any state [ORB-23812].
-    every_required_missing: bool,
-    /// The forge adapter reported a workflow run for this head [ORB-24457].
-    head_workflow_present: bool,
-}
-
 /// The checks current branch policy requires that the observed head has not
 /// reported at all, and those it reported still running, from the same
 /// authenticated current-gates read a base update is held to. A check the
 /// head reported, in any state, is not missing.
-fn unreported_required_checks<H: RuntimeHost + ?Sized>(
+fn unreported_required_checks<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     pr: &str,
@@ -700,19 +715,6 @@ fn pending_policy_required_checks(gates: &Value, missing: &[String]) -> (Vec<Str
         }
     }
     (pending, failed)
-}
-
-/// [ORB-15677] Where the owner-owed hosted checks stand on a pull request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::executor::automation::vcs) enum OwedHostedChecks {
-    /// Every named check reported an explicit success, and none is still
-    /// running or finished without one.
-    Passed,
-    /// A named check has not reported yet, is still running, or completed
-    /// without an explicit success (skipped or neutral).
-    Waiting(Vec<String>),
-    /// A named check failed, or its state is unreadable.
-    Failed(String),
 }
 
 /// Judge the hosted checks `names` against the pull request's status rollup.

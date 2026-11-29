@@ -11,21 +11,21 @@
 //! advances the watermark past what it carried in full. Before `commit`, the
 //! promotion gate ([`gate`]) refuses while such a comment is undelivered.
 
+mod claimed;
+mod gate;
+mod replay;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use orbit_core::OrbitRuntime;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_engine::RuntimeHost;
-use orbit_store::contracts::JobRunStoreBackend;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
 use orbit_types::workflow::{CommentLogMark, PipelineState, SteeringWatermark};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-
-mod claimed;
-mod gate;
-mod replay;
 
 const ENABLED: &str = "[workflow.mid_run_steering]\nenabled = true\n";
 
@@ -34,7 +34,7 @@ struct Fixture {
     global: PathBuf,
     workspace: PathBuf,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
     task: String,
 }
 
@@ -155,8 +155,8 @@ impl Fixture {
 
     /// The task context `step` of `run` embeds in its agent prompt.
     fn prompt(&self, run: &str, step: &str) -> Value {
-        RuntimeHost::task_context_for_agent_input(
-            &self.runtime,
+        Dispatch::task_context_for_agent_input(
+            &orbit_core::test_support::EngineHost::new(&self.runtime),
             run,
             step,
             &json!({ "task_id": self.task }),
@@ -183,9 +183,9 @@ impl Fixture {
     }
 }
 
-fn open(global: &Path, workspace: &Path) -> (OrbitRuntime, Arc<dyn JobRunStoreBackend>) {
+fn open(global: &Path, workspace: &Path) -> (OrbitRuntime, Arc<JobRuns>) {
     let runtime = OrbitRuntime::from_roots(global, workspace).unwrap();
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
     );
@@ -290,8 +290,8 @@ fn two_runs_of_one_task_hold_independent_watermarks() {
 
     // A dispatch outside any persisted run has no record to hold a
     // watermark: the prompt fails rather than silently losing it.
-    let refused = RuntimeHost::task_context_for_agent_input(
-        &fx.runtime,
+    let refused = Dispatch::task_context_for_agent_input(
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         "jrun-without-state",
         "implement",
         &json!({ "task_id": fx.task }),
@@ -312,8 +312,8 @@ fn a_prompt_whose_run_has_no_state_fails_instead_of_dropping_the_watermark() {
             None,
         )
         .unwrap();
-    let refused = RuntimeHost::task_context_for_agent_input(
-        &fx.runtime,
+    let refused = Dispatch::task_context_for_agent_input(
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         &run.run_id,
         "implement",
         &json!({ "task_id": fx.task }),

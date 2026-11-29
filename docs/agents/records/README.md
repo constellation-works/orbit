@@ -1,0 +1,7 @@
+# Agent records
+
+These are dated evidence records produced while developing Orbit, not rules: nothing under `records/` describes the current tree.
+
+- [`qa/`](./qa/README.md) holds QA evidence: command, MCP tool and workflow coverage records, plus the MCP Apps probe and its evidence template.
+- [`rca/`](./rca/) holds incident root cause analyses, and the [run failure log](./rca/failure-log.md) of open task-run failure causes (an entry is removed once its fix lands).
+- [`reviews/`](./reviews/) holds test-audit reviews: unit-test audits, per-crate admission records and test-budget reports.

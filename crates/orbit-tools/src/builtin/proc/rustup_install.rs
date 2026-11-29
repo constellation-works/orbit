@@ -11,11 +11,11 @@
 //! scratch `RUSTUP_HOME` and must keep working. An install whose resolved root
 //! is outside the workspace (the usual `~/.rustup`) is unchanged.
 
+use orbit_common::OrbitError;
+use orbit_common::env_vars;
+use orbit_common::tracing;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-
-use orbit_common::OrbitError;
-use orbit_common::tracing;
 
 const DENY_MODIFY_RULE: &str = "**/*.env.*";
 const DOCS_RELATIVE: &str = "share/doc/rust/html/core/macro.env.html";
@@ -38,44 +38,6 @@ const PROXY_NAMES: &[&str] = &[
     "rustdoc",
     "rustfmt",
 ];
-
-/// Refuse a rustup install that would write rust-docs inside the workspace.
-pub(super) fn enforce_no_workspace_default_rustup_install(
-    tool_name: &str,
-    program: &str,
-    args: &[String],
-    env: &[(String, String)],
-    workspace_root: Option<&Path>,
-) -> Result<(), OrbitError> {
-    let Some(workspace) = workspace_root.filter(|path| !path.as_os_str().is_empty()) else {
-        return Ok(());
-    };
-    let Some(install) = classify(program, args, env) else {
-        return Ok(());
-    };
-    let home = rustup_home(env, workspace);
-    if !rooted_inside_workspace(workspace, &home) {
-        return Ok(());
-    }
-    if !install.writes_rust_docs(&home, env, workspace) {
-        return Ok(());
-    }
-
-    tracing::warn!(
-        target: "orbit.policy.deny",
-        tool = tool_name,
-        path = program,
-        profile = "denyModify",
-        matched_rule = DENY_MODIFY_RULE,
-        rustup_home = %home.display(),
-        "refusing default-profile rustup toolchain install rooted inside the workspace",
-    );
-    Err(OrbitError::PolicyDenied(format!(
-        "refusing default-profile rustup toolchain install rooted inside the workspace at {}: \
-         it would write {DOCS_RELATIVE}, which denyModify rule {DENY_MODIFY_RULE} forbids",
-        home.display()
-    )))
-}
 
 enum Install {
     /// `rustup toolchain install`, `install`, `update`, `default`, or `run`.
@@ -124,6 +86,78 @@ impl Install {
             Self::Auto { plus } => auto_writes_rust_docs(home, env, workspace, plus.as_deref()),
         }
     }
+}
+
+struct ParsedFlags {
+    help: bool,
+    profile: Option<String>,
+    components: Vec<String>,
+    positionals: Vec<String>,
+    default_toolchain: Option<String>,
+}
+
+enum ActiveToolchain {
+    Named(String),
+    /// Rustup will not install because nothing selects a toolchain.
+    None,
+    /// A settings override can select a toolchain this process cannot name.
+    Hidden,
+}
+
+struct ToolchainSpec {
+    channel: Option<String>,
+    profile: Option<String>,
+    components: Vec<String>,
+}
+
+enum OverrideFile {
+    None,
+    Unusable,
+    Parsed(ToolchainSpec),
+}
+
+enum DirFile {
+    Absent,
+    Unusable,
+    Parsed(ToolchainSpec),
+}
+
+/// Refuse a rustup install that would write rust-docs inside the workspace.
+pub(super) fn enforce_no_workspace_default_rustup_install(
+    tool_name: &str,
+    program: &str,
+    args: &[String],
+    env: &[(String, String)],
+    workspace_root: Option<&Path>,
+) -> Result<(), OrbitError> {
+    let Some(workspace) = workspace_root.filter(|path| !path.as_os_str().is_empty()) else {
+        return Ok(());
+    };
+    let Some(install) = classify(program, args, env) else {
+        return Ok(());
+    };
+    let home = rustup_home(env, workspace);
+    if !rooted_inside_workspace(workspace, &home) {
+        return Ok(());
+    }
+    if !install.writes_rust_docs(&home, env, workspace) {
+        return Ok(());
+    }
+
+    tracing::warn!(
+        target: "orbit.policy.deny",
+        tool = tool_name,
+        path = program,
+        profile = "denyModify",
+        matched_rule = DENY_MODIFY_RULE,
+        rustup_home = %home.display(),
+        "refusing default-profile rustup toolchain install rooted inside the workspace",
+    );
+    Err(OrbitError::PolicyDenied(format!(
+        "refusing default-profile rustup toolchain install rooted inside the workspace at {}: \
+         it would write {DOCS_RELATIVE}, which denyModify rule {DENY_MODIFY_RULE} forbids",
+        home.display()
+    )))
 }
 
 fn classify(program: &str, args: &[String], env: &[(String, String)]) -> Option<Install> {
@@ -242,14 +276,6 @@ fn profiled(plus: Option<String>, args: &[String]) -> Option<Install> {
         toolchains: parsed.positionals,
         plus,
     })
-}
-
-struct ParsedFlags {
-    help: bool,
-    profile: Option<String>,
-    components: Vec<String>,
-    positionals: Vec<String>,
-    default_toolchain: Option<String>,
 }
 
 fn parse_flags(args: &[String]) -> ParsedFlags {
@@ -447,7 +473,8 @@ fn auto_writes_rust_docs(
     }
     // `+toolchain` and `RUSTUP_TOOLCHAIN` take precedence, so rustup never reads
     // the toolchain file when either is set.
-    let selected_explicitly = plus.is_some() || env_value(env, "RUSTUP_TOOLCHAIN").is_some();
+    let selected_explicitly =
+        plus.is_some() || env_value(env, env_vars::RUSTUP_TOOLCHAIN).is_some();
     let file_profile = match nearest_toolchain_file(workspace) {
         OverrideFile::Unusable if selected_explicitly => None,
         OverrideFile::Unusable => return false,
@@ -462,7 +489,7 @@ fn auto_writes_rust_docs(
                 return false;
             }
             let file = file_profile
-                .filter(|_| plus.is_none() && env_value(env, "RUSTUP_TOOLCHAIN").is_none());
+                .filter(|_| plus.is_none() && env_value(env, env_vars::RUSTUP_TOOLCHAIN).is_none());
             let components = file
                 .as_ref()
                 .map(|spec| spec.components.as_slice())
@@ -476,14 +503,6 @@ fn auto_writes_rust_docs(
     }
 }
 
-enum ActiveToolchain {
-    Named(String),
-    /// Rustup will not install because nothing selects a toolchain.
-    None,
-    /// A settings override can select a toolchain this process cannot name.
-    Hidden,
-}
-
 fn active_toolchain(
     home: &Path,
     env: &[(String, String)],
@@ -493,7 +512,7 @@ fn active_toolchain(
     if let Some(name) = plus.map(str::trim).filter(|name| !name.is_empty()) {
         return ActiveToolchain::Named(name.to_string());
     }
-    if let Some(name) = env_value(env, "RUSTUP_TOOLCHAIN") {
+    if let Some(name) = env_value(env, env_vars::RUSTUP_TOOLCHAIN) {
         return ActiveToolchain::Named(name);
     }
     // `[overrides]` can name a toolchain this process does not parse. A
@@ -591,7 +610,7 @@ fn rustup_host_triple() -> String {
 }
 
 fn rustup_home(env: &[(String, String)], workspace: &Path) -> PathBuf {
-    if let Some(value) = env_value(env, "RUSTUP_HOME") {
+    if let Some(value) = env_value(env, env_vars::RUSTUP_HOME) {
         let path = PathBuf::from(&value);
         return if path.is_absolute() {
             path
@@ -599,8 +618,8 @@ fn rustup_home(env: &[(String, String)], workspace: &Path) -> PathBuf {
             workspace.join(path)
         };
     }
-    env_value(env, "HOME")
-        .or_else(|| env_value(env, "USERPROFILE"))
+    env_value(env, env_vars::HOME)
+        .or_else(|| env_value(env, env_vars::USERPROFILE))
         .map(|home| PathBuf::from(home).join(".rustup"))
         .unwrap_or_else(|| PathBuf::from("/.rustup-unset"))
 }
@@ -675,24 +694,6 @@ fn lexical_absolute(path: &Path, base: &Path) -> PathBuf {
         }
     }
     out
-}
-
-struct ToolchainSpec {
-    channel: Option<String>,
-    profile: Option<String>,
-    components: Vec<String>,
-}
-
-enum OverrideFile {
-    None,
-    Unusable,
-    Parsed(ToolchainSpec),
-}
-
-enum DirFile {
-    Absent,
-    Unusable,
-    Parsed(ToolchainSpec),
 }
 
 fn nearest_toolchain_file(start: &Path) -> OverrideFile {
@@ -967,7 +968,7 @@ fn resolve_program(program: &str, env: &[(String, String)]) -> Option<PathBuf> {
     if requested.components().count() > 1 {
         return fs::canonicalize(requested).ok();
     }
-    let path = env_raw(env, "PATH")?;
+    let path = env_raw(env, env_vars::PATH)?;
     std::env::split_paths(path).find_map(|dir| fs::canonicalize(dir.join(requested)).ok())
 }
 

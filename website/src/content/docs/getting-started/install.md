@@ -42,7 +42,7 @@ npm install -g @orbit-tools/cli
 ```
 
 WSL2 has not yet been verified on a Windows host. The
-[Windows WSL2 guide](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/windows-wsl2.md)
+[Windows WSL2 guide](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-23-windows-wsl2.md)
 covers setup.
 
 ## Install as an agent plugin
@@ -64,8 +64,8 @@ codex plugin add orbit@orbit
 mkdir -p ~/.cursor/plugins/local && ln -sfn "$(pwd)/plugin" ~/.cursor/plugins/local/orbit
 ```
 
-In Claude Code, the plugin also adds a live task band, an interactive board,
-and a ship view. See [Use the Claude Code mod](/how-to/claude-code/).
+In Claude Code, the plugin links task and run IDs in assistant replies to the
+dashboard. See [Use the Claude Code mod](/how-to/claude-code/).
 
 ## Let your agent set it up
 
@@ -92,13 +92,15 @@ orbit task list
 orbit doctor
 ```
 
-`orbit init` creates the machine database and `orbit workspace init` the task
-index, but neither creates the workspace's search index; the first command
-that opens the workspace does, and `orbit task list` is the simplest.
-`orbit doctor` only observes, so until then it reports a `search-index`
-warning. If a database is missing altogether, it reports a single `runtime`
-error row that names this step instead of the full report. Run
-`orbit task list` once, then `orbit doctor`.
+`orbit init` creates the machine database and `orbit workspace init` registers
+the repository. Successful workspace initialization does not require a
+separate search-index file. Immediately after workspace initialization,
+`orbit doctor` can report `search-index` as `ok` with zero chunks and zero
+indexed tasks when the workspace has no tasks, even if the index file does not
+exist yet. If a required runtime database is missing altogether, doctor
+reports a separate `runtime` error row naming this setup step. Opening a
+writable runtime creates the empty search index, even before a task is written;
+`orbit task list` does this for an empty workspace too.
 
 ### Initialize the machine
 
@@ -148,7 +150,7 @@ up the rest. Fix the cause the warning names, then run
 
 A run that fails with `bwrap: setting up uid map: Permission denied` points to
 this step, not your task. The
-[Linux sandbox runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/linux-sandbox.md)
+[Linux sandbox runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-11-linux-sandbox.md)
 has the fix for each failure.
 
 ### Configure and check
@@ -252,8 +254,9 @@ verified kit.
 ### Repair a failed or stale verification
 
 `verify` records the Playwright version and Chromium revision that passed. The
-pass remains current while those versions still match and the Playwright module,
-Chromium executable, and `env.sh` are present; `status` reports Linux library
+pass remains current while those versions still match, the Playwright module
+and `env.sh` are present, and the Chromium executable is present and, on
+Linux and macOS, still has its execute permission; `status` reports Linux library
 problems separately. If a newer Orbit release pins different package versions,
 `status` reports the mismatch, but it does not by itself revoke the previous
 pass, so workers continue receiving its variables until `install` updates the

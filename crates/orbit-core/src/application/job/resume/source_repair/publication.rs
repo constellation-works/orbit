@@ -1,5 +1,23 @@
-//! Authenticate reviewer transitions between base synchronization and publication.
+//! Authenticate head transitions between base synchronization and publication.
+
+mod validation_repair;
+
 use super::*;
+
+pub(super) use validation_repair::ValidationEvidence;
+
+/// The before-landing settlement whose `incomplete` verdict the failure
+/// handoff preserves by pushing the reviewer's commit.
+const LANDING_SETTLE: &str = "landing_review_gate_settle";
+
+/// Preserved non-accept before-landing reviewer commit `R` on a durable
+/// candidate ref (`refs/orbit/candidates/<task>/<run>`), leaving `origin`
+/// PR branch and PR head at `published`.
+#[derive(Clone, Debug)]
+pub(super) struct PreservedReviewTip {
+    pub(super) head: String,
+    pub(super) durable_ref: String,
+}
 
 /// The settlement, revalidation and publication step ids of one review layer.
 fn review_steps(landing: bool) -> (&'static str, &'static str, &'static str) {
@@ -149,15 +167,41 @@ fn require_input(job: &JobV2, id: &str, key: &str, expected: &str) -> Result<(),
     Ok(())
 }
 
+/// Whether `landing_push` ran and left a record. A step its `when:` skipped
+/// (for instance under review policy `none` or when a review made no fix) is
+/// checkpointed as `Success` with `Value::Null` and listed in `skipped_steps`,
+/// and terminal compaction clears `skipped_steps` on `success` and `cancelled`.
+/// Either shape means nothing was published; a `Success` step whose output is
+/// missing altogether or non-null still counts as recorded so tampering or
+/// unauthenticated later publications stay refused.
 fn landing_push_recorded(job: &JobV2, state: &PipelineState) -> bool {
-    job.steps
+    if state
+        .pipeline
+        .get("landing_push")
+        .is_some_and(|v| !v.is_null())
+    {
+        return true;
+    }
+    let Some(index) = job
+        .steps
         .iter()
         .position(|step| step.id == "landing_push")
-        .is_some_and(|idx| state.step_states.get(&(idx as u32)) == Some(&JobRunState::Success))
-        || state
-            .pipeline
-            .get("landing_push")
-            .is_some_and(|v| !v.is_null())
+        .map(|idx| idx as u32)
+    else {
+        return false;
+    };
+    if state.step_output(index).is_some_and(|v| !v.is_null()) {
+        return true;
+    }
+    if state.skipped_steps.contains(&index) {
+        return false;
+    }
+    if state.step_states.get(&index) != Some(&JobRunState::Success) {
+        return false;
+    }
+    let null_skip = state.step_output(index) == Some(&Value::Null)
+        || state.pipeline.get("landing_push") == Some(&Value::Null);
+    !null_skip
 }
 
 pub(super) fn published_head<'a>(
@@ -165,22 +209,25 @@ pub(super) fn published_head<'a>(
     state: &'a PipelineState,
     checkpoint: &impl Fn(&str, &str) -> Result<&'a Value, OrbitError>,
     source_state: JobRunState,
-    (sync, push): (&'a Value, &'a Value),
+    (implementation, base, push): (&'a str, &str, &'a Value),
     branch: &str,
     repo: &std::path::Path,
 ) -> Result<&'a str, OrbitError> {
-    let base = field(sync, "base_sha")?;
     let initial = reviewed_head(
         job,
         state,
         checkpoint,
         false,
-        field(sync, "head_sha")?,
+        implementation,
         (branch, base),
         repo,
     )?;
     if field(push, "local_sha")? != initial {
-        return Err(refuse(
+        // The pushed head is not the reviewed one. The publication stays
+        // refused and waits for an operator to inspect explicit source repair
+        // or discard the candidate, so the run holds instead of failing
+        // [ORB-29909].
+        return Err(refuse_operator_decision(
             "initial publication lacks authenticated review provenance",
         ));
     }
@@ -255,10 +302,6 @@ pub(super) fn published_head<'a>(
     }
     Ok(if failed_landing_push { initial } else { head })
 }
-
-/// The before-landing settlement whose `incomplete` verdict the failure
-/// handoff preserves by pushing the reviewer's commit.
-const LANDING_SETTLE: &str = "landing_review_gate_settle";
 
 /// [ORB-25671] The reviewer commit an incomplete before-landing review left
 /// on the published head, when this run's own failure handoff attests that
@@ -351,15 +394,6 @@ pub(super) fn incomplete_review_pushed_head<'a>(
         ));
     }
     Ok(Some(pushed))
-}
-
-/// Preserved non-accept before-landing reviewer commit `R` on a durable
-/// candidate ref (`refs/orbit/candidates/<task>/<run>`), leaving `origin`
-/// PR branch and PR head at `published`.
-#[derive(Clone, Debug)]
-pub(super) struct PreservedReviewTip {
-    pub(super) head: String,
-    pub(super) durable_ref: String,
 }
 
 /// Read and authenticate `reviewer_preservation` recorded by `pr_failure_handoff`

@@ -4,9 +4,10 @@
 //! its run. The test claims each pilot itself, so a pilot stays running until
 //! the test ends it. Only the pilot's agent output is fixture data.
 
+use orbit_engine::RunLifecycle;
 use std::time::{Duration, Instant};
 
-use orbit_core::DrainAdmissionsStopRequest;
+use orbit_core::application::job::DrainAdmissionsStopRequest;
 
 use super::*;
 
@@ -53,7 +54,7 @@ impl Workspace {
         let pilot = self.wait_for(drain, "an approval pilot", || {
             self.children(drain, PILOT_JOB).into_iter().nth(index)
         });
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             self.runtime.sqlite_store().unwrap(),
             self.runtime.workspace_id().unwrap(),
         );
@@ -144,7 +145,7 @@ impl Workspace {
     /// it again: that duplicate never runs, so it holds the drain's only slot
     /// until its substitute worker gives up.
     pub(super) fn settle_leaf(&self, leaf: &str, task: &Task) {
-        self.runtime
+        orbit_core::test_support::EngineHost::new(&self.runtime)
             .apply_task_automation_update(
                 &task.id,
                 orbit_engine::TaskAutomationUpdate {
@@ -168,6 +169,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     let release = workspace._root.path().join("release-workers");
     let mut owned_workers =
         crate::worker_fixture::install_owned_workers(&release, workspace.repo.clone());
+    owned_workers.retain_workspace(workspace._root.clone());
     let proposed = workspace.task("proposed", &[], &["file:README.md"], TaskComplexity::Low);
     let eligible = workspace.backlog_task("eligible");
 
@@ -300,15 +302,22 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
 
     // Pin actual graph execution, including the short active-pilot branch
     // and the final authority join; checking the job text would prove neither.
-    let audit = workspace.runtime.v2_audit_store().unwrap();
-    let filter = orbit_store::contracts::V2AuditEventFilter {
+    let filter = orbit_store::contract::V2AuditEventFilter {
         workspace_id: workspace.runtime.workspace_id().unwrap(),
         run_id: Some(drain.clone()),
         limit: Some(100_000),
         oldest_first: true,
         ..Default::default()
     };
-    let rows = audit.list_v2_audit_events(&filter).unwrap();
+    let rows = workspace
+        .runtime
+        .stores()
+        .host_store()
+        .read()
+        .unwrap()
+        .v2_audit()
+        .list(&filter)
+        .unwrap();
     let events: Vec<Value> = rows
         .iter()
         .map(|row| serde_json::from_str(&row.payload_json).unwrap())

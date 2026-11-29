@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant};
-
 use tempfile::TempDir;
 
 pub const WAIT: Duration = Duration::from_secs(10);
@@ -32,6 +31,34 @@ pub const HOSTILE_ENV: &[&str] = &[
     "ORBIT_WORKSPACE_CLAIM_TOKEN",
     "ORBIT_UNKNOWN_PRIVILEGE",
 ];
+
+pub struct ChildGuard(pub Child);
+
+impl ChildGuard {
+    pub fn wait(&mut self, timeout: Duration) -> ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.0.try_wait().expect("poll child") {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child exceeded {timeout:?} ({})",
+                orbit_common::test_env::host_load()
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
 
 pub fn scratch() -> TempDir {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.orbit/tmp");
@@ -80,32 +107,4 @@ pub fn isolated(name: &str, run: impl FnOnce()) {
         &output.stdout,
         &output.stderr,
     );
-}
-
-pub struct ChildGuard(pub Child);
-
-impl ChildGuard {
-    pub fn wait(&mut self, timeout: Duration) -> ExitStatus {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(status) = self.0.try_wait().expect("poll child") {
-                return status;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "child exceeded {timeout:?} ({})",
-                orbit_common::test_env::host_load()
-            );
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-}
-
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if self.0.try_wait().ok().flatten().is_none() {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
 }

@@ -2,6 +2,7 @@
 //! through one audited call, and cannot call a task done while its pull request
 //! is open: a cycle once marked a task done with its PR still open.
 
+use orbit_core::app::resident;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -174,7 +175,7 @@ fn live_cycle(fx: &mut Fixture, forge: &Arc<LandingForge>, rights: &[&str]) -> (
         fx.grant(&mandate, rights);
     }
     let run = fx.cycle_run(&mandate, "resident-cycle-landing");
-    fx.runtime.begin_resident_cycle(&run, Utc::now()).unwrap();
+    resident::begin_resident_cycle(&fx.runtime, &run, Utc::now()).unwrap();
     (mandate, run)
 }
 
@@ -205,14 +206,23 @@ fn land(fx: &Fixture, task: &str) -> Result<Value, String> {
 }
 
 fn landing_reply(fx: &Fixture, task: &str) -> Result<Value, OrbitError> {
+    let env = orbit_common::Env::capture();
     fx.runtime
-        .execute_tool_command_dispatch_with_session_context(
-            "orbit.workflow",
-            json!({"action": "land", "task_id": task, "workspace": fx.runtime.workspace_id().unwrap(), "model": "codex"}),
-            None,
-            None,
-            ToolEntryPoint::Mcp,
-            session(McpCapability::Agent),
+        .execute_tool_command_dispatch_with_session_context_and_env(
+            &env,
+            orbit_core::adapter::command::ToolCommandCall {
+                name: "orbit.workflow",
+                input: json!({
+                    "action": "land",
+                    "task_id": task,
+                    "workspace": fx.runtime.workspace_id().unwrap(),
+                    "model": "codex",
+                }),
+                agent_override: None,
+                model_override: None,
+                entry_point: ToolEntryPoint::Mcp,
+                session_context: session(McpCapability::Agent),
+            },
         )
         .map(|outcome| outcome.value)
 }
@@ -551,7 +561,12 @@ esac
     let _env = orbit_common::test_env::scoped([("PATH", Some(path.as_str()))]);
     let merge = |script: &str| {
         std::fs::write(&answer, script).unwrap();
-        GhTaskPrForge.merge_pull_request(root.path(), PR, HEAD, &merge_message())
+        GhTaskPrForge::new(&orbit_common::Env::capture()).merge_pull_request(
+            root.path(),
+            PR,
+            HEAD,
+            &merge_message(),
+        )
     };
 
     let merged = merge(&format!(

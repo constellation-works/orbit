@@ -4,12 +4,13 @@ use super::*;
 use orbit_common::SourceRepairAuthorityRefusal;
 
 impl OrbitRuntime {
-    pub(super) fn source_repair_adopted_binding(
+    pub(super) fn source_repair_adopted_binding_with(
         &self,
         source: &JobRun,
         task: &Task,
         worktree: &Value,
         adopted: &Value,
+        history: Option<&[TaskHistoryEntry]>,
     ) -> Result<SourceRepairBinding, OrbitError> {
         let input = source
             .input
@@ -19,8 +20,15 @@ impl OrbitRuntime {
             serde_json::from_value(input[SOURCE_REPAIR_KEY].clone())
                 .map_err(|error| refuse(format!("unreadable prior repair admission: {error}")))?;
         let binding = &admission.binding;
-        let entries = self.get_task_history(&task.id)?;
-        let reservations = orbit_types::workflow::source_repair_authorizations(&entries)
+        let loaded_entries;
+        let entries = match history {
+            Some(history) => history,
+            None => {
+                loaded_entries = self.get_task_history(&task.id)?;
+                &loaded_entries
+            }
+        };
+        let reservations = orbit_types::workflow::source_repair_authorizations(entries)
             .map_err(|error| refuse(format!("unreadable repair reservation: {error}")))?;
         let matching = reservations
             .iter()
@@ -69,7 +77,7 @@ impl OrbitRuntime {
         if source.state != JobRunState::Success
             && !admitted_task_matches(
                 task,
-                &entries,
+                entries,
                 &source.run_id,
                 admission.authorized_at,
                 &binding.task_digest,
@@ -89,6 +97,11 @@ impl OrbitRuntime {
         if run_evidence_digest(&predecessor, &prior_state, &definition)? != binding.source_digest {
             return Err(refuse("immutable prior repair source changed"));
         }
+        let expected_failed_step_id = if admission.resident_repair_deadline().is_some() {
+            "resident_source_repair"
+        } else {
+            "operator_source_repair"
+        };
         if field(adopted, "phase")? != "candidate_resume"
             || field(adopted, "outcome")? != "resumed_repaired"
             || adopted.get("implement").and_then(Value::as_bool) != Some(true)
@@ -103,7 +116,7 @@ impl OrbitRuntime {
             || field(adopted, "reused_head_sha")? != binding.head_sha
             || field(adopted, "prior_pull_request")? != binding.pull_request
             || field(adopted, "prior_pull_request_head")? != binding.branch
-            || adopted["repair"]["failed_step_id"] != "operator_source_repair"
+            || adopted["repair"]["failed_step_id"] != expected_failed_step_id
         {
             return Err(refuse(
                 "successful branch adoption disagrees with prior repair admission",

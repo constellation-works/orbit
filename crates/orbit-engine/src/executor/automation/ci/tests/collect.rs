@@ -5,6 +5,18 @@ use super::super::history::RetryableHistory;
 use super::super::query::LogScope;
 use super::support::{FakeQueries, HEAD, input, run};
 
+const PR_BRANCH: &str = "orbit/ORB-14260-6bfc1a2d";
+
+const PR_HEAD: &str = "2222222222222222222222222222222222222222";
+
+const MACOS_RUN: u64 = 37_485_029_423;
+
+const WINDOWS_RUN: u64 = 37_485_029_402;
+
+const MACOS_JOB: u64 = 106_100_000_001;
+
+const WINDOWS_JOB: u64 = 106_100_000_002;
+
 fn full_page(count: u64) -> Vec<Value> {
     (1..=count)
         .map(|run_id| {
@@ -133,13 +145,6 @@ fn checkout_evidence_uses_all_scope_and_each_log_read_uses_the_requested_bound()
         "checkout recovery must read Failed then All for the same run and job"
     );
 }
-
-const PR_BRANCH: &str = "orbit/ORB-14260-6bfc1a2d";
-const PR_HEAD: &str = "2222222222222222222222222222222222222222";
-const MACOS_RUN: u64 = 37_485_029_423;
-const WINDOWS_RUN: u64 = 37_485_029_402;
-const MACOS_JOB: u64 = 106_100_000_001;
-const WINDOWS_JOB: u64 = 106_100_000_002;
 
 fn pr_run(run_id: u64, workflow: &str, conclusion: &str, created_at: &str) -> Value {
     let mut pr_run = run(
@@ -724,4 +729,159 @@ fn over_budget_completed_failure_keeps_its_investigation_budget_error() {
         .expect("the overflowed completed failure stays represented");
     assert_eq!(uninvestigated["investigated"], json!(false));
     assert_eq!(evidence["outcome_hint"], json!("retryable_error"));
+}
+
+#[test]
+fn bounded_job_log_reads_go_to_the_leaf_job_before_its_aggregate_waiter() {
+    const RUN: u64 = 201;
+    // The waiter has the smaller job id, so id order alone would read it and
+    // defer the shard whose log holds the failing test.
+    const WAITER_JOB: u64 = 9_201;
+    const SHARD_JOB: u64 = 9_202;
+    let queries = FakeQueries::authenticated()
+        .with_head("topic", HEAD)
+        .with_runs(vec![vec![run(
+            RUN,
+            "ci",
+            HEAD,
+            "completed",
+            Some("failure"),
+            "2026-10-07T02:20:00Z",
+        )]])
+        .with_failed_jobs(
+            RUN,
+            json!([
+                {
+                    "job_id": WAITER_JOB,
+                    "name": "Check / Clippy / Test",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "failed_steps": [{
+                        "name": "Await the test build and nextest shards",
+                        "conclusion": "failure",
+                    }],
+                },
+                {
+                    "job_id": SHARD_JOB,
+                    "name": "Test partition 9",
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "failed_steps": [{"name": "Run nextest", "conclusion": "failure"}],
+                },
+            ]),
+        )
+        .with_log(WAITER_JOB, &checkout_log())
+        .with_log(SHARD_JOB, &checkout_log());
+    let mut bounds = input();
+    bounds["max_job_log_reads"] = json!(1);
+
+    let evidence = collect(&queries, &bounds, &mut RetryableHistory::default()).expect("collect");
+
+    let failures = evidence["current_failures"].as_array().expect("failures");
+    let state = |job_id: u64| {
+        failures
+            .iter()
+            .find(|failure| failure["job_id"] == json!(job_id))
+            .map(|failure| failure["evidence_state"].clone())
+    };
+    assert_eq!(state(SHARD_JOB), Some(json!("complete")), "{evidence:#}");
+    assert_eq!(state(WAITER_JOB), Some(json!("deferred")), "{evidence:#}");
+    let budget: Vec<_> = evidence["retryable_errors"]
+        .as_array()
+        .expect("retryable errors")
+        .iter()
+        .filter(|error| error["operation"] == json!("job_log_budget"))
+        .collect();
+    assert_eq!(budget.len(), 1, "{evidence:#}");
+    assert_eq!(budget[0]["job_id"], json!(WAITER_JOB), "{evidence:#}");
+}
+
+#[test]
+fn bounded_job_log_reads_prefer_leaf_jobs_over_waiters_for_every_cursor() {
+    const RUN: u64 = 202;
+    const LEAVES: [u64; 3] = [9_311, 9_312, 9_313];
+    const WAITER_JOB: u64 = 9_320;
+    let build = || {
+        let mut jobs: Vec<_> = LEAVES
+            .iter()
+            .map(|id| {
+                json!({
+                    "job_id": id,
+                    "name": format!("Test partition {id}"),
+                    "status": "completed",
+                    "conclusion": "failure",
+                    "failed_steps": [{"name": "Run nextest", "conclusion": "failure"}],
+                })
+            })
+            .collect();
+        jobs.push(json!({
+            "job_id": WAITER_JOB,
+            "name": "Check / Clippy / Test",
+            "status": "completed",
+            "conclusion": "failure",
+            "failed_steps": [{
+                "name": "Await the test build and nextest shards",
+                "conclusion": "failure",
+            }],
+        }));
+        let mut queries = FakeQueries::authenticated()
+            .with_head("topic", HEAD)
+            .with_runs(vec![vec![run(
+                RUN,
+                "ci",
+                HEAD,
+                "completed",
+                Some("failure"),
+                "2026-10-07T02:30:00Z",
+            )]])
+            .with_failed_jobs(RUN, json!(jobs));
+        for id in LEAVES.iter().copied().chain([WAITER_JOB]) {
+            queries = queries.with_log(id, &checkout_log());
+        }
+        queries
+    };
+    let deferred = |evidence: &Value| -> Vec<u64> {
+        let mut ids: Vec<u64> = evidence["retryable_errors"]
+            .as_array()
+            .expect("retryable errors")
+            .iter()
+            .filter(|error| error["operation"] == json!("job_log_budget"))
+            .filter_map(|error| error["job_id"].as_u64())
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+
+    // Reads outnumbered by leaf jobs: the waiter is never read, the first leaf
+    // keeps its slot and the rotating slot cycles strictly across the others.
+    for cursor in 0..6u64 {
+        let mut bounds = input();
+        bounds["max_job_log_reads"] = json!(2);
+        bounds["investigation_cursor"] = json!(cursor);
+        let evidence =
+            collect(&build(), &bounds, &mut RetryableHistory::default()).expect("collect");
+        let ids = deferred(&evidence);
+        assert!(ids.contains(&WAITER_JOB), "cursor {cursor}: {evidence:#}");
+        assert_eq!(ids.len(), 2, "cursor {cursor}: {evidence:#}");
+        let skipped_leaf = ids.iter().find(|id| **id != WAITER_JOB).copied();
+        assert_eq!(
+            skipped_leaf,
+            Some(LEAVES[2 - (cursor % 2) as usize]),
+            "cursor {cursor}: {evidence:#}"
+        );
+    }
+
+    // Reads cover every leaf: the waiter is the only job deferred.
+    for cursor in 0..6u64 {
+        let mut bounds = input();
+        bounds["max_job_log_reads"] = json!(3);
+        bounds["investigation_cursor"] = json!(cursor);
+        let evidence =
+            collect(&build(), &bounds, &mut RetryableHistory::default()).expect("collect");
+        assert_eq!(
+            deferred(&evidence),
+            [WAITER_JOB],
+            "cursor {cursor}: {evidence:#}"
+        );
+    }
 }

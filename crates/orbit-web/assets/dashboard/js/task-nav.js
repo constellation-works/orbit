@@ -1,7 +1,7 @@
 // Orbit dashboard task list navigation: row selection, the task page, pins, the hash, filters.
 
-import { captureWorkspaceVisit, getSelectedWorkspaces, getWorkspace, isWorkspaceListReady, onWorkspaceChange, onWorkspaceNamesChange, panelCanRender, persistScopeToUrl, rememberWorkspace, setSelectedWorkspaces, setWorkspace, el, fetchJson, isAggregateView, copyText, workspaceCatalogEntries, workspaceColor, workspaceDisplayName } from './common.js';
-import { $, taskState, onDecisionAnswered, rerender, taskList, activeStatusSet, setActiveStatuses, statusOrder, refreshTasks, defaultActiveStatuses, tasksMeta, aggregateRefusalTitle, taskMutationPath, taskWorkspacePath, taskDispatchIdentity, isSelectedTask, STATUS_LABELS } from './task-shared.js';
+import { ALL_WORKSPACES_TOKEN, captureWorkspaceVisit, getSelectedWorkspaces, getWorkspace, isWorkspaceListReady, onWorkspaceChange, onWorkspaceNamesChange, panelCanRender, persistScopeToUrl, rememberWorkspace, setSelectedWorkspaces, setWorkspace, el, fetchJson, isAggregateView, copyText, workspaceCatalogEntries, workspaceColor, workspaceDisplayName } from './common.js';
+import { $, taskState, onDecisionAnswered, rerender, taskList, activeStatusSet, setActiveStatuses, statusOrder, refreshTasks, defaultActiveStatuses, tasksMeta, aggregateRefusalTitle, taskDetailPath, taskDispatchIdentity, isSelectedTask, isTaskPaneCovered, isTaskPaneVisible, STATUS_LABELS } from './task-shared.js';
 import { applyUpdatedTask, forgetTaskDetailLoad, mergeTaskRecord, taskDetailSnapshot } from './task-data.js';
 import * as taskReadiness from './task-readiness.js';
 import { humanCrewFor, isOpenTask, isMyWorkTask, loadAggregateCrews, myWorkCrewNames } from './task-crew.js';
@@ -175,18 +175,26 @@ export function revealTaskRow(taskId, block = "nearest") {
   });
 }
 
-// Select a list row: the pane moves to it. The clicked row stays where the
-// pointer left it, even when opening the pane narrows the list and its rows
-// rewrap, so selection never costs the operator their place.
-export function selectTask(taskId, context, { anchor = null, workspace = null } = {}) {
+// Select a list row: the pane moves to it. Beside the list the clicked row
+// stays where the pointer left it; while the list is covered (760px and below)
+// opening a task adds a history entry so Back closes it at its prior scroll.
+export function selectTask(taskId, context, { anchor = null, workspace = null, replaceHistory = false } = {}) {
+  const body = $("tasks-body");
   const top = anchor && typeof anchor.getBoundingClientRect === "function" ? anchor.getBoundingClientRect().top : null;
+  const covered = isTaskPaneCovered();
+  const wasVisible = isTaskPaneVisible();
+  const push = covered && !wasVisible && !replaceHistory;
+  if (push) {
+    taskState.sheetReturn = { id: taskId, scrollTop: body ? body.scrollTop : 0 };
+  }
+  taskState.paneOpenedCovered = covered;
   taskState.pinnedExternalTask = null;
   taskState.selectedTaskId = taskId;
   const owner = taskList(context).find(task => task.id === taskId && (!workspace || task.workspace_id === workspace));
   taskState.selectedTaskWorkspace = workspace || owner?.workspace_id || getWorkspace() || null;
-  setOpenTask(taskId);
+  setOpenTask(taskId, { push });
   rerender(context);
-  keepRowInPlace(taskId, top);
+  if (!covered) keepRowInPlace(taskId, top);
 }
 
 function keepRowInPlace(taskId, top) {
@@ -211,13 +219,28 @@ export function closeTaskPane(context, { forget = false } = {}) {
   const active = document.activeElement;
   const focusWasInPane = !active || active === document.body || Boolean(pane && pane.contains && pane.contains(active));
   const row = findTaskRow(taskId);
-  const top = row && typeof row.getBoundingClientRect === "function" ? row.getBoundingClientRect().top : null;
+  const top = !isTaskPaneCovered() && row && typeof row.getBoundingClientRect === "function" ? row.getBoundingClientRect().top : null;
+  const popSheetHistory = Boolean(window.history.state?.orbitTaskSheet) && typeof window.history?.back === "function";
+  const savedScroll = taskState.sheetReturn?.scrollTop ?? null;
+  taskState.paneOpenedCovered = false;
+  taskState.sheetReturn = null;
   if (taskState.pinnedExternalTask && taskState.pinnedExternalTask.id === taskId) taskState.pinnedExternalTask = null;
   if (taskState.selectedTaskId === taskId) taskState.selectedTaskId = null;
-  if (taskState.openTaskId === taskId) setOpenTask(null);
   // Reopening re-reads the detail, which is also the retry for a read that
   // failed.
   if (forget) forgetTaskDetailLoad(owner || { id: taskId, workspace_id: taskState.selectedTaskWorkspace });
+  if (popSheetHistory) {
+    openTaskGeneration += 1;
+    taskState.openTaskId = null;
+    if (taskState.commentTarget && taskState.commentTarget.taskId === taskId) taskState.commentTarget = null;
+    if (savedScroll != null) taskState.listRestore = { id: taskId, scrollTop: savedScroll };
+    rerender(context);
+    if (focusWasInPane) focusTaskRow(taskId);
+    window.history.back();
+    return;
+  }
+  if (taskState.openTaskId === taskId) setOpenTask(null, { clearSheetState: true });
+  if (savedScroll != null) taskState.listRestore = { id: taskId, scrollTop: savedScroll };
   rerender(context);
   keepRowInPlace(taskId, top);
   if (focusWasInPane) focusTaskRow(taskId);
@@ -283,6 +306,7 @@ function leaveTaskPage(context) {
   if (!taskId) return;
   const fromList = Boolean(taskState.taskPageReturn && taskState.taskPageReturn.id === taskId);
   exitTaskPageState();
+  if (!fromList && isTaskPaneCovered()) taskState.paneOpenedCovered = false;
   if (!taskState.pinnedExternalTask && filterTasks(taskList(context), context).some((task) => task.id === taskId)) {
     taskState.selectedTaskId = taskId;
   }
@@ -298,14 +322,30 @@ function parseOpenTaskId(value) {
   return /^[\w.-]{1,64}$/.test(id) ? id : null;
 }
 
-// Mirror the open task into the current `#tasks` entry. The entry is replaced,
-// not pushed, so toggling a row never adds a Back step.
-function writeOpenTaskToUrl(taskId) {
+// Mirror the open task into the `#tasks` hash. Beside the list the entry is
+// replaced so toggling a row never adds a Back step; while the list is covered
+// (`push: true`), a new entry is pushed so browser Back closes the task and
+// returns to the list.
+function writeOpenTaskToUrl(taskId, { push = false, clearSheetState = false } = {}) {
   const hash = window.location.hash || "";
   const split = hash.indexOf("?");
   const route = split < 0 ? hash : hash.slice(0, split);
-  if (route !== "#tasks" || typeof window.history?.replaceState !== "function") return;
+  if (route !== "#tasks" && route !== "") return;
+  if (push && typeof window.history?.pushState !== "function") return;
+  if (!push && typeof window.history?.replaceState !== "function") return;
   const params = new URLSearchParams(split < 0 ? "" : hash.slice(split + 1));
+  const prevState = window.history.state && typeof window.history.state === "object" ? window.history.state : {};
+  // If a task was selected beside the list before narrowing (R43), the current
+  // entry still carries `open=`. Strip it from the base entry before pushing
+  // the covered sheet so Back always lands on the list with a distinct URL.
+  if (push && params.has("open") && typeof window.history?.replaceState === "function") {
+    const baseParams = new URLSearchParams(params);
+    baseParams.delete("open");
+    baseParams.delete("comment");
+    const baseQuery = baseParams.toString();
+    const baseHash = baseQuery ? `#tasks?${baseQuery}` : "#tasks";
+    window.history.replaceState({ ...prevState, orbitTaskSheet: false }, "", baseHash);
+  }
   if (taskId) params.set("open", taskId);
   else params.delete("open");
   const target = taskState.commentTarget;
@@ -313,15 +353,22 @@ function writeOpenTaskToUrl(taskId) {
   else params.delete("comment");
   const query = params.toString();
   const next = query ? `#tasks?${query}` : "#tasks";
-  if (next !== hash) window.history.replaceState(null, "", next);
+  if (push) {
+    window.history.pushState({ ...prevState, orbitTaskSheet: true }, "", next);
+    recordRoutedHref();
+  } else if (next !== hash || (clearSheetState && prevState.orbitTaskSheet)) {
+    const nextState = clearSheetState ? { ...prevState, orbitTaskSheet: false } : prevState;
+    window.history.replaceState(nextState, "", next);
+    recordRoutedHref();
+  }
 }
 
-export function setOpenTask(taskId) {
+export function setOpenTask(taskId, options = {}) {
   openTaskGeneration += 1;
   taskState.openTaskId = taskId;
   // A comment link names one task's thread; another task drops it.
   if (taskState.commentTarget && taskState.commentTarget.taskId !== taskId) taskState.commentTarget = null;
-  writeOpenTaskToUrl(taskId);
+  writeOpenTaskToUrl(taskId, options);
 }
 
 // Every path that closes a task detail goes through here so the URL stops
@@ -331,8 +378,10 @@ export function collapseTask(taskId, workspace = null) {
   if (taskState.taskPageId === taskId) return;
   // A same-id task selected in another workspace (aggregate view) stays open.
   if (workspace && taskState.selectedTaskWorkspace && taskState.selectedTaskWorkspace !== workspace) return;
+  taskState.paneOpenedCovered = false;
+  taskState.sheetReturn = null;
   if (taskState.selectedTaskId === taskId) taskState.selectedTaskId = null;
-  if (taskState.openTaskId === taskId) setOpenTask(null);
+  if (taskState.openTaskId === taskId) setOpenTask(null, { clearSheetState: true });
 }
 
 // Show the task a hash names, once the list that may contain it has rendered.
@@ -372,13 +421,16 @@ async function pinOpenTask(taskId, context, tasks = []) {
   const generation = openTaskGeneration;
   const superseded = () => !visit.isCurrent() || taskState.openTaskId !== taskId || generation !== openTaskGeneration;
   try {
-    // Scope the read to the owner the list already names: an unscoped read in
-    // the aggregate view falls back to the default workspace and can pin a
-    // different task (or a false not-found) for this id.
+    // Scope the read to the owner the list already names. With no owner known
+    // the aggregate view asks the server to find it from the id: an unscoped
+    // read would fall back to the default workspace and can pin a different
+    // task (or a false not-found) for this id, and a task the loaded list does
+    // not hold (done, archived, another page) has no listed owner at all.
     const workspace = taskState.taskPageId === taskId ? taskState.selectedTaskWorkspace : null;
     const owner = (Array.isArray(tasks) ? tasks : []).find(task => task && task.id === taskId && (!workspace || task.workspace_id === workspace));
     const ownerTask = { id: taskId, workspace_id: workspace || owner?.workspace_id };
-    const task = await fetchJson(taskWorkspacePath(ownerTask, `/api/tasks/${encodeURIComponent(taskId)}`));
+    const readScope = !ownerTask.workspace_id && isAggregateView() ? { id: taskId, workspace_id: ALL_WORKSPACES_TOKEN } : ownerTask;
+    const task = await fetchJson(taskDetailPath(readScope));
     if (superseded()) return;
     if (!task || task.id !== taskId) throw new Error(`${taskId} not found`);
     if (ownerTask.workspace_id && task.workspace_id && task.workspace_id !== ownerTask.workspace_id) throw new Error(`${taskId} not found`);
@@ -416,7 +468,7 @@ export function refreshPinnedTask(context) {
     || !taskState.pinnedExternalTask || taskState.pinnedExternalTask.id !== taskId;
   const promise = (async () => {
     try {
-      const task = await fetchJson(taskMutationPath(previous));
+      const task = await fetchJson(taskDetailPath(previous));
       if (superseded()) return;
       // Check only before applying the response: our own update also replaces
       // the pinned record, but must still reach the repaint below.
@@ -485,6 +537,8 @@ function renderChips(context) {
       count.textContent = String(myWorkCount);
     } else {
       count.textContent = status && on && counts ? String(counts.get(status) || 0) : "";
+      const label = chip.querySelector(".chip-label").textContent;
+      chip.setAttribute("aria-label", count.textContent ? `${label}, ${count.textContent}` : label);
     }
   }
   paintWorkspaceFilter();
@@ -545,6 +599,22 @@ export function buildTasksFilterHash(context) {
   return qs ? `#tasks?${qs}` : "#tasks";
 }
 
+function sameFilterParams(query, context) {
+  const expected = filterParams(context);
+  const statusParam = query.get("status");
+  if (statusParam == null) {
+    const defaults = defaultActiveStatuses(context);
+    const active = activeStatusSet(context);
+    if (active.size !== defaults.length || !defaults.every((status) => active.has(status))) return false;
+  } else if (statusParam !== expected.get("status")) {
+    return false;
+  }
+  for (const key of ["ready", "pilot", "crew", "waiting"]) {
+    if ((query.get(key) || "") !== (expected.get(key) || "")) return false;
+  }
+  return true;
+}
+
 // `page` is the `#tasks/<id>` route segment: that task's full-page view. It
 // names only the task, so the list filter behind it is left as it was.
 export function applyTasksHashQuery(query, context, page = null) {
@@ -552,11 +622,14 @@ export function applyTasksHashQuery(query, context, page = null) {
   // A router replay of the route we just wrote is still the same lookup.
   // Retire it only when navigation actually changes the represented state.
   const current = buildTasksHash(context);
+  const previousOpen = taskState.openTaskId;
+  const wasOpen = Boolean(previousOpen || taskState.selectedTaskId || taskState.pinnedExternalTask);
   const open = pageId || parseOpenTaskId(query.get("open"));
   const commentNumber = open && /^[1-9]\d{0,5}$/.test(query.get("comment") || "") ? Number(query.get("comment")) : null;
   const replay = pageId
     ? current === `#tasks/${encodeURIComponent(pageId)}${commentNumber ? `?comment=${commentNumber}` : ""}`
     : query.toString() === (current.split("?")[1] || "");
+  const filterUnchanged = !pageId && sameFilterParams(query, context);
   if (taskState.openTaskId !== open) {
     taskState.selectedTaskWorkspace = null;
     if (taskState.selectedTaskId && taskState.selectedTaskId !== open) taskState.selectedTaskId = null;
@@ -577,7 +650,27 @@ export function applyTasksHashQuery(query, context, page = null) {
   const fromPage = Boolean(taskState.taskPageId) || returningFromPage;
   returningFromPage = false;
   exitTaskPageState();
+  if (!open) {
+    const savedScroll = taskState.sheetReturn ? taskState.sheetReturn.scrollTop : null;
+    taskState.paneOpenedCovered = false;
+    taskState.sheetReturn = null;
+    if (wasOpen && !fromPage) {
+      taskState.listRestore = { id: previousOpen, scrollTop: savedScroll };
+    }
+  } else if (isTaskPaneCovered()) {
+    if (!taskState.paneOpenedCovered) {
+      const body = $("tasks-body");
+      taskState.sheetReturn = { id: open, scrollTop: body ? body.scrollTop : 0 };
+    }
+    taskState.paneOpenedCovered = true;
+  }
   if (fromPage && query.toString() === (buildTasksListHash(context).split("?")[1] || "")) return;
+  // Back or Forward between the list and a covered task sheet changes only
+  // `open=`: repaint immediately without resetting pagination or scroll.
+  if (!fromPage && filterUnchanged && ((wasOpen && !open) || (!wasOpen && open))) {
+    rerender(context);
+    return;
+  }
   // A link that only names a task (`#tasks?open=ID`) opens it under whatever
   // filter the operator already has; reading it as "no filter" would reset
   // the chips to their defaults.
@@ -585,7 +678,7 @@ export function applyTasksHashQuery(query, context, page = null) {
   // A replay names the list already shown. Back fires popstate and then
   // hashchange for the address the router just normalized; the second must
   // not send the list to its first page and top.
-  if (!replay && context && typeof context.resetTaskPagination === "function") {
+  if (!replay && !filterUnchanged && context && typeof context.resetTaskPagination === "function") {
     context.resetTaskPagination();
   }
   const order = statusOrder(context);
@@ -660,7 +753,7 @@ export function buildChips(context) {
   // disclosure. A quiet chip that is on stays in view while More is closed, so
   // the filter the list obeys is always on screen.
   const defaults = new Set(defaultActiveStatuses(context));
-  const primary = el("div", { class: "chip-group" });
+  const primary = el("div", { class: "task-filter-primary" });
   const secondary = el("div", { class: "chip-group chip-group-quiet", id: "task-filter-more" });
   for (const status of statusOrder(context)) {
     const node = chip(STATUS_LABELS[status] || status, { status }, !defaults.has(status));
@@ -715,8 +808,9 @@ export function buildChips(context) {
     more.setAttribute("aria-expanded", String(open));
     secondary.classList.toggle("open", open);
   });
+  primary.append(more);
   const workspaceFilter = buildWorkspaceFilter(context);
-  container.append(primary, more, workspaceFilter, secondary);
+  container.append(primary, workspaceFilter, secondary);
   refreshChips(context);
 }
 

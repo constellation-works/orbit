@@ -19,17 +19,16 @@
 //! attached, pre-existing one is never touched.
 //!
 //! Unlike [`crate::serve`], this command reads no local `.orbit/` state: the
-//! workspace lives on the remote, so it needs no [`orbit_core::OrbitRuntime`].
+//! workspace lives on the remote, so it needs no [`orbit_core::Core`].
 
+use clap::Args;
+use orbit_common::OrbitError;
+use orbit_common::process::shell::quote_posix_arg;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-
-use clap::Args;
-use orbit_common::process::shell::quote_posix_arg;
-use orbit_core::OrbitError;
 
 use crate::ssh_tunnel::{self, ProbeLimit, SshTunnel, TunnelOrigin, TunnelSpec};
 
@@ -107,6 +106,26 @@ pub struct ConnectArgs {
     /// the SSH login is the operator act.
     #[arg(long)]
     pub no_operator: bool,
+}
+
+/// Whether an idle read ends the attempt or keeps waiting until the deadline.
+///
+/// Readiness polling uses [`ProbeIdle::Yield`]: a silent peer must return so
+/// the next poll can run. A one-shot body read uses
+/// [`ProbeIdle::UntilDeadline`]: gaps shorter than the total budget still
+/// succeed, and a trickle cannot extend that budget.
+#[derive(Clone, Copy)]
+pub(crate) enum ProbeIdle {
+    /// Return when one read waits out [`PROBE_IO_TIMEOUT`] with no bytes.
+    Yield,
+    /// Keep reading through idle gaps until the caller's deadline.
+    UntilDeadline,
+}
+
+/// Status and body of one bounded HTTP/1.0 GET.
+pub(crate) struct ProbedHttp {
+    pub(crate) status: u16,
+    pub(crate) body: String,
 }
 
 /// Establish the tunnel — attaching to an already-running remote dashboard
@@ -253,26 +272,6 @@ fn parse_controls_authorized(body: &str) -> Option<bool> {
 /// to decide whether an attached remote already has operator capability.
 fn routines_controls_authorized(local_port: u16) -> Option<bool> {
     parse_controls_authorized(&http_get_ok_body(local_port, "/api/routines")?)
-}
-
-/// Whether an idle read ends the attempt or keeps waiting until the deadline.
-///
-/// Readiness polling uses [`ProbeIdle::Yield`]: a silent peer must return so
-/// the next poll can run. A one-shot body read uses
-/// [`ProbeIdle::UntilDeadline`]: gaps shorter than the total budget still
-/// succeed, and a trickle cannot extend that budget.
-#[derive(Clone, Copy)]
-pub(crate) enum ProbeIdle {
-    /// Return when one read waits out [`PROBE_IO_TIMEOUT`] with no bytes.
-    Yield,
-    /// Keep reading through idle gaps until the caller's deadline.
-    UntilDeadline,
-}
-
-/// Status and body of one bounded HTTP/1.0 GET.
-pub(crate) struct ProbedHttp {
-    pub(crate) status: u16,
-    pub(crate) body: String,
 }
 
 /// `GET path` over the forwarded local port. Returns the response body only

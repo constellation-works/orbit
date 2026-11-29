@@ -1,10 +1,11 @@
-use crate::serve::{drain_with_grace_period, teardown_runtime};
-use orbit_core::OrbitError;
+use orbit_common::OrbitError;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
+
+use crate::serve::{drain_with_grace_period, teardown_runtime};
 
 // Paused time makes the shutdown ordering and lost-wakeup regressions deterministic.
 const GRACE_PERIOD: Duration = Duration::from_secs(10);

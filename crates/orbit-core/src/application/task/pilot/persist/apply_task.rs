@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbit_common::OrbitError;
-use orbit_store::contracts::{AtomicTaskMutationOutcome, AtomicTaskMutationParams};
+use orbit_store::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams};
 use orbit_types::task::{
     NO_DIFF_EXPECTED_TAG, Task, TaskOsRequirement, TaskRelation, TaskRelationType, TaskStatus,
     normalize_task_tags,
@@ -137,11 +137,11 @@ pub(in super::super) fn apply_task(
             entered = true;
             #[cfg(test)]
             lock_hook::fire(lock_hook::Point::Locked);
-            let claim = runtime.state_claim(prepared)?;
+            let claim = crate::app::port::TaskAutomation(runtime).state_claim(prepared)?;
             // Re-checked under the task locks: the branch may have moved
             // under this task's material since apply's own check [ORB-14476].
             if let Some(claim) = &claim
-                && let Some(detail) = runtime
+                && let Some(detail) = crate::app::port::TaskAutomation(runtime)
                     .stale_claimed_tasks(
                         claim,
                         policy,
@@ -239,6 +239,7 @@ pub(in super::super) fn apply_task(
                 &current.id,
                 &current.context_files,
                 current.updated_at,
+                current.context_creation_sealed_at,
                 history
                     .iter()
                     .map(|entry| (entry.event.as_str(), entry.note.as_deref())),
@@ -293,9 +294,19 @@ pub(in super::super) fn apply_task(
             if task.user_facing_ui && !current.tags.iter().any(|tag| tag == super::super::UI_TAG) {
                 add_tags.push(super::super::UI_TAG.to_string());
             }
+            // A mapped pilot-block-patterns pass may edit the corpus, so the
+            // verdict does not add `no-diff-expected`. The atomic write only
+            // appends tags, so one already stored stays until an operator
+            // removes it.
+            let blocks_no_diff = crate::application::task::pilot::corpus_mapping::blocks_no_diff(
+                &current.tags,
+                snapshot.agent_corpus_mapping.as_ref(),
+            );
             // A verdict that the task expects no repository diff tags it so,
             // once; a task already tagged keeps its tags as they are.
-            if task.no_diff_expected && !current.tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG)
+            if task.no_diff_expected
+                && !blocks_no_diff
+                && !current.tags.iter().any(|tag| tag == NO_DIFF_EXPECTED_TAG)
             {
                 add_tags.push(NO_DIFF_EXPECTED_TAG.to_string());
             }
@@ -322,7 +333,7 @@ pub(in super::super) fn apply_task(
                 assessed.tags = tags_after.clone();
                 assessed.complexity = Some(task.complexity);
                 assessed.status = target_status;
-                let fingerprint = runtime
+                let fingerprint = crate::app::port::TaskAutomation(runtime)
                     .task_pilot_fingerprint(
                         &assessed,
                         snapshot
@@ -384,7 +395,7 @@ pub(in super::super) fn apply_task(
                 .material
                 .as_ref()
                 .map(|(_, revision)| {
-                    runtime
+                    crate::app::port::TaskAutomation(runtime)
                         .task_pilot_fingerprints(&assessed, revision, policy)
                         .map_err(orbit_automation::automation_error_to_orbit)
                 })

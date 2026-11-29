@@ -8,7 +8,7 @@
 //! Mutations never read this snapshot: they call the CLI's operations, which
 //! load the file themselves and refuse a concurrent edit.
 
-use orbit_common::{OrbitError, StorageLayer};
+use orbit_common::{Env, OrbitError, StorageLayer};
 use orbit_registry::hosts::{
     HostRegistry, hosts_path, legacy_destinations_path, load_host_registry, validated_host_root,
 };
@@ -60,16 +60,22 @@ pub(crate) struct HostFileState {
     /// Serializes reloads so a swap and its error state change together.
     refresh_lock: Mutex<()>,
     generation_counter: AtomicU64,
+    #[cfg(feature = "test-support")]
+    gate_dir: Option<PathBuf>,
 }
 
 impl HostFileState {
-    pub(crate) fn new(global_root: PathBuf) -> Self {
+    pub(crate) fn new(global_root: PathBuf, env: &Env) -> Self {
+        #[cfg(not(feature = "test-support"))]
+        let _ = env;
         Self {
             global_root,
             published: Mutex::new(PublishedHosts::default()),
             last_fingerprint: Mutex::new(None),
             refresh_lock: Mutex::new(()),
             generation_counter: AtomicU64::new(INITIAL_GENERATION),
+            #[cfg(feature = "test-support")]
+            gate_dir: env.orbit_test_hosts_publish_gate().map(PathBuf::from),
         }
     }
 
@@ -85,8 +91,10 @@ impl HostFileState {
                 self.reload();
             }
         }
-        gate_wait("pin-after-reload");
-        gate_signal("pin-read-attempted");
+        #[cfg(feature = "test-support")]
+        gate_wait(self.gate_dir.as_deref(), "pin-after-reload");
+        #[cfg(feature = "test-support")]
+        gate_signal(self.gate_dir.as_deref(), "pin-read-attempted");
         let published = lock(&self.published);
         PinnedHosts {
             snapshot: published.snapshot.clone(),
@@ -130,7 +138,8 @@ impl HostFileState {
                     // Held under the publication lock: a gated reader blocks
                     // here instead of seeing the new snapshot beside the
                     // error it replaces.
-                    gate_wait("publish-before-clear");
+                    #[cfg(feature = "test-support")]
+                    gate_wait(self.gate_dir.as_deref(), "publish-before-clear");
                     published.load_error = None;
                 }
                 *lock(&self.last_fingerprint) = Some(fingerprint);
@@ -154,18 +163,15 @@ impl HostFileState {
 /// active only when `<point>.armed` exists there. A waiting point records
 /// `<point>.reached` and blocks until `<point>.release` appears; a signal
 /// point only records `<point>.reached`. Inert unless the file test arms it.
-const PUBLISH_GATE_ENV: &str = "ORBIT_TEST_HOSTS_PUBLISH_GATE";
-
-fn gate_dir() -> Option<PathBuf> {
-    std::env::var_os(PUBLISH_GATE_ENV).map(PathBuf::from)
-}
-
+/// Only builds with `test-support` compile it, so production builds ignore the
+/// variable.
+#[cfg(feature = "test-support")]
 #[allow(
     clippy::disallowed_methods,
     reason = "test-gate marker file in a scratch directory; durability is irrelevant"
 )]
-fn gate_wait(point: &str) {
-    let Some(dir) = gate_dir() else { return };
+fn gate_wait(gate_dir: Option<&Path>, point: &str) {
+    let Some(dir) = gate_dir else { return };
     if !dir.join(format!("{point}.armed")).exists() {
         return;
     }
@@ -177,12 +183,13 @@ fn gate_wait(point: &str) {
     }
 }
 
+#[cfg(feature = "test-support")]
 #[allow(
     clippy::disallowed_methods,
     reason = "test-gate marker file in a scratch directory; durability is irrelevant"
 )]
-fn gate_signal(point: &str) {
-    let Some(dir) = gate_dir() else { return };
+fn gate_signal(gate_dir: Option<&Path>, point: &str) {
+    let Some(dir) = gate_dir else { return };
     if dir.join(format!("{point}.armed")).exists() {
         let _ = std::fs::write(dir.join(format!("{point}.reached")), b"reached");
     }

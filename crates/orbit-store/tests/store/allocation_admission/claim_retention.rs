@@ -1,7 +1,7 @@
 //! Retention of settled claims' mutation receipts [ORB-15705].
 
 use orbit_common::ClaimRefusalKind;
-use orbit_store::contracts::FrictionAddParams;
+use orbit_store::contract::FrictionAddParams;
 
 use super::*;
 
@@ -74,6 +74,55 @@ fn friction() -> ClaimMutation {
 }
 
 #[test]
+fn a_recorded_guarded_mutation_replays_before_its_guard() {
+    if !allocation_admission_isolated(
+        "claim_retention::a_recorded_guarded_mutation_replays_before_its_guard",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    owner.create_task_in("guarded", &["src/a.rs"]);
+    let attempt = owner.bound_attempt("guarded");
+    let boundary = &owner.backends.commit_boundary;
+    let mutation = friction();
+    let refuse = || {
+        Err(orbit_common::OrbitError::InvalidInput(
+            "guard refuses".into(),
+        ))
+    };
+    let receipts = || rows_of(root.path(), RECEIPT);
+
+    // A first commit the guard refuses writes nothing.
+    let before = receipts();
+    let refused = boundary
+        .mutate_execution_claim_guarded(Some(&attempt.worker), "guarded", &mutation, refuse)
+        .unwrap_err();
+    assert!(refused.to_string().contains("guard refuses"), "{refused}");
+    assert_eq!(receipts(), before);
+
+    let first = boundary
+        .mutate_execution_claim_guarded(Some(&attempt.worker), "guarded", &mutation, || Ok(()))
+        .unwrap();
+    assert!(first.committed);
+    let recorded = receipts();
+
+    // A guard that now refuses does not stop the retry from replaying.
+    let retry = boundary
+        .mutate_execution_claim_guarded(Some(&attempt.worker), "guarded", &mutation, refuse)
+        .unwrap();
+    assert!(!retry.committed);
+    assert_eq!(retry.result, first.result);
+    assert_eq!(receipts(), recorded);
+
+    // A different mutation id is a first commit and meets the guard.
+    let fresh = boundary
+        .mutate_execution_claim_guarded(Some(&attempt.worker), "guarded-2", &mutation, refuse)
+        .unwrap_err();
+    assert!(fresh.to_string().contains("guard refuses"), "{fresh}");
+}
+
+#[test]
 fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     if !allocation_admission_isolated(
         "claim_retention::friction_projection_follows_commit_and_silences_replays_and_rollbacks",
@@ -85,7 +134,7 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     // SAFETY: this exact test runs alone in its re-executed child, before
     // installing the subscriber and starting its background writer.
     unsafe { std::env::set_var("RUST_LOG", "warn") };
-    logging::init_default_subscriber("warn");
+    logging::init_default_subscriber(&orbit_common::Env::capture(), "warn");
     let root = TempDir::new().unwrap();
     let owner = Coordinated::open(root.path());
     owner.create_task_in("reporting", &["src/a.rs"]);
@@ -132,22 +181,51 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     conn.execute_batch("DROP TRIGGER refuse_friction_receipt")
         .unwrap();
 
-    let store = compose::workspace_friction_store(
-        Store::open(&root.path().join("state.sqlite")).unwrap(),
-        PARTITION_ID,
-        root.path().join("frictions"),
-    )
-    .unwrap();
-    assert_eq!(store.list(&Default::default()).unwrap().len(), 1);
-    assert_eq!(store.show(&record.id).unwrap().unwrap().record, *record);
+    let store = Store::open(&root.path().join("state.sqlite")).unwrap();
+    let files_root = root.path().join("frictions");
+    compose::prepare_workspace_frictions(&store, PARTITION_ID, &files_root).unwrap();
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .list(PARTITION_ID, &Default::default())
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .get(PARTITION_ID, &record.id)
+            .unwrap()
+            .unwrap()
+            .record,
+        *record
+    );
 
     let mut automatic = params;
     automatic.body = "dedupe-key: report-once\nPrivate automation evidence".into();
-    let created = store
-        .add_or_reuse("report-once", automatic.clone())
-        .unwrap();
+    let created = orbit_store::migrate::friction::add_or_reuse(
+        &store,
+        PARTITION_ID,
+        &files_root,
+        "report-once",
+        automatic.clone(),
+    )
+    .unwrap();
     assert_eq!(
-        store.add_or_reuse("report-once", automatic).unwrap().record,
+        orbit_store::migrate::friction::add_or_reuse(
+            &store,
+            PARTITION_ID,
+            &files_root,
+            "report-once",
+            automatic
+        )
+        .unwrap()
+        .record,
         created.record
     );
     conn.execute_batch(
@@ -165,16 +243,27 @@ fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
         created_at: Utc::now(),
     };
     assert!(
-        store
-            .add(failed)
+        orbit_store::migrate::friction::add(&store, PARTITION_ID, &files_root, failed)
             .unwrap_err()
             .to_string()
             .contains("fixture refuses friction insert")
     );
-    assert_eq!(store.list(&Default::default()).unwrap().len(), 2);
+    assert_eq!(
+        store
+            .read()
+            .unwrap()
+            .friction()
+            .list(PARTITION_ID, &Default::default())
+            .unwrap()
+            .len(),
+        2
+    );
 
     logging::shutdown_jsonl_writer();
-    let log = std::fs::read_to_string(logging::global_jsonl_log_path().unwrap()).unwrap();
+    let log = std::fs::read_to_string(
+        logging::global_jsonl_log_path(&orbit_common::Env::capture()).unwrap(),
+    )
+    .unwrap();
     let events = log
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())

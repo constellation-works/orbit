@@ -1,7 +1,8 @@
 ---
 title: Task Migration — Vision
 owner: claude
-last_updated: 2026-10-28
+created_date: 2026-09-10
+updated_date: 2026-10-28
 last_validated: 2026-10-30
 status: Draft
 feature: task-migration
@@ -9,7 +10,7 @@ doc_role: vision
 type: design
 summary: From one-shot export/import to a repeatable owner-wins sync between hosts that each mint under their own task_prefix.
 tags: [task-migration, multi-host, task-prefix, sync]
-paths: ["crates/orbit-store/src/workflow/task/**", "crates/orbit-cli/src/command/task/**", "crates/orbit-cmd/src/registry/runtime/mod.rs"]
+paths: ["crates/orbit-store/src/migrate/task/**", "crates/orbit-cli/src/command/task/**", "crates/orbit-cmd/src/registry/runtime/mod.rs"]
 related_features: [task-migration, host-registry, remote-access, federated-mcp]
 related_artifacts: [ORB-00034, ORB-10721, ORB-12126]
 ---
@@ -87,7 +88,7 @@ refs; local-prefix bundles are your branches.
 - [federated-mcp](../federated-mcp/1_overview.md) is the implemented cross-host
   discovery surface; a mirror that is visible but read-only is a natural fit for
   its capability split.
-- [distributed-drain setup](../../runbooks/distributed-drain.md#procedure-owner-and-follower-setup)
+- [distributed-drain setup](../../runbooks/RB-07-distributed-drain.md#procedure-owner-and-follower-setup)
   documents the shipped pull-claim path: an admitted follower executes an
   owner task without changing its ID or taking mutation authority.
 

@@ -3,7 +3,8 @@ summary: "Activity / Job — Decisions"
 type: design
 title: "Activity / Job — Decisions"
 owner: codex
-last_updated: 2026-11-22
+created_date: 2026-04-21
+updated_date: 2026-11-22
 last_validated: 2026-11-14
 status: Draft
 feature: activity-job
@@ -1138,6 +1139,7 @@ No separate narrative body survives; the title, date, and [ORB-10471] task refer
 **Recorded:** 2026-09-13 · [ORB-12443]
 **Supersedes in part:** [Primary fast-forward acceptance is decided by interference with the run, not primary dirty-state byte-identity](#primary-fast-forward-acceptance-is-decided-by-interference-with-the-run-not-primary-dirty-state-byte-identity)
 **Amended in part by:** [Stationary primary source edits stay a worktree-boundary failure](#stationary-primary-source-edits-stay-a-worktree-boundary-failure)
+**Amended in part by:** [Claimed runs hold on disjoint primary commit moves](#claimed-runs-hold-on-disjoint-primary-commit-moves)
 **Paths:** `crates/orbit-engine/src/activity_job/workspace.rs`, `crates/orbit-engine/src/activity_job/cli_runner/tests/orchestrator.rs`, `docs/design/activity-job/*`
 
 **Context.** Managed implementations repeatedly completed successfully in their assigned worktrees and then failed `primary_checkout_drift` because unrelated processes changed tracked, deleted, or untracked source paths in the primary checkout while its HEAD remained stationary. The guard's before/after fingerprints established that primary state changed during the invocation, but did not establish who changed it. Restricting acceptance to `.orbit/` paths or to dirt disjoint from the candidate treated pathname class and overlap as writer attribution. It also confused local primary state with the fetched remote target that delivery actually integrates.
@@ -1171,6 +1173,18 @@ The stationary-acceptance paragraph above is amended by [ORB-13933](#stationary-
 - Concurrent `.orbit/` record-store dirt that does not touch the run's paths still does not fail delivery.
 - Concurrent primary source edits during an unconfined provider are indistinguishable from an escape and fail closed. Sandbox confinement remains a separate control; this guard does not treat it as proof of authorship.
 - Fast-forward acceptance is unchanged.
+
+---
+
+## Claimed runs hold on disjoint primary commit moves
+
+**Recorded:** 2026-11-28 · [ORB-29907] · Operator decision on [ORB-29926]
+
+**Context.** A shared primary can move off the admitted base-branch route while a claimed provider runs in its assigned checkout. This produced failed delivery runs even when the assigned candidate was intact.
+
+**Decision.** After the ordinary primary allowances, a successfully completed provider in a host-bound claim with an effective OS sandbox can stop on `claimed_primary_checkout_moved`. Its assigned fingerprint must still match the captured fingerprint. The primary's HEAD must move to another commit, its dirt delta may contain only Orbit-owned records, and verified primary changes must be disjoint from the task's path selectors and the assigned checkout's committed and dirty candidate paths. The host's sandbox protects primary Git metadata. A bare fallback, overlapping paths, a primary source edit or unverifiable disjointness keeps the integrity failure.
+
+**Lifecycle.** The executor ends the claimed run held, skips retries within that run and skips recovery and the failure handoff. Claim settlement releases it as transient for later admission. The checkout diagnostic still records the observed paths and preserves any dirty assigned candidate. A separately detected post-run failure takes precedence over the hold. Ordinary base fast-forward acceptance and the host's authorized rebase continuation keep their existing behavior.
 
 ---
 
@@ -1384,7 +1398,7 @@ Persist a per-resource-kind managed manifest containing the SHA-256 digest last 
 ## All five definition-artifact kinds carry managed provenance, and doctor reports it
 
 **Recorded:** 2026-08 · [ORB-10800]
-**Code anchors:** `crates/orbit-core/src/application/managed_assets/mod.rs::ManagedAssetLayout`, `crates/orbit-core/src/application/skill.rs::seed_default_skills`, `crates/orbit-core/src/application/routines/materialize.rs::seed_default_routines`, `crates/orbit-core/src/application/auto_tasks/mod.rs::seed_default_auto_tasks`, `crates/orbit-core/src/application/health/`
+**Code anchors:** `crates/orbit-core/src/unit/managed_asset/mod.rs::ManagedAssetLayout`, `crates/orbit-core/src/app/skill/materialize.rs::seed_default_skills`, `crates/orbit-core/src/app/routine/materialize.rs::reconcile_default_routines_for_policy`, `crates/orbit-core/src/app/workspace/sync.rs::reconcile_workspace_managed_artifacts`, `crates/orbit-core/src/app/doctor/artifact.rs::inspect_definition_artifacts`, `crates/orbit-core/src/app/doctor/artifact.rs::remove_stale_definition_artifacts`, `crates/orbit-core/src/app/doctor/automation/artifacts.rs::doctor_check_definition_artifacts`
 
 ### Context
 
@@ -1604,7 +1618,7 @@ Step recovery runs once per exhausted step and is limited to small repairs. It m
 ## A backstop recovers tasks blocked outside pipelines
 
 **Recorded:** 2026-10-04 · [ORB-13898] · amended [ORB-14685]
-**Paths:** `crates/orbit-core/assets/activities/final_recovery.yaml`, `crates/orbit-core/src/application/task/blocked_recovery.rs`, `crates/orbit-core/src/application/task/retained_candidate.rs`, `crates/orbit-core/src/application/task/blocked_recovery_steps.rs`, `crates/orbit-core/assets/jobs/blocked_task_recovery_pipeline.yaml`, `crates/orbit-core/assets/activities/prepare_blocked_task_recovery.yaml`, `crates/orbit-core/assets/activities/apply_blocked_task_recovery.yaml`, `crates/orbit-core/src/application/routines/sweep/tick.rs`
+**Paths:** `crates/orbit-core/assets/activities/final_recovery.yaml`, `crates/orbit-core/src/application/task/blocked_recovery.rs`, `crates/orbit-core/src/application/task/retained_candidate.rs`, `crates/orbit-core/src/application/task/blocked_recovery_steps.rs`, `crates/orbit-core/assets/jobs/blocked_task_recovery_pipeline.yaml`, `crates/orbit-core/assets/activities/prepare_blocked_task_recovery.yaml`, `crates/orbit-core/assets/activities/apply_blocked_task_recovery.yaml`, `crates/orbit-core/src/app/routine/sweep/tick.rs`
 
 ### Context
 
@@ -1736,7 +1750,7 @@ A gate's 14400-second wait on its delivery child expired while the child was sti
 
 ### Context
 
-ORB-00374 removed the v2 `shell` activity because it spawned workspace-named programs with no sandbox, no cwd confinement and an allowlist the same YAML supplied. It recorded the alternative, retrofitting a sandbox and policy, and the cost: the `Ok(success = false)` audit-message path lost its only coverage. [Scope: Script steps](../script-steps/1_scope.md) designs that alternative for routine chores. Phase 1 ([ORB-19983]) added manifests, `target: script:` parsing and host-local grants bound to a content digest, with dispatch refusing every script step.
+ORB-00374 removed the v2 `shell` activity because it spawned workspace-named programs with no sandbox, no cwd confinement and an allowlist the same YAML supplied. It recorded the alternative, retrofitting a sandbox and policy, and the cost: the `Ok(success = false)` audit-message path lost its only coverage. [Script Steps](../script-steps/1_overview.md) designs that alternative for routine chores. Phase 1 ([ORB-19983]) added manifests, `target: script:` parsing and host-local grants bound to a content digest, with dispatch refusing every script step.
 
 ### Decision
 
@@ -1744,7 +1758,7 @@ ORB-00374 removed the v2 `shell` activity because it spawned workspace-named pro
 2. The snapshot runs under `linux-bwrap-script-v1`: a Bubblewrap constructed root with every namespace unshared (no network beyond the namespace's own loopback), the build profile's runtime table, the cwd (a run worktree read-write, the workspace root read-only), its Git metadata read-only, granted roots, and a scratch directory at `/orbit-script`. `.orbit/`, the global root and the credential paths are never mounted. A nested-sandbox start refuses with `script_sandbox_unavailable`. The script gets its own `orbit-script-*` systemd scope where one can be created; `strict` worker containment refuses without it.
 3. Stdin is the input validated against `input_schema_json`. Exit 0 must answer with one JSON document within 1 MiB matching `output_schema_json`, or the step fails without retry (`script_output_invalid`). A nonzero exit, a signal, a timeout (`SIGTERM`, 10 s, `SIGKILL`) or a scratch breach is `Ok(success = false)` with `{exit_code, signal, timed_out}` as output, retried per the step's `retry`.
 4. Every attempt, refusals included, writes one `script.execution` audit event with the script name, digests, grant, redacted argv, cwd mode, profile, exit, duration and the capped, redacted log blob. `orbit run show` lists them and `orbit script history <name>` reads them across runs.
-5. `network: https|any`, `env_pass` and `files.inputs` are refused with `script_sandbox_unavailable` until their phases ship. macOS refuses every script step. (Later: `files.inputs` shipped on Linux in [ORB-21297], and macOS runs script steps under `macos-sandbox-script-v1` with no network in [ORB-21298]; see [Scope: Script steps](../script-steps/1_scope.md) §3 and §4 Files in.)
+5. `network: https|any`, `env_pass` and `files.inputs` are refused with `script_sandbox_unavailable` until their phases ship. macOS refuses every script step. (Later: `files.inputs` shipped on Linux in [ORB-21297], and macOS runs script steps under `macos-sandbox-script-v1` with no network in [ORB-21298]; see [Script Steps](../script-steps/2_design.md) §3 and §4 Files in.)
 
 ### Rejected alternatives
 

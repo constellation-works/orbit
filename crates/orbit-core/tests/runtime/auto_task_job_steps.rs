@@ -6,15 +6,18 @@
 //! fields remain; any of the fields under `schemaVersion: 2`, even null, is
 //! refused. [ORB-20158] An enabled one loads.
 
-use orbit_core::application::job::JobRunListParams;
-use orbit_core::{AutoTaskAddParams, OrbitRuntime, TaskPriority, TaskStatus, TaskType};
-use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
-use serde_json::{Value, json};
-
 #[path = "auto_task_reuse.rs"]
 mod reuse;
 #[path = "auto_task_shared_completion.rs"]
 mod shared_completion;
+
+use orbit_core::app::auto_task::AutoTaskAddParams;
+use orbit_core::application::job::JobRunListParams;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::test_support::impl_test_host;
+use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
+use orbit_types::workflow::{AutoTaskSchedule, AutoTaskTemplate, DedupePolicy};
+use serde_json::{Value, json};
 
 const READINESS: &str = "\
 schemaVersion: 3
@@ -80,8 +83,9 @@ fn runtime_with_job(name: &str, yaml: &str) -> OrbitRuntime {
 }
 
 fn add_auto_task(runtime: &OrbitRuntime, name: &str) {
-    runtime
-        .auto_task_add(AutoTaskAddParams {
+    orbit_core::app::auto_task::auto_task_add(
+        runtime,
+        AutoTaskAddParams {
             name: name.into(),
             description: "Full QA sweep".into(),
             schedule: AutoTaskSchedule::every_minutes(60),
@@ -99,8 +103,9 @@ fn add_auto_task(runtime: &OrbitRuntime, name: &str) {
                 status: TaskStatus::Backlog,
             },
             dedupe: DedupePolicy::SkipIfOpen,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 }
 
 fn a_disabled_auto_task_job_loads_explains_and_is_not_submitted() {
@@ -296,33 +301,58 @@ fn receipts_respect_step_expiry_after_downtime() {
         AUTO_TASK_CHECKPOINT_VERSION, AutoTaskRunCheckpoint, AutoTaskStepRecord,
         AutoTaskStepStatus, PipelineState,
     };
-    use std::sync::Arc;
 
     struct ReceiptHost<'a> {
         runtime: &'a OrbitRuntime,
         backdate_hours: i64,
     }
-    impl orbit_engine::test_support::NullRuntimeHost for ReceiptHost<'_> {
-        fn observe_auto_task_step(
-            &self,
-            run: &str,
-            request: &orbit_engine::AutoTaskStepRequest,
-        ) -> Result<orbit_engine::AutoTaskObservation, orbit_engine::DispatchError> {
-            let mut observation =
-                orbit_engine::RuntimeHost::observe_auto_task_step(self.runtime, run, request)?;
-            if let Some(receipt) = &mut observation.receipt {
-                receipt.settled_at -= Duration::hours(self.backdate_hours);
+
+    impl_test_host! { impl Dispatch for ReceiptHost<'_> {} }
+
+    impl_test_host! { impl HostEnvironment for ReceiptHost<'_> {} }
+
+    impl_test_host! { impl RuntimeHostRunSettings for ReceiptHost<'_> {} }
+
+    impl_test_host! { impl RunLifecycle for ReceiptHost<'_> {} }
+
+    impl_test_host! {
+        impl Recovery for ReceiptHost<'_> {
+            fn observe_auto_task_step(
+                &self,
+                run: &str,
+                request: &orbit_engine::AutoTaskStepRequest,
+            ) -> Result<orbit_engine::AutoTaskObservation, orbit_engine::DispatchError> {
+                let mut observation = orbit_engine::Recovery::observe_auto_task_step(
+                    &orbit_core::test_support::EngineHost::new(self.runtime),
+                    run,
+                    request,
+                )?;
+                if let Some(receipt) = &mut observation.receipt {
+                    receipt.settled_at -= Duration::hours(self.backdate_hours);
+                }
+                Ok(observation)
             }
-            Ok(observation)
+
+            fn checkpoint_auto_task_step(
+                &self,
+                run: &str,
+                step: &str,
+                record: &AutoTaskStepRecord,
+            ) -> Result<(), orbit_engine::DispatchError> {
+                orbit_engine::Recovery::checkpoint_auto_task_step(
+                    &orbit_core::test_support::EngineHost::new(self.runtime),
+                    run,
+                    step,
+                    record,
+                )
+            }
         }
-        fn checkpoint_auto_task_step(
-            &self,
-            run: &str,
-            step: &str,
-            record: &AutoTaskStepRecord,
-        ) -> Result<(), orbit_engine::DispatchError> {
-            orbit_engine::RuntimeHost::checkpoint_auto_task_step(self.runtime, run, step, record)
-        }
+    }
+
+    impl_test_host! { impl ReviewGate for ReceiptHost<'_> {} }
+
+    impl_test_host! {
+        impl RuntimeHostProcessEnvironment for ReceiptHost<'_> {}
     }
     for (expiry, age_hours, backdate_hours, expected) in [
         (
@@ -355,7 +385,7 @@ fn receipts_respect_step_expiry_after_downtime() {
         let job = orbit_engine::activity_job::load_job_asset(&yaml)
             .unwrap()
             .spec;
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -394,7 +424,7 @@ fn receipts_respect_step_expiry_after_downtime() {
             tempfile::tempdir_in(orbit_common::test_env::bulk_write_temp_dir()).unwrap();
         let audit = V2AuditWriter::with_disk_sinks(
             audit_dir.path(),
-            Arc::new(orbit_store::Store::open_in_memory().unwrap()),
+            orbit_store::Store::open_in_memory().unwrap(),
             "fixture",
             &run.run_id,
             "fixture",
@@ -433,7 +463,8 @@ fn receipts_respect_step_expiry_after_downtime() {
 /// checkpoint under a still-live block does not masquerade as done.
 fn nested_parallel_branch_waits_observe_durable_outcomes() {
     use chrono::{Duration, Utc};
-    use orbit_engine::{AutoTaskReadiness, AutoTaskStepRequest, RuntimeHost};
+    use orbit_engine::Recovery;
+    use orbit_engine::{AutoTaskReadiness, AutoTaskStepRequest};
     use orbit_types::workflow::{
         AUTO_TASK_CHECKPOINT_VERSION, AutoTaskRunCheckpoint, JobRunState, PipelineState,
     };
@@ -450,7 +481,7 @@ fn nested_parallel_branch_waits_observe_durable_outcomes() {
         let yaml = format!(
             "schemaVersion: 3\nkind: Job\nmetadata: {{ name: nested-wait }}\nspec:\n  state: enabled\n  expire_when: \"now >= job.started_at + duration('24h')\"\n  steps:\n    - id: checks\n      parallel:\n        join: {{ mode: all }}\n        branches:\n          - id: lint\n            target: activity:agent_assess_diff\n{lint_when}    - id: qa\n      target: auto-task:full-qa-sweep\n      wait_until: \"steps['lint'].status == '{expected_status}'\"\n"
         );
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -484,8 +515,8 @@ fn nested_parallel_branch_waits_observe_durable_outcomes() {
             parked: None,
         });
         jobs.write_run_state(&run.run_id, &state).unwrap();
-        RuntimeHost::observe_auto_task_step(
-            &runtime,
+        Recovery::observe_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &run.run_id,
             &AutoTaskStepRequest {
                 step_id: "qa".into(),
@@ -525,8 +556,9 @@ fn nested_parallel_branch_waits_observe_durable_outcomes() {
 #[cfg(unix)]
 fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
     use chrono::{Duration, Utc};
-    use orbit_engine::{AutoTaskAdmission, AutoTaskStepRequest, RuntimeHost};
-    use orbit_store::contracts::AdmissionRunContext;
+    use orbit_engine::Recovery;
+    use orbit_engine::{AutoTaskAdmission, AutoTaskStepRequest};
+    use orbit_store::contract::AdmissionRunContext;
     use orbit_types::tool::{McpTransport, ToolSessionContext};
     use orbit_types::workflow::{
         AUTO_TASK_CHECKPOINT_VERSION, AutoTaskRunCheckpoint, AutoTaskStepRecord,
@@ -588,7 +620,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
                 owner_machine_id: None,
                 checkout_role: None,
                 repo_root: repo,
-                ship_mode: orbit_core::ShipMode::Pr,
+                ship_mode: orbit_core::app::run::ShipMode::Pr,
                 base_branch: Some("main".into()),
             },
         )
@@ -597,7 +629,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         std::fs::create_dir_all(&runtime.paths().jobs_dir).unwrap();
         std::fs::write(runtime.paths().jobs_dir.join("continuation.yaml"), yaml).unwrap();
         add_auto_task(&runtime, "full-qa-sweep");
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -619,8 +651,8 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             parked: None,
         });
         jobs.write_run_state(&source.run_id, &state).unwrap();
-        let observation = RuntimeHost::observe_auto_task_step(
-            &runtime,
+        let observation = Recovery::observe_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(&runtime),
             &source.run_id,
             &AutoTaskStepRequest {
                 step_id: "qa".into(),
@@ -641,18 +673,35 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             settled_at: None,
             diagnostic: None,
         };
-        RuntimeHost::checkpoint_auto_task_step(&runtime, &source.run_id, "qa", &record).unwrap();
+        Recovery::checkpoint_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            &source.run_id,
+            "qa",
+            &record,
+        )
+        .unwrap();
         let AutoTaskAdmission::Bound {
             task_id,
             minted: true,
-        } = RuntimeHost::admit_auto_task_step(&runtime, &source.run_id, "qa").unwrap()
+        } = Recovery::admit_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            &source.run_id,
+            "qa",
+        )
+        .unwrap()
         else {
             panic!("the reserved step must mint its child")
         };
         record.task_id = Some(task_id.clone());
         record.minted = true;
         record.status = AutoTaskStepStatus::Queued;
-        RuntimeHost::checkpoint_auto_task_step(&runtime, &source.run_id, "qa", &record).unwrap();
+        Recovery::checkpoint_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            &source.run_id,
+            "qa",
+            &record,
+        )
+        .unwrap();
         // Implementation mints now await approval. Keep the continuation
         // admission checks below focused on an approved child.
         assert_eq!(
@@ -693,7 +742,9 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
             ..Default::default()
         };
         let pull = |request_id: &str| {
-            let probe = runtime.drain_probe(&session, &Default::default()).unwrap();
+            let probe =
+                orbit_core::unit::distributed::drain_probe(&runtime, &session, &Default::default())
+                    .unwrap();
             let mut request = crate::admission_test_support::admission_request(
                 request_id.into(),
                 AdmissionRunContext {
@@ -704,7 +755,7 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
                 probe.ship,
             );
             request.caller_version = probe.binary_version;
-            runtime.serve_task_pull(&session, &request).unwrap()
+            orbit_core::unit::distributed::serve_task_pull(&runtime, &session, &request).unwrap()
         };
         assert!(
             submit()
@@ -734,7 +785,12 @@ fn resumed_children_keep_their_invocation_and_admit_on_both_routes() {
         let AutoTaskAdmission::Bound {
             task_id: rebound,
             minted: true,
-        } = RuntimeHost::admit_auto_task_step(&runtime, &resumed.run_id, "qa").unwrap()
+        } = Recovery::admit_auto_task_step(
+            &orbit_core::test_support::EngineHost::new(&runtime),
+            &resumed.run_id,
+            "qa",
+        )
+        .unwrap()
         else {
             panic!("resume must reuse the keyed child")
         };

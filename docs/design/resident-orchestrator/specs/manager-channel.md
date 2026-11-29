@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: how a manager delegates, relays, asks for status and controls residents — orbit.resident.grant, relay, control, show/list, the opt-in resident toolset, and the attention kind residents report through"
-last_validated: 2026-11-05
+last_validated: 2026-11-28
 title: Spec — Manager channel
 owner: claude
 status: Draft
@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec, mcp]
 related_features: [resident-orchestrator, operator-attention, fleet-notices, human-decision-channel]
 related_artifacts: [ORB-21229, ORB-21242, ORB-21245]
-last_updated: 2026-11-02
+last_updated: 2026-11-28
 ---
 
 # Spec: Manager channel
@@ -94,7 +94,9 @@ leaves a checkpoint. An unreadable control entry makes the mandate `invalid`, ne
 
 Pause and stop prevent a new cycle from starting. A live cycle keeps its frozen grant, completes,
 checkpoints (or receives a synthesized checkpoint from `resident_finalize`), and exits at the next
-cycle boundary, within at most one agent budget.
+cycle boundary, within at most one agent budget. The deadline is the exception: a live cycle's next
+right-gated write reads the mandate's current deadline, so a passed deadline, including one shortened
+during the cycle, refuses that write while the checkpoint stays available for handoff.
 
 | Action | From state | To state | Effect |
 |---|---|---|---|
@@ -113,9 +115,9 @@ Each action is a history entry with the caller and reason.
 
 `show {task_id}` reports the mandate artifact (or why it is missing or invalid), effective authority
 and its grant/narrowing history, control and state, open grant requests, live cycle, latest parsed
-checkpoint and stalled status. `list {include_ended?}` returns `{count, mandates}` with each row's
+checkpoint and stalled status. `list {include_ended?}` returns `{count, mandates}` with each valid mandate's
 task, title, status, state and reason, goal/deadline, effective rights/workspaces, authority revision,
-open request count and stalled flag. Both are read-only and scoped to the bound workspace.
+open request count and stalled flag (`resident`-tagged tasks without a valid `resident/mandate.json` artifact are omitted [ORB-27745]). Both are read-only and scoped to the bound workspace.
 
 [ORB-21245] adds `control` (state and last action), the `paused` and `taken_over` mandate states,
 and `stalled` with `stalled_reason` to `show`; it adds `stalled` to each `list` row. Slice 1
@@ -143,6 +145,7 @@ because a leaf agent has no use for them. A resident cycle's own grant includes
 |---|---|---|
 | Progress, decisions, costs | `resident.checkpoint` on the assignment | — |
 | An escalation | decision request on a human-crew task, plus a `resident.request` index comment | `decision_open` |
+| An ask for an act the resident lacks a right for | a `warn` notice, for an act that needs a right the cycle lacks, one per blocker ([notice-authority](../../fleet-notices/specs/notice-authority.md#resident-mandates)). Today it is read on the dashboard, in `orbit attention`, and in the decision digest's `notices` list once it has stood `notice_after` (an operator reads that list with `orbit decision digest` on an enabled decision channel). None of these reads is a delivery: automatic delivery needs a standing-notice transport, which is not built, so a registered decision channel does not send one yet ([human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer)). Once a transport exists, a registered channel sends it once it has stood `notice_after`; `notice_after = "off"` selects none, so none is sent and the digest lists none. A choice between options is raised as a decision request and cited as `decision` evidence | `notice_open` |
 | Handoff | assignment in `review` with execution summary | `review_waiting` |
 | Stalled | an `active` mandate with no checkpoint for 2 × heartbeat (since creation when it never checkpointed), or three `incomplete` outcomes in a row, or its workspace's cycle routine disabled — no cycle can fire at all then, however recently it checkpointed | `resident_stalled` |
 | Something broken | friction, or an `incident` notice (agent class) | `friction_untriaged` |
@@ -153,8 +156,10 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21242] and [
 
 ## Task References
 
+- [ORB-29992] — proposes sending a resident's standing `warn` notice through the decision channel
 - [ORB-21229] — designed the manager channel
 - [ORB-21242] — implements `orbit.resident.grant`, `show` and `list`
 - [ORB-21245] — implements `relay`, `control`, the `resident` toolset and `resident_stalled`
+- [ORB-27745] — omitted `resident`-tagged tasks without a valid `resident/mandate.json` from `orbit.resident.list`
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

@@ -1,7 +1,7 @@
 //! Host-certified rebase recovery checkpoint lookup.
 use super::super::super::input::required_input_string;
 use super::super::handoff::HandoffContext;
-use crate::context::RuntimeHost;
+use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
 use orbit_common::OrbitError;
 use serde_json::Value;
 use std::path::Path;
@@ -28,7 +28,7 @@ pub(super) enum RecoveryCheckpointLookup {
 ///
 /// The run store these entries come from is writable by managed leaves, so a
 /// matching entry is a candidate, not authority. Every candidate must also
-/// carry the host's certificate from [`RuntimeHost::verify_rebase_recovery`].
+/// carry the host's certificate from [`crate::Recovery::verify_rebase_recovery`].
 /// Whether a checkpoint's recorded workspace directory is `workspace`.
 ///
 /// The host records the checkout it certified at its resolved path, while the
@@ -55,7 +55,9 @@ pub(in crate::executor::automation::vcs) fn recorded_workspace_matches(
     )
 }
 
-pub(super) fn recovery_checkpoint_lookup<H: RuntimeHost + ?Sized>(
+pub(super) fn recovery_checkpoint_lookup<
+    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     run_id: &str,
     workspace: &Path,
@@ -117,7 +119,12 @@ pub(super) fn recovery_checkpoint_lookup<H: RuntimeHost + ?Sized>(
             )?;
         }
         let target = required_input_string(checkpoint, "base_sha")?;
-        if !crate::executor::automation::vcs::git::is_ancestor(workspace, target, head_sha)? {
+        if !crate::executor::automation::vcs::git::is_ancestor(
+            &host.process_env(),
+            workspace,
+            target,
+            head_sha,
+        )? {
             return Err(OrbitError::Execution(
                 "recovered candidate does not descend from its pinned base".to_string(),
             ));
@@ -137,7 +144,9 @@ pub(super) fn recovery_checkpoint_lookup<H: RuntimeHost + ?Sized>(
 /// has no redo fallback of its own (see `resume.rs`'s identity checks); only
 /// [`super::rebase_recovery::recovered_rewrite`] needs the finer distinction, via
 /// [`recovery_checkpoint_lookup`] directly.
-pub(in crate::executor::automation::vcs) fn recovered_head_checkpoint<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn recovered_head_checkpoint<
+    H: RunLifecycle + Recovery + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     run_id: &str,
     workspace: &Path,

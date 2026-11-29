@@ -1,12 +1,13 @@
 //! Lease listener configuration validation.
 
-use super::{LeaseListenerLimits, tls};
 use orbit_auth::client_address::{LeaseClientAddressPolicy, TrustedProxies};
-use orbit_core::OrbitError;
+use orbit_common::OrbitError;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+
+use super::{LeaseListenerLimits, tls};
 
 /// The former `lease.listener.limits.failed_auth` default, fixed when the key
 /// was removed [ORB-22808].
@@ -27,9 +28,8 @@ pub struct LeaseListenerTlsSettings {
 /// The listener's settings before validation.
 ///
 /// Path leases are not configurable [ORB-22808], so nothing reads these from
-/// `config.toml`: [`run_lease_listener`](super::run_lease_listener) starts
-/// from [`LeaseListenerSettings::default`], which names no bind address and
-/// so refuses to start. Tests build their own.
+/// `config.toml`. [`LeaseListenerConfig::from_settings`] requires a bind
+/// address, which [`LeaseListenerSettings::default`] omits. Tests supply one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeaseListenerSettings {
     /// The address to listen on, or `None` for no listener.

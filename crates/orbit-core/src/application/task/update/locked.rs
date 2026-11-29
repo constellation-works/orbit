@@ -20,7 +20,8 @@ use super::super::helpers::{
 use super::super::lifecycle::{
     FORCED_STATUS_EVENT, HUMAN_CREW_BYPASS_NOTE, ensure_completion_run_stopped,
     ensure_post_deploy_criteria_met, ensure_status_change_allowed,
-    ensure_status_change_not_run_owned,
+    ensure_status_change_not_run_owned, is_application_consent_actor,
+    run_ownership_recovery_for_caller,
 };
 use super::super::params::TaskUpdateParams;
 use super::artifacts::admit_task_artifact;
@@ -101,6 +102,7 @@ impl OrbitRuntime {
                 &updated,
                 status_note.as_deref(),
                 discarded,
+                false,
             );
         }
         // A status change can append history after this lock (resolves, pull
@@ -140,13 +142,13 @@ impl OrbitRuntime {
             None => self.try_canonical_agent_model_identity(agent.as_deref(), model.as_deref())?,
         };
         let task = self.get_task(id)?;
-        self.admit_locked_resident_comment(
+        crate::app::port::TaskResident(self).admit_locked_resident_comment(
             &task,
             params.comment.as_deref(),
             operator_decision_authority
                 && canonical_agent.is_none()
                 && canonical_model.is_none()
-                && !agent_context_declared(),
+                && !agent_context_declared(&orbit_common::Env::capture()),
         )?;
         let comment_only = params.is_comment_only();
         if params.review_settlement.is_some() && (!system_writer || params.comment.is_none()) {
@@ -173,13 +175,6 @@ impl OrbitRuntime {
                 task.status
             )));
         }
-        let requested_status = params.status.filter(|status| *status != task.status);
-        if requested_status.is_some()
-            && status_authority == StatusAuthority::Lifecycle
-            && !system_writer
-        {
-            ensure_status_change_not_run_owned(self, id)?;
-        }
         // The label matches the one `operator_write` derives below. An agent
         // identity does not consult it, and resolving it would repeat work
         // the canonical pair already settled.
@@ -196,6 +191,20 @@ impl OrbitRuntime {
             canonical_model.as_deref(),
             &classification_label,
         );
+        let requested_status = params.status.filter(|status| *status != task.status);
+        if requested_status.is_some()
+            && status_authority == StatusAuthority::Lifecycle
+            && !system_writer
+        {
+            let recovery = run_ownership_recovery_for_caller(
+                self.actor().kind,
+                writer == TaskFieldWriter::Operator
+                    && !is_application_consent_actor(&classification_label),
+                canonical_agent.as_deref(),
+                canonical_model.as_deref(),
+            );
+            ensure_status_change_not_run_owned(self, id, recovery)?;
+        }
         // An operator moving a human crew's task is not held to the lifecycle
         // table or its plan, review, evidence and verdict gates: the operator
         // does that work outside any pipeline. Only an attributed operator
@@ -234,7 +243,7 @@ impl OrbitRuntime {
                 && operator_decision_authority
                 && canonical_agent.is_none()
                 && canonical_model.is_none()
-                && !agent_context_declared();
+                && !agent_context_declared(&orbit_common::Env::capture());
             if !human_force {
                 ensure_post_deploy_criteria_met(self, &task)?;
                 self.ensure_mutation_proposals_applied(&task)?;
@@ -412,7 +421,7 @@ impl OrbitRuntime {
         // that declares an agent envelope or a managed run is never an operator.
         let artifact_writer = if system_writer {
             Some(ArtifactWriter::System)
-        } else if operator_write && !agent_context_declared() {
+        } else if operator_write && !agent_context_declared(&orbit_common::Env::capture()) {
             Some(ArtifactWriter::Operator)
         } else {
             None
@@ -438,6 +447,8 @@ impl OrbitRuntime {
                 to_status: None,
                 operation_id: None,
                 decision: None,
+                surface: None,
+                caller: None,
             });
         }
         if let Some(edit) = self.pilot_requirement_edit_history(&task, &params, &effective_label)? {
@@ -483,6 +494,8 @@ impl OrbitRuntime {
                         fault_evidence: String::new(),
                         fault_judged_by: None,
                     }),
+                    surface: None,
+                    caller: None,
                 });
             }
             append_history.push(preserved);
@@ -534,6 +547,8 @@ impl OrbitRuntime {
                     CrewAssignmentState::new(task.crew.clone(), task.crew_source.clone()),
                     CrewAssignmentState::new(replacement.clone(), after_source),
                 ))),
+                surface: None,
+                caller: None,
             });
         }
         if let (Some((before, state)), Some(after)) =
@@ -551,6 +566,8 @@ impl OrbitRuntime {
                 to_status: None,
                 operation_id: None,
                 decision: None,
+                surface: None,
+                caller: None,
             });
         }
         if params.discard_candidate {
@@ -571,6 +588,8 @@ impl OrbitRuntime {
                 to_status: None,
                 operation_id: None,
                 decision: None,
+                surface: None,
+                caller: None,
             });
         }
         if let Some(replacement) = source_task_id_replacement {
@@ -590,6 +609,8 @@ impl OrbitRuntime {
                 to_status: None,
                 operation_id: None,
                 decision: None,
+                surface: None,
+                caller: None,
             });
         }
         // A forced transition is still a transition: naming it in history is
@@ -599,7 +620,7 @@ impl OrbitRuntime {
                 Some(FORCED_STATUS_EVENT.to_string())
             } else if guard_work_start
                 && requested_status == Some(TaskStatus::InProgress)
-                && !(operator_write && !agent_context_declared())
+                && !(operator_write && !agent_context_declared(&orbit_common::Env::capture()))
             {
                 // An agent or managed-run shell moving a task into `in-progress`
                 // starts work. Only a trusted operator's move (including the
@@ -625,27 +646,29 @@ impl OrbitRuntime {
                 artifact_owner_run_id: artifact_owner.clone(),
                 artifact_writer,
                 actor: effective_label.clone(),
-                crew_source: crew_source.clone(),
                 planned_by: attribution.planned_by.clone(),
                 implemented_by: attribution.implemented_by.clone(),
+                crew_source: crew_source.clone(),
                 status_event: status_event.clone(),
                 status_note,
-                append_comments: append_comments.clone(),
                 append_history: append_history.clone(),
+                append_comments: append_comments.clone(),
                 expected_status: expected_status.map(|status| vec![status]),
-                operator_comment: comment_only && operator_write && !agent_context_declared(),
+                operator_comment: comment_only
+                    && operator_write
+                    && !agent_context_declared(&orbit_common::Env::capture()),
                 ..TaskRecordUpdateParams::from(params)
             },
         )?;
         let mut updated = row.task.clone();
         let mut row = Some(row);
 
-        self.project_task_checkpoint_costs(&append_comments)?;
+        crate::app::port::TaskEvolution(self).project_task_checkpoint_costs(&append_comments)?;
 
         if evidence_attached {
             // Evidence resume can change the task after the write. The
             // in-memory row would hide that, so the response reads again.
-            self.resume_review_evidence(id)?;
+            crate::app::port::TaskReview(self).resume_review_evidence(id)?;
             updated = self.get_task(id)?;
             row = None;
         }

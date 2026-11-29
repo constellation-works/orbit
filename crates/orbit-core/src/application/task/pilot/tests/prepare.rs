@@ -1,12 +1,13 @@
 //! Admissions that land between task-pilot selection and hydration.
 
-use orbit_engine::RuntimeHost;
+use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
 
 use super::persist::{Workspace, proof, workspace};
 use crate::OrbitRuntime;
+use crate::application::contracts::EngineHostPort;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
 use super::super::prepare::hydration_test_hook;
@@ -27,6 +28,7 @@ fn add_task(runtime: &OrbitRuntime, title: &str, status: TaskStatus) -> Task {
 fn run(workspace: &Workspace, action: &str, input: Value) -> Value {
     workspace
         .runtime
+        .engine_host()
         .run_deterministic(action, &json!({}), &input, ToolContext::default())
         .unwrap_or_else(|error| panic!("{action}: {error}"))
 }
@@ -104,6 +106,7 @@ fn apply(workspace: &Workspace, prepared: &Value) -> Value {
 
 fn admit(runtime: &OrbitRuntime, task_id: &str) {
     runtime
+        .engine_host()
         .admit_task_for_workflow(task_id, "worktree_setup")
         .expect("admit task");
 }
@@ -206,7 +209,7 @@ fn explicit_admission_between_selection_and_hydration_settles_superseded() {
 #[test]
 fn unliftable_required_tool_is_a_blocking_pilot_finding() {
     let workspace = workspace(None);
-    let params: orbit_store::contracts::TaskCreateParams = serde_json::from_value(json!({
+    let params: orbit_store::contract::TaskCreateParams = serde_json::from_value(json!({
         "actor": "test",
         "title": "Stored disallowed requirement",
         "description": "Filed before the requirement was refused.",

@@ -1,9 +1,9 @@
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use serde_json::{Value, json};
 
 use super::engine_support::runtime_with_workspace_layout;
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::OrbitRuntime;
 
 pub(super) fn expanded_snapshot(
     dependabot: Vec<Value>,
@@ -48,7 +48,7 @@ pub(super) fn file(runtime: &OrbitRuntime, snapshot: Value, extra: Value) -> Val
     if let (Some(target), Some(source)) = (input.as_object_mut(), extra.as_object()) {
         target.extend(source.clone());
     }
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "file_dependabot_alert_tasks",
             &json!({}),

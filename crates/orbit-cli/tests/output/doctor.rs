@@ -3,7 +3,7 @@ use crate::git_repo::WorkCheckout;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_config::{ConfigRoots, OperationLayerSource, ResolvedConfig};
-use orbit_core::DOCTOR_FINDINGS_MESSAGE_PREFIX;
+use orbit_types::telemetry::incident::DOCTOR_FINDINGS_MESSAGE_PREFIX;
 use rusqlite::Connection;
 use serde_json::Value;
 use std::{
@@ -12,6 +12,29 @@ use std::{
     process::Output,
     time::{Duration, Instant},
 };
+
+const WARNING_MESSAGE: &str =
+    "The index is outdated and must be refreshed before querying the latest workspace records.";
+
+const ERROR_MESSAGE: &str = "The after-landing review consumer is stuck in \
+    definition_changed and cannot accept new delivery candidates.";
+
+const FIX: &str = "orbit auto-task recover delivery-code-review";
+
+type ConfigPaths = (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf);
+
+#[derive(Debug)]
+struct RenderFixtureOutput {
+    stdout: String,
+    stderr: String,
+}
+
+/// Directory searched before the host `PATH`. It holds only the provider CLI
+/// stubs a test installs, so a fixture never depends on the host's agent CLIs.
+fn provider_stub_dir(fixture: &WorkCheckout) -> std::path::PathBuf {
+    fixture.temp.path().join("provider-stubs")
+}
+
 fn command(fixture: &WorkCheckout) -> assert_cmd::Command {
     let mut command = cargo_bin_cmd!("orbit");
     test_env::clear_inherited_authority(|name| {
@@ -21,7 +44,24 @@ fn command(fixture: &WorkCheckout) -> assert_cmd::Command {
     command.env("HOME", &fixture.home);
     command.env("USERPROFILE", &fixture.home);
     command.env_remove("ORBIT_FORMAT");
+    let mut path = vec![provider_stub_dir(fixture)];
+    if let Some(host) = std::env::var_os("PATH") {
+        path.extend(std::env::split_paths(&host));
+    }
+    command.env("PATH", std::env::join_paths(path).expect("join PATH"));
     command
+}
+
+/// Install an executable `name` that exits 0 in the fixture's provider stub
+/// directory. `workspace init` enables a provider's crews only when its CLI is
+/// on PATH, so a healthy fixture must install the CLI rather than inherit it.
+#[cfg(unix)]
+fn install_provider_stub(fixture: &WorkCheckout, name: &str) {
+    let dir = provider_stub_dir(fixture);
+    mkdir(&dir);
+    let path = dir.join(name);
+    put(&path, "#!/bin/sh\nexit 0\n");
+    set_mode(&path, 0o755);
 }
 fn run(fixture: &WorkCheckout, args: &[&str]) -> Output {
     if args.first() == Some(&"doctor") {
@@ -53,8 +93,14 @@ fn doctor(fixture: &WorkCheckout, extra: &[&str]) -> Output {
     cmd.output().expect("doctor report")
 }
 fn rows(output: &Output) -> Vec<Value> {
-    let parsed = serde_json::from_slice(&output.stdout);
-    parsed.unwrap_or_else(|error| panic!("doctor JSON: {error}; {output:?}"))
+    let parsed: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("doctor JSON: {error}; {output:?}"));
+    let checks = parsed
+        .as_array()
+        .or_else(|| parsed.get("checks").and_then(Value::as_array));
+    checks
+        .unwrap_or_else(|| panic!("doctor JSON checks are not an array: {parsed}; {output:?}"))
+        .clone()
 }
 fn row<'a>(rows: &'a [Value], name: &str) -> &'a Value {
     let found = rows.iter().find(|row| row["check"] == name);
@@ -68,7 +114,7 @@ fn global_dir(fixture: &WorkCheckout) -> std::path::PathBuf {
     mkdir(&dir);
     dir
 }
-type ConfigPaths = (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf);
+
 fn write_configs(fixture: &WorkCheckout, global: &str, workspace: &str) -> ConfigPaths {
     let dir = global_dir(fixture);
     let global_path = dir.join("config.toml");
@@ -794,6 +840,123 @@ fn search_index_doctor_checks_local_coverage_on_owner_and_replica() {
     );
 }
 
+/// Initialize a workspace named `name` under `<checkout>/.orbit` with no task
+/// written, so no search index file exists yet. Returns that root.
+fn init_workspace_without_tasks(fixture: &WorkCheckout, name: &str) -> std::path::PathBuf {
+    let root = fixture.work.join(".orbit");
+    let root_arg = root.to_str().unwrap();
+    command(fixture)
+        .current_dir(&fixture.home)
+        .args([
+            "--root",
+            root_arg,
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            name,
+            "--task-prefix",
+            "FRS",
+        ])
+        .assert()
+        .success();
+    run_ok(
+        fixture,
+        &["--root", root_arg, "workspace", "init", "--name", name],
+    );
+    root
+}
+
+#[test]
+fn search_index_doctor_is_ok_on_a_fresh_workspace_before_any_task() {
+    if in_child("doctor::search_index_doctor_is_ok_on_a_fresh_workspace_before_any_task") {
+        return;
+    }
+    let fixture = WorkCheckout::new();
+    let root = init_workspace_without_tasks(&fixture, "fresh-index");
+    let index = root.join("state/semantic.db");
+    assert!(!index.exists(), "a fresh workspace has no index file yet");
+    let out = run_ok(
+        &fixture,
+        &[
+            "--root",
+            root.to_str().unwrap(),
+            "doctor",
+            "--check",
+            "search-index",
+            "--json",
+        ],
+    );
+    let row: Value = serde_json::from_slice(&out.stdout).expect("search-index JSON");
+    assert_eq!(row["status"], "ok", "{row}");
+    assert!(!index.exists(), "the diagnostic does not create the index");
+}
+
+#[cfg(unix)]
+#[test]
+fn search_index_doctor_warns_when_a_fresh_index_is_a_symlink_loop() {
+    if in_child("doctor::search_index_doctor_warns_when_a_fresh_index_is_a_symlink_loop") {
+        return;
+    }
+    let fixture = WorkCheckout::new();
+    let root = init_workspace_without_tasks(&fixture, "looping-index");
+    let index = root.join("state/semantic.db");
+    link(std::path::Path::new("semantic.db"), &index);
+
+    let out = run_ok(
+        &fixture,
+        &[
+            "--root",
+            root.to_str().unwrap(),
+            "doctor",
+            "--check",
+            "search-index",
+            "--json",
+        ],
+    );
+    let row: Value = serde_json::from_slice(&out.stdout).expect("search-index JSON");
+    assert_eq!(row["status"], "warning", "{row}");
+    msg_has(&row, "cannot read search index");
+}
+
+#[cfg(unix)]
+#[test]
+fn search_index_doctor_warns_when_a_fresh_index_file_is_unreadable() {
+    if in_child("doctor::search_index_doctor_warns_when_a_fresh_index_file_is_unreadable") {
+        return;
+    }
+    // Root reads through any mode bits, so an access refusal needs an ordinary user.
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if unsafe { libc::geteuid() } == 0 {
+        #[allow(
+            clippy::print_stderr,
+            reason = "the test gate must see when this host runs as root and the case is skipped"
+        )]
+        {
+            eprintln!("SKIP: unreadable-index check requires a non-root user");
+        }
+        return;
+    }
+    let fixture = WorkCheckout::new();
+    let root = init_workspace_without_tasks(&fixture, "unreadable-index");
+    let index = root.join("state/semantic.db");
+    put(&index, "");
+    set_mode(&index, 0o000);
+    let out = run_ok(
+        &fixture,
+        &[
+            "--root",
+            root.to_str().unwrap(),
+            "doctor",
+            "--check",
+            "search-index",
+            "--json",
+        ],
+    );
+    let row: Value = serde_json::from_slice(&out.stdout).expect("search-index JSON");
+    assert_eq!(row["status"], "warning", "{row}");
+    msg_has(&row, "orbit search reindex");
+}
+
 #[test]
 fn default_doctor_checks_schema_and_deep_detects_corrupt_data() {
     if in_child("doctor::default_doctor_checks_schema_and_deep_detects_corrupt_data") {
@@ -1043,15 +1206,7 @@ fn restrict_fixture_directories(path: &std::path::Path) {
         }
     }
 }
-const WARNING_MESSAGE: &str =
-    "The index is outdated and must be refreshed before querying the latest workspace records.";
-const ERROR_MESSAGE: &str = "The after-landing review consumer is stuck in definition_changed and cannot accept new delivery candidates.";
-const FIX: &str = "orbit auto-task recover delivery-code-review";
-#[derive(Debug)]
-struct RenderFixtureOutput {
-    stdout: String,
-    stderr: String,
-}
+
 fn render_fixture(case: &str) -> RenderFixtureOutput {
     let logs = tempfile::tempdir_in(test_env::canonical_temp_dir()).expect("child logs");
     let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
@@ -1089,7 +1244,7 @@ fn render_fixture_child() {
         sink::{FormatArg, OutputSink, SinkEnv},
         table::{Column, Table},
     };
-    use orbit_cmd::{WorkspaceDoctorResult, WorkspaceDoctorStatus as Status};
+    use orbit_core::app::doctor::{WorkspaceDoctorResult, WorkspaceDoctorStatus as Status};
     let Ok(case) = std::env::var("ORBIT_DOCTOR_RENDER_CASE") else {
         return;
     };
@@ -1140,7 +1295,11 @@ fn render_fixture_child() {
             comfy_table::Cell::new(detail),
         ]);
     }
-    let doc = serde_json::Value::Array(rows.iter().map(orbit_cmd::doctor_row_json).collect());
+    let doc = serde_json::Value::Array(
+        rows.iter()
+            .map(orbit_core::app::doctor::doctor_row_json)
+            .collect(),
+    );
     let mode = match case.as_str() {
         "plain" => FormatArg::Plain,
         "json" => FormatArg::Json,
@@ -1169,8 +1328,15 @@ fn render_fixture_child() {
     }
     writeln!(std::io::stdout(), "BEGIN_DOCTOR").expect("start marker");
     writeln!(std::io::stderr(), "BEGIN_DOCTOR_STDERR").expect("stderr start marker");
-    crate::output::render::emit(
-        Payload::blocks(doc, vec![Block::table(table), Block::DoctorFindings(rows)]).into(),
+    crate::output::common::render::emit(
+        Payload::blocks(
+            doc,
+            vec![
+                Block::table(table),
+                crate::output::doctor::findings_block(rows),
+            ],
+        )
+        .into(),
         &sink,
     )
     .expect("emit");
@@ -1667,10 +1833,10 @@ fn effective_review(fixture: &WorkCheckout) -> (Value, Value) {
 }
 /// The review host rules a resolved load gives effect to, with the layer that set them.
 fn effective_host_evidence(fixture: &WorkCheckout) -> (OperationLayerSource, Vec<String>) {
-    let config = ResolvedConfig::load(&ConfigRoots::new(
-        fixture.home.join(".orbit"),
-        fixture.work.join(".orbit"),
-    ))
+    let config = ResolvedConfig::load(
+        &orbit_common::Env::capture(),
+        &ConfigRoots::new(fixture.home.join(".orbit"), fixture.work.join(".orbit")),
+    )
     .expect("resolved config");
     let rules = config.operation.review_host_evidence;
     (
@@ -1747,6 +1913,8 @@ fn doctor_reports_git_protection_refusals_with_their_fix() {
     let refused = row(&escape, "git-protection");
     assert_eq!(refused["status"], "warning", "{refused}");
     msg_has(refused, &escaped.display().to_string());
+    msg_has(refused, "`git clone`");
+    msg_has(refused, "`--no-hardlinks`");
     fs::remove_file(&escaped).expect("remove escaped object");
     // A hook aliased to a file outside `.git` stays refused.
     let outside = f.temp.path().join("outside-hook");
@@ -1757,7 +1925,12 @@ fn doctor_reports_git_protection_refusals_with_their_fix() {
     let refused = row(&report, "git-protection");
     assert_eq!(refused["status"], "warning", "{refused}");
     msg_has(refused, &hook.display().to_string());
-    fix_has(refused, "git fsck");
+    // Cloning cannot unlink this alias, so the message names the copy that does.
+    msg_has(refused, "independent copy");
+    msg_has(refused, "`mv` the copy over");
+    let message = refused["message"].as_str().unwrap_or_default();
+    assert!(!message.contains("git clone"), "{refused}");
+    fix_has(refused, "remedy the message names");
 }
 #[test]
 fn fs_access_reports_the_shipped_policy_verdicts_for_workspace_relative_paths() {
@@ -2048,13 +2221,25 @@ fn severity_order(text: &str) -> (bool, bool) {
     }
     (warn, ok_after)
 }
-/// ORB-16960: count on stderr, severity order, `--problems` filters human rows, JSON stays full.
+
+/// ORB-16960: counts, severity order, `--problems` filters human rows, JSON stays full.
 #[test]
 fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     if in_child("doctor::doctor_prints_summary_count_orders_by_severity_and_filters_problems") {
         return;
     }
     let f = WorkCheckout::new();
+    run_ok(
+        &f,
+        &[
+            "workspace",
+            "init",
+            "--name",
+            "doctor-summary-fixture",
+            "--ship-mode",
+            "local",
+        ],
+    );
     let is_summary = |line: &str| line.contains(" failure(s), ") && line.ends_with(" warning(s).");
     // 1. Plain stdout stays tab-separated records; the count is on stderr.
     let plain = run(&f, &["doctor", "--format", "plain"]);
@@ -2066,8 +2251,12 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
         "summary must not be a plain stdout record: {stdout}"
     );
     assert!(
-        utf8(plain.stderr).lines().any(is_summary),
-        "summary must be on stderr"
+        utf8(plain.stderr.clone())
+            .lines()
+            .next()
+            .is_some_and(is_summary),
+        "summary must be first on stderr: {}",
+        utf8(plain.stderr.clone())
     );
     // 2. Introduce a warning via a dangling skill symlink.
     let base = f.work.join(".orbit/skills");
@@ -2082,8 +2271,11 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
         "table stdout must start with header: {first}"
     );
     assert!(
-        utf8(table_out.stderr).lines().any(is_summary),
-        "table path must report count on stderr"
+        utf8(table_out.stderr)
+            .lines()
+            .next()
+            .is_some_and(is_summary),
+        "table path must report count first on stderr"
     );
     // Row ordering in plain output: failures, then warnings, then ok rows.
     let plain_warn = run(&f, &["doctor", "--format", "plain"]);
@@ -2091,6 +2283,13 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
     assert!(
         !plain_str.lines().any(is_summary),
         "summary must stay off plain stdout: {plain_str}"
+    );
+    assert!(
+        utf8(plain_warn.stderr)
+            .lines()
+            .next()
+            .is_some_and(is_summary),
+        "warning summary must remain first on plain stderr"
     );
     let (seen_warn, seen_ok_after) = severity_order(&plain_str);
     #[cfg(unix)]
@@ -2107,8 +2306,55 @@ fn doctor_prints_summary_count_orders_by_severity_and_filters_problems() {
             assert!(problem, "--problems only errors/warnings: {line}");
         }
     }
-    // 4. --json with and without --problems returns the full array.
-    let normal = rows(&run(&f, &["doctor", "--json"]));
+    // 4. Structured formats keep stderr clean and expose the summary counts.
+    let json_out = run(&f, &["doctor", "--json"]);
+    assert!(
+        json_out.status.success(),
+        "warning-only doctor: {json_out:?}"
+    );
+    assert!(json_out.stderr.is_empty(), "--json stderr: {json_out:?}");
+    let document: Value = serde_json::from_slice(&json_out.stdout).expect("doctor JSON array");
+    assert!(document.is_array(), "doctor JSON shape changed: {document}");
+    let normal = rows(&json_out);
+    let failures = normal.iter().filter(|row| row["status"] == "error").count();
+    let warnings = normal
+        .iter()
+        .filter(|row| row["status"] == "warning")
+        .count();
+
+    let format_json = run(&f, &["doctor", "--format", "json"]);
+    assert!(
+        format_json.status.success(),
+        "warning-only doctor: {format_json:?}"
+    );
+    assert!(
+        format_json.stderr.is_empty(),
+        "--format json stderr: {format_json:?}"
+    );
+    let format_document: Value =
+        serde_json::from_slice(&format_json.stdout).expect("doctor --format json array");
+    assert!(
+        format_document.is_array(),
+        "doctor --format json shape changed: {format_document}"
+    );
+
+    let ndjson = run(&f, &["doctor", "--format", "ndjson"]);
+    assert!(ndjson.status.success(), "warning-only doctor: {ndjson:?}");
+    assert!(ndjson.stderr.is_empty(), "ndjson stderr: {ndjson:?}");
+    let mut records = utf8(ndjson.stdout)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("doctor ndjson record"))
+        .collect::<Vec<_>>();
+    let trailer = records.pop().expect("doctor ndjson summary trailer");
+    assert_eq!(trailer["summary"]["failures"], failures);
+    assert_eq!(trailer["summary"]["warnings"], warnings);
+    assert_eq!(
+        trailer["summary"]["text"],
+        format!("{failures} failure(s), {warnings} warning(s).")
+    );
+    assert_eq!(records.len(), normal.len());
+
+    // --problems still returns all diagnostic rows in the JSON envelope.
     let problems_json = rows(&run(&f, &["doctor", "--problems", "--json"]));
     let same_len = normal.len() == problems_json.len();
     assert!(same_len, "--problems --json must return all rows");
@@ -2128,6 +2374,8 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
         return;
     }
     let f = WorkCheckout::new();
+    #[cfg(unix)]
+    install_provider_stub(&f, "claude");
     run_ok(
         &f,
         &[
@@ -2216,13 +2464,18 @@ fn stdout_trailers_go_to_stderr_for_doctors_and_migrate() {
         "doctor healthy prose must not be on stdout"
     );
     let doctor_stderr = utf8(doctor_plain.stderr.clone());
-    if doctor_stderr.contains("0 failure(s), 0 warning(s).") {
-        has(&doctor_stderr, "Workspace healthy.");
-        let doctor_json = run(&f, &["doctor", "--format", "json"]);
-        let parsed: Value = serde_json::from_slice(&doctor_json.stdout).expect("doctor JSON");
-        assert!(parsed.is_array(), "doctor JSON shape: {parsed}");
-        has(&utf8(doctor_json.stderr.clone()), "Workspace healthy.");
-    }
+    assert!(
+        doctor_stderr.contains("0 failure(s), 0 warning(s)."),
+        "fixture should be healthy: {doctor_stderr}"
+    );
+    has(&doctor_stderr, "Workspace healthy.");
+    let doctor_json = run(&f, &["doctor", "--format", "json"]);
+    let parsed: Value = serde_json::from_slice(&doctor_json.stdout).expect("doctor JSON");
+    assert!(parsed.is_array(), "doctor JSON shape: {parsed}");
+    assert!(
+        doctor_json.stderr.is_empty(),
+        "doctor JSON stderr: {doctor_json:?}"
+    );
     // ORB-11597: --fix repair counts stay structured rows with the notice on stderr.
     let fix = doctor(&f, &["--fix-retired-config-keys"]);
     let fix_rows = rows(&fix);
@@ -2254,9 +2507,12 @@ fn doctor_reports_the_retired_ux_rules_runner_manifest_with_its_removal() {
     };
     let reported = check(&f);
     assert_eq!(reported["status"], "warning", "{reported}");
-    msg_has(&reported, &manifest.display().to_string());
+    // Doctor names the canonical path (on macOS the temp dir resolves
+    // `/var` to `/private/var`), so the expectation is canonical too.
+    let shown = fs::canonicalize(&manifest).expect("canonical manifest");
+    msg_has(&reported, &shown.display().to_string());
     msg_has(&reported, "jobs that reference it refuse");
-    fix_has(&reported, &format!("Delete {}", manifest.display()));
+    fix_has(&reported, &format!("Delete {}", shown.display()));
     fix_has(&reported, "orbit script revoke ux_rules_runner");
     assert!(manifest.is_file(), "diagnosis leaves the manifest in place");
     fs::remove_file(&manifest).expect("remove manifest");
@@ -2281,6 +2537,9 @@ fn broken_script_only_refuses_jobs_that_reference_it() {
         &manifest,
         "schemaVersion: 1\nkind: Script\nmetadata:\n  name: broken\nspec:\n  description: Broken fixture\n  entry: missing.sh\n",
     );
+    // Both diagnostics name the physical manifest path (on macOS the temp dir
+    // resolves `/var` to `/private/var`), so the expectation is canonical too.
+    let shown = fs::canonicalize(&manifest).expect("canonical manifest");
     let jobs = f.work.join(".orbit/resources/jobs");
     mkdir(&jobs);
     put(
@@ -2294,7 +2553,7 @@ fn broken_script_only_refuses_jobs_that_reference_it() {
     let report = rows(&doctor(&f, &[]));
     let script_row = row(&report, "script-grants");
     assert_eq!(script_row["status"], "warning", "{script_row}");
-    msg_has(script_row, &manifest.display().to_string());
+    msg_has(script_row, &shown.display().to_string());
     let independent = run(&f, &["job", "run", "independent", "--wait", "--json"]);
     assert!(
         independent.status.success(),
@@ -2303,7 +2562,7 @@ fn broken_script_only_refuses_jobs_that_reference_it() {
     let dependent = run(&f, &["job", "run", "dependent", "--wait", "--json"]);
     assert!(!dependent.status.success(), "dependent job must refuse");
     let error = format!("{}{}", utf8(dependent.stdout), utf8(dependent.stderr));
-    has(&error, &manifest.display().to_string());
+    has(&error, &shown.display().to_string());
     has(&error, "repair that manifest");
     has(&error, "orbit script revoke broken");
 }
@@ -2328,9 +2587,11 @@ fn bare_doctor_reports_a_stale_run_without_reconciling_it() {
     }
     let f = WorkCheckout::new();
     run_ok(&f, &["workspace", "init", "--name", "doctor-readonly"]);
-    let runtime =
-        orbit_core::OrbitRuntime::from_roots(&f.home.join(".orbit"), &f.work.join(".orbit"))
-            .expect("runtime");
+    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+        &f.home.join(".orbit"),
+        &f.work.join(".orbit"),
+    )
+    .expect("runtime");
     let workspace_id = runtime.workspace_id().expect("workspace id");
     drop(runtime);
     let mut gone = std::process::Command::new("true").spawn().expect("spawn");
@@ -2391,9 +2652,11 @@ fn read_only_doctor_sweep_leaves_a_stale_pull_drain_and_its_reservations_as_foun
     }
     let f = WorkCheckout::new();
     run_ok(&f, &["workspace", "init", "--name", "doctor-pull-observe"]);
-    let runtime =
-        orbit_core::OrbitRuntime::from_roots(&f.home.join(".orbit"), &f.work.join(".orbit"))
-            .expect("runtime");
+    let runtime = orbit_core::runtime::OrbitRuntime::from_roots(
+        &f.home.join(".orbit"),
+        &f.work.join(".orbit"),
+    )
+    .expect("runtime");
     let workspace_id = runtime.workspace_id().expect("workspace id");
     drop(runtime);
     let mut gone = std::process::Command::new("true").spawn().expect("spawn");
@@ -2537,4 +2800,42 @@ fn only_host_item(attention: &Value) -> &Value {
     let items = attention["items"].as_array().expect("attention items");
     assert_eq!(items.len(), 1, "one doctor item: {attention}");
     &items[0]
+}
+
+#[test]
+fn each_doctor_command_writes_one_invocation_row() {
+    if in_child("doctor::each_doctor_command_writes_one_invocation_row") {
+        return;
+    }
+    let f = WorkCheckout::new();
+    let _ = doctor(&f, &[]);
+    run_ok(&f, &["doctor", "providers", "--json"]);
+    run_ok(
+        &f,
+        &["doctor", "fs-access", "implementer", "src/lib.rs", "--json"],
+    );
+    let listed = run_ok(&f, &["audit", "list", "--limit", "50", "--json"]);
+    let events: Vec<Value> = serde_json::from_slice(&listed.stdout)
+        .unwrap_or_else(|e| panic!("audit JSON: {e}; {listed:?}"));
+    let mut doctor_rows: Vec<(Value, Value, Value)> = events
+        .iter()
+        .filter(|e| e["command"] == "doctor")
+        .map(|e| {
+            (
+                e["subcommand"].clone(),
+                e["target_type"].clone(),
+                e["role"].clone(),
+            )
+        })
+        .collect();
+    doctor_rows.sort_by_key(|row| row.0.to_string());
+    assert_eq!(
+        doctor_rows,
+        [
+            ("fs-access".into(), "policy".into(), "admin".into()),
+            ("providers".into(), "executor".into(), "admin".into()),
+            (Value::Null, "workspace".into(), "admin".into()),
+        ],
+        "one row per doctor command: {events:?}"
+    );
 }

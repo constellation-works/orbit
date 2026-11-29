@@ -3,10 +3,9 @@
 //! The installer lives in the `orbit_desktop` library so a test can drive it.
 //! Hashing the download stays here, where the signed digest is known.
 
+use orbit_desktop::update_install::{self, BundleSource, UpdateBundle};
 use std::fs::File;
 use std::path::Path;
-
-use orbit_desktop::update_install::{self, BundleSource, UpdateBundle};
 
 use super::release::{Releases, Verified};
 

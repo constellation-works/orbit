@@ -1,6 +1,7 @@
 //! Final recovery of claimed leaves.
 
 use super::*;
+use orbit_engine::{HostEnvironment, Recovery, ReviewGate, RunLifecycle};
 
 /// [ORB-13964, ORB-14635] The owner recovers the settled follower failure,
 /// even when an unrelated local run has the same machine-local ID. Explicit
@@ -87,7 +88,7 @@ model = "fixture-b"
             .with_automation_machine_identity(Some(OWNER.into())),
     );
     assert!(owner.read_run_state(&leaf).unwrap().is_none());
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
     );
@@ -141,7 +142,9 @@ model = "fixture-b"
         json!({"task_id": task_id, "run_id": leaf}),
     ] {
         assert_eq!(
-            owner.activity_implementer_identity(&input).unwrap(),
+            orbit_core::test_support::EngineHost::new(&owner)
+                .activity_implementer_identity(&input)
+                .unwrap(),
             (None, None),
             "ORB-14635: task-derived attribution must not read a foreign run locally"
         );
@@ -214,7 +217,7 @@ model = "fixture-b"
             .collect::<Vec<_>>(),
         [("recovery_a", 7), ("recovery_b", 3)]
     );
-    let config = owner
+    let config = orbit_core::test_support::EngineHost::new(&owner)
         .agent_crew_config_for_input(&json!({
             "run_id": leaf,
             "job_run_id": recovery.run_id,
@@ -224,7 +227,7 @@ model = "fixture-b"
         .unwrap();
     assert_eq!(
         config,
-        owner
+        orbit_core::test_support::EngineHost::new(&owner)
             .agent_crew_config_for_input(&json!({"crew": frozen.crew}))
             .unwrap()
             .unwrap()
@@ -305,7 +308,7 @@ model = "fixture-b"
                 ..Default::default()
             })
             .unwrap();
-        owner
+        orbit_core::test_support::EngineHost::new(&owner)
             .apply_task_automation_update(
                 &task.id,
                 orbit_engine::TaskAutomationUpdate {
@@ -315,7 +318,7 @@ model = "fixture-b"
                 },
             )
             .unwrap();
-        owner
+        orbit_core::test_support::EngineHost::new(&owner)
             .apply_task_automation_update(
                 &task.id,
                 orbit_engine::TaskAutomationUpdate {
@@ -334,7 +337,7 @@ model = "fixture-b"
         assert_eq!(shown["resolved_crew"], "recorded_local_crew");
         assert_eq!(shown["crew_model"], "gpt-6-sol");
         assert_eq!(
-            owner
+            orbit_core::test_support::EngineHost::new(&owner)
                 .activity_implementer_identity(&json!({"task_id": task.id}))
                 .unwrap(),
             (Some("codex".into()), Some("codex".into()))
@@ -383,7 +386,7 @@ fn a_foreign_run_cannot_supply_or_veto_completion_evidence() {
     pair.leaf_fails_with(&leaf, "follower stopped");
     pair.pass(&drain);
     let owner = &pair.wire.owner;
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
     );
@@ -744,9 +747,15 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
     );
     ledger.consumed_seconds = 1_800;
     pair.follower
-        .review_store()
+        .sqlite_store()
         .unwrap()
-        .review_import_claimed_ledger(&follower_workspace, &ledger)
+        .write(|tx| {
+            orbit_core::test_support::review_ledger::import_claimed_ledger(
+                tx,
+                &follower_workspace,
+                &ledger,
+            )
+        })
         .unwrap();
     let branch = format!("orbit/{task}-kept");
     let head = "e".repeat(40);
@@ -969,6 +978,25 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
         "{refused}"
     );
     assert_eq!(pair.owner_status(&task), "blocked", "nothing was changed");
+    let owner = &pair.wire.owner;
+    let freshness = || {
+        orbit_core::test_support::EngineHost::new(owner)
+            .kept_claim_candidate(&task)
+            .unwrap()
+            .expect("the claim kept a candidate")
+            .fresh
+            .map(|(reason, _)| reason)
+    };
+    assert_eq!(
+        freshness(),
+        Some(orbit_store::contract::CandidateFreshReason::SpecChanged)
+    );
+    assert!(
+        owner
+            .task_has_discardable_candidate(&owner.get_task(&task).unwrap())
+            .unwrap(),
+        "a spec-changed candidate is discardable"
+    );
 
     let discarded = pair
         .wire
@@ -977,6 +1005,24 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
         .expect("the owner discards the candidate");
     assert!(discarded["resumes"].is_null(), "{discarded:#}");
     assert_eq!(discarded["candidate_discarded"], true, "{discarded:#}");
+    // The discard outranks the spec change, so nothing is left to discard.
+    assert_eq!(
+        freshness(),
+        Some(orbit_store::contract::CandidateFreshReason::Discarded)
+    );
+    assert!(
+        !owner
+            .task_has_discardable_candidate(&owner.get_task(&task).unwrap())
+            .unwrap(),
+        "a discarded candidate is no longer discardable"
+    );
+    let repeated = owner
+        .discard_task_candidate_as(&task, "again", "dashboard")
+        .expect_err("a repeated discard has nothing to discard");
+    assert!(
+        repeated.to_string().contains("no candidate to discard"),
+        "{repeated}"
+    );
     let drain = pair.run_drain();
     let next = pair.running_leaf(&drain, 1);
     assert_eq!(pair.claimed_task(&next), task, "the task is pulled again");
@@ -1160,7 +1206,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
 #[test]
 fn interrupted_claim_recovery_is_fenced_to_the_winning_failure_revision() {
     use orbit_core::application::task::TaskUpdateParams;
-    use orbit_store::contracts::ClaimFinalRecovery;
+    use orbit_store::contract::ClaimFinalRecovery;
     use orbit_types::task::TaskStatus;
 
     if !isolated(

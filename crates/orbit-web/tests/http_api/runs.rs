@@ -1,25 +1,19 @@
 #[path = "runs/failure_diagnostic.rs"]
 mod failure_diagnostic;
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{JobRun, JobRunState, JobTargetType, V2AuditEventInsertParams};
+use orbit_core::runtime::JobRuns;
+use orbit_core::test_support::V2AuditEventInsertParams;
 use orbit_types::task::is_valid_orb_task_id;
 use orbit_types::workflow::{
     DrainCancelRequest, RunCancellationProvenance, RunRootCause, TaskCancellationPolicy,
 };
+use orbit_types::workflow::{JobRun, JobRunState, JobTargetType};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::support::*;
-
-/// Every scenario runs isolated with a fresh fixture; `name` is the exact
-/// libtest path the child re-executes by. Scenario bodies are plain
-/// functions so their statements stay at low indentation.
-fn scenario(name: &'static str, body: fn(&Fixture)) {
-    isolated(name, || body(&Fixture::new()));
-}
 
 /// Declare one isolated scenario: `name` is both the test and, prefixed
 /// with `runs::`, the exact libtest path the child re-executes by.
@@ -30,6 +24,13 @@ macro_rules! scenario_test {
             scenario(concat!("runs::", stringify!($name)), $body);
         }
     };
+}
+
+/// Every scenario runs isolated with a fresh fixture; `name` is the exact
+/// libtest path the child re-executes by. Scenario bodies are plain
+/// functions so their statements stay at low indentation.
+fn scenario(name: &'static str, body: fn(&Fixture)) {
+    isolated(name, || body(&Fixture::new()));
 }
 
 scenario_test!(
@@ -155,6 +156,12 @@ fn run_event_pages_body(fixture: &Fixture) {
     let filled = get(&server, &format!("{path}?kind=step_started&limit=1"));
     let first_id = &filled[0]["event_id"];
     assert_eq!(first_id, &json!("e0"), "a page the budget fills is served");
+    let zero = get(&server, &format!("{path}?kind=step_started&limit=0"));
+    assert_eq!(
+        zero,
+        json!([]),
+        "a zero-limit kind page holds no rows even when one matches"
+    );
     let refused = server.get(&format!("{path}?kind=late_marker"));
     assert_eq!(refused.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(
@@ -575,6 +582,21 @@ fn job_run_list_filters_body(fixture: &Fixture) {
         run_ids(&unbounded),
         run_ids(task),
         "since=all is not a time bound"
+    );
+    for since in [
+        "",
+        "all",
+        "7d",
+        "2000-01-01T00:00:00",
+        "2000-01-01T00:00:00Z",
+    ] {
+        let page = get(&server, &query(&format!("task_id=ORB-10001&since={since}")));
+        assert_eq!(run_ids(&page), run_ids(task), "since={since}");
+    }
+    let seconds = get(&server, &query("task_id=ORB-10001&since=3600"));
+    assert_eq!(
+        run_ids(&seconds),
+        id_set(&["jrun-a", "jrun-b", "jrun-d", "jrun-e"])
     );
     let blank_task = get(&server, &query("task_id=%20&state=failed&since=24h"));
     assert_eq!(blank_task["total"], failed_window["total"]);
@@ -1028,8 +1050,7 @@ scenario_test!(
 );
 
 fn pull_request_holds_body(fixture: &Fixture) {
-    use orbit_store::compose::workspace_job_run_store;
-    use orbit_store::contracts::{LocalPullPhase, SettlementRefusal};
+    use orbit_core::test_support::fixture_store::contract::{LocalPullPhase, SettlementRefusal};
     use orbit_types::workflow::PullBreaker;
 
     let pull = "workspace_pull_pipeline";
@@ -1048,7 +1069,7 @@ fn pull_request_holds_body(fixture: &Fixture) {
     });
     let workspace = ws_id(fixture);
     let store = store(fixture);
-    let jobs = workspace_job_run_store(store.clone(), workspace.clone());
+    let jobs = JobRuns::shared(store.clone(), workspace.clone());
     let destination = pull_destination();
     let request = pull_request(&drain, "request-hold-fixture");
     let allocated = jobs
@@ -1068,9 +1089,9 @@ fn pull_request_holds_body(fixture: &Fixture) {
     });
     persist_admission(&store, &workspace, &request.request_id, &admission);
     let runtime = &fixture.runtime;
-    let settlements = runtime
-        .pull_drain_refused_settlements(&drain.run_id)
-        .unwrap();
+    let settlements =
+        orbit_core::unit::distributed::pull_drain_refused_settlements(runtime, &drain.run_id)
+            .unwrap();
     let expected = serde_json::to_value(settlements).unwrap();
     assert_eq!(expected.as_array().unwrap().len(), 1);
     assert_eq!(expected[0]["reason"], "owner validation commands missing");
@@ -1110,8 +1131,9 @@ scenario_test!(
 );
 
 fn pull_budget_body(fixture: &Fixture) {
-    use orbit_store::compose::workspace_job_run_store;
-    use orbit_store::contracts::{LocalPullMutation, LocalPullPhase, SettlementRefusal};
+    use orbit_core::test_support::fixture_store::contract::{
+        LocalPullMutation, LocalPullPhase, SettlementRefusal,
+    };
     use orbit_types::workflow::ReviewGateAdmissionOutput;
 
     let seed = |i: &str, j: &str, s: JobRunState| fixture.seed_run(i, j, s);
@@ -1123,7 +1145,7 @@ fn pull_budget_body(fixture: &Fixture) {
     state_with(fixture, &drain, |_| {});
     let workspace = ws_id(fixture);
     let store = store(fixture);
-    let jobs = workspace_job_run_store(store.clone(), workspace.clone());
+    let jobs = JobRuns::shared(store.clone(), workspace.clone());
     let destination = pull_destination();
     let request = pull_request(&drain, "budget-claim");
     let server = fixture.server(false);
@@ -1158,9 +1180,10 @@ fn pull_budget_body(fixture: &Fixture) {
         .allocate_pull_request(&destination, &request, 1)
         .unwrap();
     let mut admission = allocated.unwrap();
-    let persist = |admission: &orbit_store::contracts::LocalPullAdmission| {
-        persist_admission(&store, &workspace, &request.request_id, admission);
-    };
+    let persist =
+        |admission: &orbit_core::test_support::fixture_store::contract::LocalPullAdmission| {
+            persist_admission(&store, &workspace, &request.request_id, admission);
+        };
     admission.phase = LocalPullPhase::Launching;
     persist(&admission);
     check(1, 0, 0);
@@ -1230,14 +1253,14 @@ fn unregistered_workspace_body(fixture: &Fixture) {
     );
     run.duration_ms = Some(1_000);
     store
-        .upsert_job_run_for_workspace(REMOVED, &run, None)
+        .write(|tx| tx.job_run().put(REMOVED, &run, None))
         .unwrap();
     let mut step = run_step(JobTargetType::Activity, "implement", JobRunState::Success);
     step.started_at = Some(now);
     step.finished_at = Some(now);
     step.duration_ms = Some(1_000);
     store
-        .upsert_job_run_step_for_workspace(REMOVED, &run.run_id, &step)
+        .write(|tx| tx.job_run().put_step(REMOVED, &run.run_id, &step))
         .unwrap();
     for index in 0..3 {
         let event_id = format!("leaf-{index}");
@@ -1272,6 +1295,15 @@ fn unregistered_workspace_body(fixture: &Fixture) {
             &format!("{runs}/events?tail=true&workspace={workspace}"),
         );
         assert_eq!(events["total"], 3, "{workspace}: {events}");
+        let zero = get(
+            &server,
+            &format!("{runs}/events?kind=activity_started&limit=0&workspace={workspace}"),
+        );
+        assert_eq!(
+            zero,
+            json!([]),
+            "{workspace}: a zero-limit kind page is empty"
+        );
         assert_eq!(
             events["events"][2]["event_id"], "leaf-2",
             "{workspace}: {events}"
@@ -1344,7 +1376,10 @@ fn cancel_and_replay_body(fixture: &Fixture) {
         second
             .sqlite_store()
             .unwrap()
-            .upsert_job_run_for_workspace(&second.workspace_id().unwrap(), &run, None)
+            .write(|tx| {
+                tx.job_run()
+                    .put(&second.workspace_id().unwrap(), &run, None)
+            })
             .unwrap();
     };
     seed("jrun-held-running", JobRunState::Running);
@@ -1371,6 +1406,21 @@ fn cancel_and_replay_body(fixture: &Fixture) {
     assert!(
         second.show_job_run(replay_id).is_ok(),
         "replay must be submitted to the holding workspace: {replay}"
+    );
+    // The replay's owner executes it: the substitute worker resolves the run in
+    // the holding workspace, so the run finishes there rather than only existing.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let finished = loop {
+        let run = second.show_job_run(replay_id).unwrap();
+        if run.state.is_terminal() || std::time::Instant::now() >= deadline {
+            break run;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert_eq!(
+        finished.state,
+        JobRunState::Success,
+        "the holding workspace's worker executes the replay: {finished:?}"
     );
     assert!(
         fixture.runtime.show_job_run(replay_id).is_err(),
@@ -1399,7 +1449,10 @@ fn run_detail_workspace_id_body(fixture: &Fixture) {
     second
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&second.workspace_id().unwrap(), &run, None)
+        .write(|tx| {
+            tx.job_run()
+                .put(&second.workspace_id().unwrap(), &run, None)
+        })
         .unwrap();
     let local = fixture.seed_run("jrun-local-c1", "owner_fixture", JobRunState::Success);
     let server = fixture.server(false);

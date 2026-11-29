@@ -18,12 +18,46 @@ use serde_json::Value;
 
 use crate::OrbitRuntime;
 use crate::application::job::JobAdmissionPort;
-use crate::runtime::task::locks::{
+use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, emit_expired_reservation_events,
-    merge_task_lock_conflicts, parse_task_ids, requested_task_files_indexed,
-    reserve_deferred_footprint, reserve_with_index, task_lock_conflicts_indexed,
+    merge_task_lock_conflicts, parse_task_ids, prepare_reserve_with_index,
+    requested_task_files_indexed, reserve_deferred_footprint, task_lock_conflicts_indexed,
     workspace_orbit_dir, workspace_task_reservation_id,
 };
+
+/// The dependency picture for a bundle, split by what the caller should do
+/// about it.
+///
+/// `waiting_on` is the poll-and-retry set; `unsatisfiable` is the fail-now set.
+/// An edge appears in exactly one of them — every unsatisfiable edge is also
+/// unmet, but it is reported only as unsatisfiable so the two causes never
+/// blur together in a diagnostic.
+#[derive(Debug, Default)]
+pub(super) struct BundleDependencyAdmission {
+    pub(super) waiting_on: Vec<String>,
+    pub(super) unsatisfiable: Vec<UnsatisfiableTaskDependency>,
+}
+
+impl BundleDependencyAdmission {
+    /// Failure message for the unsatisfiable set. Prefixed with a stable
+    /// `task.dependencies.unsatisfiable:` marker so an operator (or a
+    /// parent job parsing run errors) can tell this apart from
+    /// `gate.starvation`, which means the opposite thing: waiting was
+    /// legitimate but ran out of budget.
+    pub(super) fn unsatisfiable_message(&self) -> String {
+        let labels = self
+            .unsatisfiable
+            .iter()
+            .map(UnsatisfiableTaskDependency::label)
+            .collect::<Vec<_>>()
+            .join("; ");
+        format!(
+            "task.dependencies.unsatisfiable: {labels}. \
+             These dependency edges can never reach 'done', so waiting cannot clear them \
+             (no file-lock conflict is involved). Fix the task graph and re-dispatch."
+        )
+    }
+}
 
 /// Whether the bundle's footprint is clear: task locks held by other tasks,
 /// after reconciling stale owned reservations, plus live store reservations.
@@ -48,7 +82,7 @@ pub(crate) fn context_conflict_check(
     let reservation_check = runtime
         .stores()
         .task_reservations()
-        .check_task_reservation_conflicts(orbit_store::contracts::TaskReservationCheckParams {
+        .check_task_reservation_conflicts(orbit_store::contract::TaskReservationCheckParams {
             workspace_orbit_dir: workspace_orbit_dir(runtime),
             workspace_id: workspace_task_reservation_id(runtime)
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))?,
@@ -116,7 +150,7 @@ pub(crate) fn reserve_locks(
         .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
     let lock_index = TaskLockIndex::load(runtime, &task_ids)
         .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
-    let mut output = reserve_with_index(
+    let mut output = prepare_reserve_with_index(
         runtime,
         input.clone(),
         tool_context.agent_name.clone(),
@@ -125,20 +159,22 @@ pub(crate) fn reserve_locks(
         &lock_index,
         EmptyTaskSurfacePolicy::Admit,
     )
+    .and_then(|prepared| runtime.grant_after_stale_owner_reconcile(prepared))
     .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
     // A resumed published delivery adopts before it edits, so its
     // gate does not wait on the holders that refused it; the leaf
     // takes its footprint before its first edit, unless an operator's
     // explicit ship overrode those local locks below.
-    let published_delivery = if let Some((deferred, publication)) = runtime
-        .published_delivery_reservation(
-            input,
-            &output,
-            tool_context.agent_name.clone(),
-            tool_context.model_name.clone(),
-            tool_context.reservation_owner.clone(),
-        )
-        .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?
+    let published_delivery = if let Some((deferred, publication)) =
+        crate::app::port::JobAdmission(runtime)
+            .published_delivery_reservation(
+                input,
+                &output,
+                tool_context.agent_name.clone(),
+                tool_context.model_name.clone(),
+                tool_context.reservation_owner.clone(),
+            )
+            .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?
     {
         output = deferred;
         Some(publication)
@@ -204,11 +240,10 @@ fn operator_lock_override(
             conflicts.clone(),
         )?,
     };
-    let gate = runtime.lock_conflict_gate(&conflicts);
+    let gate = crate::app::port::JobAdmission(runtime).lock_conflict_gate(&conflicts);
     let actor = runtime.actor().label.clone();
     for task_id in task_ids {
-        JobAdmissionPort::record_readiness_override(
-            runtime,
+        crate::app::port::JobAdmission(runtime).record_readiness_override(
             task_id,
             std::slice::from_ref(&gate),
             &actor,
@@ -230,40 +265,6 @@ fn operator_lock_override(
         },
         denied @ ReservationOutcome::Denied { .. } => denied,
     })
-}
-
-/// The dependency picture for a bundle, split by what the caller should do
-/// about it.
-///
-/// `waiting_on` is the poll-and-retry set; `unsatisfiable` is the fail-now set.
-/// An edge appears in exactly one of them — every unsatisfiable edge is also
-/// unmet, but it is reported only as unsatisfiable so the two causes never
-/// blur together in a diagnostic.
-#[derive(Debug, Default)]
-pub(super) struct BundleDependencyAdmission {
-    pub(super) waiting_on: Vec<String>,
-    pub(super) unsatisfiable: Vec<UnsatisfiableTaskDependency>,
-}
-
-impl BundleDependencyAdmission {
-    /// Failure message for the unsatisfiable set. Prefixed with a stable
-    /// `task.dependencies.unsatisfiable:` marker so an operator (or a
-    /// parent job parsing run errors) can tell this apart from
-    /// `gate.starvation`, which means the opposite thing: waiting was
-    /// legitimate but ran out of budget.
-    pub(super) fn unsatisfiable_message(&self) -> String {
-        let labels = self
-            .unsatisfiable
-            .iter()
-            .map(UnsatisfiableTaskDependency::label)
-            .collect::<Vec<_>>()
-            .join("; ");
-        format!(
-            "task.dependencies.unsatisfiable: {labels}. \
-             These dependency edges can never reach 'done', so waiting cannot clear them \
-             (no file-lock conflict is involved). Fix the task graph and re-dispatch."
-        )
-    }
 }
 
 pub(super) fn dependency_admission_for_input(

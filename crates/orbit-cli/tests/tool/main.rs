@@ -23,6 +23,10 @@ mod git_repo;
 mod isolated_cli_fixture;
 #[path = "../support/isolated_test.rs"]
 mod isolated_test;
+/// The CLI's short UTC time form, so expected human text follows the clock.
+#[allow(dead_code)]
+#[path = "../../src/output/common/timestamp.rs"]
+mod short_time;
 #[path = "../support/tool_input_hints.rs"]
 mod tool_input_hint_cases;
 
@@ -38,6 +42,7 @@ mod plugin_cli_group;
 mod plugin_hook_workspace_probe;
 mod plugin_secrets;
 mod proc_spawn_managed;
+mod resident_error_key;
 mod skill_lifecycle_cli;
 mod tool_input_hints;
 mod tool_lifecycle_cli;

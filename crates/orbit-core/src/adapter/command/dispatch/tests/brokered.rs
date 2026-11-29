@@ -3,12 +3,6 @@
 //! the audit rows and secret store read back. The client is this test
 //! process, anchored by ancestry so no agent sandbox is needed.
 
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::process::ancestry::process_start_key;
 use orbit_common::test_env::ScopedEnv;
@@ -18,45 +12,33 @@ use orbit_types::plugin::PluginSecretUpdateStatus;
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
 use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 use tempfile::TempDir;
 
 use super::super::brokered::RunDispatch;
 use super::super::execute::ToolEntryPoint;
 use crate::OrbitRuntime;
-use crate::application::plugin::{
+use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin, set_plugin_secret,
 };
+use crate::app::resident;
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch, BrokerRequest, PeerAnchor, PluginBroker,
 };
 use crate::runtime::plugin::secrets::{PluginSecretStore, PluginSecretValue};
 
-/// A sandboxed caller's MCP call: a family action is called through its
-/// family, whose operation the broker then carries.
-trait FamilyDispatch {
-    fn execute_family_dispatch(
-        &self,
-        operation: &str,
-        input: Value,
-    ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError>;
-}
-
-impl FamilyDispatch for OrbitRuntime {
-    fn execute_family_dispatch(
-        &self,
-        operation: &str,
-        input: Value,
-    ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError> {
-        let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
-        self.execute_tool_command_dispatch(&tool, input, None, None, ToolEntryPoint::Mcp)
-    }
-}
-
 const RUN_ID: &str = "jrun-broker-run";
+
 const RUN_TASK: &str = "ORB-RUN-1";
+
 /// Correlation the request and this process's environment claim. The run
 /// record, not either of these, decides what the backend and audit row see.
 const DECOY_TASK: &str = "ORB-DECOY-9";
+
 const DECOY_RUN: &str = "jrun-decoy";
 
 /// Echo the envelope back, so a test reads the call context the backend got.
@@ -84,6 +66,38 @@ const GH_STUB: &str = r#"#!/bin/sh
 [ -f "$HOME/.config/gh/hosts.yml" ] || { echo 'To get started with GitHub CLI, please run:  gh auth login' >&2; exit 4; }
 printf '[{"databaseId":7,"number":3,"workflowName":"CI","displayTitle":"%s","status":"completed","conclusion":"success","event":"push","headBranch":"main","headSha":"abc123","url":"https://example.invalid/run/7"}]\n' "$(pwd -P)"
 "#;
+
+/// A sandboxed caller's MCP call: a family action is called through its
+/// family, whose operation the broker then carries.
+trait FamilyDispatch {
+    fn execute_family_dispatch(
+        &self,
+        operation: &str,
+        input: Value,
+    ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError>;
+}
+
+impl FamilyDispatch for OrbitRuntime {
+    fn execute_family_dispatch(
+        &self,
+        operation: &str,
+        input: Value,
+    ) -> Result<super::super::execute::ToolDispatchOutcome, OrbitError> {
+        let (tool, input) = orbit_types::tool::tool_family_call(operation, input);
+        let env = orbit_common::Env::capture();
+        self.execute_tool_command_dispatch_with_session_context_and_env(
+            &env,
+            crate::adapter::command::ToolCommandCall {
+                name: &tool,
+                input,
+                agent_override: None,
+                model_override: None,
+                entry_point: ToolEntryPoint::Mcp,
+                session_context: orbit_types::tool::ToolSessionContext::default(),
+            },
+        )
+    }
+}
 
 struct Fixture {
     // Dropped first, so HOME and the decoys are restored before the tree goes.
@@ -246,16 +260,6 @@ struct Serving {
     runtime: OrbitRuntime,
 }
 
-fn serve(fixture: &Fixture, run: PluginBrokerRun) -> Serving {
-    let runtime = fixture.runtime();
-    let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
-    let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
-    broker.bind_anchor(PeerAnchor::Ancestor(
-        process_start_key(std::process::id()).expect("own start key"),
-    ));
-    Serving { broker, runtime }
-}
-
 impl Serving {
     /// Send one §4.3 request and return the broker's response, framed by
     /// hand so the wire format itself is under test.
@@ -277,10 +281,78 @@ impl Serving {
     }
 
     fn rows(&self, tool: &str) -> Vec<AuditEvent> {
-        self.runtime
-            .list_audit_events(None, Some(tool.to_string()), None, None, 10)
-            .expect("audit events")
+        crate::app::audit::list_audit_events(
+            &self.runtime,
+            None,
+            Some(tool.to_string()),
+            None,
+            None,
+            10,
+        )
+        .expect("audit events")
     }
+}
+
+/// The sandbox's view of a served run: `.orbit` is read-only for the nested
+/// caller, as the cycle's `--ro-bind` makes it, and writable only while the
+/// broker's host process runs a call.
+struct HostWritableOrbit {
+    dispatch: RunDispatch,
+    orbit_dir: PathBuf,
+}
+
+impl HostWritableOrbit {
+    fn set_mode(orbit_dir: &Path, mode: u32) {
+        std::fs::set_permissions(
+            orbit_dir,
+            std::os::unix::fs::PermissionsExt::from_mode(mode),
+        )
+        .expect("chmod .orbit");
+    }
+}
+
+impl BrokerDispatch for HostWritableOrbit {
+    fn call(
+        &self,
+        request: BrokerRequest,
+        peer_pid: u32,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Value, OrbitError> {
+        self.call_with_action_key(request, peer_pid, cancelled).0
+    }
+
+    fn call_with_action_key(
+        &self,
+        request: BrokerRequest,
+        peer_pid: u32,
+        cancelled: Arc<std::sync::atomic::AtomicBool>,
+    ) -> (Result<Value, OrbitError>, Option<String>) {
+        Self::set_mode(&self.orbit_dir, 0o755);
+        let result = self
+            .dispatch
+            .call_with_action_key(request, peer_pid, cancelled);
+        Self::set_mode(&self.orbit_dir, 0o555);
+        result
+    }
+}
+
+/// Restores `.orbit` so the fixture's tree can be removed, however a test ends.
+struct RestoreOrbitMode(PathBuf);
+
+impl Drop for RestoreOrbitMode {
+    fn drop(&mut self) {
+        HostWritableOrbit::set_mode(&self.0, 0o755);
+    }
+}
+
+fn serve(fixture: &Fixture, run: PluginBrokerRun) -> Serving {
+    let runtime = fixture.runtime();
+    let dispatch = Arc::new(RunDispatch::new(runtime.clone(), run));
+    let broker = PluginBroker::start(&fixture.global_root, RUN_ID, dispatch).expect("start broker");
+    broker.bind_anchor(PeerAnchor::Ancestor(
+        process_start_key(std::process::id()).expect("own start key"),
+    ));
+    Serving { broker, runtime }
 }
 
 fn request(tool: &str, input: Value, cwd: &Path) -> Value {
@@ -490,6 +562,7 @@ fn a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned() {
         return;
     }
     if !orbit_exec::macos_sandbox_test_guard(
+        &orbit_common::Env::capture(),
         "a_brokered_rotation_is_stored_by_compare_and_swap_and_never_returned",
     ) {
         return;
@@ -698,11 +771,8 @@ fn resident_cycle_run(
             },
         )
         .expect("grant");
-    let jobs = orbit_store::compose::workspace_job_run_store(
-        runtime.sqlite_store().expect("store"),
-        workspace,
-    );
-    let orbit_store::contracts::KeyedJobRunAdmission::Admitted(job_run) = jobs
+    let jobs = orbit_runtime::JobRuns::shared(runtime.sqlite_store().expect("store"), workspace);
+    let orbit_store::contract::KeyedJobRunAdmission::Admitted(job_run) = jobs
         .insert_automation_job_run(
             "resident_cycle_pipeline",
             json!({"task_ids": [mandate]}),
@@ -712,8 +782,7 @@ fn resident_cycle_run(
     else {
         panic!("a fresh run key admits its run");
     };
-    runtime
-        .begin_resident_cycle(&job_run.run_id, chrono::Utc::now())
+    resident::begin_resident_cycle(runtime, &job_run.run_id, chrono::Utc::now())
         .expect("begin cycle");
     let mut run = fixture.run(&[BROKERED_RESIDENT_SHIP_TOOL]);
     run.job_run_id = Some(job_run.run_id);
@@ -801,58 +870,6 @@ fn a_sandboxed_resident_ship_is_decided_by_the_cycle_guard_on_the_host() {
         "the grant admits the ship: {error}"
     );
     assert!(error.contains("ORB-1"), "{error}");
-}
-
-/// The sandbox's view of a served run: `.orbit` is read-only for the nested
-/// caller, as the cycle's `--ro-bind` makes it, and writable only while the
-/// broker's host process runs a call.
-struct HostWritableOrbit {
-    dispatch: RunDispatch,
-    orbit_dir: PathBuf,
-}
-
-impl HostWritableOrbit {
-    fn set_mode(orbit_dir: &Path, mode: u32) {
-        std::fs::set_permissions(
-            orbit_dir,
-            std::os::unix::fs::PermissionsExt::from_mode(mode),
-        )
-        .expect("chmod .orbit");
-    }
-}
-
-impl BrokerDispatch for HostWritableOrbit {
-    fn call(
-        &self,
-        request: BrokerRequest,
-        peer_pid: u32,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> Result<Value, OrbitError> {
-        self.call_with_action_key(request, peer_pid, cancelled).0
-    }
-
-    fn call_with_action_key(
-        &self,
-        request: BrokerRequest,
-        peer_pid: u32,
-        cancelled: Arc<std::sync::atomic::AtomicBool>,
-    ) -> (Result<Value, OrbitError>, Option<String>) {
-        Self::set_mode(&self.orbit_dir, 0o755);
-        let result = self
-            .dispatch
-            .call_with_action_key(request, peer_pid, cancelled);
-        Self::set_mode(&self.orbit_dir, 0o555);
-        result
-    }
-}
-
-/// Restores `.orbit` so the fixture's tree can be removed, however a test ends.
-struct RestoreOrbitMode(PathBuf);
-
-impl Drop for RestoreOrbitMode {
-    fn drop(&mut self) {
-        HostWritableOrbit::set_mode(&self.0, 0o755);
-    }
 }
 
 /// A sandboxed cycle's landing and move to `done` read the forge with the host's
@@ -976,14 +993,19 @@ fn a_sandboxed_resident_landing_and_completion_are_decided_on_the_host() {
         .expect_err("no pull request to land")
         .to_string();
     assert!(error.contains("task_landing_refused"), "{error}");
+    let env = orbit_common::Env::capture();
     let completed = runtime
-        .execute_tool_command_dispatch(
-            UPDATE,
-            json!({"id": delivered, "status": "done", "execution_summary": "Delivered.",
+        .execute_tool_command_dispatch_with_session_context_and_env(
+            &env,
+            crate::adapter::command::ToolCommandCall {
+                name: UPDATE,
+                input: json!({"id": delivered, "status": "done", "execution_summary": "Delivered.",
                    "model": "codex"}),
-            None,
-            None,
-            ToolEntryPoint::Mcp,
+                agent_override: None,
+                model_override: None,
+                entry_point: ToolEntryPoint::Mcp,
+                session_context: orbit_types::tool::ToolSessionContext::default(),
+            },
         )
         .expect("the host completes the task")
         .value;

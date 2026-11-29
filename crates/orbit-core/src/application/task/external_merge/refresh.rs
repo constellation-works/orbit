@@ -6,21 +6,25 @@
 //! lands nothing. Any conflict is refused with the conflicting paths and
 //! changes nothing; a head that already contains the base tip is a no-op.
 
+use std::collections::HashMap;
+
 use orbit_common::OrbitError;
+use orbit_store::contract::AuditEventFilter;
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workflow::{
+    DeliveryRefreshRequest, PrAutoFixBlocker, pr_auto_fix_pushes, pr_base_update_reservations,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_branch};
 use crate::OrbitRuntime;
 use crate::application::task::TaskWorkspaceAutoPort;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
 use crate::runtime::task_pr_forge::PullRequestRefreshOutcome;
-use orbit_types::workflow::DeliveryRefreshRequest;
-
-use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_branch};
 
 /// The stable code a refused refresh's error starts with.
 pub const TASK_REFRESH_REFUSED: &str = "task_refresh_refused";
@@ -64,27 +68,82 @@ pub struct TaskPullRequestRefresh {
     pub checks_started: bool,
 }
 
-fn refresh_refused(id: &str, reason: impl std::fmt::Display) -> OrbitError {
-    OrbitError::PolicyDenied(format!(
-        "{TASK_REFRESH_REFUSED}: task '{id}' did not refresh: {reason}"
-    ))
-}
-
-fn remap_landing_refusal(id: &str, error: OrbitError) -> OrbitError {
-    match error {
-        OrbitError::PolicyDenied(message) => {
-            let prefix = format!("{TASK_LANDING_REFUSED}: task '{id}' did not land: ");
-            if let Some(reason) = message.strip_prefix(&prefix) {
-                refresh_refused(id, reason)
-            } else {
-                OrbitError::PolicyDenied(message)
-            }
-        }
-        other => other,
-    }
-}
-
 impl OrbitRuntime {
+    /// Successful refresh edges from the observed head back to the published
+    /// head, in newest-first order. Completion independently checks each edge
+    /// against Git before using it as delivery evidence.
+    pub(crate) fn audited_delivery_refreshes(
+        &self,
+        task_id: &str,
+        pr_number: &str,
+        head_branch: &str,
+        base_branch: &str,
+        published: &str,
+        reported: &str,
+    ) -> Result<Vec<String>, OrbitError> {
+        let mut filter = AuditEventFilter {
+            target_type: Some("pull_request".into()),
+            target_id: Some(pr_number.into()),
+            workspace_id: Some(self.workspace_id()?),
+            role: Some("system".into()),
+            status: Some(AuditEventStatus::Success),
+            limit: 100,
+            ..Default::default()
+        };
+        let mut current = reported.to_string();
+        let mut heads = Vec::new();
+        let mut parents = HashMap::new();
+        loop {
+            let rows = crate::app::audit::list_audit_events_filtered(self, &filter)?;
+            for row in &rows {
+                if row.command != PR_REFRESH_AUDIT_COMMAND
+                    || row.subcommand.as_deref() != Some("updated")
+                    || row.task_id.as_deref() != Some(task_id)
+                {
+                    continue;
+                }
+                let Some(detail) = row
+                    .arguments_json
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
+                else {
+                    continue;
+                };
+                if detail["head_branch"].as_str() != Some(head_branch)
+                    || detail["base_branch"].as_str() != Some(base_branch)
+                {
+                    continue;
+                }
+                if let (Some(previous), Some(next)) =
+                    (detail["head_sha"].as_str(), detail["new_head_sha"].as_str())
+                    && previous != next
+                {
+                    if detail["step"] == PIPELINE_REFRESH_STEP
+                        && !self
+                            .pipeline_refresh_has_delivery_evidence(task_id, pr_number, &detail)?
+                    {
+                        continue;
+                    }
+                    parents
+                        .entry(next.to_string())
+                        .or_insert_with(|| previous.to_string());
+                }
+                // The forge writes and their audit rows can finish in different
+                // orders. Follow the exact SHA edges, not insertion order.
+                while let Some(previous) = parents.remove(&current) {
+                    heads.push(std::mem::replace(&mut current, previous));
+                    if current == published {
+                        return Ok(heads);
+                    }
+                }
+            }
+            if rows.len() < filter.limit {
+                return Ok(Vec::new());
+            }
+            filter.before_id = rows.last().map(|row| row.id);
+        }
+    }
+
     /// Bring the held (`blocked`) or `review` task `id`'s one open Orbit
     /// delivery pull request up to the tip of its base branch as one
     /// conflict-free merge commit, starting its required checks.
@@ -108,7 +167,7 @@ impl OrbitRuntime {
                 ),
             ));
         }
-        let carried = self.live_leaf_task_ids()?;
+        let carried = crate::app::port::TaskWorkspaceAuto(self).live_leaf_task_ids()?;
         let candidate = self
             .refresh_candidate(task, &carried)
             .map_err(|reason| refresh_refused(id, reason))?;
@@ -135,7 +194,7 @@ impl OrbitRuntime {
             }
         };
 
-        let repo_root = self.context.paths().repo_root.clone();
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
         let Some(blockers) = forge.pull_request_required_checks(&repo_root, number)? else {
             return Err(refresh_refused(
@@ -156,10 +215,12 @@ impl OrbitRuntime {
         let head_branch = blockers.pull.head_branch.clone();
         let outcome = self.refresh_open_delivery_head(
             id,
-            number,
-            &head_branch,
-            &expected_base,
-            &previous_head,
+            OpenDeliveryHead {
+                number,
+                head_branch: &head_branch,
+                base_branch: &expected_base,
+                previous_head: &previous_head,
+            },
             actor,
             REFRESH_TOOL_STEP,
         );
@@ -220,7 +281,7 @@ impl OrbitRuntime {
         request: &DeliveryRefreshRequest,
     ) -> Result<PullRequestRefreshOutcome, OrbitError> {
         let refused = |reason: String| Ok(PullRequestRefreshOutcome::Refused { reason });
-        if self.worker_invocation().is_some() {
+        if self.role().is_worker() {
             return refused(
                 "a claimed worker cannot refresh a delivery pull request; the owning host does"
                     .to_string(),
@@ -234,7 +295,7 @@ impl OrbitRuntime {
             return refused(format!("task '{primary}' is '{}'", task.status));
         }
         let number = request.pr_number;
-        let repo_root = self.context.paths().repo_root.clone();
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
         let Some(blockers) = forge.pull_request_required_checks(&repo_root, number)? else {
             return refused(format!("pull request #{number} is not open"));
@@ -261,10 +322,12 @@ impl OrbitRuntime {
         }
         self.refresh_open_delivery_head(
             primary,
-            number,
-            &request.head_branch,
-            &request.base_branch,
-            &request.expected_head_sha,
+            OpenDeliveryHead {
+                number,
+                head_branch: &request.head_branch,
+                base_branch: &request.base_branch,
+                previous_head: &request.expected_head_sha,
+            },
             Some(&request.run_id),
             PIPELINE_REFRESH_STEP,
         )
@@ -276,21 +339,20 @@ impl OrbitRuntime {
     /// (`previous_head` on `head_branch`) as one conflict-free merge commit,
     /// recording `pr_refresh` audit rows before and after. Callers own the
     /// authority gate.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "the refresh names the pull request's exact identity and its audit attribution"
-    )]
     pub(crate) fn refresh_open_delivery_head(
         &self,
         id: &str,
-        number: u64,
-        head_branch: &str,
-        base_branch: &str,
-        previous_head: &str,
+        head: OpenDeliveryHead<'_>,
         actor: Option<&str>,
         step: &str,
     ) -> Result<PullRequestRefreshOutcome, OrbitError> {
-        let repo_root = self.context.paths().repo_root.clone();
+        let OpenDeliveryHead {
+            number,
+            head_branch,
+            base_branch,
+            previous_head,
+        } = head;
+        let repo_root = self.paths().repo_root.clone();
         let forge = self.task_pr_forge();
         let pull_request = number.to_string();
         let request_detail = json!({
@@ -358,6 +420,64 @@ impl OrbitRuntime {
         );
         outcome
     }
+
+    /// Older failed-check refreshes recorded a forge audit before candidate
+    /// validation ran. Their publication edge is the proof completion
+    /// subsequently accepted the exact merge.
+    fn pipeline_refresh_has_delivery_evidence(
+        &self,
+        task_id: &str,
+        pr_number: &str,
+        detail: &Value,
+    ) -> Result<bool, OrbitError> {
+        let history = self.get_task_history(task_id)?;
+        let reservations = pr_base_update_reservations(&history).map_err(OrbitError::Execution)?;
+        let landed = reservations.iter().any(|row| {
+            row.pr_number == pr_number
+                && detail["actor"] == row.execution
+                && detail["head_sha"] == row.head_sha
+                && detail["head_branch"] == row.head_branch
+                && detail["base_branch"] == row.base_branch
+                && row.evidence["cause"] == "auto_fix_landed"
+        });
+        Ok(!landed
+            || pr_auto_fix_pushes(&history, pr_number).iter().any(|push| {
+                push.blocker == PrAutoFixBlocker::FailedChecks
+                    && detail["actor"] == push.run_id
+                    && detail["head_sha"] == push.from_head_sha
+                    && detail["new_head_sha"] == push.to_head_sha
+            }))
+    }
+}
+
+/// An open pull request's exact identity: its number, head and base
+/// branches, and the head commit the refresh expects to merge onto.
+#[derive(Clone, Copy)]
+pub(crate) struct OpenDeliveryHead<'a> {
+    pub(crate) number: u64,
+    pub(crate) head_branch: &'a str,
+    pub(crate) base_branch: &'a str,
+    pub(crate) previous_head: &'a str,
+}
+
+fn refresh_refused(id: &str, reason: impl std::fmt::Display) -> OrbitError {
+    OrbitError::PolicyDenied(format!(
+        "{TASK_REFRESH_REFUSED}: task '{id}' did not refresh: {reason}"
+    ))
+}
+
+fn remap_landing_refusal(id: &str, error: OrbitError) -> OrbitError {
+    match error {
+        OrbitError::PolicyDenied(message) => {
+            let prefix = format!("{TASK_LANDING_REFUSED}: task '{id}' did not land: ");
+            if let Some(reason) = message.strip_prefix(&prefix) {
+                refresh_refused(id, reason)
+            } else {
+                OrbitError::PolicyDenied(message)
+            }
+        }
+        other => other,
+    }
 }
 
 fn merged_fields(mut request: Value, detail: Value) -> Value {
@@ -408,6 +528,7 @@ fn record_refresh_audit(
             role: "system",
             status,
             arguments_json: detail.to_string(),
+            error_message: None,
             workspace_id: workspace_id.as_deref(),
             task_id: Some(task_id),
             attribution: AuditRunAttribution::Environment { run_id: None },

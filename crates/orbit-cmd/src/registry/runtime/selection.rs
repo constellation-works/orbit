@@ -1,8 +1,130 @@
+use orbit_common::Env;
+use orbit_types::identity::{MACHINE_ID_PREFIX, WORKSPACE_ID_PREFIX};
+use orbit_types::tool::WorkerInvocation;
+use std::cell::OnceCell;
 use std::sync::Arc;
 
-use orbit_types::identity::{MACHINE_ID_PREFIX, WORKSPACE_ID_PREFIX};
-
 use super::*;
+
+pub(super) enum CliWorkspaceTarget<'a> {
+    CurrentRuntime,
+    Checkout {
+        workspace: &'a Workspace,
+        checkout: &'a WorkspaceCheckout,
+        rewrite_to_repo_root: bool,
+        local_root: PathBuf,
+    },
+}
+
+/// The two inputs every runtime open reads before it dispatches anything: the
+/// global `config.toml` `[machine]` table, which classifies this machine for
+/// the task-prefix projection, the automation identity, and registry
+/// validation; and `workspaces.json`, which selects the checkout. Agents shell
+/// out to `orbit` hundreds of times per run, so each is read once and threaded
+/// through the open rather than re-read by every step that needs it
+/// [DANI-10371].
+pub(super) struct RuntimeOpenInputs {
+    pub(super) global_root: PathBuf,
+    pub(super) identity: MachineIdentityState,
+    pub(super) registry: WorkspaceRegistry,
+}
+
+impl RuntimeOpenInputs {
+    pub(super) fn read(global_root: &Path) -> Result<Self, OrbitError> {
+        let identity = inspect_machine_identity(global_root)?;
+        let registry = workspace_registry::load_registry_from_with_machine(
+            &workspace_registry::registry_path_for(global_root),
+            &identity,
+        )?;
+        Ok(Self {
+            global_root: global_root.to_path_buf(),
+            identity,
+            registry,
+        })
+    }
+}
+
+/// Identity and workspace registry a runtime open already loaded.
+///
+/// The kernel stores this opaquely. Registry-owning callers downcast it
+/// instead of reading `config.toml` and `workspaces.json` again.
+#[derive(Clone)]
+pub(crate) struct OpenedSelectorInputs {
+    pub(crate) identity: MachineIdentityState,
+    pub(crate) registry: WorkspaceRegistry,
+}
+
+type WorkerCell = OnceCell<Result<Option<WorkerInvocation>, OrbitError>>;
+
+/// The process's worker binding, read before any workspace opens, so the
+/// workspace a command opens can depend on it.
+///
+/// The binding is restored from the host's protected invocation record on the
+/// first ask for each root and never again: from the global root for a
+/// claimed owner call, bootstrap and host routing, and from the generation
+/// root, which `--root` and `ORBIT_ROOT` move, for the MCP server.
+#[derive(Default)]
+pub struct PreOpenWorkerBinding {
+    global: WorkerCell,
+    generation: WorkerCell,
+}
+
+impl PreOpenWorkerBinding {
+    /// The worker binding in the global root.
+    pub fn in_global_root(
+        &self,
+        env: &Env,
+        global_root: Result<&Path, OrbitError>,
+    ) -> Result<Option<&WorkerInvocation>, OrbitError> {
+        restore_worker_binding(&self.global, global_root, env)
+    }
+
+    /// The worker binding as the MCP server reads it, in the generation root.
+    pub fn in_generation_root(
+        &self,
+        env: &Env,
+        generation_root: Result<&Path, OrbitError>,
+    ) -> Result<Option<&WorkerInvocation>, OrbitError> {
+        restore_worker_binding(&self.generation, generation_root, env)
+    }
+
+    /// Route a command to the workspace it opens. A claimed owner call
+    /// (`claimed_owner_call`) from a worker whose execution machine is not its
+    /// owner's takes the claimed-owner route; everything else opens
+    /// `selection`. Only a claimed owner call reads the binding.
+    pub fn route<'a>(
+        &self,
+        env: &Env,
+        global_root: Result<&Path, OrbitError>,
+        claimed_owner_call: bool,
+        selection: Option<&'a str>,
+    ) -> Result<PreOpenRoute<'a>, OrbitError> {
+        if !claimed_owner_call {
+            return Ok(PreOpenRoute::Selected(selection));
+        }
+        let claimed = self
+            .in_global_root(env, global_root)?
+            .is_some_and(|binding| binding.execution.machine_id != binding.owner_machine_id);
+        Ok(if claimed {
+            PreOpenRoute::ClaimedOwner
+        } else {
+            PreOpenRoute::Selected(selection)
+        })
+    }
+}
+
+/// Which workspace a command opens, decided before any is opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreOpenRoute<'a> {
+    /// A claimed worker's call to its owner. The follower's task registry
+    /// has no copy of the owner's task, so the worker's bound checkout opens
+    /// with a full runtime and Core carries the call over the run broker; a
+    /// request selector never chooses this path.
+    ClaimedOwner,
+    /// Open the workspace this selection names, or the current directory's
+    /// without one, as the command's runtime need says.
+    Selected(Option<&'a str>),
+}
 
 pub(crate) fn retry_pipeline_worker_bootstrap<T>(
     mut bootstrap: impl FnMut() -> Result<T, OrbitError>,
@@ -53,19 +175,9 @@ pub fn global_root_for(root_override: Option<&Path>) -> Result<PathBuf, OrbitErr
         Some(root) => std::env::current_dir()
             .map(|cwd| cwd.join(root))
             .map_err(|error| OrbitError::Io(error.to_string())),
-        None => orbit_core::runtime::resolve_global_root(),
+        None => orbit_runtime::resolve_global_root(&orbit_core::app::host::composition_env()),
     }?;
-    Ok(orbit_core::runtime::resolve_existing_root_traversal(root))
-}
-
-pub(super) enum CliWorkspaceTarget<'a> {
-    CurrentRuntime,
-    Checkout {
-        workspace: &'a Workspace,
-        checkout: &'a WorkspaceCheckout,
-        rewrite_to_repo_root: bool,
-        local_root: PathBuf,
-    },
+    Ok(orbit_runtime::resolve_existing_root_traversal(root))
 }
 
 pub(super) fn cli_workspace_selector(input: &Value) -> Result<Option<String>, OrbitError> {
@@ -87,13 +199,13 @@ pub(super) fn cli_workspace_selector(input: &Value) -> Result<Option<String>, Or
 
 pub(super) fn resolve_cli_workspace_target<'a>(
     registry: &'a WorkspaceRegistry,
-    runtime: &OrbitRuntime,
+    repo_root: &Path,
     selector: &str,
     local_machine_id: Option<&str>,
 ) -> Result<CliWorkspaceTarget<'a>, OrbitError> {
     let selector = local_workspace_selector(selector, local_machine_id)?;
     if selector_looks_like_path(selector) {
-        return resolve_cli_workspace_path(registry, Some(runtime), selector);
+        return resolve_cli_workspace_path(registry, Some(repo_root), selector);
     }
     let (workspace, checkout) = resolve_named_cli_checkout(registry, selector)?;
     Ok(CliWorkspaceTarget::Checkout {
@@ -172,7 +284,7 @@ pub(super) fn resolve_named_cli_checkout<'a>(
 
 pub(super) fn resolve_cli_workspace_path<'a>(
     registry: &'a WorkspaceRegistry,
-    runtime: Option<&OrbitRuntime>,
+    repo_root: Option<&Path>,
     selector: &str,
 ) -> Result<CliWorkspaceTarget<'a>, OrbitError> {
     let raw = Path::new(selector);
@@ -199,8 +311,8 @@ pub(super) fn resolve_cli_workspace_path<'a>(
                 local_root: local_root_for_selected_path(checkout, &canonical),
             });
         }
-        if let Some(runtime) = runtime
-            && path_is_inside(&runtime.paths().repo_root, &canonical)
+        if let Some(repo_root) = repo_root
+            && path_is_inside(repo_root, &canonical)
         {
             return Ok(CliWorkspaceTarget::CurrentRuntime);
         }
@@ -273,13 +385,14 @@ pub(super) fn recorded_git_common_dir(checkout: &WorkspaceCheckout) -> Option<Pa
 /// The canonical Git common dir of `path`, or `None` when Git cannot say. A
 /// Git that timed out is logged and, like any `None`, matches no checkout.
 pub(super) fn canonical_git_common_dir(path: &Path) -> Option<PathBuf> {
-    let common = orbit_common::fs::git::git_common_dir(path)
-        .inspect_err(|error| {
-            if matches!(error, OrbitError::ProcessTimeout { .. }) {
-                tracing::warn!("cannot resolve the Git common dir: {error}");
-            }
-        })
-        .ok()?;
+    let common =
+        orbit_common::fs::git::git_common_dir(&orbit_core::app::host::composition_env(), path)
+            .inspect_err(|error| {
+                if matches!(error, OrbitError::ProcessTimeout { .. }) {
+                    tracing::warn!("cannot resolve the Git common dir: {error}");
+                }
+            })
+            .ok()?;
     Some(canonical_path(&common))
 }
 
@@ -349,8 +462,8 @@ pub(super) fn git_workdir_root(path: &Path) -> Option<PathBuf> {
     })
 }
 
-pub(super) fn same_cli_checkout(runtime: &OrbitRuntime, checkout: &WorkspaceCheckout) -> bool {
-    canonical_path(&runtime.paths().repo_root) == canonical_path(&checkout.repo_root)
+pub(super) fn same_cli_checkout(repo_root: &Path, checkout: &WorkspaceCheckout) -> bool {
+    canonical_path(repo_root) == canonical_path(&checkout.repo_root)
 }
 
 pub(super) fn path_is_inside(parent: &Path, child: &Path) -> bool {
@@ -418,34 +531,6 @@ pub(super) fn inactive_cli_workspace(
     ))
 }
 
-/// The two inputs every runtime open reads before it dispatches anything: the
-/// global `config.toml` `[machine]` table, which classifies this machine for
-/// the task-prefix projection, the automation identity, and registry
-/// validation; and `workspaces.json`, which selects the checkout. Agents shell
-/// out to `orbit` hundreds of times per run, so each is read once and threaded
-/// through the open rather than re-read by every step that needs it
-/// [DANI-10371].
-pub(super) struct RuntimeOpenInputs {
-    pub(super) global_root: PathBuf,
-    pub(super) identity: MachineIdentityState,
-    pub(super) registry: WorkspaceRegistry,
-}
-
-impl RuntimeOpenInputs {
-    pub(super) fn read(global_root: &Path) -> Result<Self, OrbitError> {
-        let identity = inspect_machine_identity(global_root)?;
-        let registry = workspace_registry::load_registry_from_with_machine(
-            &workspace_registry::registry_path_for(global_root),
-            &identity,
-        )?;
-        Ok(Self {
-            global_root: global_root.to_path_buf(),
-            identity,
-            registry,
-        })
-    }
-}
-
 /// The task prefix a present machine identity projects onto the allocator.
 ///
 /// Absent identity leaves the allocator prefix untouched. Callers hand this
@@ -461,38 +546,23 @@ pub(super) fn sync_task_prefix_for_identity(identity: &MachineIdentityState) -> 
     }
 }
 
-/// Identity and workspace registry a runtime open already loaded.
-///
-/// The kernel stores this opaquely. Registry-owning callers downcast it
-/// instead of reading `config.toml` and `workspaces.json` again.
-#[derive(Clone)]
-pub(crate) struct OpenedSelectorInputs {
-    pub(crate) identity: MachineIdentityState,
-    pub(crate) registry: WorkspaceRegistry,
-}
-
-/// The selector inputs [`attach_registry_context`] stored, when this open had them.
-pub(crate) fn opened_selector_inputs(runtime: &OrbitRuntime) -> Option<&OpenedSelectorInputs> {
-    runtime
-        .composition_snapshot()
-        .and_then(|snapshot| snapshot.downcast_ref::<OpenedSelectorInputs>())
-}
-
 /// Identity and registry for a CLI tool bind.
 ///
-/// A runtime this process already opened carries both. Cloning that snapshot
-/// does not re-read `workspaces.json` or `config.toml`. A runtime opened
-/// without the snapshot still reads both files.
+/// A core this process already opened carries both in its composition snapshot.
+/// Cloning that snapshot does not re-read `workspaces.json` or `config.toml`.
+/// A core opened without the snapshot still reads both files.
 pub(super) fn cli_tool_bind_inputs(
-    runtime: &OrbitRuntime,
+    global_root: &Path,
+    composition_snapshot: Option<&(dyn std::any::Any + Send + Sync)>,
 ) -> Result<(MachineIdentityState, WorkspaceRegistry), OrbitError> {
-    if let Some(opened) = opened_selector_inputs(runtime) {
+    if let Some(opened) =
+        composition_snapshot.and_then(|snapshot| snapshot.downcast_ref::<OpenedSelectorInputs>())
+    {
         return Ok((opened.identity.clone(), opened.registry.clone()));
     }
-    let global_root = runtime.global_root();
-    let identity = inspect_machine_identity(&global_root)?;
+    let identity = inspect_machine_identity(global_root)?;
     let registry = load_registry_for_selector_resolution(
-        &workspace_registry::registry_path_for(&global_root),
+        &workspace_registry::registry_path_for(global_root),
         &identity,
     )?;
     Ok((identity, registry))
@@ -505,7 +575,7 @@ pub(super) fn replica_owner_for_checkout(checkout: &WorkspaceCheckout) -> Option
 }
 
 pub(super) fn replica_owner_for_binding(
-    binding: &orbit_core::runtime::WorkspaceRuntimeBinding,
+    binding: &orbit_runtime::WorkspaceRuntimeBinding,
 ) -> Option<String> {
     (binding.checkout_role == Some(WorkspaceCheckoutRole::Replica))
         .then(|| binding.owner_machine_id.clone())
@@ -630,11 +700,11 @@ pub(super) fn registered_checkout_for_shared_root<'a>(
 /// Only a complete identity names a machine: an uninitialized root leaves
 /// automation unattributed rather than failing the open.
 pub(super) fn attach_registry_context(
-    runtime: OrbitRuntime,
+    runtime: Opening,
     global_root: &Path,
     identity: &MachineIdentityState,
     registry: Option<&WorkspaceRegistry>,
-) -> OrbitRuntime {
+) -> Opening {
     let location = identity
         .id()
         .map(|machine_id| orbit_types::task::ExecutionLocation {
@@ -645,9 +715,8 @@ pub(super) fn attach_registry_context(
     if let Some(registry) = registry {
         // Core projects the workspace identity from this same load; it must
         // not read `workspaces.json` again after the binding is settled.
-        let opened =
-            workspace_registry::find_workspace_by_path(registry, &runtime.paths().repo_root)
-                .map(|workspace| (workspace.id.clone(), workspace.name.clone()));
+        let opened = workspace_registry::find_workspace_by_path(registry, runtime.repo_root())
+            .map(|workspace| (workspace.id.clone(), workspace.name.clone()));
         runtime = runtime.with_opened_registered_workspace(opened);
         runtime = runtime.with_composition_snapshot(Arc::new(OpenedSelectorInputs {
             identity: identity.clone(),
@@ -677,4 +746,30 @@ pub(super) fn attach_registry_context(
         .unwrap_or_default();
     let runtime = runtime.with_registered_host_oses(registered);
     crate::worker_coordination::attach(runtime)
+}
+
+/// Read the worker binding under `root` once into `cell`.
+fn restore_worker_binding<'a>(
+    cell: &'a WorkerCell,
+    root: Result<&Path, OrbitError>,
+    env: &Env,
+) -> Result<Option<&'a WorkerInvocation>, OrbitError> {
+    let restored = cell.get_or_init(|| Opening::current_worker_invocation(env, root?));
+    match restored {
+        Ok(binding) => Ok(binding.as_ref()),
+        Err(error) => Err(replay_refusal(error)),
+    }
+}
+
+/// A refusal as stored is not `Clone`; a caller asking again for a value that
+/// failed to resolve gets an equal error, with the variants root and binding
+/// resolution raise kept as they are.
+pub fn replay_refusal(error: &OrbitError) -> OrbitError {
+    match error {
+        OrbitError::InvalidInput(message) => OrbitError::InvalidInput(message.clone()),
+        OrbitError::WorkspaceError(message) => OrbitError::WorkspaceError(message.clone()),
+        OrbitError::PolicyDenied(message) => OrbitError::PolicyDenied(message.clone()),
+        OrbitError::Io(message) => OrbitError::Io(message.clone()),
+        other => OrbitError::Execution(other.to_string()),
+    }
 }

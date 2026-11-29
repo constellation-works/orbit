@@ -1,6 +1,5 @@
 mod actions;
-mod already_landed;
-mod already_resolved;
+mod already;
 mod author;
 mod checkpoint;
 mod clean_tree;
@@ -21,11 +20,11 @@ mod summary;
 mod tagged_no_diff;
 
 pub(crate) use implementer::require_implementer_no_diff_artifacts;
-pub(super) use scope::attribute_candidate_paths;
 pub use scope::validate_claim_new_paths;
+pub(super) use scope::{WideningProvenance, attribute_candidate_paths};
 
 pub(super) use actions::commit_failure_candidate;
-pub(in crate::executor::automation) use actions::git_commit;
+pub use actions::git_commit;
 pub(super) use checkpoint::{
     claimed_clean_base_checkpoint, verified_clean_tree_checkpoint, verify_clean_tree_handoff,
     verify_clean_tree_handoff_at_revision,

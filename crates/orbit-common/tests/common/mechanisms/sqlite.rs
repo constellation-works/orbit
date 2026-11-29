@@ -1,6 +1,353 @@
 //! Private SQLite opens refuse redirected paths, and a read-only observation
 //! sees commits another process makes after it opened.
 
+/// Read-only observation fixtures, all built around one shape: a database
+/// another process may commit to while this process only observes it.
+#[cfg(unix)]
+mod read_only_observation {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    use rusqlite::Connection;
+
+    use orbit_common::StorageLayer;
+    use orbit_common::storage::sqlite::{ObservationCurrency, open_private, sqlite_error};
+
+    const SQLITE_FILE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
+
+    /// How long a fixture waits for its writer process to reach the next step.
+    const WRITER_TIMEOUT: Duration = Duration::from_secs(30);
+
+    /// Database the child writer opens, and the directory both halves use to
+    /// hand steps back and forth.
+    const WRITER_DATABASE_ENV: &str = "ORBIT_TEST_OBSERVATION_DATABASE";
+    const WRITER_CONTROL_ENV: &str = "ORBIT_TEST_OBSERVATION_CONTROL";
+
+    /// A writer holding the database open in another process.
+    ///
+    /// It has to be another process: SQLite shares one wal-index mapping per
+    /// file within a process, so an in-process writer would let an observing
+    /// connection ride on the writer's writable mapping — exactly what a
+    /// separate read-only mount cannot do.
+    ///
+    /// The child opens the database read-write and then waits, so the fixture
+    /// can make the files read-only for this process while the child keeps
+    /// committing through the descriptors it already holds. That is the shape
+    /// of the reported failure: a reader behind a read-only view of a database
+    /// a writer still reaches from writable storage.
+    struct ExternalWriter {
+        child: Child,
+        control: PathBuf,
+        commits: usize,
+    }
+
+    impl ExternalWriter {
+        /// Re-runs this test binary as the writer. The filter below names
+        /// [`external_writer_process`] by its module path; renaming that test
+        /// without updating it fails the entry-point guard before spawning.
+        /// The ready sentinel then proves the writer actually started.
+        fn start(database: &Path, control: PathBuf) -> Self {
+            orbit_common::test_env::assert_child_test_exists(
+                "sqlite::read_only_observation::external_writer_process",
+            );
+            fs::create_dir_all(&control).expect("create writer control directory");
+            let child = Command::new(std::env::current_exe().expect("test binary path"))
+                .args([
+                    "--exact",
+                    "sqlite::read_only_observation::external_writer_process",
+                    "--ignored",
+                ])
+                .env(WRITER_DATABASE_ENV, database)
+                .env(WRITER_CONTROL_ENV, &control)
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("spawn the writer process");
+
+            let writer = Self {
+                child,
+                control,
+                commits: 0,
+            };
+            wait_for(&writer.control.join("ready"), "ready");
+            writer
+        }
+
+        /// Commit one row and wait for the writer to confirm it.
+        fn commit(&mut self, value: &str) {
+            self.commits += 1;
+            let request = self.control.join(format!("commit-{}", self.commits));
+            let confirmation = self.control.join(format!("committed-{}", self.commits));
+            publish_bytes(&request, value.as_bytes());
+            wait_for(&confirmation, "commit");
+            let outcome = fs::read_to_string(&confirmation).expect("read commit outcome");
+            assert_eq!(outcome, "ok", "the writer process failed to commit");
+        }
+    }
+
+    impl Drop for ExternalWriter {
+        fn drop(&mut self) {
+            let _ = fs::write(self.control.join("stop"), b"");
+            let _ = self.child.wait();
+        }
+    }
+
+    fn sqlite_file(path: &Path, suffix: &str) -> PathBuf {
+        PathBuf::from(format!("{}{suffix}", path.display()))
+    }
+
+    /// Make an existing file set read-only for this process, leaving the files
+    /// where they are so a writer that already opened them keeps its access.
+    fn publish_in_place_read_only(path: &Path) {
+        for suffix in SQLITE_FILE_SUFFIXES {
+            let file = sqlite_file(path, suffix);
+            if file.exists() {
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o400))
+                    .unwrap_or_else(|error| panic!("make {} read-only: {error}", file.display()));
+            }
+        }
+    }
+
+    fn published_bytes(path: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        SQLITE_FILE_SUFFIXES
+            .iter()
+            .map(|suffix| sqlite_file(path, suffix))
+            .filter(|file| file.exists())
+            .map(|file| {
+                let bytes = fs::read(&file)
+                    .unwrap_or_else(|error| panic!("read {}: {error}", file.display()));
+                (file, bytes)
+            })
+            .collect()
+    }
+
+    /// Write a WAL database holding one checkpointed row, so the main file is
+    /// complete and the `-wal` carries no frames. The writer closes, which
+    /// removes both sidecars.
+    fn write_checkpointed_database(path: &Path) {
+        let writer = Connection::open(path).expect("open fixture writer");
+        writer
+            .pragma_update(None, "journal_mode", "WAL")
+            .expect("enable WAL");
+        writer
+            .pragma_update(None, "wal_autocheckpoint", 0)
+            .expect("keep later frames in the WAL");
+        writer
+            .execute_batch(
+                "CREATE TABLE observed(value TEXT);
+                 INSERT INTO observed VALUES ('checkpointed');
+                 PRAGMA wal_checkpoint(TRUNCATE);",
+            )
+            .expect("commit and checkpoint the fixture row");
+    }
+
+    fn rows(connection: &Connection) -> Vec<String> {
+        let mut statement = connection
+            .prepare("SELECT value FROM observed ORDER BY rowid")
+            .expect("prepare observation query");
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("run observation query")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect observed rows")
+    }
+
+    fn wait_for(marker: &Path, step: &str) {
+        let deadline = Instant::now() + WRITER_TIMEOUT;
+        while Instant::now() < deadline {
+            if marker.exists() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the writer process never reached '{step}'");
+    }
+
+    /// Publish `contents` at `path` atomically: the waiter polls for
+    /// existence, so writing directly to `path` lets it observe a
+    /// half-written file (an empty commit request reads back as `""` and
+    /// commits an empty row). Writing to a staging file in the same directory
+    /// and renaming makes the handoff appear all at once.
+    fn publish_bytes(path: &Path, contents: &[u8]) {
+        let staging = PathBuf::from(format!("{}.staging-{}", path.display(), std::process::id()));
+        fs::write(&staging, contents).unwrap_or_else(|error| {
+            panic!("stage {}: {error}", staging.display());
+        });
+        fs::rename(&staging, path)
+            .unwrap_or_else(|error| panic!("publish {}: {error}", path.display()));
+    }
+
+    /// The child half of [`ExternalWriter`]; never part of an ordinary run.
+    #[test]
+    #[ignore = "spawned by ExternalWriter as a separate writer process"]
+    fn external_writer_process() {
+        let Ok(database) = std::env::var(WRITER_DATABASE_ENV) else {
+            return;
+        };
+        let control = PathBuf::from(std::env::var(WRITER_CONTROL_ENV).expect("control directory"));
+
+        let connection = Connection::open(&database).expect("open the database for writing");
+        connection
+            .pragma_update(None, "wal_autocheckpoint", 0)
+            .expect("keep committed frames in the WAL");
+        // Force the wal-index into existence before the fixture publishes the
+        // file set, so the observing side sees a real `-shm`.
+        rows(&connection);
+        fs::write(control.join("ready"), b"").expect("announce readiness");
+
+        let stop = control.join("stop");
+        let deadline = Instant::now() + WRITER_TIMEOUT;
+        let mut commits = 0;
+        while Instant::now() < deadline && !stop.exists() {
+            let request = control.join(format!("commit-{}", commits + 1));
+            if !request.exists() {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            commits += 1;
+            let value = fs::read_to_string(&request).expect("read the requested value");
+            let outcome = match connection.execute("INSERT INTO observed VALUES (?1)", [&value]) {
+                Ok(_) => "ok".to_string(),
+                Err(error) => format!("failed: {error}"),
+            };
+            publish_bytes(
+                &control.join(format!("committed-{commits}")),
+                outcome.as_bytes(),
+            );
+        }
+    }
+
+    /// ORB-12092: a checkpointed database with a published wal-index reads as
+    /// current, so a commit another process makes after the open is visible to
+    /// the next query. `immutable=1` used to be chosen here — the empty WAL
+    /// looked like proof that nothing could hide — and a read-only mount then
+    /// reported the pre-open state forever.
+    ///
+    /// The observing side never writes: it opens files this process cannot
+    /// write, and every byte of the file set is compared around each of its
+    /// reads.
+    #[test]
+    fn checkpointed_wal_observes_a_commit_made_after_the_open() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("late-commit.db");
+        write_checkpointed_database(&path);
+
+        let mut writer = ExternalWriter::start(&path, dir.path().join("control"));
+        assert_eq!(
+            fs::metadata(sqlite_file(&path, "-wal"))
+                .expect("published WAL")
+                .len(),
+            0,
+            "the fixture WAL must be empty at open"
+        );
+        // Read-only for this process from here on; the writer keeps committing
+        // through the descriptors it opened above.
+        publish_in_place_read_only(&path);
+        let before_observation = published_bytes(&path);
+
+        let opened = open_private(&path).expect("observe the published database");
+
+        assert!(opened.read_only);
+        assert_eq!(
+            opened.currency,
+            ObservationCurrency::Live,
+            "a published wal-index must be read live, not frozen at open"
+        );
+        assert_eq!(rows(&opened.connection), ["checkpointed"]);
+        assert_eq!(
+            published_bytes(&path),
+            before_observation,
+            "opening and reading must not change the database, WAL, or SHM"
+        );
+
+        writer.commit("committed-after-the-open");
+        let after_commit = published_bytes(&path);
+
+        assert_eq!(
+            rows(&opened.connection),
+            ["checkpointed", "committed-after-the-open"],
+            "the observation must show the commit that landed after it was opened"
+        );
+
+        let denied = opened
+            .connection
+            .execute("INSERT INTO observed VALUES ('denied')", [])
+            .expect_err("observation must refuse writes");
+        assert_eq!(
+            denied.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::ReadOnly),
+            "{denied}"
+        );
+        assert!(
+            sqlite_error(StorageLayer::Store, &denied, denied.to_string())
+                .is_readonly_or_access_failure(),
+            "SQLITE_READONLY must classify as read-only through the translator: {denied}"
+        );
+
+        drop(opened);
+        assert_eq!(
+            published_bytes(&path),
+            after_commit,
+            "only the writer may change the file set"
+        );
+    }
+
+    /// Valid privately published WAL artifacts with a missing companion must
+    /// still refuse before a schema query can create a replacement sidecar.
+    #[test]
+    fn incomplete_published_wal_sets_refuse_without_creating_sidecars() {
+        let original = tempfile::tempdir().expect("valid writer fixture");
+        let path = original.path().join("source.db");
+        write_checkpointed_database(&path);
+        let mut writer = ExternalWriter::start(&path, original.path().join("control"));
+        writer.commit("committed-frame");
+        let file_set = published_bytes(&path);
+        assert!(
+            fs::metadata(sqlite_file(&path, "-wal"))
+                .expect("valid WAL")
+                .len()
+                > 32
+        );
+
+        for missing in ["-wal", "-shm"] {
+            let published = tempfile::tempdir().expect("private publication");
+            let copy = published.path().join("published.db");
+            for (source, bytes) in &file_set {
+                let suffix = SQLITE_FILE_SUFFIXES
+                    .iter()
+                    .find(|suffix| sqlite_file(&path, suffix) == *source)
+                    .expect("known artifact");
+                if *suffix != missing {
+                    fs::write(sqlite_file(&copy, suffix), bytes).expect("copy valid artifact");
+                }
+            }
+            publish_in_place_read_only(&copy);
+            let before = published_bytes(&copy);
+            let error = match open_private(&copy) {
+                Ok(_) => panic!("an incomplete WAL set cannot claim current observation"),
+                Err(error) => error,
+            };
+            assert!(
+                error
+                    .to_string()
+                    .contains("cannot observe current SQLite state"),
+                "{error}"
+            );
+            assert_eq!(
+                published_bytes(&copy),
+                before,
+                "refusal cannot change published bytes"
+            );
+            assert!(
+                !sqlite_file(&copy, missing).exists(),
+                "refusal must not create the missing companion"
+            );
+        }
+    }
+}
+
 use orbit_common::storage::sqlite::open_private;
 #[cfg(unix)]
 use rusqlite::Connection;
@@ -234,353 +581,6 @@ fn sqlite_permission_repair_is_safe_or_explicitly_refused() {
         assert_eq!(std::fs::read(&path).expect("unchanged bytes"), before);
         for suffix in ["-wal", "-shm"] {
             assert!(!std::path::PathBuf::from(format!("{}{suffix}", path.display())).exists());
-        }
-    }
-}
-
-/// Read-only observation fixtures, all built around one shape: a database
-/// another process may commit to while this process only observes it.
-#[cfg(unix)]
-mod read_only_observation {
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
-    use std::process::{Child, Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    use rusqlite::Connection;
-
-    use orbit_common::StorageLayer;
-    use orbit_common::storage::sqlite::{ObservationCurrency, open_private, sqlite_error};
-
-    const SQLITE_FILE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
-
-    /// How long a fixture waits for its writer process to reach the next step.
-    const WRITER_TIMEOUT: Duration = Duration::from_secs(30);
-
-    /// Database the child writer opens, and the directory both halves use to
-    /// hand steps back and forth.
-    const WRITER_DATABASE_ENV: &str = "ORBIT_TEST_OBSERVATION_DATABASE";
-    const WRITER_CONTROL_ENV: &str = "ORBIT_TEST_OBSERVATION_CONTROL";
-
-    fn sqlite_file(path: &Path, suffix: &str) -> PathBuf {
-        PathBuf::from(format!("{}{suffix}", path.display()))
-    }
-
-    /// Make an existing file set read-only for this process, leaving the files
-    /// where they are so a writer that already opened them keeps its access.
-    fn publish_in_place_read_only(path: &Path) {
-        for suffix in SQLITE_FILE_SUFFIXES {
-            let file = sqlite_file(path, suffix);
-            if file.exists() {
-                fs::set_permissions(&file, fs::Permissions::from_mode(0o400))
-                    .unwrap_or_else(|error| panic!("make {} read-only: {error}", file.display()));
-            }
-        }
-    }
-
-    fn published_bytes(path: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-        SQLITE_FILE_SUFFIXES
-            .iter()
-            .map(|suffix| sqlite_file(path, suffix))
-            .filter(|file| file.exists())
-            .map(|file| {
-                let bytes = fs::read(&file)
-                    .unwrap_or_else(|error| panic!("read {}: {error}", file.display()));
-                (file, bytes)
-            })
-            .collect()
-    }
-
-    /// Write a WAL database holding one checkpointed row, so the main file is
-    /// complete and the `-wal` carries no frames. The writer closes, which
-    /// removes both sidecars.
-    fn write_checkpointed_database(path: &Path) {
-        let writer = Connection::open(path).expect("open fixture writer");
-        writer
-            .pragma_update(None, "journal_mode", "WAL")
-            .expect("enable WAL");
-        writer
-            .pragma_update(None, "wal_autocheckpoint", 0)
-            .expect("keep later frames in the WAL");
-        writer
-            .execute_batch(
-                "CREATE TABLE observed(value TEXT);
-                 INSERT INTO observed VALUES ('checkpointed');
-                 PRAGMA wal_checkpoint(TRUNCATE);",
-            )
-            .expect("commit and checkpoint the fixture row");
-    }
-
-    fn rows(connection: &Connection) -> Vec<String> {
-        let mut statement = connection
-            .prepare("SELECT value FROM observed ORDER BY rowid")
-            .expect("prepare observation query");
-        statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .expect("run observation query")
-            .collect::<Result<Vec<_>, _>>()
-            .expect("collect observed rows")
-    }
-
-    fn wait_for(marker: &Path, step: &str) {
-        let deadline = Instant::now() + WRITER_TIMEOUT;
-        while Instant::now() < deadline {
-            if marker.exists() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("the writer process never reached '{step}'");
-    }
-
-    /// Publish `contents` at `path` atomically: the waiter polls for
-    /// existence, so writing directly to `path` lets it observe a
-    /// half-written file (an empty commit request reads back as `""` and
-    /// commits an empty row). Writing to a staging file in the same directory
-    /// and renaming makes the handoff appear all at once.
-    fn publish_bytes(path: &Path, contents: &[u8]) {
-        let staging = PathBuf::from(format!("{}.staging-{}", path.display(), std::process::id()));
-        fs::write(&staging, contents).unwrap_or_else(|error| {
-            panic!("stage {}: {error}", staging.display());
-        });
-        fs::rename(&staging, path)
-            .unwrap_or_else(|error| panic!("publish {}: {error}", path.display()));
-    }
-
-    /// A writer holding the database open in another process.
-    ///
-    /// It has to be another process: SQLite shares one wal-index mapping per
-    /// file within a process, so an in-process writer would let an observing
-    /// connection ride on the writer's writable mapping — exactly what a
-    /// separate read-only mount cannot do.
-    ///
-    /// The child opens the database read-write and then waits, so the fixture
-    /// can make the files read-only for this process while the child keeps
-    /// committing through the descriptors it already holds. That is the shape
-    /// of the reported failure: a reader behind a read-only view of a database
-    /// a writer still reaches from writable storage.
-    struct ExternalWriter {
-        child: Child,
-        control: PathBuf,
-        commits: usize,
-    }
-
-    impl ExternalWriter {
-        /// Re-runs this test binary as the writer. The filter below names
-        /// [`external_writer_process`] by its module path; renaming that test
-        /// without updating it fails the entry-point guard before spawning.
-        /// The ready sentinel then proves the writer actually started.
-        fn start(database: &Path, control: PathBuf) -> Self {
-            orbit_common::test_env::assert_child_test_exists(
-                "sqlite::read_only_observation::external_writer_process",
-            );
-            fs::create_dir_all(&control).expect("create writer control directory");
-            let child = Command::new(std::env::current_exe().expect("test binary path"))
-                .args([
-                    "--exact",
-                    "sqlite::read_only_observation::external_writer_process",
-                    "--ignored",
-                ])
-                .env(WRITER_DATABASE_ENV, database)
-                .env(WRITER_CONTROL_ENV, &control)
-                .stdout(Stdio::null())
-                .spawn()
-                .expect("spawn the writer process");
-
-            let writer = Self {
-                child,
-                control,
-                commits: 0,
-            };
-            wait_for(&writer.control.join("ready"), "ready");
-            writer
-        }
-
-        /// Commit one row and wait for the writer to confirm it.
-        fn commit(&mut self, value: &str) {
-            self.commits += 1;
-            let request = self.control.join(format!("commit-{}", self.commits));
-            let confirmation = self.control.join(format!("committed-{}", self.commits));
-            publish_bytes(&request, value.as_bytes());
-            wait_for(&confirmation, "commit");
-            let outcome = fs::read_to_string(&confirmation).expect("read commit outcome");
-            assert_eq!(outcome, "ok", "the writer process failed to commit");
-        }
-    }
-
-    impl Drop for ExternalWriter {
-        fn drop(&mut self) {
-            let _ = fs::write(self.control.join("stop"), b"");
-            let _ = self.child.wait();
-        }
-    }
-
-    /// The child half of [`ExternalWriter`]; never part of an ordinary run.
-    #[test]
-    #[ignore = "spawned by ExternalWriter as a separate writer process"]
-    fn external_writer_process() {
-        let Ok(database) = std::env::var(WRITER_DATABASE_ENV) else {
-            return;
-        };
-        let control = PathBuf::from(std::env::var(WRITER_CONTROL_ENV).expect("control directory"));
-
-        let connection = Connection::open(&database).expect("open the database for writing");
-        connection
-            .pragma_update(None, "wal_autocheckpoint", 0)
-            .expect("keep committed frames in the WAL");
-        // Force the wal-index into existence before the fixture publishes the
-        // file set, so the observing side sees a real `-shm`.
-        rows(&connection);
-        fs::write(control.join("ready"), b"").expect("announce readiness");
-
-        let stop = control.join("stop");
-        let deadline = Instant::now() + WRITER_TIMEOUT;
-        let mut commits = 0;
-        while Instant::now() < deadline && !stop.exists() {
-            let request = control.join(format!("commit-{}", commits + 1));
-            if !request.exists() {
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
-            }
-            commits += 1;
-            let value = fs::read_to_string(&request).expect("read the requested value");
-            let outcome = match connection.execute("INSERT INTO observed VALUES (?1)", [&value]) {
-                Ok(_) => "ok".to_string(),
-                Err(error) => format!("failed: {error}"),
-            };
-            publish_bytes(
-                &control.join(format!("committed-{commits}")),
-                outcome.as_bytes(),
-            );
-        }
-    }
-
-    /// ORB-12092: a checkpointed database with a published wal-index reads as
-    /// current, so a commit another process makes after the open is visible to
-    /// the next query. `immutable=1` used to be chosen here — the empty WAL
-    /// looked like proof that nothing could hide — and a read-only mount then
-    /// reported the pre-open state forever.
-    ///
-    /// The observing side never writes: it opens files this process cannot
-    /// write, and every byte of the file set is compared around each of its
-    /// reads.
-    #[test]
-    fn checkpointed_wal_observes_a_commit_made_after_the_open() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("late-commit.db");
-        write_checkpointed_database(&path);
-
-        let mut writer = ExternalWriter::start(&path, dir.path().join("control"));
-        assert_eq!(
-            fs::metadata(sqlite_file(&path, "-wal"))
-                .expect("published WAL")
-                .len(),
-            0,
-            "the fixture WAL must be empty at open"
-        );
-        // Read-only for this process from here on; the writer keeps committing
-        // through the descriptors it opened above.
-        publish_in_place_read_only(&path);
-        let before_observation = published_bytes(&path);
-
-        let opened = open_private(&path).expect("observe the published database");
-
-        assert!(opened.read_only);
-        assert_eq!(
-            opened.currency,
-            ObservationCurrency::Live,
-            "a published wal-index must be read live, not frozen at open"
-        );
-        assert_eq!(rows(&opened.connection), ["checkpointed"]);
-        assert_eq!(
-            published_bytes(&path),
-            before_observation,
-            "opening and reading must not change the database, WAL, or SHM"
-        );
-
-        writer.commit("committed-after-the-open");
-        let after_commit = published_bytes(&path);
-
-        assert_eq!(
-            rows(&opened.connection),
-            ["checkpointed", "committed-after-the-open"],
-            "the observation must show the commit that landed after it was opened"
-        );
-
-        let denied = opened
-            .connection
-            .execute("INSERT INTO observed VALUES ('denied')", [])
-            .expect_err("observation must refuse writes");
-        assert_eq!(
-            denied.sqlite_error_code(),
-            Some(rusqlite::ErrorCode::ReadOnly),
-            "{denied}"
-        );
-        assert!(
-            sqlite_error(StorageLayer::Store, &denied, denied.to_string())
-                .is_readonly_or_access_failure(),
-            "SQLITE_READONLY must classify as read-only through the translator: {denied}"
-        );
-
-        drop(opened);
-        assert_eq!(
-            published_bytes(&path),
-            after_commit,
-            "only the writer may change the file set"
-        );
-    }
-
-    /// Valid privately published WAL artifacts with a missing companion must
-    /// still refuse before a schema query can create a replacement sidecar.
-    #[test]
-    fn incomplete_published_wal_sets_refuse_without_creating_sidecars() {
-        let original = tempfile::tempdir().expect("valid writer fixture");
-        let path = original.path().join("source.db");
-        write_checkpointed_database(&path);
-        let mut writer = ExternalWriter::start(&path, original.path().join("control"));
-        writer.commit("committed-frame");
-        let file_set = published_bytes(&path);
-        assert!(
-            fs::metadata(sqlite_file(&path, "-wal"))
-                .expect("valid WAL")
-                .len()
-                > 32
-        );
-
-        for missing in ["-wal", "-shm"] {
-            let published = tempfile::tempdir().expect("private publication");
-            let copy = published.path().join("published.db");
-            for (source, bytes) in &file_set {
-                let suffix = SQLITE_FILE_SUFFIXES
-                    .iter()
-                    .find(|suffix| sqlite_file(&path, suffix) == *source)
-                    .expect("known artifact");
-                if *suffix != missing {
-                    fs::write(sqlite_file(&copy, suffix), bytes).expect("copy valid artifact");
-                }
-            }
-            publish_in_place_read_only(&copy);
-            let before = published_bytes(&copy);
-            let error = match open_private(&copy) {
-                Ok(_) => panic!("an incomplete WAL set cannot claim current observation"),
-                Err(error) => error,
-            };
-            assert!(
-                error
-                    .to_string()
-                    .contains("cannot observe current SQLite state"),
-                "{error}"
-            );
-            assert_eq!(
-                published_bytes(&copy),
-                before,
-                "refusal cannot change published bytes"
-            );
-            assert!(
-                !sqlite_file(&copy, missing).exists(),
-                "refusal must not create the missing companion"
-            );
         }
     }
 }

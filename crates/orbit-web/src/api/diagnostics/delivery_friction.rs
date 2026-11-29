@@ -42,22 +42,24 @@
 //! read start: every history append updates the task, so an older task holds
 //! no entry inside the window.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
 use chrono::{DateTime, Utc};
-use orbit_core::{OrbitRuntime, V2AuditEventFilter};
+use orbit_core::Core;
+use orbit_core::app::audit::V2AuditEventFilter;
+use orbit_core::app::run::Command as RunCommand;
 use orbit_types::task::{Task, TaskStatus, complexity_bucket, complexity_bucket_ord};
 use orbit_types::workflow::{PR_AUTO_FIX_ADMITTED_EVENT, PrAutoFixAttempt, PrAutoFixBlocker};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::super::{DiagnosticsQuery, map_runtime_error};
 use super::metrics::DiagnosticsRange;
 use super::trend::{TrendWindow, comma_list, parse_complexities, trend_range};
 use crate::runtime_memo::DASHBOARD_POLL_MEMO_TTL;
+use crate::state::run_read;
 use crate::state::{DashboardState, Ws};
 
 /// A bucket whose denominator is below this many done tasks is sparse.
@@ -74,6 +76,19 @@ const CI_FAILURE_SWEEP_TAG: &str = "ci-failure-sweep";
 /// The step recovery activity that resolves rebase conflicts.
 const CONFLICT_RECOVERY_ACTIVITY: &str = "pr_conflict_recovery";
 
+const FAMILIES: [Family; 7] = [
+    Family::StepRecovery,
+    Family::FinalRecovery,
+    Family::AutoFix,
+    Family::MergeConflict,
+    Family::FailedCi,
+    Family::Cost,
+    Family::Tokens,
+];
+
+/// The crew filter's name for a task without a recorded crew.
+const UNKNOWN_CREW: &str = "unknown";
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Family {
     StepRecovery,
@@ -84,16 +99,6 @@ enum Family {
     Cost,
     Tokens,
 }
-
-const FAMILIES: [Family; 7] = [
-    Family::StepRecovery,
-    Family::FinalRecovery,
-    Family::AutoFix,
-    Family::MergeConflict,
-    Family::FailedCi,
-    Family::Cost,
-    Family::Tokens,
-];
 
 impl Family {
     fn key(self) -> &'static str {
@@ -194,8 +199,90 @@ impl Filters {
     }
 }
 
-/// The crew filter's name for a task without a recorded crew.
-const UNKNOWN_CREW: &str = "unknown";
+/// One counted occurrence: when, how much, which tasks it belongs to, and
+/// the breakdown key it adds to.
+struct Occurrence {
+    family: Family,
+    at: DateTime<Utc>,
+    value: f64,
+    task_ids: Vec<String>,
+    part: &'static str,
+}
+
+struct Series {
+    points: Vec<Cell>,
+    total: Cell,
+    previous: Cell,
+}
+
+/// The head and blocker an out-of-run auto-fix start names.
+#[derive(Deserialize)]
+struct OutOfRunStart {
+    pr_number: String,
+    head_sha: String,
+    blocker: PrAutoFixBlocker,
+}
+
+/// One point (or a window total) of one family.
+#[derive(Clone, Default)]
+struct Cell {
+    count: f64,
+    parts: BTreeMap<&'static str, f64>,
+    /// Invocations summed into `count` (cost and tokens only).
+    covered: u64,
+    /// Invocations left out of `count`: no valid cost, or an uncovered model.
+    excluded: u64,
+}
+
+impl Cell {
+    fn add(&mut self, value: f64, part: &'static str) {
+        self.count += value;
+        *self.parts.entry(part).or_default() += value;
+    }
+
+    fn to_json(&self, family: Family, denominator: u64) -> Value {
+        // A cost or token total that leaves invocations out is a partial sum:
+        // dividing it by every done task would read missing telemetry as zero
+        // spend, so no rate is reported until the cell is fully covered.
+        let withheld = family.reads_invocations() && self.excluded > 0;
+        let rate = (denominator > 0 && !withheld).then(|| self.count / denominator as f64);
+        let parts: Map<String, Value> = self
+            .parts
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), amount(family, *value)))
+            .collect();
+        let mut cell = json!({
+            "count": amount(family, self.count),
+            "denominator": denominator,
+            "rate": rate,
+            "sparse": denominator < MIN_DONE,
+            "breakdown": parts,
+        });
+        if family.reads_invocations() {
+            cell["covered_invocations"] = json!(self.covered);
+            cell["excluded_invocations"] = json!(self.excluded);
+            cell["rate_withheld"] = json!(withheld);
+        }
+        cell
+    }
+}
+
+/// Done tasks per bucket, in the window and in the previous one.
+struct Denominator {
+    points: Vec<u64>,
+    total: u64,
+    previous: u64,
+}
+
+impl Denominator {
+    fn new(buckets: usize) -> Self {
+        Self {
+            points: vec![0; buckets],
+            total: 0,
+            previous: 0,
+        }
+    }
+}
 
 fn parse_filters(q: &DeliveryFrictionQuery) -> Result<Filters, String> {
     let requested = comma_list(q.families.as_deref());
@@ -236,7 +323,7 @@ pub(in crate::api) async fn diagnostics_delivery_friction(
     let filters = match parse_filters(&q) {
         Ok(filters) => filters,
         Err(message) => {
-            return map_runtime_error(orbit_core::OrbitError::InvalidInput(message));
+            return map_runtime_error(orbit_common::OrbitError::InvalidInput(message));
         }
     };
     let range = match trend_range(&DiagnosticsQuery {
@@ -289,60 +376,6 @@ pub(in crate::api) async fn diagnostics_delivery_friction(
     }
 }
 
-/// One counted occurrence: when, how much, which tasks it belongs to, and
-/// the breakdown key it adds to.
-struct Occurrence {
-    family: Family,
-    at: DateTime<Utc>,
-    value: f64,
-    task_ids: Vec<String>,
-    part: &'static str,
-}
-
-/// One point (or a window total) of one family.
-#[derive(Clone, Default)]
-struct Cell {
-    count: f64,
-    parts: BTreeMap<&'static str, f64>,
-    /// Invocations summed into `count` (cost and tokens only).
-    covered: u64,
-    /// Invocations left out of `count`: no valid cost, or an uncovered model.
-    excluded: u64,
-}
-
-impl Cell {
-    fn add(&mut self, value: f64, part: &'static str) {
-        self.count += value;
-        *self.parts.entry(part).or_default() += value;
-    }
-
-    fn to_json(&self, family: Family, denominator: u64) -> Value {
-        // A cost or token total that leaves invocations out is a partial sum:
-        // dividing it by every done task would read missing telemetry as zero
-        // spend, so no rate is reported until the cell is fully covered.
-        let withheld = family.reads_invocations() && self.excluded > 0;
-        let rate = (denominator > 0 && !withheld).then(|| self.count / denominator as f64);
-        let parts: Map<String, Value> = self
-            .parts
-            .iter()
-            .map(|(key, value)| ((*key).to_string(), amount(family, *value)))
-            .collect();
-        let mut cell = json!({
-            "count": amount(family, self.count),
-            "denominator": denominator,
-            "rate": rate,
-            "sparse": denominator < MIN_DONE,
-            "breakdown": parts,
-        });
-        if family.reads_invocations() {
-            cell["covered_invocations"] = json!(self.covered);
-            cell["excluded_invocations"] = json!(self.excluded);
-            cell["rate_withheld"] = json!(withheld);
-        }
-        cell
-    }
-}
-
 /// USD to four decimals; events and tokens are whole.
 fn amount(family: Family, value: f64) -> Value {
     if family == Family::Cost {
@@ -352,36 +385,13 @@ fn amount(family: Family, value: f64) -> Value {
     }
 }
 
-struct Series {
-    points: Vec<Cell>,
-    total: Cell,
-    previous: Cell,
-}
-
-/// Done tasks per bucket, in the window and in the previous one.
-struct Denominator {
-    points: Vec<u64>,
-    total: u64,
-    previous: u64,
-}
-
-impl Denominator {
-    fn new(buckets: usize) -> Self {
-        Self {
-            points: vec![0; buckets],
-            total: 0,
-            previous: 0,
-        }
-    }
-}
-
 fn delivery_friction_trend(
-    runtime: &OrbitRuntime,
+    runtime: &Core,
     range: &DiagnosticsRange,
     filters: &Filters,
-) -> Result<Value, orbit_core::OrbitError> {
+) -> Result<Value, orbit_common::OrbitError> {
     let read_since = TrendWindow::read_since(range);
-    let dates = runtime.task_terminal_dates(read_since)?;
+    let dates = run_read(runtime, RunCommand::task_terminal_dates(read_since))?;
     let done: Vec<_> = dates
         .dated
         .iter()
@@ -398,14 +408,14 @@ fn delivery_friction_trend(
     // listing is narrowed to those ids unless a filter or history scan needs
     // the whole listing.
     let metadata = if needs_tasks {
-        runtime.list_task_metadata()?
+        run_read(runtime, RunCommand::task_metadata())?
     } else {
         let ids: BTreeSet<String> = done
             .iter()
             .map(|row| row.task.task_id.clone())
             .chain(undated_done.iter().map(|task| task.task_id.clone()))
             .collect();
-        runtime.list_task_metadata_for_ids(&ids)?
+        run_read(runtime, RunCommand::task_metadata_for_ids(&ids))?
     };
     let tasks: HashMap<String, Task> = metadata
         .into_iter()
@@ -430,7 +440,7 @@ fn delivery_friction_trend(
         .iter()
         .any(|family| family.reads_invocations())
     {
-        for spend in runtime.invocation_spend(read_since)? {
+        for spend in run_read(runtime, RunCommand::invocation_spend(read_since))? {
             for family in [Family::Cost, Family::Tokens] {
                 if !filters.families.contains(&family) {
                     continue;
@@ -626,10 +636,10 @@ fn delivery_friction_trend(
 
 /// The recovery and conflict families from v2 audit envelope events.
 fn audit_occurrences(
-    runtime: &OrbitRuntime,
+    runtime: &Core,
     since: Option<DateTime<Utc>>,
     families: &[Family],
-) -> Result<Vec<Occurrence>, orbit_core::OrbitError> {
+) -> Result<Vec<Occurrence>, orbit_common::OrbitError> {
     let mut body_kinds = Vec::new();
     if families.contains(&Family::StepRecovery) || families.contains(&Family::MergeConflict) {
         body_kinds.push("step_recovery_attempted".to_string());
@@ -641,9 +651,9 @@ fn audit_occurrences(
     let mut occurrences = Vec::new();
     let mut offset = 0;
     loop {
-        let page = OrbitRuntime::list_v2_audit_events(
+        let page = run_read(
             runtime,
-            V2AuditEventFilter {
+            RunCommand::audit_events(V2AuditEventFilter {
                 workspace_id: String::new(),
                 since,
                 source: Some("v2_envelope".to_string()),
@@ -652,7 +662,7 @@ fn audit_occurrences(
                 offset: Some(offset),
                 oldest_first: true,
                 ..Default::default()
-            },
+            }),
         )?;
         let fetched = page.len();
         offset += fetched;
@@ -715,21 +725,13 @@ fn audit_occurrences(
     Ok(occurrences)
 }
 
-/// The head and blocker an out-of-run auto-fix start names.
-#[derive(Deserialize)]
-struct OutOfRunStart {
-    pr_number: String,
-    head_sha: String,
-    blocker: PrAutoFixBlocker,
-}
-
 /// The auto-fix and failed-CI families from task history and sweep filings.
 fn history_occurrences(
-    runtime: &OrbitRuntime,
+    runtime: &Core,
     since: Option<DateTime<Utc>>,
     tasks: &HashMap<String, Task>,
     families: &[Family],
-) -> Result<Vec<Occurrence>, orbit_core::OrbitError> {
+) -> Result<Vec<Occurrence>, orbit_common::OrbitError> {
     let mut occurrences = Vec::new();
     // Failed heads, first observation kept: (pr, head) → (at, task).
     let mut failed_heads: BTreeMap<(String, String), (DateTime<Utc>, String)> = BTreeMap::new();
@@ -741,7 +743,7 @@ fn history_occurrences(
         .collect();
     ids.sort();
     for id in ids {
-        let history = match runtime.get_task_history(id) {
+        let history = match run_read(runtime, RunCommand::task_history(id)) {
             Ok(history) => history,
             Err(error) => {
                 tracing::warn!(task_id = %id, %error, "delivery friction: task history unreadable");

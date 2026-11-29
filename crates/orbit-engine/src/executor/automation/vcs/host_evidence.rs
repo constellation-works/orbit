@@ -25,7 +25,7 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 
-use crate::context::RuntimeHost;
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 use super::baseline::in_detached_worktree;
 use super::build_output::bind_host_output;
@@ -33,10 +33,11 @@ use super::required::command::{VALIDATION_TIMEOUT_MS, capture, environment_recor
 use super::scratch_target::{ScratchHostTarget, lease_scratch_host_target};
 use super::worktree::scratch_checkout_path;
 
+/// The switch macOS sandbox tests read to fail rather than skip.
+use orbit_common::env_vars::ORBIT_REQUIRE_SANDBOX_EXEC as REQUIRE_SANDBOX_EXEC;
+
 /// Name prefix of a host-evidence checkout under the managed worktree root.
 const WORKTREE_DIR: &str = "orbit-host-evidence";
-/// The switch macOS sandbox tests read to fail rather than skip.
-const REQUIRE_SANDBOX_EXEC: &str = "ORBIT_REQUIRE_SANDBOX_EXEC";
 
 /// One host run and its judgement.
 #[derive(Debug, Clone)]
@@ -71,14 +72,14 @@ impl HostEvidenceRun {
 /// repository, and judge it using the resolved workspace output contract. Only call this with a
 /// command [`HostSandboxCommand::admit`] admitted: it runs on the host,
 /// outside any agent sandbox.
-pub fn run_host_sandbox_test<H: RuntimeHost + ?Sized>(
+pub fn run_host_sandbox_test<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     workspace_path: &Path,
     candidate: &SourceRevision,
     command: &HostSandboxCommand,
     run_id: &str,
 ) -> Result<HostEvidenceRun, OrbitError> {
-    match super::review_gate::revision(workspace_path, &candidate.commit) {
+    match super::review_gate::revision(&host.process_env(), workspace_path, &candidate.commit) {
         Ok(found) if found == *candidate => {}
         Ok(found) => {
             return Ok(HostEvidenceRun::refused(
@@ -98,11 +99,18 @@ pub fn run_host_sandbox_test<H: RuntimeHost + ?Sized>(
     }
     let host_command = command.host_command();
     let key = sha256_hex(format!("{run_id}\0{}\0{host_command}", candidate.commit).as_bytes());
-    let worktree =
-        scratch_checkout_path(workspace_path, &format!("{WORKTREE_DIR}-{}", &key[..16]))?;
-    let ran = in_detached_worktree(workspace_path, &worktree, &candidate.commit, |checkout| {
-        execute(host, checkout, command, &host_command)
-    });
+    let worktree = scratch_checkout_path(
+        &host.process_env(),
+        workspace_path,
+        &format!("{WORKTREE_DIR}-{}", &key[..16]),
+    )?;
+    let ran = in_detached_worktree(
+        &host.process_env(),
+        workspace_path,
+        &worktree,
+        &candidate.commit,
+        |checkout| execute(host, checkout, command, &host_command),
+    );
     Ok(match ran {
         Ok(run) => run,
         Err(error) => HostEvidenceRun::refused(
@@ -112,12 +120,13 @@ pub fn run_host_sandbox_test<H: RuntimeHost + ?Sized>(
     })
 }
 
-fn execute<H: RuntimeHost + ?Sized>(
+fn execute<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     checkout: &Path,
     command: &HostSandboxCommand,
     host_command: &str,
 ) -> HostEvidenceRun {
+    let process_env = host.process_env();
     let mut environment = host.validation_subprocess_environment();
     // Held until the run ends, so worktree GC cannot reclaim the target
     // underneath it; once the checkout is gone the lease's record is what
@@ -125,14 +134,14 @@ fn execute<H: RuntimeHost + ?Sized>(
     let _lease = if environment.build_output_env.is_empty() {
         None
     } else {
-        match lease_scratch_host_target(checkout, ScratchHostTarget::HostEvidence) {
+        match lease_scratch_host_target(&process_env, checkout, ScratchHostTarget::HostEvidence) {
             Ok(lease) => Some(lease),
             Err(error) => {
                 return HostEvidenceRun::refused(HostEvidenceReason::RunFailed, error.to_string());
             }
         }
     };
-    if let Err(error) = bind_host_output(&mut environment, checkout) {
+    if let Err(error) = bind_host_output(&process_env, &mut environment, checkout) {
         return HostEvidenceRun::refused(HostEvidenceReason::RunFailed, error.to_string());
     }
     if cfg!(target_os = "macos") {
@@ -147,6 +156,7 @@ fn execute<H: RuntimeHost + ?Sized>(
     // Every word is admitted from a set with no shell meaning, so the shell
     // only resolves the program on the validation PATH.
     let outcome = run_process(
+        &process_env,
         &ExecRequest {
             program: "/bin/sh".to_string(),
             args: vec!["-c".to_string(), host_command.to_string()],

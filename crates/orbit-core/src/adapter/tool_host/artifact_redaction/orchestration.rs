@@ -5,11 +5,10 @@ use orbit_common::governance::task::TaskVerb;
 use orbit_tools::OrbitBuiltinAction;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
-use crate::application::resident;
-
 use super::policy::{self, TextMode};
 use super::{ArtifactRedactionReport, audit, sanitize};
+use crate::OrbitRuntime;
+use crate::app::resident;
 
 pub(in super::super) fn sanitize_tool_input(
     action: OrbitBuiltinAction,

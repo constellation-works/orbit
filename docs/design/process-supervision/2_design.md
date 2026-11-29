@@ -1,7 +1,8 @@
 ---
 title: Process Supervision — Design
 owner: claude
-last_updated: 2026-11-22
+created_date: 2026-10-12
+updated_date: 2026-11-27
 last_validated: 2026-11-22
 status: Draft
 feature: process-supervision
@@ -9,7 +10,7 @@ doc_role: design
 type: design
 summary: Caller inventory and capability matrix for Orbit's child-process supervisors, the chosen single supervisor (exec's SupervisedChild loop, moved into orbit-common and generalized with output sinks and hooks), and the seven-step migration order.
 tags: [process-supervision, code-health, architecture]
-paths: ["crates/orbit-common/src/process/**", "crates/orbit-exec/src/supervision/**", "crates/orbit-exec/src/runner.rs", "crates/orbit-engine/src/activity_job/cli_runner/supervisor/**", "crates/orbit-exec/src/build_sandbox/supervise.rs", "crates/orbit-core/src/application/automation/source/command.rs"]
+paths: ["crates/orbit-common/src/process/**", "crates/orbit-exec/src/supervision/**", "crates/orbit-exec/src/runner.rs", "crates/orbit-engine/src/activity_job/cli_runner/supervisor/**", "crates/orbit-exec/src/build_sandbox/supervise.rs", "crates/orbit-core/src/app/automation/source/command.rs"]
 related_features: [process-supervision, policy-sandbox, executors]
 related_artifacts: [ORB-15722]
 ---
@@ -150,7 +151,7 @@ it under one `Supervision` request.
 - **Hooks.** `on_spawn(pid)`; progress sampling of the newest 64 KiB of
   stdout as the periodic hook; a stopped-descendant reporter callback.
 - **Deadline.** Extendable: build-budget wait credits read from
-  `WAIT_DIRECTORY_ENV`. It is kept on the supervision clock that
+  `ORBIT_ACTIVITY_BUILD_BUDGET_DIR`. It is kept on the supervision clock that
   `with_cli_supervision_clock` replaces in tests and handed to the supervisor
   as the matching real instant.
 - **Termination.** `KillNow`, with the group drain wait. The drain budget is
@@ -178,7 +179,7 @@ is no profile temp file to retain. Non-Unix stdin is refused.
   2 s and joins both pipe workers, stopping readers whose pipes remain held
   outside the group.
 - **Automation source commands** —
-  [`source/command.rs`](../../../crates/orbit-core/src/application/automation/source/command.rs).
+  [`source/command.rs`](../../../crates/orbit-core/src/app/automation/source/command.rs).
   `Source::capture` configures stdin as an unlinked temp file when input is
   supplied, otherwise null; stdout and stderr are unlinked temp files, so a
   large Git listing streams from disk. It adopts the child into
@@ -213,19 +214,19 @@ Tests that call a supervisor directly are left out.
 
 | Caller | Entry point | What it needs |
 |--------|-------------|---------------|
-| `orbit-store/src/workflow/task/git.rs` (publication Git) | `run_bounded` | Deadline, full capture, no stdin |
+| `orbit-store/src/migrate/task/git.rs` (publication Git) | `run_bounded` | Deadline, full capture, no stdin |
 | `orbit-common/src/fs/git.rs` (`run_git`) | `run_bounded_capped` | Deadline, prefix cap |
 | `orbit-common/src/process/identity.rs` (`ps -o lstart`) | `run_bounded_capped_typed` | Deadline, prefix cap, spawn error kind; must not itself sample the process table (§4.4) |
-| `orbit-runtime/src/command_exec.rs` (`orbit.command.exec`) | `run_bounded_capped_typed` | Deadline (clamped), prefix cap, spawn error kind; timed-out output discarded |
-| `orbit-core/src/application/gc/scratch.rs` (`lsof`) | `run_bounded_capped` | Deadline, prefix cap |
+| `crates/orbit-runtime/src/host/exec/command_exec.rs` (`orbit.command.exec`) | `run_bounded_capped_typed` | Deadline (clamped), prefix cap, spawn error kind; timed-out output discarded |
+| `orbit-core/src/app/gc/scratch.rs` (`lsof`) | `run_bounded_capped` | Deadline, prefix cap |
 | `orbit-core/src/application/task/final_recovery/verify.rs` (`git fetch`) | `run_bounded_capped` | Deadline, prefix cap |
-| `orbit-core/src/application/task/retained_candidate.rs` (`git status`) | `run_bounded_capped` | Deadline, prefix cap |
+| `orbit-core/src/application/task/retained_candidate.rs` (`git status`, `git rev-parse --verify HEAD`, retained patch `git diff HEAD`) | `run_bounded_capped` via `read_only_git` | Deadline (30 s), prefix cap: 256 KiB status, 256 B HEAD, 8 MiB patch; the retained-patch reads refuse a truncated status or patch |
 | `orbit-core/src/application/job/catalog/loading.rs` (`git check-ref-format`) | `run_bounded_capped` | Deadline, prefix cap |
 | `orbit-clock/src/manager.rs` (launchd/systemd) | `run_bounded_capped` | Deadline, prefix cap, timeout mapped to its own error |
 | `orbit-clock/src/inspect.rs` (version probe) | `run_bounded_capped` | Deadline, prefix cap |
-| `orbit-cmd/src/update/converge.rs` (install steps; probes) | `run_bounded_capped_typed`; `run_bounded_capped_complete_typed` | Spawn error kind (`ETXTBSY` retry); probes need both pipes at EOF |
-| `orbit-cmd/src/update/channel.rs` (`brew list`) | `run_bounded_capped` | Deadline, prefix cap |
-| `orbit-cmd/src/doctor/workspace.rs` (`git ls-files`) | `run_bounded_capped` | Deadline, prefix cap |
+| `orbit-core/src/app/update/converge.rs` (install steps; probes) | `run_bounded_capped_typed`; `run_bounded_capped_complete_typed` | Spawn error kind (`ETXTBSY` retry); probes need both pipes at EOF |
+| `orbit-core/src/app/update/channel.rs` (`brew list`) | `run_bounded_capped` | Deadline, prefix cap |
+| `orbit-core/src/app/doctor/workspace.rs` (`git ls-files`) | `run_bounded_capped` | Deadline, prefix cap |
 | `orbit-exec/src/linux_sandbox/probe.rs` (bwrap probe) | `run_bounded_capped_typed` | Deadline, prefix cap, spawn error kind |
 | `orbit-exec/src/macos_sandbox/probe.rs` (Seatbelt probe) | `run_bounded_capped` | Deadline, prefix cap |
 | `orbit-common/src/test_env/process.rs`, `test_env/child.rs` (fixtures) | `run_bounded_capped(_typed)`; `OwnedChild` | Deadline; a fixture-owned group killed on teardown |
@@ -235,9 +236,9 @@ Tests that call a supervisor directly are left out.
 | Caller | Entry point | What it needs |
 |--------|-------------|---------------|
 | `orbit-runtime/src/task/pr_forge.rs` | `run_process` | Deadline, fail-at-limit capture, signal fan-out |
-| `orbit-core/src/application/review/fulfilment/codeql.rs` | `run_process` (CodeQL evidence sandbox) | Sandbox spawn, deadline, capture, signal fan-out |
+| `orbit-core/src/app/review/fulfilment/codeql.rs` | `run_process` (CodeQL evidence sandbox) | Sandbox spawn, deadline, capture, signal fan-out |
 | `orbit-tools/src/external.rs`, `builtin/proc/spawn.rs` (`proc.spawn`) | `run_process` | Stdin payload, deadline, capture, debug echo |
-| `orbit-tools/src/builtin/github/{common,auth,logs}.rs` | `run_process`; `run_process_streaming_stdout` (logs) | Deadline, capture or stdout relay, typed capture-limit stop |
+| `orbit-tools/src/builtin/github/{common,auth,logs}.rs` | `run_process` (`logs/stream.rs` metadata read and `logs/fallback.rs` run view: `run_process_kill_at_once`); `run_process_streaming_stdout` (logs) | Deadline, capture or stdout relay, typed capture-limit stop; budgeted metadata reads are killed at their deadline |
 | `orbit-tools/src/plugin/source.rs` | `run_process`; `run_process_streaming_stdout` | Deadline, stdout relay |
 | `orbit-tools/src/plugin/tool.rs` (exec backend) | `spawn_owned_supervised_cancellable` | Owned transfer, signal guard over spawn and `bind_pid`, stdin payload, cancellation flag |
 | `orbit-engine/src/executor/automation/{dependabot,ci}/query.rs` | `run_process` | Deadline, capture |
@@ -246,7 +247,7 @@ Tests that call a supervisor directly are left out.
 | `orbit-engine/src/executor/automation/shell.rs`, `vcs/deferral_probe.rs` | `spawn_owned_supervised_cancellable` (sandbox-spawned child) | Adopt an owned child, empty stdin, deadline, `timed_out` |
 | `orbit-exec/src/validation_env.rs` | `run_probe_process` | Kill at once on deadline (an interactive shell ignores SIGTERM) |
 | `orbit-exec/src/build_sandbox/mod.rs` (plugin install phases), `build_sandbox/supervise.rs` | `build_sandbox::supervise::run` → `SupervisedChild::adopt` + `supervise` | Null stdin; two sinks sharing a head/tail log; wall-clock timeout; 1 s periodic directory cap and post-exit check; group termination with 5 s grace; 2 s pipe drain with workers joined; sandbox guard retained through cleanup (§1.4) |
-| `orbit-core/src/application/automation/source/command.rs` (`Source::command*`, `Source::git*`, used by automation evidence collection) | `Source::capture` → `SupervisedChild::adopt` + `supervise` | Preconfigured file/null stdin; redirected stdout/stderr files; source clock, command budget clamped to global deadline; 10 ms wall-clock stdout-size check and post-exit check; kill at once; owned group cleanup; no pipe workers (§1.4) |
+| `orbit-core/src/app/automation/source/command.rs` (`Source::command*`, `Source::git*`, used by automation evidence collection) | `Source::capture` → `SupervisedChild::adopt` + `supervise` | Preconfigured file/null stdin; redirected stdout/stderr files; source clock, command budget clamped to global deadline; 10 ms wall-clock stdout-size check and post-exit check; kill at once; owned group cleanup; no pipe workers (§1.4) |
 
 ### 2.3 Engine provider supervisor callers
 
@@ -381,7 +382,7 @@ instants; its cached value is refreshed before supervision acts on expiry.
 | Caller group | stdin | sinks | termination | other options |
 |--------------|-------|-------|-------------|---------------|
 | Bounded runner wrappers | Null | keep-prefix (`BoundedOutputCapture`) | Grace(200 ms) | `completion` per mode; drain 500 ms ≤ deadline; no signal interception; no stopped watch |
-| Exec runner wrappers | Payload or Null | fail-at-limit (+ redacting echo in debug) or Relay | Grace(5 s); KillNow for probes | `intercept_signals`; `cancelled`; stopped watch with a stderr note; drain 1 s |
+| Exec runner wrappers | Payload or Null | fail-at-limit (+ redacting echo in debug) or Relay | Grace(5 s); KillNow for probes and budgeted GitHub metadata reads (`run_process_kill_at_once`) | `intercept_signals`; `cancelled`; stopped watch with a stderr note; drain 1 s |
 | Engine provider runner | Payload | engine-owned rolling head/tail sink with line trace events | KillNow + group drain | `on_spawn`; `every` = progress; extendable deadline; stopped watch with callback |
 | Build phase | Null | two `Sink`s sharing one `BuildLog` | Grace(5 s) | wall-clock timeout; `every` = build-directory size every 1 s; post-exit size check; drain 2 s, workers joined |
 | Automation source | Null (preserves preconfigured temp file or null) | none (both `Redirected`) | KillNow | `clock` = source `budget_now`; timeout = min(command budget, remaining source deadline); `every` = stdout file size every 10 ms on wall time; post-exit size check; pipe drain zero, group drain 1 s |
@@ -436,7 +437,7 @@ it moves the most callers with the least new API.
 - **Bounded callers gain threads.** Step 4 has landed, so a bounded call on
   Unix now has two pipe workers, joined before return. Whether the "no capture
   worker survives the probe" guarantee in
-  [`DEVELOPMENT.md`](../../DEVELOPMENT.md#child-processes) holds on this path,
+  [process guidance](../../development/processes.md#child-processes) holds on this path,
   and the sampling overhead of `identity`'s `ps` call, have not been re-measured
   since the change. If sampling regresses, the supervisor may keep a
   single-threaded nonblocking mode for `Null` stdin with capture-only sinks.

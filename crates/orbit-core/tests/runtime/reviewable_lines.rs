@@ -4,9 +4,11 @@ use std::path::Path;
 use std::process::Output;
 
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus, TaskType};
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
-use orbit_store::contracts::ReviewableLines;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_store::contract::ReviewableLines;
+use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::automation::DirectLandingRequest;
 
 fn git(repo: &Path, args: &[&str]) -> Output {
@@ -99,8 +101,8 @@ fn two_task_landing_counts_only_that_tasks_reviewable_lines() {
     );
     let after = head(&repo);
 
-    RuntimeHost::record_direct_landing(
-        &runtime,
+    RunLifecycle::record_direct_landing(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &DirectLandingRequest {
             run_id: "run-reviewable".into(),
             branch: "main".into(),
@@ -112,7 +114,7 @@ fn two_task_landing_counts_only_that_tasks_reviewable_lines() {
     )
     .unwrap();
 
-    let rows = runtime.landed_diff_stats(None).unwrap();
+    let rows = orbit_core::app::codebase::landed_diff_stats(&runtime, None).unwrap();
     let reviewable = |id: &str| {
         rows.iter()
             .find(|row| row.task_id == id)
@@ -179,7 +181,7 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
     git(&repo, &["commit", "-m", &message(&owner, &other)]);
     let landed = head(&repo);
 
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(
             &owner,
             TaskAutomationUpdate {
@@ -188,7 +190,7 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
             },
         )
         .unwrap();
-    runtime
+    orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(&owner, TaskAutomationUpdate {
             status: Some(TaskStatus::Done),
             expected_status: Some(TaskStatus::Review),
@@ -199,7 +201,7 @@ fn single_commit_landing_reviewable(message: fn(&str, &str) -> String) -> Option
         })
         .unwrap();
 
-    let rows = runtime.landed_diff_stats(None).unwrap();
+    let rows = orbit_core::app::codebase::landed_diff_stats(&runtime, None).unwrap();
     rows.iter()
         .find(|row| row.task_id == owner)
         .unwrap_or_else(|| panic!("no landed row for {owner}; rows={rows:?}"))

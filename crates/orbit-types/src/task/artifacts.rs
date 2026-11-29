@@ -25,51 +25,16 @@ pub const TASK_ARTIFACTS_DIR_NAME: &str = "artifacts";
 pub const TASK_ARTIFACT_MANIFEST_FILE_NAME: &str = "manifest.yaml";
 pub const TASK_ARTIFACT_FILES_DIR_NAME: &str = "files";
 
-pub fn is_valid_orb_task_id(id: &str) -> bool {
-    let Some((prefix, suffix)) = id.split_once('-') else {
-        return false;
-    };
-    is_valid_task_id_prefix(prefix)
-        && !suffix.is_empty()
-        && suffix.chars().all(|character| character.is_ascii_digit())
-}
-
-/// Validate a stored task-id prefix. `ORB` remains valid for migrated machines;
-/// other artifact namespaces cannot be interpreted as tasks.
-pub fn is_valid_task_id_prefix(prefix: &str) -> bool {
-    (2..=5).contains(&prefix.len())
-        && prefix.bytes().all(|byte| byte.is_ascii_uppercase())
-        && !matches!(prefix, "ADR" | "L" | "F")
-}
-
-pub fn task_id_prefix(id: &str) -> Option<&str> {
-    is_valid_orb_task_id(id).then(|| id.split_once('-').map(|(prefix, _)| prefix))?
-}
-
-pub fn parse_task_number(id: &str) -> Option<u32> {
-    is_valid_orb_task_id(id)
-        .then(|| id.split_once('-').map(|(_, suffix)| suffix))?
-        .and_then(|suffix| suffix.parse().ok())
-}
-
-pub fn validate_orb_task_id(id: &str) -> Result<(), TaskError> {
-    if is_valid_orb_task_id(id) {
-        return Ok(());
-    }
-    Err(TaskError::Invalid(format!(
-        "task id '{id}' must match <2-5 uppercase-letter prefix>-<digits>"
-    )))
-}
-
-pub fn format_task_id(prefix: &str, value: u32) -> Result<String, TaskError> {
-    if !is_valid_task_id_prefix(prefix) {
-        return Err(TaskError::Invalid(format!(
-            "task id prefix '{prefix}' must be 2-5 uppercase ASCII letters and must not use a reserved artifact namespace"
-        )));
-    }
-    // Minted ids are zero-padded to at least five digits. Parsers accept wider ids.
-    Ok(format!("{prefix}-{value:05}"))
-}
+/// The relation types whose edges form a reachability family, and can
+/// therefore close a cycle.
+///
+/// A caller that pre-filters stored edges before handing them to
+/// [`validate_task_relations_for_source`] — rather than passing the whole
+/// graph — must filter on this list. Anything it omits is metadata the cycle
+/// check never walks, so dropping it cannot change the verdict. This list
+/// must agree with `cyclic_relation_family` to avoid admitting a cycle.
+pub const CYCLIC_RELATION_TYPES: &[TaskRelationType] =
+    &[TaskRelationType::BlockedBy, TaskRelationType::ChildOf];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -158,6 +123,14 @@ pub struct TaskEnvelopeV2 {
     pub implemented_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Envelope revision last confirmed by a writer maintaining this task's
+    /// context creation grant. Carried forward on every maintained write once
+    /// a grant record exists, so unrelated writes preserve the fail-closed
+    /// revision binding without appending duplicate
+    /// `context_creation_authorized` history rows. Absent on tasks without a
+    /// grant and on legacy bundles written before this field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_creation_sealed_at: Option<DateTime<Utc>>,
 }
 
 impl TaskEnvelopeV2 {
@@ -209,135 +182,6 @@ pub struct TaskRelationEdge {
     pub target: OrbitId,
 }
 
-/// The relation types whose edges form a reachability family, and can
-/// therefore close a cycle.
-///
-/// A caller that pre-filters stored edges before handing them to
-/// [`validate_task_relations_for_source`] — rather than passing the whole
-/// graph — must filter on this list. Anything it omits is metadata the cycle
-/// check never walks, so dropping it cannot change the verdict. This list
-/// must agree with `cyclic_relation_family` to avoid admitting a cycle.
-pub const CYCLIC_RELATION_TYPES: &[TaskRelationType] =
-    &[TaskRelationType::BlockedBy, TaskRelationType::ChildOf];
-
-pub fn validate_task_relations_for_source(
-    source_id: &str,
-    relations: &[TaskRelation],
-    existing_edges: &[TaskRelationEdge],
-) -> Result<(), TaskError> {
-    // Existing edges are assumed acyclic; this check only rejects new edges that close a cycle.
-    validate_orb_task_id(source_id)?;
-    let mut seen = BTreeSet::new();
-    for edge in existing_edges {
-        validate_orb_task_id(&edge.source)?;
-        validate_orb_task_id(&edge.target)?;
-        if edge.source == edge.target {
-            return Err(TaskError::Invalid(format!(
-                "task relation from '{}' must not target itself",
-                edge.source
-            )));
-        }
-    }
-    for relation in relations {
-        validate_target_for(relation.relation_type, &relation.target)?;
-        if relation.regression.is_some()
-            && relation.relation_type != TaskRelationType::RegressionFrom
-        {
-            return Err(TaskError::Invalid(format!(
-                "task relation {:?} -> '{}' must not carry a `regression` classification; only regression_from accepts one",
-                relation.relation_type, relation.target
-            )));
-        }
-        if let Some(regression) = &relation.regression {
-            regression.validate_sites().map_err(TaskError::Invalid)?;
-        }
-        if relation.target == source_id {
-            return Err(TaskError::Invalid(format!(
-                "task relation from '{source_id}' must not target itself"
-            )));
-        }
-        let key = (relation.relation_type, relation.target.as_str());
-        if !seen.insert(key) {
-            return Err(TaskError::Invalid(format!(
-                "duplicate task relation {:?} -> '{}'",
-                relation.relation_type, relation.target
-            )));
-        }
-    }
-
-    for relation in relations {
-        if let Some(family) = cyclic_relation_family(relation.relation_type) {
-            let mut graph = relation_graph_for_family(family, existing_edges);
-            for candidate in relations {
-                if cyclic_relation_family(candidate.relation_type) == Some(family) {
-                    graph
-                        .entry(source_id.to_string())
-                        .or_default()
-                        .insert(candidate.target.clone());
-                }
-            }
-            if reaches(&graph, &relation.target, source_id) {
-                return Err(TaskError::Invalid(format!(
-                    "task relation {:?} from '{}' to '{}' would create a cycle",
-                    relation.relation_type, source_id, relation.target
-                )));
-            }
-        }
-    }
-
-    Ok(())
-}
-
-fn validate_target_for(relation_type: TaskRelationType, target: &str) -> Result<(), TaskError> {
-    match relation_type {
-        TaskRelationType::CoveredBy => {
-            if is_valid_orb_task_id(target) {
-                return Ok(());
-            }
-            let reference = ExternalRef::parse_key(target)?;
-            if reference.system == "github-pr"
-                && (reference.id.parse::<u64>().is_ok_and(|number| number > 0)
-                    || url::Url::parse(&reference.id).is_ok_and(|url| {
-                        let parts = url.path().trim_matches('/').split('/').collect::<Vec<_>>();
-                        url.scheme() == "https"
-                            && url.host_str() == Some("github.com")
-                            && url.username().is_empty()
-                            && url.password().is_none()
-                            && url.query().is_none()
-                            && url.fragment().is_none()
-                            && parts.len() == 4
-                            && !parts[0].is_empty()
-                            && !parts[1].is_empty()
-                            && parts[2] == "pull"
-                            && parts[3].parse::<u64>().is_ok_and(|n| n > 0)
-                    }))
-            {
-                return Ok(());
-            }
-            Err(TaskError::Invalid(
-                "covered_by target must be a task id or github-pr:<number or GitHub PR URL>".into(),
-            ))
-        }
-        TaskRelationType::Produces | TaskRelationType::Resolves => {
-            if is_valid_orb_task_id(target)
-                || is_valid_friction_id(target)
-                || is_valid_adr_id(target)
-            {
-                return Ok(());
-            }
-            Err(TaskError::Invalid(format!(
-                "relation target '{target}' must be an ORB-/F-/ADR- id"
-            )))
-        }
-        TaskRelationType::BlockedBy
-        | TaskRelationType::ChildOf
-        | TaskRelationType::SpawnedFrom
-        | TaskRelationType::RegressionFrom
-        | TaskRelationType::Supersedes
-        | TaskRelationType::RelatedTo => validate_orb_task_id(target),
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TaskEventRowV2 {
@@ -357,9 +201,39 @@ pub struct TaskEventRowV2 {
     pub operation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<super::TaskDecision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<super::TaskWriteSurface>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<String>,
 }
 
 impl TaskEventRowV2 {
+    /// Stamp `provenance` onto this event when `by` is human-attributed and the
+    /// event is not an automated drain promotion.
+    pub fn stamp_human_provenance(&mut self, provenance: Option<&super::TaskWriteProvenance>) {
+        let Some(provenance) = provenance else {
+            return;
+        };
+        if matches!(
+            self.decision,
+            Some(super::TaskDecision::DrainApproved { .. })
+        ) || !super::is_human_attributed_task_actor(&self.by)
+        {
+            return;
+        }
+        if self.surface.is_none() {
+            self.surface = provenance.surface;
+        }
+        if self.caller.is_none() {
+            self.caller = provenance
+                .caller
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(ToOwned::to_owned);
+        }
+    }
+
     pub fn validate(&self) -> Result<(), TaskError> {
         validate_schema_version(self.schema_version, "task event row")?;
         if self.event_id.trim().is_empty() {
@@ -375,6 +249,15 @@ impl TaskEventRowV2 {
         if self.event_type.trim().is_empty() {
             return Err(TaskError::Invalid(
                 "task event type must not be empty".to_string(),
+            ));
+        }
+        if self
+            .caller
+            .as_deref()
+            .is_some_and(|caller| caller.trim().is_empty())
+        {
+            return Err(TaskError::Invalid(
+                "task event caller must not be empty when present".to_string(),
             ));
         }
         Ok(())
@@ -537,6 +420,192 @@ impl TaskArtifactMetadata for crate::task::TaskArtifact {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RelationCycleFamily {
+    Blocking,
+    Hierarchy,
+}
+
+pub fn is_valid_orb_task_id(id: &str) -> bool {
+    let Some((prefix, suffix)) = id.split_once('-') else {
+        return false;
+    };
+    is_valid_task_id_prefix(prefix)
+        && !suffix.is_empty()
+        && suffix.chars().all(|character| character.is_ascii_digit())
+}
+
+/// Validate a stored task-id prefix. `ORB` remains valid for migrated machines;
+/// other artifact namespaces cannot be interpreted as tasks.
+pub fn is_valid_task_id_prefix(prefix: &str) -> bool {
+    (2..=5).contains(&prefix.len())
+        && prefix.bytes().all(|byte| byte.is_ascii_uppercase())
+        && !matches!(prefix, "ADR" | "L" | "F")
+}
+
+pub fn task_id_prefix(id: &str) -> Option<&str> {
+    is_valid_orb_task_id(id).then(|| id.split_once('-').map(|(prefix, _)| prefix))?
+}
+
+pub fn parse_task_number(id: &str) -> Option<u32> {
+    is_valid_orb_task_id(id)
+        .then(|| id.split_once('-').map(|(_, suffix)| suffix))?
+        .and_then(|suffix| suffix.parse().ok())
+}
+
+pub fn validate_orb_task_id(id: &str) -> Result<(), TaskError> {
+    if is_valid_orb_task_id(id) {
+        return Ok(());
+    }
+    Err(TaskError::Invalid(format!(
+        "task id '{id}' must match <2-5 uppercase-letter prefix>-<digits>"
+    )))
+}
+
+pub fn format_task_id(prefix: &str, value: u32) -> Result<String, TaskError> {
+    if !is_valid_task_id_prefix(prefix) {
+        return Err(TaskError::Invalid(format!(
+            "task id prefix '{prefix}' must be 2-5 uppercase ASCII letters and must not use a reserved artifact namespace"
+        )));
+    }
+    // Minted ids are zero-padded to at least five digits. Parsers accept wider ids.
+    Ok(format!("{prefix}-{value:05}"))
+}
+
+pub fn validate_task_relations_for_source(
+    source_id: &str,
+    relations: &[TaskRelation],
+    existing_edges: &[TaskRelationEdge],
+) -> Result<(), TaskError> {
+    // Existing edges are assumed acyclic; this check only rejects new edges that close a cycle.
+    validate_orb_task_id(source_id)?;
+    let mut seen = BTreeSet::new();
+    for edge in existing_edges {
+        validate_orb_task_id(&edge.source)?;
+        validate_orb_task_id(&edge.target)?;
+        if edge.source == edge.target {
+            return Err(TaskError::Invalid(format!(
+                "task relation from '{}' must not target itself",
+                edge.source
+            )));
+        }
+    }
+    for relation in relations {
+        validate_target_for(relation.relation_type, &relation.target)?;
+        if relation.regression.is_some()
+            && relation.relation_type != TaskRelationType::RegressionFrom
+        {
+            return Err(TaskError::Invalid(format!(
+                "task relation {:?} -> '{}' must not carry a `regression` classification; only regression_from accepts one",
+                relation.relation_type, relation.target
+            )));
+        }
+        if let Some(regression) = &relation.regression {
+            regression.validate_sites().map_err(TaskError::Invalid)?;
+        }
+        if relation.target == source_id {
+            return Err(TaskError::Invalid(format!(
+                "task relation from '{source_id}' must not target itself"
+            )));
+        }
+        let key = (relation.relation_type, relation.target.as_str());
+        if !seen.insert(key) {
+            return Err(TaskError::Invalid(duplicate_relation_message(
+                relation.relation_type,
+                &relation.target,
+            )));
+        }
+    }
+
+    for relation in relations {
+        if let Some(family) = cyclic_relation_family(relation.relation_type) {
+            let mut graph = relation_graph_for_family(family, existing_edges);
+            for candidate in relations {
+                if cyclic_relation_family(candidate.relation_type) == Some(family) {
+                    graph
+                        .entry(source_id.to_string())
+                        .or_default()
+                        .insert(candidate.target.clone());
+                }
+            }
+            if reaches(&graph, &relation.target, source_id) {
+                return Err(TaskError::Invalid(format!(
+                    "task relation {:?} from '{}' to '{}' would create a cycle",
+                    relation.relation_type, source_id, relation.target
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Refusal text for a repeated `(relation_type, target)` edge. A `BlockedBy`
+/// duplicate names the two creation inputs that produce that edge so callers
+/// know to supply the prerequisite once; every other type keeps the generic
+/// supply-once correction.
+fn duplicate_relation_message(relation_type: TaskRelationType, target: &str) -> String {
+    if relation_type == TaskRelationType::BlockedBy {
+        format!(
+            "duplicate task relation {relation_type:?} -> '{target}': 'dependencies' and a 'blocked_by' entry in 'relations' represent the same prerequisite edge; supply '{target}' once (remove it from one of the two fields)"
+        )
+    } else {
+        format!(
+            "duplicate task relation {relation_type:?} -> '{target}': supply each relation once"
+        )
+    }
+}
+
+fn validate_target_for(relation_type: TaskRelationType, target: &str) -> Result<(), TaskError> {
+    match relation_type {
+        TaskRelationType::CoveredBy => {
+            if is_valid_orb_task_id(target) {
+                return Ok(());
+            }
+            let reference = ExternalRef::parse_key(target)?;
+            if reference.system == "github-pr"
+                && (reference.id.parse::<u64>().is_ok_and(|number| number > 0)
+                    || url::Url::parse(&reference.id).is_ok_and(|url| {
+                        let parts = url.path().trim_matches('/').split('/').collect::<Vec<_>>();
+                        url.scheme() == "https"
+                            && url.host_str() == Some("github.com")
+                            && url.username().is_empty()
+                            && url.password().is_none()
+                            && url.query().is_none()
+                            && url.fragment().is_none()
+                            && parts.len() == 4
+                            && !parts[0].is_empty()
+                            && !parts[1].is_empty()
+                            && parts[2] == "pull"
+                            && parts[3].parse::<u64>().is_ok_and(|n| n > 0)
+                    }))
+            {
+                return Ok(());
+            }
+            Err(TaskError::Invalid(
+                "covered_by target must be a task id or github-pr:<number or GitHub PR URL>".into(),
+            ))
+        }
+        TaskRelationType::Produces | TaskRelationType::Resolves => {
+            if is_valid_orb_task_id(target)
+                || is_valid_friction_id(target)
+                || is_valid_adr_id(target)
+            {
+                return Ok(());
+            }
+            Err(TaskError::Invalid(format!(
+                "relation target '{target}' must be an ORB-/F-/ADR- id"
+            )))
+        }
+        TaskRelationType::BlockedBy
+        | TaskRelationType::ChildOf
+        | TaskRelationType::SpawnedFrom
+        | TaskRelationType::RegressionFrom
+        | TaskRelationType::Supersedes
+        | TaskRelationType::RelatedTo => validate_orb_task_id(target),
+    }
+}
+
 /// Serialize task artifact metadata for task discovery and projection surfaces (`task.show`).
 ///
 /// Emits bounded metadata only (`path`, `media_type`, `size`, `created_by`); payload content
@@ -666,12 +735,6 @@ fn validate_schema_version(schema_version: u32, label: &str) -> Result<(), TaskE
     Err(TaskError::Invalid(format!(
         "{label} schema_version must be {TASK_ARTIFACT_SCHEMA_VERSION}, got {schema_version}"
     )))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RelationCycleFamily {
-    Blocking,
-    Hierarchy,
 }
 
 fn cyclic_relation_family(relation_type: TaskRelationType) -> Option<RelationCycleFamily> {

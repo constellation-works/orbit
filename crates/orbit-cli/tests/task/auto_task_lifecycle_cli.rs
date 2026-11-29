@@ -292,14 +292,18 @@ fn auto_task_cli_delete_opt_out_restore_and_open_task_refusals_persist() {
 }
 
 fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes() {
-    use orbit_core::application::automation::consumer_key;
+    use orbit_core::app::automation::consumer_key;
 
     let fixture = Fixture::new();
     let mut trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.automation_store().unwrap();
-    let original = store.automation_state(&consumer).unwrap().unwrap();
+    let store = runtime.sqlite_store().unwrap();
+    let original = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
     assert_eq!(original.pending.len(), 0);
     assert!(original.active.is_none());
     trigger["max_wait_minutes"] = serde_json::json!(120);
@@ -320,7 +324,10 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
     );
     assert!(preview["applied"].as_array().unwrap().is_empty());
     assert_eq!(
-        store.automation_state(&consumer).unwrap(),
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap(),
         Some(original.clone())
     );
     fixture
@@ -334,7 +341,10 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
         .assert()
         .failure();
     assert_eq!(
-        store.automation_state(&consumer).unwrap(),
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap(),
         Some(original.clone())
     );
     let recovered = fixture.json(&[
@@ -350,7 +360,11 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
         recovered["applied"],
         serde_json::json!(["adopted_settings"])
     );
-    let after = store.automation_state(&consumer).unwrap().unwrap();
+    let after = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
     assert_ne!(after.epoch, original.epoch);
     assert_eq!(after.generation, original.generation + 1);
     assert_eq!(after.baseline, original.baseline);
@@ -361,7 +375,13 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
     );
     assert_eq!(reset_preview["applied"], false);
     assert_eq!(reset_preview["generation"], after.generation);
-    assert_eq!(store.automation_state(&consumer).unwrap(), Some(after));
+    assert_eq!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap(),
+        Some(after)
+    );
     let reset = operator_json(
         &fixture,
         &[
@@ -374,8 +394,17 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
         ],
     );
     assert_eq!(reset["applied"], true);
-    assert!(store.automation_state(&consumer).unwrap().is_none());
-    let records = store.automation_recoveries(&consumer, 10).unwrap();
+    assert!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .is_none()
+    );
+    let records = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
+        .unwrap();
     assert_eq!(records.len(), 2);
     assert!(
         records
@@ -406,12 +435,19 @@ fn auto_task_cli_recovery_and_reset_preview_preserve_then_audit_consumer_changes
     )
     .assert()
     .failure();
-    assert_eq!(store.automation_recoveries(&consumer, 10).unwrap().len(), 2);
+    assert_eq!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
     use chrono::Utc;
-    use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+    use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 
     let fixture = Fixture::new();
     git(
@@ -426,8 +462,12 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.automation_store().unwrap();
-    let original = store.automation_state(&consumer).unwrap().unwrap();
+    let store = runtime.sqlite_store().unwrap();
+    let original = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
 
     // The local branch remains available, but origin no longer serves it.
     move_origin_head_off_branch(&fixture);
@@ -445,7 +485,13 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
         &["auto-task", "reset", &definition.name, "--json"],
     );
     assert_eq!(preview["applied"], false);
-    assert_eq!(store.automation_state(&consumer).unwrap(), Some(original));
+    assert_eq!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap(),
+        Some(original)
+    );
 
     let reset = operator_json(
         &fixture,
@@ -459,10 +505,17 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
         ],
     );
     assert_eq!(reset["applied"], true);
-    assert!(store.automation_state(&consumer).unwrap().is_none());
     assert!(
         store
-            .automation_recoveries(&consumer, 10)
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
             .unwrap()
             .iter()
             .any(|record| record.reason == "Reset after origin branch deletion")
@@ -490,10 +543,17 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
         ],
     );
     assert_eq!(removed["consumer"]["reset"], true);
-    assert!(store.automation_state(&consumer).unwrap().is_none());
     assert!(
         store
-            .automation_recoveries(&consumer, 10)
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
             .unwrap()
             .iter()
             .any(|record| record.reason == "Delete after origin branch deletion")
@@ -506,10 +566,8 @@ fn auto_task_cli_reset_and_forced_delete_work_when_origin_branch_is_missing() {
 
 fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor() {
     use orbit_common::security::release::sha256_hex;
-    use orbit_core::application::auto_tasks::{
-        AutoTaskCursor, cursor_state_path, load_cursor_state,
-    };
-    use orbit_core::application::automation::consumer_key;
+    use orbit_core::app::auto_task::{AutoTaskCursor, cursor_state_path, cursor_store};
+    use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::AutoTaskPendingClaim;
 
     let fixture = Fixture::new();
@@ -517,8 +575,14 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let name = definition.name.as_str();
     let consumer = consumer_key(&runtime, "auto-task", name).unwrap();
-    let store = runtime.automation_store().unwrap();
-    assert!(store.automation_state(&consumer).unwrap().is_some());
+    let store = runtime.sqlite_store().unwrap();
+    assert!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .is_some()
+    );
 
     // A pin whose ref lock is held cannot be deleted, so teardown fails after
     // the consumer reset has already applied.
@@ -534,7 +598,7 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
     fs::write(&ref_lock, "").unwrap();
 
     let cursor_path = cursor_state_path(&runtime.paths().state_dir);
-    let mut cursors = load_cursor_state(&cursor_path).unwrap();
+    let mut cursors = cursor_store(&cursor_path).read().auto_task().get().unwrap();
     cursors.definitions.insert(
         name.to_string(),
         AutoTaskCursor {
@@ -576,11 +640,15 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
     .assert()
     .failure();
     assert!(
-        store.automation_state(&consumer).unwrap().is_none(),
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .is_none(),
         "the failure must come after teardown applied the consumer reset"
     );
     assert_eq!(
-        load_cursor_state(&cursor_path).unwrap(),
+        cursor_store(&cursor_path).read().auto_task().get().unwrap(),
         cursors,
         "a failed delete must leave the scheduler cursor, pending claim included"
     );
@@ -604,7 +672,10 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
         serde_json::json!([pin])
     );
     assert!(
-        !load_cursor_state(&cursor_path)
+        !cursor_store(&cursor_path)
+            .read()
+            .auto_task()
+            .get()
             .unwrap()
             .definitions
             .contains_key(name)
@@ -614,7 +685,7 @@ fn auto_task_cli_delete_failing_after_consumer_reset_keeps_definition_and_cursor
 
 fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
     use chrono::Utc;
-    use orbit_core::application::automation::consumer_key;
+    use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::automation::{
         BatchAttempt, BatchState, CoverageBatch, CoverageClass,
     };
@@ -625,7 +696,7 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let name = definition.name.as_str();
     let consumer = consumer_key(&runtime, "auto-task", name).unwrap();
-    let store = runtime.automation_store().unwrap();
+    let store = runtime.sqlite_store().unwrap();
 
     // Name a tool the registry does not hold. The definition write is refused
     // by the edit path, so the file is changed directly, as an operator would
@@ -642,7 +713,11 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
     // real batch needs observed commits, so the consumer row is written
     // directly, as the tick fixtures do.
     let fail_active_batch = |batch_id: &str| {
-        let mut state = store.automation_state(&consumer).unwrap().unwrap();
+        let mut state = store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .unwrap();
         state.active = Some(BatchAttempt {
             batch: CoverageBatch {
                 schema_version: 1,
@@ -680,7 +755,7 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
                         "UPDATE automation_consumers SET state_json=?1 WHERE consumer=?2",
                         [raw.as_str(), consumer.as_str()],
                     )
-                    .map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                    .map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
                 Ok(())
             })
             .unwrap();
@@ -695,7 +770,10 @@ fn auto_task_waive_batch_reports_an_unregistered_required_tool_as_a_warning() {
                 .is_some_and(|text| text.contains(UNREGISTERED))),
             "{warnings:?}"
         );
-        let waivers = store.automation_waivers(&consumer, 100).unwrap();
+        let waivers = store
+            .read()
+            .and_then(|snapshot| snapshot.automation().waivers(&consumer, 100))
+            .unwrap();
         assert!(
             waivers.iter().any(|waiver| waiver.batch_id == batch_id),
             "the waiver is recorded even though the command reports a warning"
@@ -855,13 +933,13 @@ pub(crate) fn baselined_delivery_consumer(
     fixture: &Fixture,
     trigger: &serde_json::Value,
 ) -> (
-    orbit_core::OrbitRuntime,
+    orbit_core::runtime::OrbitRuntime,
     orbit_types::workflow::AutoTaskDefinition,
 ) {
     use chrono::Utc;
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-    use orbit_core::ActorIdentity;
-    use orbit_core::application::automation::evaluate_auto_task;
+    use orbit_core::app::automation::evaluate_auto_task;
+    use orbit_core::runtime::context::ActorIdentity;
 
     git(fixture, &["checkout", "-b", "fixture-delivery"]);
     fs::write(fixture.repo.join("fixture.txt"), "baseline\n").unwrap();
@@ -889,13 +967,14 @@ pub(crate) fn baselined_delivery_consumer(
         .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
     assert!(roots.shared_root.starts_with(fixture._temp.path()));
-    let runtime = RegisteredRuntimeFactory::open_resolved_roots(roots)
+    let runtime = orbit_cmd::test_support::open_resolved_roots(roots)
+        .map(orbit_core::composition::Opening::into_runtime)
         .unwrap()
         .with_actor(ActorIdentity::human("fixture"));
-    let definition = runtime
-        .auto_task_show("fixture-delivery-consumer")
-        .unwrap()
-        .unwrap();
+    let definition =
+        orbit_core::app::auto_task::auto_task_show(&runtime, "fixture-delivery-consumer")
+            .unwrap()
+            .unwrap();
     // A configured origin is observed by fetching it. Publish the branch first
     // so the baseline is that remote head rather than a fetch failure.
     publish_origin_if_configured(fixture);
@@ -961,7 +1040,7 @@ fn move_origin_head_off_branch(fixture: &Fixture) {
 
 #[test]
 fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
-    use orbit_core::application::automation::{consumer_key, stalled_consumers};
+    use orbit_core::app::automation::{consumer_key, stalled_consumers};
     use orbit_types::workflow::automation::recovery::AutomationStall;
 
     // Runtime writes, as well as CLI writes, belong in an isolated child.
@@ -973,14 +1052,13 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
         orbit_common::test_env::clear_inherited_authority(|name| {
             command.env_remove(name);
         });
-        let output = command
+        command
             .args(["--exact", TEST, "--nocapture"])
             .env(CHILD, TEST)
             .env("HOME", home.path())
             .env("USERPROFILE", home.path())
-            .current_dir(home.path())
-            .output()
-            .unwrap();
+            .current_dir(home.path());
+        let output = orbit_common::test_env::run_child_test(&mut command, TEST, home.path());
         orbit_common::test_env::assert_child_test_passed(
             TEST,
             output.status,
@@ -994,8 +1072,12 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":0});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.automation_store().unwrap();
-    let baseline = store.automation_state(&consumer).unwrap().unwrap();
+    let store = runtime.sqlite_store().unwrap();
+    let baseline = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
     let doctor_row = || {
         let output = fixture.command(&["doctor", "--json"]).output().unwrap();
         let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -1011,7 +1093,13 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
     for index in 0..200 {
         let mut healthy = baseline.clone();
         healthy.consumer = consumer_key(&runtime, "auto-task", &format!("aaa-{index:03}")).unwrap();
-        assert!(store.automation_initialize(&healthy).unwrap());
+        assert!(
+            store
+                .write(
+                    |tx| orbit_core::test_support::automation_checkpoint::initialize(tx, &healthy)
+                )
+                .unwrap()
+        );
     }
     assert!(stalled_consumers(&runtime).unwrap().is_empty());
     assert_eq!(doctor_row()["status"], "ok");
@@ -1026,7 +1114,13 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
         divergence: None,
         crew_hold: None,
     });
-    assert!(store.automation_stall(&baseline, &stalled).unwrap());
+    assert!(
+        store
+            .write(|tx| orbit_core::test_support::automation_checkpoint::stall(
+                tx, &baseline, &stalled
+            ))
+            .unwrap()
+    );
     let listed = stalled_consumers(&runtime).unwrap();
     assert_eq!(
         listed.len(),
@@ -1060,7 +1154,7 @@ fn doctor_scans_all_consumer_pages_and_warns_on_a_later_read_failure() {
 /// reported it. Its task being terminal is what makes it not executing.
 fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
     use chrono::Utc;
-    use orbit_core::application::automation::consumer_key;
+    use orbit_core::app::automation::consumer_key;
     use orbit_types::workflow::automation::{
         BatchAttempt, BatchState, CoverageBatch, SourceRevision,
     };
@@ -1069,8 +1163,12 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
     let trigger = serde_json::json!({"branch":"fixture-delivery","threshold":1,"max_wait_minutes":60,"coverage":"landed_code_review_v1","max_items":20,"retries":1});
     let (runtime, definition) = baselined_delivery_consumer(&fixture, &trigger);
     let consumer = consumer_key(&runtime, "auto-task", &definition.name).unwrap();
-    let store = runtime.automation_store().unwrap();
-    let baselined = store.automation_state(&consumer).unwrap().unwrap();
+    let store = runtime.sqlite_store().unwrap();
+    let baselined = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
 
     // One landed commit, frozen into a batch and admitted to a review task.
     fs::write(fixture.repo.join("fixture.txt"), "landed\n").unwrap();
@@ -1126,7 +1224,11 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
     });
     assert!(
         store
-            .automation_commit(&baselined, &admitted, None)
+            .write(
+                |tx| orbit_core::test_support::automation_checkpoint::commit_state(
+                    tx, &baselined, &admitted, None
+                )
+            )
             .unwrap()
     );
 
@@ -1191,15 +1293,29 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         ],
     );
     assert_eq!(reset["applied"], true);
-    assert!(store.automation_state(&consumer).unwrap().is_none());
+    assert!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .is_none()
+    );
 
     // Recreate the closed action's checkpoint, then deterministically admit a
     // live replacement after Core's liveness probe and before reset applies.
     // This exercises the public runtime boundary including real retained refs.
-    assert!(store.automation_initialize(&baselined).unwrap());
     assert!(
         store
-            .automation_commit(&baselined, &admitted, None)
+            .write(|tx| orbit_core::test_support::automation_checkpoint::initialize(tx, &baselined))
+            .unwrap()
+    );
+    assert!(
+        store
+            .write(
+                |tx| orbit_core::test_support::automation_checkpoint::commit_state(
+                    tx, &baselined, &admitted, None
+                )
+            )
             .unwrap()
     );
     let live = fixture.json(&[
@@ -1225,7 +1341,10 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
     );
     git(&fixture, &["update-ref", &pin, "HEAD"]);
     let pinned = git(&fixture, &["rev-parse", &pin]);
-    let history = store.automation_recoveries(&consumer, 10).unwrap();
+    let history = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
+        .unwrap();
     let request = orbit_types::workflow::automation::recovery::ResetRequest {
         reason: "discard the closed review's debt".into(),
         force: false,
@@ -1235,10 +1354,20 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
             let store = store.clone();
             let previous = admitted.clone();
             let next = replacement.clone();
-            move || assert!(store.automation_commit(&previous, &next, None).unwrap())
+            move || {
+                assert!(
+                    store
+                        .write(
+                            |tx| orbit_core::test_support::automation_checkpoint::commit_state(
+                                tx, &previous, &next, None
+                            )
+                        )
+                        .unwrap()
+                )
+            }
         },
         || {
-            orbit_core::application::automation::reset_auto_task(
+            orbit_core::app::automation::reset_auto_task(
                 &runtime,
                 &definition,
                 &request,
@@ -1252,10 +1381,19 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         "{error}"
     );
     assert_eq!(
-        store.automation_state(&consumer).unwrap(),
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap(),
         Some(replacement)
     );
-    assert_eq!(store.automation_recoveries(&consumer, 10).unwrap(), history);
+    assert_eq!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
+            .unwrap(),
+        history
+    );
     assert_eq!(git(&fixture, &["rev-parse", &pin]), pinned);
 
     let preview = operator_json(
@@ -1281,9 +1419,19 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
         ],
     );
     assert_eq!(forced["applied"], true);
-    assert!(store.automation_state(&consumer).unwrap().is_none());
+    assert!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().state(&consumer))
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
-        store.automation_recoveries(&consumer, 10).unwrap().len(),
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
+            .unwrap()
+            .len(),
         history.len() + 1
     );
     assert!(git(&fixture, &["for-each-ref", "--format=%(refname)", &pin]).is_empty());
@@ -1295,11 +1443,14 @@ fn auto_task_cli_reset_recover_and_doctor_treat_a_closed_action_as_settled() {
 #[test]
 fn seeded_auto_task_defaults_are_inert_portable_and_name_only_callable_tools() {
     let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let repo = temp.path().join("repo");
+    let root = temp.path().join("state");
     let fixture = Fixture {
-        home: temp.path().join("home"),
-        repo: temp.path().join("repo"),
-        root: temp.path().join("state"),
         _temp: temp,
+        home,
+        repo,
+        root,
     };
     fs::create_dir_all(&fixture.home).unwrap();
     fs::create_dir_all(&fixture.repo).unwrap();

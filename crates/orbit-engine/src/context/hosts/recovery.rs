@@ -1,8 +1,12 @@
 //! Step and final recovery requests, admission, and decisions.
 
+/// Schema version of the decision file a `step_failure_recovery` invocation
+/// writes into its [`StepRecoveryDecisionSlot`].
+pub const STEP_RECOVERY_DECISION_SCHEMA_VERSION: u32 = 1;
+
 /// Whether a step-recovery hook may dispatch [ORB-11332].
 ///
-/// The test-only `NullRuntimeHost` default answers `Allowed`. `Reserved` admits the attempt
+/// The test fixture default answers `Allowed`. `Reserved` admits the attempt
 /// under its `episode`, and `Denied` carries the reason recovery must not run.
 /// The original step error stays authoritative either way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,10 +26,6 @@ pub struct RebaseRecoveryAttemptScope {
     pub head_sha_before: String,
     pub target_base_sha: String,
 }
-
-/// Schema version of the decision file a `step_failure_recovery` invocation
-/// writes into its [`StepRecoveryDecisionSlot`].
-pub const STEP_RECOVERY_DECISION_SCHEMA_VERSION: u32 = 1;
 
 /// The one `step_failure_recovery` invocation a decision slot is allocated
 /// for: its run, failed step, failed attempt and assigned worktree.
@@ -133,36 +133,6 @@ pub struct PublishedCompletionObservation {
     pub policy_change: Option<String>,
 }
 
-/// Choose the observation admission from evidence the caller has already read.
-///
-/// A stopped run with an unchanged candidate, validation and policy is
-/// requeued. That is not a policy change and it does not grant a merge.
-/// A process-owned run, including a retry descendant, retries once in the
-/// worker. A changed candidate, changed validation, or a foreign live owner
-/// is refused. A policy change keeps the current-policy requeue.
-pub fn admit_published_completion_observation(
-    facts: PublishedCompletionObservation,
-) -> Result<CompletionObservationAdmission, &'static str> {
-    if !facts.candidate_unchanged {
-        return Err("completion candidate or checkout changed");
-    }
-    if !facts.validation_unchanged {
-        return Err("native validation candidate or effective policy changed");
-    }
-    if let Some(reason) = facts.policy_change {
-        return Ok(CompletionObservationAdmission::PolicyChanged { reason });
-    }
-    match facts.liveness {
-        CompletionOwnerLiveness::ProcessOwned => Ok(CompletionObservationAdmission::Retry),
-        CompletionOwnerLiveness::Stopped => Ok(CompletionObservationAdmission::Stopped {
-            reason: "the published candidate, policy and validation are unchanged".to_string(),
-        }),
-        CompletionOwnerLiveness::ForeignLive => {
-            Err("completion no longer belongs to this active owner")
-        }
-    }
-}
-
 /// Host authentication of a published completion after a transient read failure.
 /// Candidate, validation and captured review evidence must be checked before
 /// returning an admitted variant. Refused evidence remains an error.
@@ -233,6 +203,11 @@ pub struct FinalRecoveryApplication {
     /// transient infrastructure. The decision is then an `escalate` the host
     /// records as an infra block that a passing probe requeues.
     pub infrastructure: Option<orbit_types::workflow::TransientInfrastructure>,
+    /// Set when the failed step was a read-only completion observation of a
+    /// published candidate. A park the host applies for it ends the run
+    /// `held` as `delivery_forge_observation_unavailable`, not `failed`, so
+    /// the host must not offer a requeue that refuses a held source.
+    pub completion_observation: bool,
 }
 
 /// [ORB-13907] What applying a final-recovery decision did.
@@ -277,4 +252,34 @@ pub enum PrAutoFixAdmission {
     /// No repair may run here, for this reason: no usable crew, or a host
     /// that does not own the task's record.
     Refused(String),
+}
+
+/// Choose the observation admission from evidence the caller has already read.
+///
+/// A stopped run with an unchanged candidate, validation and policy is
+/// requeued. That is not a policy change and it does not grant a merge.
+/// A process-owned run, including a retry descendant, retries once in the
+/// worker. A changed candidate, changed validation, or a foreign live owner
+/// is refused. A policy change keeps the current-policy requeue.
+pub fn admit_published_completion_observation(
+    facts: PublishedCompletionObservation,
+) -> Result<CompletionObservationAdmission, &'static str> {
+    if !facts.candidate_unchanged {
+        return Err("completion candidate or checkout changed");
+    }
+    if !facts.validation_unchanged {
+        return Err("native validation candidate or effective policy changed");
+    }
+    if let Some(reason) = facts.policy_change {
+        return Ok(CompletionObservationAdmission::PolicyChanged { reason });
+    }
+    match facts.liveness {
+        CompletionOwnerLiveness::ProcessOwned => Ok(CompletionObservationAdmission::Retry),
+        CompletionOwnerLiveness::Stopped => Ok(CompletionObservationAdmission::Stopped {
+            reason: "the published candidate, policy and validation are unchanged".to_string(),
+        }),
+        CompletionOwnerLiveness::ForeignLive => {
+            Err("completion no longer belongs to this active owner")
+        }
+    }
 }

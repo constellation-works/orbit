@@ -31,34 +31,36 @@ impl Tool for OrbitCommandExecTool {
                 description: "Command argv array (no shell).".to_string(),
                 param_type: "string_list".to_string(),
                 required: true,
+                enum_values: Vec::new(),
             },
             ToolParam {
                 name: "working_directory".to_string(),
                 description: "Absolute cwd inside workspace or worktree.".to_string(),
                 param_type: "string".to_string(),
                 required: true,
+                enum_values: Vec::new(),
             },
             ToolParam {
                 name: "timeout_ms".to_string(),
                 description: "Deadline ms (default 120000, max 600000).".to_string(),
                 param_type: "u64".to_string(),
                 required: false,
+                enum_values: Vec::new(),
             },
             ToolParam {
                 name: "claim_token".to_string(),
                 description: "Claim token if another operator holds one.".to_string(),
                 param_type: "string".to_string(),
                 required: false,
+                enum_values: Vec::new(),
             },
         ];
         ToolSchema {
             name: "orbit.command.exec".to_string(),
             description:
                 "Execute a command as an explicit argv array in an explicit working directory \
-                 and return its stdout, stderr, and exit status, within a deadline. Requires operator capability \
-                 and the workspace claim; withheld from managed runs. The child receives an \
-                 allowlisted environment: baseline process context, git author and committer \
-                 identity, and Orbit's execution envelope."
+                 within a deadline. Authority and environment: the orbit skill's \
+                 tool-surface-capability-map.md reference, row `Host commands`."
                     .to_string(),
             parameters,
             builtin: true,

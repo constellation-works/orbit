@@ -13,6 +13,7 @@ use super::*;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, GhTaskPrForge, PullRequestBlockers, TaskPrForge,
 };
+use orbit_engine::RunLifecycle;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -25,21 +26,28 @@ impl TaskPrForge for ChecksForge {
     fn open_pull_requests(
         &self,
         _: &Path,
-    ) -> Result<Vec<ForgePullRequest>, orbit_core::OrbitError> {
+    ) -> Result<Vec<ForgePullRequest>, orbit_common::OrbitError> {
         Ok(vec![self.0.lock().unwrap().pull.clone()])
     }
     fn pull_request_blockers(
         &self,
         _: &Path,
         number: u64,
-    ) -> Result<Option<PullRequestBlockers>, orbit_core::OrbitError> {
+    ) -> Result<Option<PullRequestBlockers>, orbit_common::OrbitError> {
         let blockers = self.0.lock().unwrap().clone();
         Ok((blockers.pull.number == number).then_some(blockers))
     }
-    fn authenticated_login(&self, _: &Path) -> Result<String, orbit_core::OrbitError> {
+
+    fn authenticated_login(&self, _: &Path) -> Result<String, orbit_common::OrbitError> {
         Ok("orbit-bot".into())
     }
-    fn close_pull_request(&self, _: &Path, _: u64, _: &str) -> Result<(), orbit_core::OrbitError> {
+
+    fn close_pull_request(
+        &self,
+        _: &Path,
+        _: u64,
+        _: &str,
+    ) -> Result<(), orbit_common::OrbitError> {
         Ok(())
     }
 }
@@ -52,6 +60,11 @@ impl ChecksForge {
         blockers.failed_required_checks = names(failed);
         blockers.pending_required_checks = names(pending);
         blockers.passed_required_checks = names(passed);
+    }
+
+    /// Report the pull request as conflicting (or not) with its base.
+    pub(super) fn set_conflicting(&self, conflicting: bool) {
+        self.0.lock().unwrap().conflicting = conflicting;
     }
 }
 
@@ -168,7 +181,7 @@ fn escalated_publication_requeue_refuses_unreadable_required_flags() {
     std::fs::write(
         f._root.path().join("bin/gh"),
         format!(
-            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'pr view 17') cat '{}' ;;\n'api graphql '*) cat '{}' ;;\n'api user '*) echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'pr view 17') cat '{}' ;;\n'api graphql '*) cat '{}' ;;\n'api user '*) echo orbit-bot ;;\n'api repos/'*) echo '[]' ;;\n*) exit 99 ;;\nesac\n",
             f.answer.display(),
             rollup.display()
         ),
@@ -177,9 +190,10 @@ fn escalated_publication_requeue_refuses_unreadable_required_flags() {
     f.runtime = f
         .runtime
         .clone()
-        .with_task_pr_forge(Arc::new(GhTaskPrForge));
+        .with_task_pr_forge(Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())));
     let answer = json!({"data":{"repository":{"pullRequest":{
         "number":17, "state":"OPEN", "headRefName":f.branch, "headRefOid":f.head,
+        "baseRefName":"main", "baseRef":{"branchProtectionRule":null},
         "author":{"login":"orbit-bot"}, "body":format!("Delivers {}.", f.task),
         "mergeable":"MERGEABLE", "commits":{"nodes":[{"commit":{
             "oid":f.head, "statusCheckRollup":{"contexts":{
@@ -206,7 +220,9 @@ fn escalated_publication_requeue_refuses_unreadable_required_flags() {
             }
             std::fs::write(&rollup, malformed.to_string()).unwrap();
             assert!(
-                GhTaskPrForge.pull_request_blockers(&f.repo, 17).is_err(),
+                GhTaskPrForge::new(&orbit_common::Env::capture())
+                    .pull_request_blockers(&f.repo, 17)
+                    .is_err(),
                 "{case}: unreadable rollup was classified as readable"
             );
             let error = refused(&f, false, &case);
@@ -228,7 +244,7 @@ fn escalated_publication_requeue_refuses_unreadable_required_flags() {
             check["conclusion"] = json!("SUCCESS");
         }
         std::fs::write(&rollup, valid.to_string()).unwrap();
-        let blockers = GhTaskPrForge
+        let blockers = GhTaskPrForge::new(&orbit_common::Env::capture())
             .pull_request_blockers(&f.repo, 17)
             .unwrap()
             .unwrap();
@@ -354,7 +370,7 @@ fn escalated_publication_requeue_refuses_a_changed_specification_and_terminal_ta
     for terminal in [TaskStatus::Done, TaskStatus::Rejected, TaskStatus::Archived] {
         let (mut f, _, _) = escalated_completion_fixture();
         green_forge(&mut f);
-        f.runtime
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -422,7 +438,7 @@ fn record_pr_auto_fix_attempt(f: &Fixture) {
         crew_source: "default".into(),
     })
     .unwrap();
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -435,6 +451,8 @@ fn record_pr_auto_fix_attempt(f: &Fixture) {
                     to_status: None,
                     operation_id: None,
                     decision: None,
+                    surface: None,
+                    caller: None,
                 }],
                 ..Default::default()
             },
@@ -545,7 +563,7 @@ fn succeeded_review_publication_is_requeued_preserving_repair_budget() {
     record_pr_auto_fix_attempt(&f);
     let forge = green_forge(&mut f);
 
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -609,7 +627,7 @@ fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication
         f.source.state = JobRunState::Success;
         published_owner::save_run(&f, &f.source);
         green_forge(&mut f);
-        f.runtime
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -724,7 +742,7 @@ fn repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_ch
     f.runtime = f
         .runtime
         .clone()
-        .with_task_pr_forge(Arc::new(GhTaskPrForge));
+        .with_task_pr_forge(Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())));
 
     let rollup_graphql = |rule: Value, nodes: Value| {
         json!({"data":{"repository":{"pullRequest":{
@@ -750,7 +768,7 @@ fn repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_ch
     .unwrap();
     std::fs::write(&rules, "[]").unwrap();
     assert_eq!(
-        GhTaskPrForge
+        GhTaskPrForge::new(&orbit_common::Env::capture())
             .pull_request_blockers(&f.repo, 17)
             .unwrap()
             .unwrap()
@@ -768,7 +786,7 @@ fn repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_ch
     )
     .unwrap();
     assert_eq!(
-        GhTaskPrForge
+        GhTaskPrForge::new(&orbit_common::Env::capture())
             .pull_request_blockers(&f.repo, 17)
             .unwrap()
             .unwrap()
@@ -780,7 +798,7 @@ fn repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_ch
 
     // Neither classic branch protection nor rulesets require checks -> allowed.
     std::fs::write(&rules, "[]").unwrap();
-    let blockers = GhTaskPrForge
+    let blockers = GhTaskPrForge::new(&orbit_common::Env::capture())
         .pull_request_blockers(&f.repo, 17)
         .unwrap()
         .unwrap();
@@ -809,7 +827,7 @@ fn partially_reported_required_checks_refuse_requeue_until_every_check_passes() 
     f.runtime = f
         .runtime
         .clone()
-        .with_task_pr_forge(Arc::new(GhTaskPrForge));
+        .with_task_pr_forge(Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())));
     let node = |name: &str| {
         json!({"__typename":"CheckRun", "name":name, "status":"COMPLETED",
             "conclusion":"SUCCESS", "isRequired":true})
@@ -833,7 +851,7 @@ fn partially_reported_required_checks_refuse_requeue_until_every_check_passes() 
     let classic = json!({"requiredStatusChecks":[{"context":"Build"},{"context":"Test"}]});
     std::fs::write(&rules, "[]").unwrap();
     std::fs::write(&graphql, graphql_with(classic.clone(), vec![node("Build")])).unwrap();
-    let blockers = GhTaskPrForge
+    let blockers = GhTaskPrForge::new(&orbit_common::Env::capture())
         .pull_request_blockers(&f.repo, 17)
         .unwrap()
         .unwrap();
@@ -857,7 +875,7 @@ fn partially_reported_required_checks_refuse_requeue_until_every_check_passes() 
         graphql_with(classic, vec![node("Build"), node("Test")]),
     )
     .unwrap();
-    let blockers = GhTaskPrForge
+    let blockers = GhTaskPrForge::new(&orbit_common::Env::capture())
         .pull_request_blockers(&f.repo, 17)
         .unwrap()
         .unwrap();
@@ -886,17 +904,447 @@ fn partially_reported_required_checks_refuse_requeue_until_every_check_passes() 
     assert_eq!(answer["status"], "backlog", "{answer}");
 }
 
+/// Ruleset requirements layer on top of classic branch protection, so a
+/// passing classic check cannot make a partially reported published head green.
+fn layered_classic_and_ruleset_checks_refuse_requeue_until_every_check_passes() {
+    let (mut f, _, _) = escalated_completion_fixture();
+    let graphql = f._root.path().join("graphql.json");
+    let rules = f._root.path().join("rules.json");
+    std::fs::write(
+        f._root.path().join("bin/gh"),
+        format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n'pr view') cat '{}' ;;\n'api graphql') cat '{}' ;;\n'api repos/'*) cat '{}' ;;\n'api user') echo orbit-bot ;;\n*) exit 99 ;;\nesac\n",
+            f.answer.display(),
+            graphql.display(),
+            rules.display(),
+        ),
+    )
+    .unwrap();
+    f.runtime = f
+        .runtime
+        .clone()
+        .with_task_pr_forge(Arc::new(GhTaskPrForge::new(&orbit_common::Env::capture())));
+    let node = |name: &str| {
+        json!({"__typename":"CheckRun", "name":name, "status":"COMPLETED",
+            "conclusion":"SUCCESS", "isRequired":true})
+    };
+    let graphql_with = |nodes: Vec<Value>| {
+        json!({"data":{"repository":{"pullRequest":{
+            "number":17, "state":"OPEN", "headRefName":f.branch, "headRefOid":f.head,
+            "baseRefName":"main", "isDraft":false,
+            "baseRef":{"branchProtectionRule":{"requiredStatusChecks":[{"context":"Build"}] }},
+            "author":{"login":"orbit-bot"}, "body":format!("Delivers {}.", f.task),
+            "mergeable":"MERGEABLE", "commits":{"nodes":[{"commit":{
+                "oid":f.head, "statusCheckRollup":{"contexts":{
+                    "pageInfo":{"hasNextPage":false}, "nodes":nodes
+                }}
+            }}]}
+        }}}})
+        .to_string()
+    };
+    // A failed ruleset read must not let the passing classic check stand
+    // for the complete policy. The missing rules file makes the gh stub fail.
+    std::fs::write(&graphql, graphql_with(vec![node("Build")])).unwrap();
+    let blockers = GhTaskPrForge::new(&orbit_common::Env::capture())
+        .pull_request_blockers(&f.repo, 17)
+        .unwrap()
+        .unwrap();
+    assert_eq!(blockers.passed_required_checks, vec!["Build"]);
+    assert_eq!(blockers.requires_status_checks, None);
+    let error = refused(&f, false, "unreadable ruleset");
+    assert!(error.contains("policy is unreadable"), "{error}");
+
+    std::fs::write(
+        &rules,
+        json!([{"type":"required_status_checks","parameters":{"required_status_checks":[
+            {"context":"Test"}]}}])
+        .to_string(),
+    )
+    .unwrap();
+
+    // The recorded head reports only classic Build; the layered ruleset Test
+    // remains unreported and blocks requeue without preserving the candidate.
+    std::fs::write(&graphql, graphql_with(vec![node("Build")])).unwrap();
+    let blockers = GhTaskPrForge::new(&orbit_common::Env::capture())
+        .pull_request_blockers(&f.repo, 17)
+        .unwrap()
+        .unwrap();
+    assert_eq!(blockers.passed_required_checks, vec!["Build"]);
+    assert_eq!(blockers.unreported_required_checks, vec!["Test"]);
+    let error = refused(&f, false, "layered partial");
+    assert!(error.contains("Test"), "{error}");
+    assert_eq!(
+        f.runtime.get_task(&f.task).unwrap().status,
+        TaskStatus::Blocked
+    );
+    assert!(
+        f.runtime
+            .get_task_history(&f.task)
+            .unwrap()
+            .iter()
+            .all(|entry| entry.event != "published_owner_requeued"),
+        "a refused layered requeue preserves nothing"
+    );
+
+    // The same head is eligible once both policy sources' checks pass.
+    std::fs::write(&graphql, graphql_with(vec![node("Build"), node("Test")])).unwrap();
+    let blockers = GhTaskPrForge::new(&orbit_common::Env::capture())
+        .pull_request_blockers(&f.repo, 17)
+        .unwrap()
+        .unwrap();
+    assert!(blockers.unreported_required_checks.is_empty());
+    let answer = requeue(&f, false).unwrap();
+    assert_eq!(answer["status"], "backlog", "{answer}");
+    assert_eq!(answer["resumes"]["pull_request"], "17", "{answer}");
+    assert_eq!(
+        f.runtime
+            .get_task_history(&f.task)
+            .unwrap()
+            .iter()
+            .filter(|entry| entry.event == "published_owner_requeued")
+            .count(),
+        1,
+        "the eligible requeue records candidate preservation"
+    );
+}
+
+/// Conflicting pipeline publications guide to a source-repair route that the
+/// source run's state, task status, and rework policy actually admit, or
+/// explain why source repair is unavailable and name the discard exit.
+fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
+    let set_review = |fixture: &Fixture| {
+        orbit_core::test_support::EngineHost::new(&fixture.runtime)
+            .apply_task_automation_update(
+                &fixture.task,
+                TaskAutomationUpdate {
+                    status: Some(TaskStatus::Review),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    let set_terminal_without_receipt = |fixture: &mut Fixture, state_kind: JobRunState| {
+        let mut run_state = fixture
+            .runtime
+            .read_run_state(&fixture.source.run_id)
+            .unwrap()
+            .unwrap();
+        run_state.failure_activity_checkpoint = None;
+        fixture
+            .runtime
+            .write_run_state(&fixture.source.run_id, &run_state)
+            .unwrap();
+        fixture.source.state = state_kind;
+        published_owner::save_run(fixture, &fixture.source);
+    };
+
+    // 1. Conflicting Success in Review -> inspect + submit WITH unmet_acceptance and policy_digest.
+    {
+        let (mut fixture, _, _) = escalated_completion_fixture();
+        set_terminal_without_receipt(&mut fixture, JobRunState::Success);
+        set_review(&fixture);
+        let forge = green_forge(&mut fixture);
+        forge.set_conflicting(true);
+
+        let error = super::handoff_requeue::plain_backlog(&fixture, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("conflicts with its base")
+                && error.contains("explicit source repair")
+                && error.contains(&fixture.source.run_id)
+                && error.contains("`orbit.run` action `resume`")
+                && error.contains("`unmet_acceptance`")
+                && error.contains("`policy_digest`")
+                && error.contains("--discard-candidate"),
+            "unexpected Success/Review conflict refusal: {error}"
+        );
+        assert!(
+            !error.contains("unset"),
+            "Success/Review must not tell operator to leave rework fields unset: {error}"
+        );
+        assert!(
+            !error.contains("orbit task requeue"),
+            "Review refusal must not suggest blocked-only requeue: {error}"
+        );
+        let reader = orbit_common::source_repair_reader_text(&error).unwrap();
+        assert!(
+            reader.line.contains("unmet_acceptance and policy_digest"),
+            "reader line must name rework fields: {}",
+            reader.line
+        );
+
+        let inspected = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
+            .unwrap();
+        let digest = inspected["policy_digest"]
+            .as_str()
+            .expect("Success inspect returns policy_digest")
+            .to_string();
+        assert!(!digest.is_empty());
+
+        let missing_rework = fixture.submit(inspected["binding"].clone());
+        let submit_err = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", missing_rework)
+            .unwrap_err()
+            .to_string();
+        assert!(submit_err.contains("unmet_acceptance"), "{submit_err}");
+
+        let mut with_rework = fixture.submit(inspected["binding"].clone());
+        with_rework["source_repair"]["diagnosis"] =
+            json!("Rebase the published branch onto main to resolve the conflict.");
+        with_rework["source_repair"]["unmet_acceptance"] =
+            json!("PR #17 conflicts with base main on the published head.");
+        with_rework["source_repair"]["policy_digest"] = json!(digest);
+        let admitted = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", with_rework)
+            .unwrap();
+        assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
+        assert_eq!(
+            fixture.runtime.get_task(&fixture.task).unwrap().status,
+            TaskStatus::InProgress
+        );
+    }
+
+    // 2. Conflicting Success in Blocked -> source repair unavailable; discard is the route.
+    {
+        let (mut fixture, _, _) = escalated_completion_fixture();
+        set_terminal_without_receipt(&mut fixture, JobRunState::Success);
+        let forge = green_forge(&mut fixture);
+        forge.set_conflicting(true);
+
+        for entry_error in [
+            refused(&fixture, false, "Success/Blocked requeue"),
+            super::handoff_requeue::plain_backlog(&fixture, false)
+                .unwrap_err()
+                .to_string(),
+        ] {
+            assert!(
+                entry_error.contains("conflicts with its base")
+                    && entry_error.contains("is unavailable")
+                    && entry_error.contains("--discard-candidate"),
+                "unexpected Success/Blocked refusal: {entry_error}"
+            );
+            assert!(
+                !entry_error.contains("action `inspect`"),
+                "Success/Blocked must not instruct unavailable inspect/submit: {entry_error}"
+            );
+            let reader = orbit_common::source_repair_reader_text(&entry_error).unwrap();
+            assert!(
+                reader.line.contains("unavailable") && reader.line.contains("discard"),
+                "reader line must explain unavailability and discard: {}",
+                reader.line
+            );
+        }
+
+        let inspect_err = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            inspect_err.contains("task status does not allow source repair"),
+            "{inspect_err}"
+        );
+        let discarded = requeue(&fixture, true).unwrap();
+        assert_eq!(discarded["status"], "backlog");
+    }
+
+    // 3. Conflicting Cancelled in Review -> field-free inspect + submit.
+    {
+        let (mut fixture, _, _) = escalated_completion_fixture();
+        set_terminal_without_receipt(&mut fixture, JobRunState::Cancelled);
+        set_review(&fixture);
+        let forge = green_forge(&mut fixture);
+        forge.set_conflicting(true);
+
+        let error = super::handoff_requeue::plain_backlog(&fixture, false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("conflicts with its base")
+                && error.contains("leaving `unmet_acceptance` and `policy_digest` unset")
+                && error.contains("--discard-candidate"),
+            "unexpected Cancelled/Review conflict refusal: {error}"
+        );
+        assert!(
+            !error.contains("orbit task requeue"),
+            "Review refusal must not suggest blocked-only requeue: {error}"
+        );
+
+        let inspected = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
+            .unwrap();
+        assert!(inspected["policy_digest"].is_null(), "{inspected}");
+        let admitted = fixture
+            .runtime
+            .run_tool_as_human(
+                "orbit.workflow.run.resume",
+                fixture.submit(inspected["binding"].clone()),
+            )
+            .unwrap();
+        assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
+        assert_eq!(
+            fixture.runtime.get_task(&fixture.task).unwrap().status,
+            TaskStatus::InProgress
+        );
+    }
+
+    // 4. Conflicting Cancelled in Blocked -> source repair unavailable; discard is the route.
+    {
+        let (mut fixture, _, _) = escalated_completion_fixture();
+        set_terminal_without_receipt(&mut fixture, JobRunState::Cancelled);
+        let forge = green_forge(&mut fixture);
+        forge.set_conflicting(true);
+
+        let error = refused(&fixture, false, "Cancelled/Blocked requeue");
+        assert!(
+            error.contains("conflicts with its base")
+                && error.contains("is unavailable")
+                && error.contains("--discard-candidate"),
+            "unexpected Cancelled/Blocked refusal: {error}"
+        );
+        assert!(
+            !error.contains("action `inspect`"),
+            "Cancelled/Blocked must not instruct unavailable inspect/submit: {error}"
+        );
+        let inspect_err = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            inspect_err.contains("task status does not allow source repair"),
+            "{inspect_err}"
+        );
+    }
+
+    // 5. Conflicting kept-inline Failed in Blocked -> inspect + submit WITH rework fields.
+    {
+        let (mut fixture, _, _) = escalated_completion_fixture();
+        let forge = green_forge(&mut fixture);
+        forge.set_conflicting(true);
+
+        let error = refused(&fixture, false, "Failed/Blocked requeue");
+        assert!(
+            error.contains("conflicts with its base")
+                && error.contains("`unmet_acceptance`")
+                && error.contains("`policy_digest`")
+                && !error.contains("unset"),
+            "unexpected Failed/Blocked conflict refusal: {error}"
+        );
+
+        let inspected = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", fixture.request("inspect"))
+            .unwrap();
+        let digest = inspected["policy_digest"]
+            .as_str()
+            .expect("kept-inline Failed inspect returns policy_digest")
+            .to_string();
+        let mut with_rework = fixture.submit(inspected["binding"].clone());
+        with_rework["source_repair"]["unmet_acceptance"] =
+            json!("PR #17 conflicts with base main on the published head.");
+        with_rework["source_repair"]["policy_digest"] = json!(digest);
+        let admitted = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", with_rework)
+            .unwrap();
+        assert_eq!(admitted["retry_source_run_id"], fixture.source.run_id);
+        assert_eq!(
+            fixture.runtime.get_task(&fixture.task).unwrap().status,
+            TaskStatus::InProgress
+        );
+    }
+
+    // 6. A conflicting kept-inline Failed publication with tracked retained
+    // edits guides to the same adopting inspection that binds those edits.
+    {
+        let (mut fixture, checkout, _) = escalated_completion_fixture();
+        let path = checkout.join("source.txt");
+        let mut retained = std::fs::read_to_string(&path).unwrap();
+        retained.push_str("retained tracked repair\n");
+        std::fs::write(&path, retained).unwrap();
+        let forge = green_forge(&mut fixture);
+        forge.set_conflicting(true);
+
+        let error = refused(&fixture, false, "Failed/Blocked retained tracked edit");
+        assert!(
+            error.contains("adopt_retained_edits: true"),
+            "adoptable retained edits must guide to adopting inspect: {error}"
+        );
+
+        let mut request = fixture.request("inspect");
+        request["source_repair"]["adopt_retained_edits"] = json!(true);
+        let inspected = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", request)
+            .unwrap();
+        assert_eq!(inspected["binding"]["head_sha"], fixture.head);
+        assert_eq!(
+            inspected["binding"]["retained_patch"]["base_sha"],
+            fixture.head
+        );
+        assert!(
+            inspected["retained_patch"]
+                .as_str()
+                .unwrap()
+                .contains("retained tracked repair"),
+            "inspection must return the retained tracked edit"
+        );
+    }
+
+    // 7. An untracked retained path cannot be adopted, so conflict guidance
+    // offers the available discard route instead of a failing inspect.
+    {
+        let (mut fixture, checkout, _) = escalated_completion_fixture();
+        std::fs::write(checkout.join("untracked.txt"), "unadoptable\n").unwrap();
+        let forge = green_forge(&mut fixture);
+        forge.set_conflicting(true);
+
+        let error = refused(&fixture, false, "Failed/Blocked untracked retained path");
+        assert!(
+            error.contains("conflicts with its base")
+                && error.contains("is unavailable")
+                && error.contains("--discard-candidate"),
+            "unadoptable retained edits must report source repair unavailable: {error}"
+        );
+        assert!(
+            !error.contains("action `inspect`"),
+            "unadoptable retained edits must not recommend inspect: {error}"
+        );
+
+        let mut request = fixture.request("inspect");
+        request["source_repair"]["adopt_retained_edits"] = json!(true);
+        let inspect_error = fixture
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", request)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            inspect_error.contains("untracked path untracked.txt"),
+            "the advised adopting inspection would fail on the untracked path: {inspect_error}"
+        );
+    }
+}
+
 crate::scenario_table!(
     escalated_publication_scenarios,
     an_escalated_publication_with_green_checks_is_requeued_onto_its_pull_request,
     escalated_publication_requeue_refuses_unreadable_required_flags,
     escalated_publication_requeue_keeps_its_neighbouring_refusals,
     partially_reported_required_checks_refuse_requeue_until_every_check_passes,
+    layered_classic_and_ruleset_checks_refuse_requeue_until_every_check_passes,
     escalated_publication_requeue_refuses_a_changed_specification_and_terminal_tasks,
     a_resume_whose_worktree_is_gone_is_refused_before_the_task_moves,
     cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget,
     live_run_refusal_and_next_step_name_cancel,
     succeeded_review_publication_is_requeued_preserving_repair_budget,
     combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication,
-    repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_checks
+    repository_with_no_required_checks_allows_requeue_and_distinguishes_absent_checks,
+    conflicting_publications_guide_to_admissible_source_repair_or_discard
 );

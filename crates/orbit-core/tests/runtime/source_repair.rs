@@ -1,14 +1,6 @@
 //! Cancelled owner-local source recovery through the public tool/runtime carrier.
 #![cfg(unix)]
 
-use chrono::Utc;
-use orbit_core::TaskStatus;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate, execute_deterministic_action};
-use orbit_types::workflow::JobRunState;
-use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::path::PathBuf;
-
 #[path = "source_repair/association.rs"]
 mod association;
 #[path = "source_repair/crew_redraw.rs"]
@@ -27,7 +19,7 @@ mod failed_publication;
 mod failed_successors;
 #[path = "source_repair/fixture.rs"]
 mod fixture;
-use fixture::{Fixture, git};
+
 #[path = "source_repair/completion.rs"]
 mod completion;
 #[path = "source_repair/generations.rs"]
@@ -36,6 +28,9 @@ mod generations;
 mod handoff_landing;
 #[path = "source_repair/handoff_requeue.rs"]
 mod handoff_requeue;
+
+#[path = "source_repair/held_observation.rs"]
+mod held_observation;
 #[path = "source_repair/held_publication.rs"]
 mod held_publication;
 #[path = "source_repair/inline_completion_retry.rs"]
@@ -48,6 +43,8 @@ mod preflight;
 mod publication;
 #[path = "source_repair/published_owner.rs"]
 mod published_owner;
+#[path = "source_repair/published_settlement.rs"]
+mod published_settlement;
 #[path = "source_repair/reconciliation.rs"]
 mod reconciliation;
 #[path = "source_repair/repair_reservations.rs"]
@@ -58,6 +55,9 @@ mod replay;
 mod resumed_in_place;
 #[path = "source_repair/resumed_recovery.rs"]
 mod resumed_recovery;
+
+#[path = "source_repair/retained_edit.rs"]
+mod retained_edit;
 #[path = "source_repair/review_requeue.rs"]
 mod review_requeue;
 #[path = "source_repair/reviewer_push.rs"]
@@ -66,6 +66,20 @@ mod reviewer_push;
 mod reviewers;
 #[path = "source_repair/unresumable_requeue.rs"]
 mod unresumable_requeue;
+
+use chrono::Utc;
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_engine::execute_deterministic_action;
+use orbit_types::task::TaskStatus;
+use orbit_types::workflow::JobRunState;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use fixture::{Fixture, git};
+
 use completion::mutation::{
     enabled_completion_refuses_repair_and_mutation_provenance,
     expired_completion_budget_never_merges,
@@ -76,15 +90,20 @@ use completion::policy::{
 };
 use completion::prerequisite::{
     later_prerequisite_read_failure_resumes_only_completion,
+    managed_rebase_required_check_outage_retries_completion,
     permanent_required_check_and_merge_capability_answers_do_not_resume,
     prerequisite_read_after_mutation_provenance_never_resumes,
     transient_required_check_and_merge_capability_reads_resume_completion,
+};
+use completion::quota::{
+    resident_quota_recovery_respects_operator_decisions, resident_resumes_expired_core_hold_once,
 };
 use completion::{
     changed_base_gets_fresh_native_validation, completion_observation_requires_a_stopped_owner,
     completion_reuse_refuses_drift, concurrent_and_lost_admission_keep_one_completion_budget,
     configured_review_requires_unchanged_host_certificate,
     empty_requirements_still_bind_completion_policy,
+    managed_sync_recovery_refuses_unproven_or_changed_evidence,
     moved_base_and_empty_requirements_retry_unchanged_completion,
     refreshed_preparation_retry_admits_unchanged_and_refuses_drift,
     refused_receipts_stop_before_agent_or_republication,
@@ -267,6 +286,30 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
         "foreign",
         "rebound",
     ] {
+        let expected = match case {
+            "scope" | "footprint" | "binding" | "binding_pr" | "binding_repo" => "binding is stale",
+            "binding_task" => "request and binding identify different source or task",
+            "claimed_input" | "foreign" | "rebound" => {
+                "requires the exact owner-local single-task run"
+            }
+            "before_head" | "checkpoint_base" | "checkpoint_branch" | "checkpoint_lease"
+            | "push_lease" | "checkpoint_copy" => "task, source branch and published PR disagree",
+            "after_head" => "initial publication lacks authenticated review provenance",
+            "checkpoint_pr" => "task PR association is missing",
+            "rewrite_flag" => "authenticated prepare/rebase commit chain is inconsistent",
+            "checkpoint_state" => "prepare_branch checkpoint is not authenticated success",
+            "missing_prepare" => "source lacks prepare_branch evidence",
+            "host_action" => "prepare_branch is not the authenticated host pr_prepare action",
+            "live" => "requires a conclusively stopped task PR pipeline",
+            "local_head" => "retained local branch moved",
+            "remote_head" => "published branch lease drifted or disappeared",
+            "closed" | "merged" | "merged_at" | "merge_intent" | "missing_intent" | "wrong_pr"
+            | "wrong_repo" | "wrong_branch" | "wrong_base" => {
+                "provider PR identity changed, closed/merged, or automatic merge intent is uncertain"
+            }
+            "missing_checkpoint" => "source lacks push evidence",
+            _ => unreachable!("unknown case: {case}"),
+        };
         let mut f = Fixture::new();
         let binding = f.inspect();
         let input = f.submit(binding);
@@ -291,11 +334,10 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                 f.runtime
                     .sqlite_store()
                     .unwrap()
-                    .upsert_job_run_for_workspace(
-                        &f.runtime.workspace_id().unwrap(),
-                        &f.source,
-                        None,
-                    )
+                    .write(|tx| {
+                        tx.job_run()
+                            .put(&f.runtime.workspace_id().unwrap(), &f.source, None)
+                    })
                     .unwrap();
             }
             "host_action" => {
@@ -343,11 +385,13 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                     .write_run_state(&f.source.run_id, &f.state)
                     .unwrap();
                 // Re-inspection also refuses a self-consistent but foreign chain.
+                let error = f
+                    .runtime
+                    .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
+                    .unwrap_err();
                 assert!(
-                    f.runtime
-                        .run_tool_as_human("orbit.workflow.run.resume", f.request("inspect"))
-                        .is_err(),
-                    "{case}"
+                    error.to_string().contains(expected),
+                    "inspect {case}: {error}"
                 );
             }
             "binding" | "binding_task" | "binding_pr" | "binding_repo" => {
@@ -359,10 +403,21 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                     _ => ("head_sha", "a".repeat(40)),
                 };
                 input["source_repair"]["binding"][field] = json!(value);
+                let error = f
+                    .runtime
+                    .run_tool_as_human("orbit.workflow.run.resume", input)
+                    .unwrap_err();
                 assert!(
-                    f.runtime
-                        .run_tool_as_human("orbit.workflow.run.resume", input)
-                        .is_err()
+                    error.to_string().contains(expected),
+                    "submit {case}: {error}"
+                );
+                assert!(
+                    !f.runtime
+                        .get_task_history(&f.task)
+                        .unwrap()
+                        .iter()
+                        .any(|e| e.event == "source_repair_reserved"),
+                    "{case} must leave no reservation"
                 );
                 continue;
             }
@@ -371,11 +426,10 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                 f.runtime
                     .sqlite_store()
                     .unwrap()
-                    .upsert_job_run_for_workspace(
-                        &f.runtime.workspace_id().unwrap(),
-                        &f.source,
-                        None,
-                    )
+                    .write(|tx| {
+                        tx.job_run()
+                            .put(&f.runtime.workspace_id().unwrap(), &f.source, None)
+                    })
                     .unwrap();
             }
             "local_head" => {
@@ -421,7 +475,7 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                     .unwrap();
             }
             "rebound" => {
-                f.runtime
+                orbit_core::test_support::EngineHost::new(&f.runtime)
                     .apply_task_automation_update(
                         &f.task,
                         TaskAutomationUpdate {
@@ -451,11 +505,13 @@ fn cancelled_admission_refuses_identity_liveness_lease_and_evidence_drift() {
                 std::fs::write(&f.answer, answer.to_string()).unwrap();
             }
         }
+        let error = f
+            .runtime
+            .run_tool_as_human("orbit.workflow.run.resume", input)
+            .unwrap_err();
         assert!(
-            f.runtime
-                .run_tool_as_human("orbit.workflow.run.resume", input)
-                .is_err(),
-            "{case} must refuse before admission"
+            error.to_string().contains(expected),
+            "submit {case}: {error}"
         );
         assert!(
             !f.runtime
@@ -527,7 +583,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let push_input = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"base":"main","base_ref":setup["base_ref"]});
         let refused = execute_deterministic_action(
-            &f.runtime,
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "git_push",
             &json!({}),
             &push_input,
@@ -556,7 +612,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         std::fs::write(&f.answer, answer.to_string()).unwrap();
         let open_input = json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"head":f.branch,"base":"main","base_ref":setup["base_ref"],"base_sha":setup["base_sha"]});
         let refused = execute_deterministic_action(
-            &f.runtime,
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
             "pr_open",
             &json!({}),
             &open_input,
@@ -580,7 +636,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             git(&checkout, &["commit", "-qm", "reviewer correction"]);
             let followup = json!({"job_run_id":id,"workspace_path":checkout,"branch":f.branch,"lease_remote_sha":repaired_head,"pr_number":"17"});
             let refused = execute_deterministic_action(
-                &f.runtime,
+                &orbit_core::test_support::EngineHost::new(&f.runtime),
                 "git_push",
                 &json!({}),
                 &followup,
@@ -617,7 +673,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
         let mut gate = json!({"job_run_id":id,"completed_task_ids":[f.task],"workspace_path":checkout,"base":"main","base_sha":setup["base_sha"],"base_sync":"remote","mode":"pr"});
         let pre_push = f.action("review_gate_admit", gate.clone());
         assert_eq!(pre_push["applies"], false, "{pre_push}");
-        f.runtime
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -640,8 +696,7 @@ fn current_policy_is_captured_and_review_runs_at_its_scheduled_boundary() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, report.to_string()).unwrap();
             f.runtime.run_tool("orbit.task.artifact.put",json!({"id":f.task,"model":"codex","path":"review-report.json","source_path":path})).unwrap();
-            let error = f
-                .runtime
+            let error = orbit_core::test_support::EngineHost::new(&f.runtime)
                 .run_deterministic("review_gate_settle", &json!({}), &gate, Default::default())
                 .unwrap_err();
             assert!(error.to_string().contains("review_gate_blocked"), "{error}");
@@ -682,7 +737,10 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
     f.runtime
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&f.runtime.workspace_id().unwrap(), &run, None)
+        .write(|tx| {
+            tx.job_run()
+                .put(&f.runtime.workspace_id().unwrap(), &run, None)
+        })
         .unwrap();
     let replay = f
         .runtime
@@ -698,7 +756,7 @@ fn concurrent_replay_and_cancelled_attempt_keep_one_durable_reservation() {
             .count(),
         1
     );
-    f.runtime
+    orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
             TaskAutomationUpdate {
@@ -745,7 +803,7 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
                 json!({"pr_number":"17","head_sha":format!("{i:040x}"),"blocker":"failed_checks","attempt":i+1,"budget":3,"run_id":format!("old-{i}"),"crew":"fixture","crew_source":"fixture"}).to_string()
             )).collect()
         };
-        f.runtime
+        orbit_core::test_support::EngineHost::new(&f.runtime)
             .apply_task_automation_update(
                 &f.task,
                 TaskAutomationUpdate {
@@ -760,6 +818,8 @@ fn exhausted_budget_and_unreadable_ledger_refuse_without_run_admission() {
                             to_status: None,
                             operation_id: None,
                             decision: None,
+                            surface: None,
+                            caller: None,
                         })
                         .collect(),
                     ..Default::default()
@@ -809,7 +869,10 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
             f.runtime
                 .sqlite_store()
                 .unwrap()
-                .upsert_job_run_for_workspace(&f.runtime.workspace_id().unwrap(), &run, None)
+                .write(|tx| {
+                    tx.job_run()
+                        .put(&f.runtime.workspace_id().unwrap(), &run, None)
+                })
                 .unwrap();
         } else if case == "association" {
             f.replace_refs(Vec::new());
@@ -826,7 +889,10 @@ fn scope_and_cancellation_are_rechecked_before_source_effects() {
                 )
                 .unwrap();
         }
-        let error = execute_deterministic_action(&f.runtime,"candidate_resume",&json!({}),
+        let error = execute_deterministic_action(
+            &orbit_core::test_support::EngineHost::new(&f.runtime),
+            "candidate_resume",
+            &json!({}),
         &json!({"job_run_id":id,"task_ids":[f.task],"workspace_path":checkout,"base_sha":setup["base_sha"]}),
         false,&HashMap::new(),None).unwrap_err();
         assert!(
@@ -990,6 +1056,7 @@ crate::scenario_table!(
 
 crate::scenario_table!(
     published_completion_scenarios_retry,
+    managed_sync_recovery_refuses_unproven_or_changed_evidence,
     repeated_observation_failure_holds_after_one_retry,
     refreshed_preparation_retry_admits_unchanged_and_refuses_drift,
     changed_base_gets_fresh_native_validation,
@@ -1017,6 +1084,7 @@ crate::scenario_table!(
 
 crate::scenario_table!(
     published_completion_scenarios_prerequisites,
+    managed_rebase_required_check_outage_retries_completion,
     later_prerequisite_read_failure_resumes_only_completion,
     prerequisite_read_after_mutation_provenance_never_resumes,
     transient_required_check_and_merge_capability_reads_resume_completion,
@@ -1025,6 +1093,12 @@ crate::scenario_table!(
 crate::scenario_table!(
     published_completion_scenarios_permanent_prerequisites,
     permanent_required_check_and_merge_capability_answers_do_not_resume
+);
+
+crate::scenario_table!(
+    resident_completion_quota_scenarios,
+    resident_resumes_expired_core_hold_once,
+    resident_quota_recovery_respects_operator_decisions,
 );
 
 crate::scenario_table!(

@@ -14,15 +14,17 @@
 //! Every transition and operator action is appended to the host-local
 //! breaker log, so a trip is one recorded event rather than one per fire.
 
-use super::loader::LoadedRoutine;
-use super::sweep::RoutineDispatch;
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
-use orbit_store::contracts::{
+use orbit_common::storage::timestamp::parse_stored_timestamp;
+use orbit_store::contract::{
     RoutineBreakerEvent, RoutineBreakerRecord, RoutineBreakerState, RoutineFireRecord,
-    RoutineFireState, RoutineStoreBackend,
+    RoutineFireState,
 };
 use std::collections::{BTreeMap, HashSet};
+
+use super::loader::LoadedRoutine;
+use super::sweep::RoutineDispatch;
 
 /// Consecutive same-class failures that trip a routine's breaker.
 pub const BREAKER_TRIP_THRESHOLD: usize = 3;
@@ -101,15 +103,6 @@ pub enum BreakerGate {
     Skip(String),
 }
 
-/// Backoff before the trial that follows the `trips`-th trip.
-pub fn breaker_backoff(trips: u32) -> Duration {
-    let doublings = trips.saturating_sub(1).min(16);
-    let minutes = BREAKER_BASE_BACKOFF_MINUTES
-        .saturating_mul(1_i64 << doublings)
-        .min(BREAKER_MAX_BACKOFF_MINUTES);
-    Duration::minutes(minutes)
-}
-
 /// Outcome of one gate attempt against a breaker snapshot.
 enum GateAttempt {
     /// The gate is decided.
@@ -117,6 +110,15 @@ enum GateAttempt {
     /// The snapshot changed before the transition landed (a concurrent
     /// operator reset or bypass); re-decide from the fresh row.
     Conflict,
+}
+
+/// Backoff before the trial that follows the `trips`-th trip.
+pub fn breaker_backoff(trips: u32) -> Duration {
+    let doublings = trips.saturating_sub(1).min(16);
+    let minutes = BREAKER_BASE_BACKOFF_MINUTES
+        .saturating_mul(1_i64 << doublings)
+        .min(BREAKER_MAX_BACKOFF_MINUTES);
+    Duration::minutes(minutes)
 }
 
 /// Decide whether `routine` may be evaluated this pass, tripping, arming,
@@ -127,7 +129,7 @@ enum GateAttempt {
 /// gate re-decides from the row that is actually stored, so the operator
 /// action is never overwritten by this pass.
 pub(crate) fn breaker_gate(
-    store: &dyn RoutineStoreBackend,
+    store: &orbit_store::Store,
     breakers: &BTreeMap<String, RoutineBreakerRecord>,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
@@ -152,7 +154,7 @@ pub(crate) fn breaker_gate(
         match attempt {
             GateAttempt::Done(gate) => return Ok(gate),
             GateAttempt::Conflict => {
-                current = store.routine_breakers()?.remove(name);
+                current = store.read()?.routine().breakers()?.remove(name);
             }
         }
     }
@@ -167,7 +169,7 @@ pub(crate) fn breaker_gate(
 }
 
 fn maybe_trip(
-    store: &dyn RoutineStoreBackend,
+    store: &orbit_store::Store,
     breaker: Option<&RoutineBreakerRecord>,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
@@ -175,7 +177,7 @@ fn maybe_trip(
 ) -> Result<GateAttempt, OrbitError> {
     let floor = breaker
         .and_then(|breaker| breaker.floor_at.as_deref())
-        .map(parse_rfc3339)
+        .map(parse_stored_timestamp)
         .transpose()?;
     let fires = observed_fires(store, routine, dispatch)?;
     let failures: Vec<&ObservedFire> = fires
@@ -210,7 +212,8 @@ fn maybe_trip(
         dispatch,
         now_utc,
     );
-    if !store.routine_breaker_transition_if_current(
+    if !replace_breaker_if_current(
+        store,
         breaker,
         &opened,
         &sweep_event(
@@ -235,7 +238,7 @@ fn maybe_trip(
 }
 
 fn open_gate(
-    store: &dyn RoutineStoreBackend,
+    store: &orbit_store::Store,
     breaker: &RoutineBreakerRecord,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
@@ -243,7 +246,7 @@ fn open_gate(
     now_utc: DateTime<Utc>,
 ) -> Result<GateAttempt, OrbitError> {
     if let Some(trial_started_at) = breaker.trial_started_at.as_deref() {
-        let trial_started_at = parse_rfc3339(trial_started_at)?;
+        let trial_started_at = parse_stored_timestamp(trial_started_at)?;
         let fires = observed_fires(store, routine, dispatch)?;
         let Some(trial) = select_trial_fire(&fires, trial_started_at) else {
             // Nothing has fired yet: the trial stays admitted, and a bypass
@@ -277,7 +280,8 @@ fn open_gate(
                     source_workspace: routine.source_workspace.clone(),
                     ..breaker.clone()
                 };
-                if !store.routine_breaker_transition_if_current(
+                if !replace_breaker_if_current(
+                    store,
                     Some(breaker),
                     &closed,
                     &sweep_event(
@@ -304,7 +308,8 @@ fn open_gate(
                     dispatch,
                     now_utc,
                 );
-                if !store.routine_breaker_transition_if_current(
+                if !replace_breaker_if_current(
+                    store,
                     Some(breaker),
                     &reopened,
                     &sweep_event(
@@ -341,7 +346,8 @@ fn open_gate(
         source_workspace: routine.source_workspace.clone(),
         ..breaker.clone()
     };
-    if !store.routine_breaker_transition_if_current(
+    if !replace_breaker_if_current(
+        store,
         Some(breaker),
         &armed,
         &sweep_event(routine, "trial", Some(reason.into()), None, now_utc),
@@ -376,7 +382,7 @@ fn trial_reason(
         return Ok(Some("version"));
     }
     let due = match breaker.next_trial_at.as_deref() {
-        Some(at) => now_utc >= parse_rfc3339(at)?,
+        Some(at) => now_utc >= parse_stored_timestamp(at)?,
         None => true,
     };
     Ok(due.then_some("backoff"))
@@ -464,7 +470,7 @@ pub fn breaker_trial_status(
     if let Some(trial_started_at) = breaker
         .trial_started_at
         .as_deref()
-        .and_then(|raw| parse_rfc3339(raw).ok())
+        .and_then(|raw| parse_stored_timestamp(raw).ok())
     {
         let automation_runs = if event_driven {
             observed_fires_from_records(automation_fires)
@@ -507,11 +513,14 @@ pub fn breaker_trial_status(
 /// state-, delivery- or condition-triggered routine, the runs its automation
 /// admitted. A run present in both is counted once.
 fn observed_fires(
-    store: &dyn RoutineStoreBackend,
+    store: &orbit_store::Store,
     routine: &LoadedRoutine,
     dispatch: &dyn RoutineDispatch,
 ) -> Result<Vec<ObservedFire>, OrbitError> {
-    let cron_fires = store.routine_recent_fires(&routine.definition.name, OBSERVED_FIRE_LIMIT)?;
+    let cron_fires = store
+        .read()?
+        .routine()
+        .recent_fires(&routine.definition.name, OBSERVED_FIRE_LIMIT)?;
     let automation_runs = if is_event_driven(routine) {
         dispatch.routine_runs(routine, OBSERVED_FIRE_LIMIT)?
     } else {
@@ -525,7 +534,7 @@ fn observed_fires_from_records(records: &[RoutineFireRecord]) -> Vec<ObservedFir
         .iter()
         .take(OBSERVED_FIRE_LIMIT)
         .filter_map(|fire| {
-            let created_at = parse_rfc3339(&fire.created_at).ok()?;
+            let created_at = parse_stored_timestamp(&fire.created_at).ok()?;
             Some(ObservedFire {
                 created_at,
                 outcome: cron_fire_outcome(fire),
@@ -591,8 +600,95 @@ fn fire_clock_now() -> String {
     Utc::now().to_rfc3339()
 }
 
-fn parse_rfc3339(raw: &str) -> Result<DateTime<Utc>, OrbitError> {
-    DateTime::parse_from_rfc3339(raw)
-        .map(|value| value.with_timezone(&Utc))
-        .map_err(|error| OrbitError::Store(format!("invalid stored timestamp '{raw}': {error}")))
+/// Compare-and-swap a breaker and its event. The
+/// row is re-read inside the immediate transaction and the write lands
+/// only when it still equals `expected`. A concurrent operator reset or
+/// bypass commits a different row, so the stale write is refused
+/// (`Ok(false)`) instead of overwriting it.
+fn replace_breaker_if_current(
+    store: &orbit_store::Store,
+    expected: Option<&RoutineBreakerRecord>,
+    breaker: &RoutineBreakerRecord,
+    event: &RoutineBreakerEvent,
+) -> Result<bool, OrbitError> {
+    store.write(|tx| {
+        let routine = tx.routine();
+        let current = routine.breaker(&breaker.routine_name)?;
+        if current.as_ref() != expected {
+            return Ok(false);
+        }
+        routine.put_breaker(breaker)?;
+        routine.insert_breaker_event(event)?;
+        Ok(true)
+    })
+}
+
+/// Close `routine_name`'s breaker now and record the reset. Fires before
+/// now no longer count toward a trip. Returns `false` when it was not open.
+pub fn reset_breaker(
+    store: &orbit_store::Store,
+    routine_name: &str,
+    actor: &str,
+) -> Result<bool, OrbitError> {
+    store.write(|tx| {
+        let routine = tx.routine();
+        let Some(mut breaker) = routine.breaker(routine_name)? else {
+            return Ok(false);
+        };
+        if breaker.state != RoutineBreakerState::Open {
+            return Ok(false);
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        let detail = breaker.error_class.clone();
+        breaker.state = RoutineBreakerState::Closed;
+        breaker.trips = 0;
+        breaker.next_trial_at = None;
+        breaker.trial_started_at = None;
+        breaker.trial_reason = None;
+        breaker.bypass_requested_at = None;
+        breaker.floor_at = Some(now.clone());
+        breaker.updated_at = now.clone();
+        routine.put_breaker(&breaker)?;
+        routine.insert_breaker_event(&RoutineBreakerEvent {
+            routine_name: routine_name.to_string(),
+            event: "reset".into(),
+            actor: actor.to_string(),
+            detail,
+            run_id: None,
+            at: now,
+        })?;
+        Ok(true)
+    })
+}
+
+/// Ask the sweep to let one fire of `routine_name` through on its next
+/// pass, and record the request. Returns `false` when the breaker is not
+/// open.
+pub fn request_breaker_bypass(
+    store: &orbit_store::Store,
+    routine_name: &str,
+    actor: &str,
+) -> Result<bool, OrbitError> {
+    store.write(|tx| {
+        let routine = tx.routine();
+        let Some(mut breaker) = routine.breaker(routine_name)? else {
+            return Ok(false);
+        };
+        if breaker.state != RoutineBreakerState::Open {
+            return Ok(false);
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        breaker.bypass_requested_at = Some(now.clone());
+        breaker.updated_at = now.clone();
+        routine.put_breaker(&breaker)?;
+        routine.insert_breaker_event(&RoutineBreakerEvent {
+            routine_name: routine_name.to_string(),
+            event: "bypass".into(),
+            actor: actor.to_string(),
+            detail: breaker.error_class.clone(),
+            run_id: None,
+            at: now,
+        })?;
+        Ok(true)
+    })
 }

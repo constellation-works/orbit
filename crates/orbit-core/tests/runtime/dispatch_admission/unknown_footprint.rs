@@ -7,9 +7,10 @@
 //! single-slot drain and an explicitly selected ship keep admitting it.
 
 use orbit_core::application::task::TaskUpdateParams;
-use orbit_core::{OrbitRuntime, TaskStatus};
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
+use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 
 use super::{
@@ -48,7 +49,7 @@ fn empty(runtime: &OrbitRuntime, title: &str) -> String {
 }
 
 fn classify_with(runtime: &OrbitRuntime, drain: &str, slots: u32) -> Value {
-    runtime
+    orbit_core::test_support::EngineHost::new(runtime)
         .run_deterministic(
             "classify_workspace_auto_tasks",
             &json!({}),
@@ -97,7 +98,7 @@ fn record_pilot_assessment(runtime: &OrbitRuntime, task: &str) {
     .history
     .update_task_history(
         task,
-        orbit_store::contracts::TaskHistoryUpdateParams {
+        orbit_store::contract::TaskHistoryUpdateParams {
             actor: "task-pilot".into(),
             append_comments: vec![orbit_types::task::TaskComment {
                 at,
@@ -141,9 +142,9 @@ fn a_multi_slot_drain_waits_for_the_pilot_to_prepare_empty_context_work() {
             .all(|entry| entry["reason"] == "awaiting_footprint"),
         "{shown:#}"
     );
-    let readiness = runtime
-        .workspace_auto_readiness(&[], Some(2), 50, &[])
-        .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(2), 50, &[])
+            .unwrap();
     for task in [&first, &second] {
         let entry = readiness_task(&readiness, task);
         assert_eq!(entry["reason"], "awaiting_footprint", "{entry}");
@@ -225,8 +226,8 @@ fn without_a_pilot_empty_context_work_is_admitted_only_alone() {
         &runtime,
         Seed {
             title: "side effects only",
-            context_files: Some(&[]),
             tags: &["no-diff-expected"],
+            context_files: Some(&[]),
             ..Seed::default()
         },
     )
@@ -242,9 +243,9 @@ fn without_a_pilot_empty_context_work_is_admitted_only_alone() {
         assert_eq!(entry["blocking_task_ids"], json!([first]), "{entry}");
         assert_eq!(entry["conflicts"][0]["provenance"], "same_wave", "{entry}");
     }
-    let readiness = runtime
-        .workspace_auto_readiness(&[], Some(4), 50, &[])
-        .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     assert_eq!(readiness_task(&readiness, &first)["reason"], "ready");
     let entry = readiness_task(&readiness, &second);
     assert_eq!(entry["reason"], "conflict_deferred", "{entry}");
@@ -279,9 +280,9 @@ fn without_a_pilot_empty_context_work_is_admitted_only_alone() {
         entry["conflicts"][0]["provenance"], "exclusive_reservation",
         "{entry}"
     );
-    let readiness = runtime
-        .workspace_auto_readiness(&[], Some(4), 50, &[])
-        .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     let entry = readiness_task(&readiness, &second);
     assert_eq!(entry["reason"], "awaiting_exclusive_slot", "{entry}");
     let discovery = list_backlog_tasks(&runtime, json!({}));
@@ -309,7 +310,7 @@ fn comment_hygiene_is_prepared_before_admission() {
     )
     .unwrap();
     write_files(&repo, &["src/checked.rs", "src/other.rs"]);
-    let minted = runtime.auto_task_mint("comment-hygiene").unwrap();
+    let minted = orbit_core::app::auto_task::auto_task_mint(&runtime, "comment-hygiene").unwrap();
     assert_eq!(
         minted.status,
         TaskStatus::Proposed,
@@ -400,7 +401,7 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
             acceptance_criteria: vec!["Fixture task is observable.".into()],
             plan: "Fixture plan.".into(),
             context_files: Vec::new(),
-            complexity: orbit_core::TaskComplexity::Unassessed,
+            complexity: orbit_types::task::TaskComplexity::Unassessed,
             status: Some(TaskStatus::Backlog),
             ..Default::default()
         })
@@ -416,8 +417,8 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
         &runtime,
         Seed {
             title: "other host",
-            context_files: Some(&[]),
             tags: &[other_os],
+            context_files: Some(&[]),
             ..Seed::default()
         },
     )
@@ -449,7 +450,7 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
         )
         .unwrap_err();
     assert!(
-        matches!(refused, orbit_core::OrbitError::CapabilityDenied(_)),
+        matches!(refused, orbit_common::OrbitError::CapabilityDenied(_)),
         "{refused}"
     );
     assert!(runtime.get_task(&empty_task).unwrap().tags.is_empty());
@@ -459,7 +460,7 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
         ..Default::default()
     });
     assert!(
-        matches!(filed, Err(orbit_core::OrbitError::InvalidInput(_))),
+        matches!(filed, Err(orbit_common::OrbitError::InvalidInput(_))),
         "{filed:?}"
     );
 
@@ -474,9 +475,9 @@ fn an_operator_waiver_admits_unprepared_work_like_ready_work() {
     let mut expected = vec![empty_task.clone(), editing.clone(), unassessed.clone()];
     expected.sort();
     assert_eq!(loose, expected, "{waived:#}");
-    let readiness = runtime
-        .workspace_auto_readiness(&[], Some(4), 50, &[])
-        .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(4), 50, &[])
+            .unwrap();
     for task in [&empty_task, &unassessed] {
         assert_eq!(readiness_task(&readiness, task)["eligible"], true);
     }

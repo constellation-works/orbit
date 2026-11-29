@@ -389,6 +389,12 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
         assert_eq!(history(&filters), [expected], "{filters:?}");
     }
     assert_eq!(history(&["--state", "held"]), ["jrun-history-held"]);
+    for since in ["7d", "2000-01-01T00:00:00", "2000-01-01T00:00:00Z"] {
+        assert_eq!(history(&["--since", since]), ["jrun-history-unrelated"]);
+    }
+    for since in ["2999-01-01T00:00:00", "2999-01-01T00:00:00Z"] {
+        assert!(history(&["--since", since]).is_empty());
+    }
     let future = (now + Duration::hours(1)).to_rfc3339();
     assert!(history(&["--since", &future]).is_empty());
     let filtered = fixture.json(&[
@@ -411,6 +417,9 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
     for filters in [
         vec!["--state", "unknown"],
         vec!["--state", "failed,"],
+        // The CLI keeps its concrete-only vocabulary: no state groups.
+        vec!["--state", "terminal"],
+        vec!["--state", "active"],
         vec!["--since", "never"],
         vec!["--limit", "0"],
     ] {
@@ -420,6 +429,30 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
             .args(filters)
             .assert()
             .failure();
+    }
+    for states in ["bogus", "failed,bogus"] {
+        let output = fixture
+            .orbit()
+            .args(["run", "history", "--no-reconcile", "--state", states])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("invalid value 'bogus'"), "{stderr}");
+        for accepted in [
+            "pending",
+            "running",
+            "success",
+            "failed",
+            "timeout",
+            "skipped",
+            "retrying",
+            "cancelled",
+            "interrupted",
+            "held",
+        ] {
+            assert!(stderr.contains(accepted), "missing {accepted}: {stderr}");
+        }
     }
     let output = fixture
         .orbit()

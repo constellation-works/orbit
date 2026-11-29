@@ -1,34 +1,96 @@
 //! Task creation, updates, comments and mutation responses.
 
-use super::request::{
-    CommentBody, CreateTaskBody, UpdateTaskBody, reject_unsupported_task_body_fields,
-};
-use crate::api::helpers;
-use crate::api::{bad_request, map_runtime_error, non_empty_string, server_error, validate_id};
-use crate::state::Ws;
-use axum::extract::Path;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Json, Response};
-use orbit_core::application::task::{
-    ScreenedTaskWrite, TaskAddParams, TaskUpdateAuthority, TaskUpdateParams,
-    TaskWriteResponsePolicy, TaskWriteScreen, screened_task_write_response_json,
-};
-use orbit_core::{OrbitRuntime, TaskComplexity};
+use orbit_core::Core;
+use orbit_core::app::task::{self, Command, DashboardAction, DashboardWrite, Outcome};
+use orbit_core::app::task::{TaskAddParams, TaskUpdateAuthority, TaskUpdateParams};
 use orbit_types::identity::{
     agent_family_from_cli, all_agent_families, infer_agent_family_from_model,
 };
+use orbit_types::task::{TaskComplexity, TaskHoldInput, TaskHoldText};
+use serde_json::{Value, json};
 use std::sync::Arc;
+
+use super::request::{
+    CommentBody, CreateTaskBody, UpdateTaskBody, reject_unsupported_task_body_fields,
+};
+use crate::api::forward::web_write_caller;
+use crate::api::helpers;
+use crate::api::{bad_request, map_runtime_error, non_empty_string, server_error, validate_id};
+use crate::state::{DashboardState, WsCore};
 
 /// Actor recorded for a dashboard-authored comment when the request supplies no
 /// usable human identity. The dashboard is a human-operated surface, so this is
 /// the floor — never the server process's ambient agent identity.
 const HUMAN_ACTOR_LABEL: &str = "human";
 
+/// Audit and provenance metadata attached to one web task mutation.
+pub(in crate::api) struct WebTaskMutationMeta {
+    pub(in crate::api) verb: &'static str,
+    pub(in crate::api) target_id: Option<String>,
+    pub(in crate::api) caller: Option<String>,
+    pub(in crate::api) role: Option<String>,
+    pub(in crate::api) model: Option<String>,
+    pub(in crate::api) detail: Value,
+}
+
+impl WebTaskMutationMeta {
+    pub(in crate::api) fn new(
+        state: &DashboardState,
+        headers: &HeaderMap,
+        verb: &'static str,
+        target_id: Option<String>,
+        detail: Value,
+    ) -> Self {
+        Self {
+            verb,
+            target_id,
+            caller: web_write_caller(state, headers),
+            role: None,
+            model: None,
+            detail,
+        }
+    }
+}
+
 /// Which half of [`task_mutation_response`] failed, so each keeps the status
 /// mapping it had when these handlers were written inline: a refused mutation
 /// is the caller's problem, a failed render is the server's.
 enum TaskMutationFailure {
-    Mutation(orbit_core::OrbitError),
-    Render(orbit_core::OrbitError),
+    Mutation(orbit_common::OrbitError),
+    Render(orbit_common::OrbitError),
+}
+
+/// Run one dashboard write on the current blocking worker, through the task
+/// app. The app applies it with web write provenance active and records the
+/// owner-side `task.mutation` audit row.
+pub(in crate::api) fn run_audited_web_task_mutation(
+    core: &Core,
+    meta: WebTaskMutationMeta,
+    action: DashboardAction,
+) -> Result<Outcome, orbit_common::OrbitError> {
+    let WebTaskMutationMeta {
+        verb,
+        target_id,
+        caller,
+        role,
+        model,
+        detail,
+    } = meta;
+    task::exec(
+        core,
+        Command::dashboard(DashboardWrite {
+            verb,
+            target_id,
+            caller,
+            role,
+            model,
+            detail,
+            action,
+        }),
+    )
 }
 
 /// Apply a task mutation and render its response payload, both on the blocking
@@ -42,26 +104,21 @@ enum TaskMutationFailure {
 /// parks one async worker per request until the whole pool is blocked and the
 /// server stops accepting connections; moved here, the burst queues on the
 /// blocking pool and the async workers keep serving.
-pub(super) async fn task_mutation_response<F>(
-    runtime: Arc<OrbitRuntime>,
+pub(super) async fn task_mutation_response(
+    core: Arc<Core>,
     label: &'static str,
-    mutate: F,
-) -> Response
-where
-    F: FnOnce(&OrbitRuntime) -> Result<ScreenedTaskWrite, orbit_core::OrbitError> + Send + 'static,
-{
+    meta: WebTaskMutationMeta,
+    action: DashboardAction,
+) -> Response {
     let rendered = helpers::blocking_join(label, move || {
-        let written = mutate(&runtime).map_err(TaskMutationFailure::Mutation)?;
-        let mut value = screened_task_write_response_json(
-            &runtime,
-            &written,
-            &TaskWriteResponsePolicy::DashboardFullRecord,
-        )
-        .map_err(TaskMutationFailure::Render)?;
+        let written = run_audited_web_task_mutation(&core, meta, action)
+            .and_then(Outcome::into_screened)
+            .map_err(TaskMutationFailure::Mutation)?;
+        let mut value = written.document.map_err(TaskMutationFailure::Render)?;
         // The client reads human-crew identity off the task itself, so a
         // write response keeps it as the list and detail reads do.
         if let Some(object) = value.as_object_mut() {
-            crate::projections::stamp_human_crew_from_runtime(&runtime, object);
+            orbit_core::app::task::stamp_human_crew(object, written.human_crew.as_ref());
         }
         Ok(value)
     })
@@ -76,14 +133,16 @@ where
 
 /// `POST /tasks` — create a task in the request's workspace.
 ///
-/// Workspace selection is the [`Ws`] extractor's: the `?workspace=<id>` query
+/// Workspace selection is the [`WsCore`] extractor's: the `?workspace=<id>` query
 /// parameter picks the target workspace; omitting it falls back to the
 /// server's configured default workspace; an unknown id is a 404 and an
 /// inactive (stale-path) one a 400 — never a silent fallback. A stray
 /// `workspace` body key is rejected with a 400 (see
 /// [`CreateTaskBody::workspace`], ORB-00042).
 pub(in crate::api) async fn create_task_action(
-    Ws(runtime): Ws,
+    State(state): State<DashboardState>,
+    headers: HeaderMap,
+    WsCore(core): WsCore,
     Json(body): Json<CreateTaskBody>,
 ) -> Response {
     if body.workspace.is_some() {
@@ -113,6 +172,14 @@ pub(in crate::api) async fn create_task_action(
     };
     let model = body.model.as_deref().and_then(non_empty_string);
     let allow_missing_context = body.allow_missing_context;
+    let hold = match parse_web_hold(body.hold) {
+        Ok(Some(TaskHoldInput::Set(text))) => Some(text),
+        Ok(None) => None,
+        Ok(Some(TaskHoldInput::Release)) => {
+            return bad_request("hold release is only valid on update".to_string());
+        }
+        Err(error) => return bad_request(error),
+    };
     let params = TaskAddParams {
         parent_id: body.parent_id,
         title: body.title,
@@ -121,6 +188,7 @@ pub(in crate::api) async fn create_task_action(
         dependencies: body.dependencies,
         relations: body.relations,
         tags: body.tags,
+        hold,
         required_tools: body.required_tools,
         // The dashboard has no operator grant path; `orbit.task.add` and
         // `orbit.task.update` under operator authority are the only writers.
@@ -146,14 +214,23 @@ pub(in crate::api) async fn create_task_action(
         creation_decision: None,
         not_before: None,
     };
-    task_mutation_response(runtime, "task creation", move |runtime| {
-        runtime.add_task_screened(
-            params,
-            &TaskWriteScreen::unbound(allow_missing_context),
-            None,
-            model,
-        )
-    })
+    let mut meta = WebTaskMutationMeta::new(
+        &state,
+        &headers,
+        "add",
+        None,
+        json!({ "status": params.status }),
+    );
+    meta.model = model;
+    task_mutation_response(
+        core,
+        "task creation",
+        meta,
+        DashboardAction::Add {
+            params: Box::new(params),
+            allow_missing_context,
+        },
+    )
     .await
 }
 
@@ -170,7 +247,9 @@ pub(in crate::api) async fn create_task_action(
 /// surface, so it carries the same human override the bare CLI does; the agent
 /// tool and MCP surfaces still do not declare the field.
 pub(in crate::api) async fn update_task_action(
-    Ws(runtime): Ws,
+    State(state): State<DashboardState>,
+    headers: HeaderMap,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     Json(body): Json<UpdateTaskBody>,
 ) -> Response {
@@ -200,6 +279,8 @@ pub(in crate::api) async fn update_task_action(
                 .to_string(),
         );
     }
+    let status_note = body.note.as_deref().and_then(non_empty_string);
+
     let model = body.model.as_deref().and_then(non_empty_string);
     let allow_missing_context = body.allow_missing_context;
     let authority = if body.force {
@@ -221,6 +302,10 @@ pub(in crate::api) async fn update_task_action(
         Ok(value) => value,
         Err(error) => return map_runtime_error(error.into()),
     };
+    let hold = match parse_web_hold(body.hold) {
+        Ok(hold) => hold,
+        Err(error) => return bad_request(error),
+    };
     let params = TaskUpdateParams {
         title: body.title,
         description: body.description,
@@ -228,6 +313,7 @@ pub(in crate::api) async fn update_task_action(
         dependencies: body.dependencies,
         relations: body.relations,
         tags: body.tags,
+        hold,
         // No dashboard grant path; see the create handler.
         granted_tools: None,
         requires_labels: None,
@@ -257,16 +343,29 @@ pub(in crate::api) async fn update_task_action(
         not_before,
     };
     let id = id.to_string();
-    task_mutation_response(runtime, "task update", move |runtime| {
-        runtime.update_task_screened(
-            &id,
-            params,
-            &TaskWriteScreen::unbound(allow_missing_context),
+    let mut meta = WebTaskMutationMeta::new(
+        &state,
+        &headers,
+        "update",
+        Some(id.clone()),
+        json!({
+            "status": params.status,
+            "force": body.force,
+        }),
+    );
+    meta.model = model;
+    task_mutation_response(
+        core,
+        "task update",
+        meta,
+        DashboardAction::Update {
+            id,
+            params: Box::new(params),
+            allow_missing_context,
             authority,
-            None,
-            model,
-        )
-    })
+            status_note,
+        },
+    )
     .await
 }
 
@@ -282,7 +381,9 @@ pub(in crate::api) async fn update_task_action(
 /// model would be a lie, so the author comes from the request (sanitized by
 /// [`human_comment_author`]) and never from the ambient identity.
 pub(in crate::api) async fn add_task_comment_action(
-    Ws(runtime): Ws,
+    State(state): State<DashboardState>,
+    headers: HeaderMap,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     Json(body): Json<CommentBody>,
 ) -> Response {
@@ -294,16 +395,20 @@ pub(in crate::api) async fn add_task_comment_action(
         return bad_request("comment message must not be empty".to_string());
     };
     let author = human_comment_author(body.author.as_deref());
-    let params = TaskUpdateParams {
-        comment: Some(message),
-        ..TaskUpdateParams::default()
-    };
     let id = id.to_string();
-    task_mutation_response(runtime, "task comment", move |runtime| {
-        runtime
-            .update_task_as_human(&id, params, author)
-            .map(ScreenedTaskWrite::from)
-    })
+    let mut meta =
+        WebTaskMutationMeta::new(&state, &headers, "comment", Some(id.clone()), json!({}));
+    meta.role = Some(author.clone());
+    task_mutation_response(
+        core,
+        "task comment",
+        meta,
+        DashboardAction::Comment {
+            id,
+            message,
+            author,
+        },
+    )
     .await
 }
 
@@ -329,4 +434,15 @@ pub(in crate::api) fn human_comment_author(requested: Option<&str>) -> String {
     } else {
         label
     }
+}
+
+fn parse_web_hold(value: Option<Value>) -> Result<Option<TaskHoldInput>, String> {
+    let Some(value) = value else { return Ok(None) };
+    if value.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Ok(Some(TaskHoldInput::Release));
+    }
+    let text: TaskHoldText = serde_json::from_value(value)
+        .map_err(|_| "hold requires reason and until, or an empty object to release".to_string())?;
+    text.validate().map_err(|error| error.to_string())?;
+    Ok(Some(TaskHoldInput::Set(text)))
 }

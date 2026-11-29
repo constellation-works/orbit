@@ -43,6 +43,8 @@ class GuardrailTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.guard_calls = self.root / "guard-calls"
         self.guard_calls.mkdir()
+        self.guard_counts = self.root / "guard-counts"
+        self.guard_counts.mkdir()
         self.scripts = self.root / "scripts"
         self.scripts.mkdir()
         self.bin = self.root / "bin"
@@ -53,7 +55,7 @@ class GuardrailTests(unittest.TestCase):
                         GIT_CEILING_DIRECTORIES=str(scratch),
                         GUARD_TEST_LOG=str(self.log), GUARD_TEST_METADATA=str(self.metadata),
                         GUARD_TEST_BIN=str(self.bin / "fixture-test-bin"),
-                        GUARD_TEST_CALLS=str(self.guard_calls))
+                        GUARD_TEST_CALLS=str(self.guard_calls), GUARD_TEST_COUNTS=str(self.guard_counts))
         for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
                     "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
                     "NEXTEST_SHARDS", "NEXTEST_PARTITIONS", "GUARD_TEST_NICE_ATTEMPTED",
@@ -199,6 +201,8 @@ else:
     def run_guard(self, name, *arguments, env_overrides=None):
         for call in self.guard_calls.iterdir():
             call.unlink()
+        for call in self.guard_counts.iterdir():
+            call.unlink()
         shutil.copy2(SCRIPTS / name, self.scripts / name)
         interpreter = "python3" if name.endswith(".py") else "/bin/bash"
         return subprocess.run([interpreter, str(self.scripts / name), *arguments],
@@ -226,11 +230,30 @@ else:
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             self.write_executable(path,
-                                  f'#!/bin/bash\nprintf "%s\\n" "$@" > "$GUARD_TEST_CALLS/{path.name}"\n')
+                                  f'#!/bin/bash\nprintf "%s\\n" "$@" > "$GUARD_TEST_CALLS/{path.name}"\nprintf "call\n" >> "$GUARD_TEST_COUNTS/{path.name}.count"\n')
+        # The Node guard runs this module directly, so the fixture needs an
+        # empty one for `node` to load and pass.
+        linkify = self.root / "plugin/hooks/mod/tests/linkify.mjs"
+        linkify.parent.mkdir(parents=True, exist_ok=True)
+        linkify.touch()
         shutil.copy2(SCRIPTS / "ci-guardrails.sh", self.scripts / "ci-guardrails.sh")
         shutil.copy2(SCRIPTS / "check-ci-macos.sh", self.scripts / "check-ci-macos.sh")
         # The lint wrapper is the environment under test, not a guard.
         shutil.copy2(SCRIPTS / "with-test-build-lint.sh", self.scripts / "with-test-build-lint.sh")
+        source_order = self.scripts / "check-rust-source-order.py"
+        shutil.copy2(SCRIPTS / source_order.name, self.scripts / "source_order_under_test.py")
+        self.write_executable(source_order, '''#!/usr/bin/env python3
+import os, runpy, sys
+from pathlib import Path
+script = Path(__file__)
+if sys.argv[1:] == ["--check-baseline"]:
+    (Path(os.environ["GUARD_TEST_CALLS"]) / script.name).write_text("--check-baseline\\n")
+    with (Path(os.environ["GUARD_TEST_COUNTS"]) / (script.name + ".count")).open("a") as log:
+        log.write("call\\n")
+    raise SystemExit(0)
+runpy.run_path(str(script.with_name("source_order_under_test.py")), run_name="__main__")
+''')
+        (self.scripts / "rust-source-order-baseline.tsv").touch()
         # The pool sizes itself from the real budget query, so keep the real script.
         shutil.copy2(SCRIPTS / "build-budget.py", self.scripts / "build-budget.py")
         # The full run wraps nextest in the real sampler. A stub would swallow
@@ -385,7 +408,7 @@ exec {shlex.quote(sys.executable)} "$@"
         for path in ("scripts/new-guard.sh", ".github/new.yml", "Makefile",
                      ".config/nextest.toml",
                      "crates/orbit-engine/tests/engine/pr_landing/infrastructure/fixtures/legacy-codeql.yml",
-                     "install.sh", "RELEASING.md", "docs/dev/qa/path-leases-listener-sudo.md",
+                     "install.sh", "RELEASING.md", "docs/agents/records/qa/path-leases-listener-sudo.md",
                      "plugin/new.json", ".cargo/config.toml"):
             with self.subTest(path=path):
                 target = self.root / path
@@ -446,6 +469,29 @@ exec {shlex.quote(sys.executable)} "$@"
             if mode != "--guards-core":
                 self.assertEqual((self.guard_calls / "test-qa-full-sweep.py").read_text().split(), ["--check"])
 
+    def test_dashboard_allowlist_selects_core_owner_and_preserves_fallback(self):
+        self.prepare_ci()
+        self.init_ci_git()
+        target = self.scripts / "removed-dashboard-labels-allowlist.json"
+        target.write_text("[]\n")
+        for mode in ("--guards-core", "--guards-qa", "--guards"):
+            result = self.run_guard("ci-guardrails.sh", mode, env_overrides={"CI_SELF_TESTS": "changed"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            if mode == "--guards-core":
+                self.assertTrue((self.guard_calls / "test-ci-fast-guards.py").exists())
+                self.assertTrue((self.guard_calls / "check-removed-dashboard-labels.py").exists())
+                self.assertFalse((self.guard_calls / "test-check-dependency-direction.py").exists())
+            else:
+                self.assert_self_tests(True, mode)
+        (self.scripts / "other-input").touch()
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "changed"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards-core")
+        (self.scripts / "other-input").unlink()
+        result = self.run_guard("ci-guardrails.sh", "--guards-core", env_overrides={"CI_SELF_TESTS": "all"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assert_self_tests(True, "--guards-core")
+
     def test_server_json_and_release_readiness_manifest_select_self_tests(self):
         """PR-mode runs the self-tests that read these two inputs.
 
@@ -456,7 +502,7 @@ exec {shlex.quote(sys.executable)} "$@"
         self.init_ci_git()
         self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
         for path in ("server.json",
-                     "examples/release-readiness/scripts/release-readiness.yaml"):
+                     "docs/development/examples/release-readiness/scripts/release-readiness.yaml"):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("# changed input\n")
@@ -489,7 +535,7 @@ exec {shlex.quote(sys.executable)} "$@"
                 self.assert_self_tests(False)
                 self.assertFalse((self.guard_calls / "test-path-leases-listener-sudo.py").exists())
         ordinary.unlink()
-        recipe = self.root / "docs/dev/qa/path-leases-listener-sudo.md"
+        recipe = self.root / "docs/agents/records/qa/path-leases-listener-sudo.md"
         recipe.parent.mkdir(parents=True, exist_ok=True)
         recipe.write_text("# recipe\n")
         for flag, env in (("--fast", None), ("--guards", {"CI_SELF_TESTS": "changed"})):
@@ -584,7 +630,7 @@ open(os.path.join(os.environ["GUARD_TEST_CALLS"], "test-compiler-cache-namespace
             r"iowait_pct=\d+\.\d+|unavailable=(unchanged|decreased|proc_stat))",
         )
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
-        production_clippy = ["check", "--workspace", "--lib", "--bins"]
+        production_clippy = ["check", "--workspace", "--lib", "--bins", "--message-format=json"]
         self.assertIn(production_clippy, calls)
         self.assertFalse(any("--all-targets" in call for call in calls))
         listing = ["nextest", "list", "--list-type", "binaries-only", "--message-format", "json",
@@ -607,7 +653,7 @@ open(os.path.join(os.environ["GUARD_TEST_CALLS"], "test-compiler-cache-namespace
                         calls.index(run), calls)
         clippy = calls.index(production_clippy)
         self.assertLess(calls.index(listing), clippy, calls)
-        self.assertLess(clippy, calls.index(["doc", "--no-deps", "--workspace"]), calls)
+        self.assertLess(clippy, calls.index(["doc", "--no-deps", "--workspace", "--message-format=json"]), calls)
         self.assertIn(("documentation", "0"), phases)
         self.assertFalse(any("--doc" in call for call in calls), calls)
         # A background check failure must keep its status and timing in the
@@ -1268,10 +1314,7 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         observed = [json.loads(line) for line in env_log.read_text().splitlines()]
         lint = {
             "RUSTC_WORKSPACE_WRAPPER": "clippy-driver",
-            "CLIPPY_ARGS": (
-                "-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__"
-                "-A__CLIPPY_HACKERY__clippy::disallowed_methods__CLIPPY_HACKERY__"
-            ),
+            "CLIPPY_ARGS": "-A__CLIPPY_HACKERY__clippy::disallowed_methods__CLIPPY_HACKERY__",
         }
         builds = [row for row in observed if row["argv"] == folded]
         self.assertEqual([{key: row[key] for key in ("argv", *lint)} for row in builds],
@@ -1346,7 +1389,7 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
                   "--no-run", "--timings", "--message-format", "json"]
         archive = str(self.root / "nextest-archive.tar.zst")
         archive_call = ["nextest", "archive", "--locked", "--workspace", "--bins", "--tests",
-                        "--archive-file", archive]
+                        "--zstd-level=-7", "--archive-file", archive]
 
         # --test-archive: the folded build, then the archive the shards run.
         # No guard, check or test runs.
@@ -1419,10 +1462,11 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         self.assertNotIn(folded, calls)
         self.assertFalse(any(call[:1] == ["nextest"] for call in calls), calls)
         apple = ["check", "--workspace", "--lib", "--bins", "--tests", "--target", "aarch64-apple-darwin"]
-        for expected in (["fmt", "--all", "--", "--check"], ["check", "--workspace", "--lib", "--bins"],
-                         ["doc", "--no-deps", "--workspace"], apple):
+        production = ["check", "--workspace", "--lib", "--bins", "--message-format=json"]
+        documentation = ["doc", "--no-deps", "--workspace", "--message-format=json"]
+        for expected in (["fmt", "--all", "--", "--check"], production, documentation, apple):
             self.assertIn(expected, calls)
-        self.assertLess(calls.index(["doc", "--no-deps", "--workspace"]), calls.index(apple))
+        self.assertLess(calls.index(documentation), calls.index(apple))
         self.assertFalse(any("--doc" in call for call in calls), calls)
         checks_env = [json.loads(line) for line in env_log.read_text().splitlines()]
         apple_rows = [row for row in checks_env if row["argv"] == apple]
@@ -1457,13 +1501,35 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
 
         # The two hosted routes must execute the same guard set exactly once.
         # Each runner performs its own Python preflight; it is not guard work.
-        all_guards = {call.name for call in self.guard_calls.iterdir()} - {"require-python.sh"}
+        def counts():
+            return {p.name.removesuffix(".count"): len(p.read_text().splitlines())
+                    for p in self.guard_counts.glob("*.count") if p.name != "require-python.sh.count"}
+
+        def assert_once(observed):
+            self.assertTrue(all(count == 1 for count in observed.values()), observed)
+
+        all_counts = counts()
+        assert_once(all_counts)
+        all_guards = set(all_counts)
         result = self.run_guard("ci-guardrails.sh", "--guards-core")
         self.assertEqual(result.returncode, 0, result.stderr)
-        core_guards = {call.name for call in self.guard_calls.iterdir()} - {"require-python.sh"}
+        core_counts = counts()
+        assert_once(core_counts)
+        self.assertEqual(core_counts.get("check-rust-module-order.py"), 1)
+        core_guards = set(core_counts)
+        repeated_core = dict(core_counts)
+        repeated_core[next(iter(repeated_core))] += 1
+        with self.assertRaises(AssertionError):
+            assert_once(repeated_core)
         result = self.run_guard("ci-guardrails.sh", "--guards-qa")
         self.assertEqual(result.returncode, 0, result.stderr)
-        qa_guards = {call.name for call in self.guard_calls.iterdir()} - {"require-python.sh"}
+        qa_counts = counts()
+        assert_once(qa_counts)
+        qa_guards = set(qa_counts)
+        repeated_qa = dict(qa_counts)
+        repeated_qa[next(iter(repeated_qa))] += 1
+        with self.assertRaises(AssertionError):
+            assert_once(repeated_qa)
         self.assertEqual(core_guards | qa_guards, all_guards)
         self.assertFalse(core_guards & qa_guards, "hosted routes must not duplicate a guard")
         self.assertEqual(qa_guards, {"test-qa-full-sweep.py"})
@@ -1501,7 +1567,7 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
                 self.assertIn(["test", *selection, "--bins", "--tests", "--examples", "--locked", "--no-run", "--timings",
                                "--message-format", "json"], calls)
                 self.assertIn(["nextest", "archive", "--locked", *selection, "--bins", "--tests",
-                               "--archive-file", archive], calls)
+                               "--zstd-level=-7", "--archive-file", archive], calls)
                 result = self.run_guard("ci-guardrails.sh", "--test-partitions", archive,
                                         env_overrides={"NEXTEST_SHARDS": "3"})
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -1608,7 +1674,8 @@ import json, os, sys
 if sys.argv[1] == "metadata":
     print(open(os.environ["GUARD_TEST_METADATA"]).read())
     raise SystemExit(0)
-print(json.dumps({"reason": "compiler-message", "message": {"rendered": os.environ["GUARD_TEST_RENDERED"]}}))
+print(json.dumps({"reason": "compiler-message", "message": {
+    "level": "error", "rendered": os.environ["GUARD_TEST_RENDERED"]}}))
 print("error: could not compile `orbit-types` (lib test) due to 1 previous error", file=sys.stderr)
 raise SystemExit(101)
 ''')
@@ -1696,12 +1763,12 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
         self.assertIn(f"forbidden dependency 'orbit-common' found in {self.root}/orbit-types.toml", result.stdout)
 
     def test_dev_only_dependency_rejects_production_edge(self):
-        result = self.dependency_result("orbit-cli", "orbit-engine")
+        result = self.dependency_result("orbit-cli", "orbit-exec")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must remain dev-only", result.stdout)
 
     def test_dev_only_dependency_accepts_test_edge(self):
-        result = self.dependency_result("orbit-cli", "orbit-engine", "dev")
+        result = self.dependency_result("orbit-cli", "orbit-exec", "dev")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_workspace_dependency_must_be_inherited(self):
@@ -1790,10 +1857,10 @@ with open(os.environ["GUARD_TEST_LOG"], "a") as log:
                     "sandbox_profile_goldens",
                 ],
                 ["test", "-p", "orbit-store", "-p", "orbit-cli", "--lib",
-                 "driver::sqlite::migration::tests::ledger::registry::store_schema_prefix_goldens",
+                 "driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens",
                  "--", "--exact"],
                 ["test", "-p", "orbit-store", "-p", "orbit-cli", "--lib",
-                 "driver::sqlite::migration::tests::ledger::registry::task_registry_schema_prefix_goldens",
+                 "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
                  "--", "--exact"],
             ],
         )
@@ -1869,8 +1936,8 @@ LIVE = [
     "output_goldens::case_output",
     "mcp_roundtrip::mcp_serve_tools_list_matches_production_snapshot",
     "sandbox_profile_goldens_case",
-    "driver::sqlite::migration::tests::ledger::registry::store_schema_prefix_goldens",
-    "driver::sqlite::migration::tests::ledger::registry::task_registry_schema_prefix_goldens",
+    "driver::sqlite::host::schema::tests::ledger::registry::store_schema_prefix_goldens",
+    "driver::sqlite::host::schema::tests::ledger::registry::task_registry_schema_prefix_goldens",
 ]
 args = sys.argv[2:]
 split = args.index("--") if "--" in args else len(args)
@@ -2030,9 +2097,9 @@ print("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
 
     def write_clean_terminal_tree(self):
         cli_src = self.root / "crates/orbit-cli/src"
-        (cli_src / "output/tests").mkdir(parents=True, exist_ok=True)
-        (cli_src / "output/sink.rs").write_text("pub fn sink() {}\n")
-        (cli_src / "output/tests/sink.rs").write_text("// clean fixture\n")
+        (cli_src / "output/common/tests").mkdir(parents=True, exist_ok=True)
+        (cli_src / "output/common/sink.rs").write_text("pub fn sink() {}\n")
+        (cli_src / "output/common/tests/sink.rs").write_text("// clean fixture\n")
         (cli_src / "lib.rs").write_text("// clean fixture\n")
         return cli_src
 
@@ -2166,7 +2233,7 @@ class DocLinkGuardrailTests(unittest.TestCase):
 
     def test_excluded_documents_are_ignored_when_tracked_or_untracked(self):
         excluded = ("docs/design/demo/4_decisions.md", "docs/design/_templates/example.md",
-                    "docs/design/CONVENTIONS.md", "docs/dev/rca/record.md", "CHANGELOG.md",
+                    "docs/design/CONVENTIONS.md", "docs/agents/records/rca/record.md", "CHANGELOG.md",
                     "crates/demo/tests/fixtures/example.md")
         for name in excluded:
             self.write(name, "[historical](missing.md)\n`crates/missing.rs`\n")
@@ -2195,7 +2262,9 @@ class DocLinkGuardrailTests(unittest.TestCase):
 
 class WorkflowActionPinGuardrailTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
+        scratch = SCRIPTS.parent / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(prefix="workflow-pins-", dir=scratch)
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.scripts = self.root / "scripts"
@@ -2203,15 +2272,18 @@ class WorkflowActionPinGuardrailTests(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "curl_calls.log"
+        self.requests = self.root / "curl_requests.jsonl"
         self.status_map = self.root / "curl_status_map.json"
         self.status_map.write_text("{}")
         self.env = dict(
             os.environ,
             PATH=f"{self.bin}:{os.environ['PATH']}",
             FAKE_CURL_LOG=str(self.log),
+            FAKE_CURL_REQUESTS=str(self.requests),
             FAKE_CURL_STATUS_MAP_FILE=str(self.status_map),
         )
         self.env.pop("ORBIT_STRICT_WORKFLOW_ACTION_PINS", None)
+        self.env.pop("GITHUB_TOKEN", None)
         # Curl is already simulated. Record the real guard's requested waits
         # in the same log so ordering/backoff remain observable without sleep.
         self.write_executable(self.bin / "sleep",
@@ -2219,6 +2291,13 @@ class WorkflowActionPinGuardrailTests(unittest.TestCase):
         self.write_executable(self.bin / "curl", '''#!/usr/bin/env python3
 import json, os, sys
 url = sys.argv[-1]
+headers = []
+if "-H" in sys.argv:
+    header = sys.argv[sys.argv.index("-H") + 1]
+    headers = sys.stdin.read().splitlines() if header == "@-" else [header]
+with open(os.environ["FAKE_CURL_REQUESTS"], "a") as f:
+    f.write(json.dumps({"argv": sys.argv[1:], "headers": headers,
+                        "token_in_env": "GITHUB_TOKEN" in os.environ}) + "\\n")
 log = os.environ.get("FAKE_CURL_LOG")
 if log:
     with open(log, "a") as f:
@@ -2278,6 +2357,22 @@ if status == "000":
         result = self.run_guard()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.log.read_text().splitlines(), [self.pin_url("actions/checkout", good_sha)])
+        request = json.loads(self.requests.read_text())
+        self.assertEqual(request["headers"], [])
+
+    def test_authenticated_request_keeps_token_out_of_arguments_and_diagnostics(self):
+        sha = "a" * 40
+        token = "fixture-private-token"
+        self.write_workflow("check.yml", [f"actions/checkout@{sha}"])
+        self.set_statuses({self.pin_url("actions/checkout", sha): "404"})
+        result = self.run_guard(env_overrides={"GITHUB_TOKEN": token})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        request = json.loads(self.requests.read_text())
+        self.assertEqual(request["headers"], [f"Authorization: Bearer {token}"])
+        self.assertNotIn(token, json.dumps(request["argv"]))
+        self.assertFalse(request["token_in_env"])
+        self.assertNotIn(token, result.stdout + result.stderr)
+        self.assertIn("status 404", result.stderr)
 
     def test_fails_when_a_pin_does_not_resolve(self):
         bad_sha = "b" * 40
@@ -2348,6 +2443,46 @@ if status == "000":
         calls = self.log.read_text().splitlines()
         commit_calls = [c for c in calls if c.endswith(f"/commits/{sha}")]
         self.assertEqual(len(commit_calls), 1)
+
+    def test_zero_pins_succeed_without_requests(self):
+        self.write_workflow("check.yml", ["./.github/actions/local", "actions/checkout@v4"])
+        for strict in ("0", "1"):
+            with self.subTest(strict=strict):
+                result = self.run_guard(env_overrides={"ORBIT_STRICT_WORKFLOW_ACTION_PINS": strict})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("all workflow action pins resolved", result.stdout)
+                self.assertFalse(self.log.exists())
+
+    def test_discovery_fault_fails_in_both_modes(self):
+        sha = "a" * 40
+        self.write_workflow("check.yml", [f"actions/checkout@{sha} # v1"])
+        self.set_statuses({self.pin_url("actions/checkout", sha): "200"})
+        match = f".github/workflows/check.yml:4:      - uses: actions/checkout@{sha} # v1"
+        faults = {
+            # A scan error with no output, and one after a complete match.
+            "grep": ("#!/bin/sh\nexit 2\n", "grep exited 2"),
+            "grep-partial": (f"#!/bin/sh\nprintf '%s\\n' '{match}'\nexit 2\n", "grep exited 2"),
+            "sed": ("#!/bin/sh\ncat >/dev/null\nexit 4\n", "sed exited 4"),
+            "sort": ("#!/bin/sh\ncat\nexit 3\n", "sort exited 3"),
+            # Output cut inside a record: no pin can be read from it.
+            "sed-truncated": ("#!/bin/sh\ncat >/dev/null\nprintf 'actions/checkout\\n'\n",
+                              "unreadable pin record"),
+        }
+        for name, (body, message) in faults.items():
+            tool = name.split("-")[0]
+            for strict in ("0", "1"):
+                with self.subTest(fault=name, strict=strict):
+                    self.log.write_text("")
+                    self.write_executable(self.bin / tool, body)
+                    self.addCleanup((self.bin / tool).unlink, missing_ok=True)
+                    result = self.run_guard(
+                        env_overrides={"ORBIT_STRICT_WORKFLOW_ACTION_PINS": strict})
+                    (self.bin / tool).unlink()
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("check-workflow-action-pins: discovery error: " + message,
+                                  result.stderr)
+                    self.assertNotIn("all workflow action pins resolved", result.stdout)
+                    self.assertEqual(self.log.read_text(), "")
 
 
 class WorkflowYamlGuardrailTests(unittest.TestCase):
@@ -3545,6 +3680,72 @@ exec {shlex.quote(real_mktemp)} "$@"
         self.assertFalse(Path("/err").exists(), "opened /err on the host")
 
 
+class StabilityCheckTests(unittest.TestCase):
+    """Drive scripts/check-stability.sh against recorded `cargo metadata`."""
+
+    def setUp(self):
+        scratch = SCRIPTS.parent / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(prefix="stability-", dir=scratch)
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        (self.root / "scripts").mkdir()
+        shutil.copy2(SCRIPTS / "check-stability.sh", self.root / "scripts")
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        cargo = bin_dir / "cargo"
+        cargo.write_text('#!/bin/sh\n[ "$1" = metadata ] || exit 64\ncat "$STABILITY_METADATA"\n')
+        cargo.chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                        STABILITY_METADATA=str(self.root / "metadata.json"))
+
+    def run_check(self, packages):
+        """`packages` maps a crate name to its `[package.metadata]` value."""
+        (self.root / "metadata.json").write_text(json.dumps({
+            "workspace_members": [f"path+file:///w/{name}#0.1.0" for name in packages],
+            "packages": [{"id": f"path+file:///w/{name}#0.1.0", "name": name, "metadata": metadata}
+                         for name, metadata in packages.items()],
+        }))
+        return subprocess.run(["bash", str(self.root / "scripts/check-stability.sh")],
+                              env=self.env, text=True, capture_output=True)
+
+    @staticmethod
+    def tier(value):
+        return {"orbit": {"stability": value}}
+
+    def test_valid_tiers_print_the_table(self):
+        result = self.run_check({"orbit-web": self.tier("experimental"), "orbit-core": self.tier("stable"),
+                                 "orbit-cli": self.tier("internal"), "helper": None})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([line.split() for line in result.stdout.splitlines()],
+                         [["crate", "tier"], ["orbit-cli", "internal"], ["orbit-core", "stable"],
+                          ["orbit-web", "experimental"]])
+        self.assertEqual(result.stderr, "")
+
+    def test_each_invalid_tier_is_one_named_error(self):
+        invalid = {
+            "orbit-array": ["stable"],
+            "orbit-empty-array": [],
+            "orbit-map": {"tier": "stable"},
+            "orbit-number": 1,
+            "orbit-bool": True,
+            "orbit-unknown": "beta",
+        }
+        packages = {name: self.tier(value) for name, value in invalid.items()}
+        packages.update({"orbit-core": self.tier("stable"), "orbit-missing": {"orbit": {}},
+                         "orbit-no-metadata": None})
+        result = self.run_check(packages)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn("Traceback", result.stderr)
+        expected = [f"stability check failed: {name}: invalid stability {json.dumps(value)} "
+                    "(allowed: ['experimental', 'internal', 'stable'])"
+                    for name, value in invalid.items()]
+        expected += [f'stability check failed: {name}: missing [package.metadata.orbit] stability = "<tier>"'
+                     for name in ("orbit-missing", "orbit-no-metadata")]
+        self.assertEqual(sorted(result.stderr.splitlines()), sorted(expected))
+
+
 class DoctestFenceGuardTests(unittest.TestCase):
     """Script boundary for runnable fences in line and block doc comments."""
 
@@ -3680,10 +3881,41 @@ class DoctestFenceGuardTests(unittest.TestCase):
                 "*/\n"
                 '"#;\n'
             ),
+            # Literal and ordinary-comment lines shaped like line docs are
+            # not docs: rustdoc never sees them.
+            "raw-string-line-doc": (
+                'const SAMPLE: &str = r#"\n'
+                "    /// ```rust\n"
+                "    /// assert_eq!(1, 2);\n"
+                "    /// ```\n"
+                "    //! ```\n"
+                '"#;\n'
+            ),
+            "cooked-string-line-doc": 'const SAMPLE: &str = "\n/// ```rust\n\\\n//! ```\n";\n',
+            "block-comment-line-doc": "/*\n/// ```rust\n/// assert_eq!(1, 2);\n//! ```\n*/\n",
+            "nested-block-comment-line-doc": "/* outer /* inner */\n/// ```rust\n*/\n",
         }
         for name, source in cases.items():
             with self.subTest(name=name):
                 self.assert_clean(source)
+
+    def test_real_docs_beside_literals_and_plain_comments_still_fail(self):
+        # The literal or comment ends on the line before; the next line is a
+        # real doc again and keeps its own source position.
+        cases = {
+            "after-raw-string": (
+                'const SAMPLE: &str = r#"\n/// ```rust\n"#;\n'
+                "/// ```rust\n/// assert_eq!(1, 2);\n/// ```\npub fn value() {}\n", 4),
+            "after-block-comment": (
+                "/*\n/// ```text\n*/\n/// ```rust\n/// assert_eq!(1, 2);\n/// ```\npub fn value() {}\n", 4),
+            "block-doc-after-raw-string": (
+                'const SAMPLE: &str = r#"\n//! ```rust\n"#;\n'
+                "/**\n```rust\nassert_eq!(1, 2);\n```\n*/\npub fn value() {}\n", 5),
+        }
+        for name, (source, line) in cases.items():
+            with self.subTest(name=name):
+                result = self.assert_fence_at(source, line)
+                self.assertNotIn("crates/probe/src/lib.rs:2:", result.stderr)
 
 
 class PythonPreflightTests(unittest.TestCase):
@@ -3763,7 +3995,7 @@ class PythonPreflightTests(unittest.TestCase):
         self.stub_python("3.9.6")
         self.stub("cargo", '#!/bin/sh\necho "$@" >> "$GUARD_TEST_LOG"\n')
         self.stub("rg", "#!/bin/sh\nexit 0\n")
-        for target in ("ci-fast", "ci-lint"):
+        for target in ("ci-fast", "ci-lint", "ci-lint-affected"):
             with self.subTest(target=target):
                 result = self.run_command("make", target, f"CARGO={self.bin}/cargo")
                 self.assertNotEqual(result.returncode, 0)
@@ -3954,6 +4186,61 @@ class RemovedDashboardLabelTests(unittest.TestCase):
         self.assertNotIn(f"{self.DOC}:2", result.stderr)
         self.assertNotIn(f"{self.DOC}:4", result.stderr)
 
+    def remove_label_keeping(self, retained):
+        """Remove the panel's label while other first-party files keep `retained`."""
+        dashboard = self.root / "crates/orbit-web/assets/dashboard"
+        for path in sorted(dashboard.rglob("*")):
+            if path.is_file() and path != self.panel:
+                path.unlink()
+        for name, text in retained.items():
+            path = dashboard / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture base with other dashboard files")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        self.panel.write_text("export const title = 'New Panel';\n")
+        return self.run_check()
+
+    def test_label_still_rendered_elsewhere_is_not_a_removal(self):
+        rendered = {
+            "JS string": {"js/other.js": f'export const heading = "{self.LABEL}";\n'},
+            "JS after a block comment": {
+                "js/other.js": f'/* heading\n   copy */ export const heading = "{self.LABEL}";\n'},
+            "HTML attribute": {"index.html": f'<button class="btn wide" aria-label="{self.LABEL}">+</button>\n'},
+        }
+        for case, retained in rendered.items():
+            with self.subTest(case):
+                result = self.remove_label_keeping(retained)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+
+    def test_label_remaining_only_as_non_label_text_is_a_removal(self):
+        # None of these is a label where the diff removes or adds it, so none
+        # keeps a removed label alive either.
+        not_rendered = {
+            "JS line comment": {"js/other.js": f'// was "{self.LABEL}"\nexport const n = 1;\n'},
+            "JS block comment": {
+                "js/other.js": f'/*\n * formerly "{self.LABEL}"\n */\nexport const n = 1;\n'},
+            "HTML comment": {"index.html": f'<!-- "{self.LABEL}" -->\n<main></main>\n'},
+            "HTML multi-line comment": {
+                "index.html": f'<!--\n  title="{self.LABEL}"\n-->\n<main></main>\n'},
+            "HTML class list": {"index.html": f'<div class="{self.LABEL}"></div>\n'},
+            "JS class list": {"js/other.js": f'node.className = "{self.LABEL}";\n'},
+            "longer string": {"js/other.js": f'export const tip = "{self.LABEL} details";\n'},
+            "JS and HTML together": {
+                "js/other.js": f'// "{self.LABEL}"\nnode.className = "{self.LABEL}";\n',
+                "index.html": f'<!-- "{self.LABEL}" -->\n<div class="{self.LABEL}"></div>\n'},
+        }
+        for case, retained in not_rendered.items():
+            with self.subTest(case):
+                result = self.remove_label_keeping(retained)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f'"{self.LABEL}"', result.stderr)
+                self.assertIn(f"{self.DOC}:3", result.stderr)
+                self.git("reset", "-q", "--hard", "HEAD")
+                self.git("clean", "-qfd")
+
     def test_removed_dashboard_comments_do_not_supply_labels(self):
         comment_labels = (
             ("js-comments.js", '// `JavaScript comment label`\n'),
@@ -3989,6 +4276,615 @@ class RemovedDashboardLabelTests(unittest.TestCase):
 
         result = self.run_check()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def branch_behind_a_base_that_adds(self, label):
+        """Cut `pr` where a doc already names `label`, then move main on with
+        the dashboard `label` it describes, and leave `pr` checked out with main's tip
+        as the CI base: a pull request whose head predates that base commit."""
+        self.doc.write_text(
+            f"# Overview\n\nThe {self.LABEL} panel lists things.\n\n"
+            f"The {label} panel is described here.\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "doc names base label")
+        self.git("checkout", "-qb", "pr")
+        self.git("checkout", "-q", "main")
+        self.panel.write_text(
+            f'export const title = "{self.LABEL}";\n'
+            f'export const extra = "{label}";\n')
+        self.git("add", ".")
+        self.git("commit", "-qm", "base adds dashboard label")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+        self.git("checkout", "-q", "pr")
+
+    def test_label_the_base_added_after_the_branch_point_passes(self):
+        label = "Base Added Panel"
+        self.branch_behind_a_base_that_adds(label)
+        unrelated = self.root / "crates/orbit-web/assets/dashboard/js/unrelated.js"
+        unrelated.write_text('export const extra = "Unrelated Panel Label";\n')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_label_a_stale_head_removes_still_fails(self):
+        label = "Base Added Panel"
+        self.branch_behind_a_base_that_adds(label)
+        self.panel.write_text("export const title = 'New Panel';\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f'"{self.LABEL}"', result.stderr)
+        self.assertIn(f"{self.DOC}:3", result.stderr)
+        self.assertNotIn(label, result.stderr)
+
+
+class RemovedCodeIdentifierTests(unittest.TestCase):
+    """Drive scripts/check-removed-code-identifiers.py in a miniature repo."""
+
+    CONST = "LOCAL_ROUTE_JOB"
+    SOURCE = "crates/demo-core/src/contracts.rs"
+    REEXPORT = "crates/demo-policy/src/lib.rs"
+    CSS = "crates/demo-web/assets/dashboard/css/base.css"
+    DOC = "docs/design/orbit-core/1_overview.md"
+
+    def setUp(self):
+        scratch = SCRIPTS.parent / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.TemporaryDirectory(prefix="removed-identifiers-", dir=scratch)
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        scripts = self.root / "scripts"
+        scripts.mkdir(parents=True)
+        shutil.copy2(SCRIPTS / "check-removed-code-identifiers.py", scripts)
+        (scripts / "removed-code-identifiers-allowlist.json").write_text("[]\n")
+        self.write(self.SOURCE, f'pub(crate) const {self.CONST}: &str = "task_local_pipeline";\n')
+        self.write(self.REEXPORT, "pub use demo_common::fs::resolve_symlinks;\n")
+        self.write(self.CSS, ".ws-badge { color: red; }\n")
+        self.write(self.DOC, f"# Overview\n\nThe `{self.CONST}` job name is owned by contracts.\n")
+        self.env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(self.root.parent))
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CI_TEST_BASE"):
+            self.env.pop(key, None)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Guard fixture")
+        self.git("config", "user.email", "guard@example.invalid")
+        self.commit_base()
+
+    def write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def git(self, *arguments):
+        result = subprocess.run(["git", "-C", str(self.root), *arguments],
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def commit_base(self):
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture base")
+        self.env["CI_TEST_BASE"] = self.git("rev-parse", "HEAD").stdout.strip()
+
+    def run_check(self):
+        return subprocess.run(
+            [sys.executable, str(self.root / "scripts/check-removed-code-identifiers.py")],
+            env=self.env, text=True, capture_output=True)
+
+    def write_allowlist(self, entries):
+        (self.root / "scripts/removed-code-identifiers-allowlist.json").write_text(
+            json.dumps(entries))
+
+    def test_removed_const_still_named_in_doc_fails(self):
+        self.write(self.SOURCE, "// constant moved out of this module\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f'"{self.CONST}"', result.stderr)
+        self.assertIn(self.SOURCE, result.stderr)
+        self.assertIn(f"{self.DOC}:3", result.stderr)
+
+    def branch_behind_a_base_that_adds(self, name):
+        """Cut `pr` where a doc already names `name`, then move main on with
+        the `fn name` it describes, and leave `pr` checked out with main's tip
+        as the CI base: a pull request whose head predates that base commit."""
+        self.write("docs/design/audit/2_design.md", f"Every write goes through `{name}`.\n")
+        self.commit_base()
+        self.git("checkout", "-qb", "pr")
+        self.git("checkout", "-q", "main")
+        self.write("crates/demo-core/src/audit.rs", f"pub fn {name}() {{}}\n")
+        self.commit_base()
+        self.git("checkout", "-q", "pr")
+
+    def test_identifier_the_base_added_after_the_branch_point_passes(self):
+        self.branch_behind_a_base_that_adds("audit_event")
+        self.write("crates/demo-core/src/unrelated.rs", "pub fn unrelated() {}\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_identifier_a_stale_head_removes_still_fails(self):
+        self.branch_behind_a_base_that_adds("audit_event")
+        self.write(self.SOURCE, "// constant moved out of this module\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f'"{self.CONST}"', result.stderr)
+        self.assertIn(f"{self.DOC}:3", result.stderr)
+        self.assertNotIn("audit_event", result.stderr)
+
+    def test_shallow_checkout_without_common_ancestor_reports_insufficient_history(self):
+        # The base tip adds audit_event after the head's branch point. A clone that
+        # keeps only the two tips cannot reach their merge-base, so the guard must
+        # stop with an insufficient-history report instead of reading the base's
+        # addition as a removal from the tip.
+        self.branch_behind_a_base_that_adds("audit_event")
+        clone_parent = tempfile.TemporaryDirectory(
+            prefix="removed-identifiers-shallow-", dir=self.root.parent)
+        self.addCleanup(clone_parent.cleanup)
+        clone = Path(clone_parent.name) / "clone"
+        clone_result = subprocess.run(
+            ["git", "clone", "-q", "--depth", "1", "--branch", "pr",
+             f"file://{self.root}", str(clone)],
+            env=self.env, capture_output=True, text=True)
+        self.assertEqual(clone_result.returncode, 0, clone_result.stderr)
+        fetch_result = subprocess.run(
+            ["git", "-C", str(clone), "fetch", "-q", "--depth", "1",
+             f"file://{self.root}", "main"],
+            env=self.env, capture_output=True, text=True)
+        self.assertEqual(fetch_result.returncode, 0, fetch_result.stderr)
+        base_tip = subprocess.run(
+            ["git", "-C", str(clone), "rev-parse", "FETCH_HEAD"],
+            env=self.env, capture_output=True, text=True).stdout.strip()
+        # The fixture must really lack a merge-base, or it proves nothing.
+        fork = subprocess.run(
+            ["git", "-C", str(clone), "merge-base", base_tip, "HEAD"],
+            env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(fork.returncode, 0, fork.stdout)
+        result = subprocess.run(
+            [sys.executable, str(clone / "scripts/check-removed-code-identifiers.py")],
+            env=dict(self.env, CI_TEST_BASE=base_tip), text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("insufficient history", result.stderr)
+        self.assertNotIn("audit_event", result.stderr)
+
+    def test_removed_const_named_through_a_path_prefix_fails(self):
+        self.write(self.SOURCE, "// constant moved out of this module\n")
+        self.write(self.DOC, f"# Overview\n\nThe `orbit_core::{self.CONST}` job name.\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"{self.DOC}:3", result.stderr)
+
+    def test_removed_const_with_doc_updated_passes(self):
+        self.write(self.SOURCE, "// constant moved out of this module\n")
+        self.write(self.DOC, "# Overview\n\nThe contracts module owns the job name.\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_removed_identifier_readded_by_the_diff_passes(self):
+        self.write(self.SOURCE, "// constant moved\n")
+        self.write("crates/demo-core/src/jobs.rs",
+                   f'pub(crate) const {self.CONST}: &str = "task_local_pipeline";\n')
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_removed_identifier_still_defined_in_tree_passes(self):
+        self.write("crates/demo-core/src/other.rs",
+                   f'pub const {self.CONST}: &str = "task_local_pipeline";\n')
+        self.commit_base()
+        self.write(self.SOURCE, "// constant moved\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_removed_reexport_path_named_in_doc_fails(self):
+        self.write("docs/design/policy-sandbox/2_design.md",
+                   "Callers use `demo_policy::resolve_symlinks` for paths.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, "pub fn check() {}\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("demo_policy::resolve_symlinks", result.stderr)
+        self.assertIn("docs/design/policy-sandbox/2_design.md:1", result.stderr)
+
+    def test_doc_attribute_reexport_spelling_does_not_hide_removed_path(self):
+        self.write(self.REEXPORT,
+                   'mod exports { pub struct Removed; }\n'
+                   '#[doc = "Use pub use path as Example"]\n'
+                   'pub use exports::Removed;\n')
+        self.write("docs/demo.md", "Use `demo_policy::Removed`.\n")
+        self.commit_base()
+        self.write(self.REEXPORT,
+                   'mod exports { pub struct Removed; }\n'
+                   '#[doc = "Use pub use path as Example"]\n'
+                   'pub struct Replacement;\n')
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"demo_policy::Removed"', result.stderr)
+        self.assertIn("docs/demo.md:1", result.stderr)
+
+    def test_quoted_reexport_spelling_alone_does_not_create_a_path(self):
+        self.write(self.REEXPORT,
+                   '#[doc = "Use pub use exports::Removed;"]\n'
+                   'pub struct Retained;\n')
+        self.write("docs/demo.md", "Use `demo_policy::Removed`.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, "pub struct Retained;\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    GROUP_BASE = "pub use exports::{\n    KEPT,\n    REMOVED,\n    OTHER,\n};\n"
+
+    def test_commented_group_member_removed_and_retained(self):
+        self.write(self.REEXPORT,
+                   "pub use exports::{\n    KEPT,\n    // Old spelling; {,}\n"
+                   "    /* note /* nested */ comment */ REMOVED,\n};\n")
+        self.write("docs/demo.md", "Use `demo_policy::REMOVED`.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, "pub use exports::{\n    KEPT,\n};\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"demo_policy::REMOVED"', result.stderr)
+        self.assertIn("docs/demo.md:1", result.stderr)
+        # Removing only the comment must not make a retained name look removed.
+        self.write(self.REEXPORT, "pub use exports::{\n    KEPT,\n    REMOVED,\n};\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.commit_base()
+        self.write(self.REEXPORT,
+                   "pub use exports::{\n    KEPT,\n    // New comment\n    REMOVED,\n};\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_separator_trivia_on_deleted_group_member_reports_exact_identifier(self):
+        self.write("docs/demo.md", "Use `demo_policy::Removed` and `demo_policy::Kept`.\n")
+        for member in (
+            "nested::/* note */Removed,",
+            "nested:: Removed,",
+            "nested :: /* note */ Removed,",
+        ):
+            with self.subTest(member=member):
+                self.write(self.REEXPORT,
+                           f"pub use exports::{{\n    {member}\n    nested::Kept,\n}};\n")
+                self.commit_base()
+                self.write(self.REEXPORT, "pub use exports::{\n    nested::Kept,\n};\n")
+                result = self.run_check()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn('"demo_policy::Removed"', result.stderr)
+                self.assertIn("docs/demo.md:1", result.stderr)
+                self.assertNotIn("demo_policy::Kept", result.stderr)
+        # Trivia around the group opening `:: {` also extracts clean names.
+        self.write(self.REEXPORT,
+                   "pub use exports :: /* note */ {\n    nested::Removed,\n    nested::Kept,\n};\n")
+        self.commit_base()
+        self.write(self.REEXPORT, "pub use exports :: /* note */ {\n    nested::Kept,\n};\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"demo_policy::Removed"', result.stderr)
+        self.assertIn("docs/demo.md:1", result.stderr)
+        self.assertNotIn("demo_policy::Kept", result.stderr)
+
+    def test_separator_trivia_changes_on_retained_group_member_pass(self):
+        self.write("docs/demo.md",
+                   "Use `demo_policy::Removed`, `demo_policy::Kept`, and `demo_policy::nested`.\n")
+        spaced = ("pub use exports :: /* head */ {\n"
+                  "    nested::/* note */Removed,\n"
+                  "    nested:: Kept,\n"
+                  "    nested :: /* sub */ { /* inner */ self },\n};\n")
+        compact = ("pub use exports::{\n"
+                   "    nested::Removed,\n"
+                   "    nested::Kept,\n"
+                   "    nested::{ self },\n};\n")
+        self.write(self.REEXPORT, spaced)
+        self.commit_base()
+        self.write(self.REEXPORT, compact)
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.commit_base()
+        self.write(self.REEXPORT, spaced)
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_removed_member_of_multiline_group_named_in_doc_fails(self):
+        self.write(self.REEXPORT, self.GROUP_BASE)
+        self.write("docs/demo.md", "Use `demo_policy::REMOVED` or `demo_policy::KEPT`.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, "pub use exports::{\n    KEPT,\n    OTHER,\n};\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"demo_policy::REMOVED"', result.stderr)
+        self.assertIn("docs/demo.md:1", result.stderr)
+        self.assertNotIn("demo_policy::KEPT", result.stderr)
+        self.assertNotIn("demo_policy::OTHER", result.stderr)
+
+    def test_retained_or_readded_group_member_passes(self):
+        self.write(self.REEXPORT, self.GROUP_BASE)
+        self.write("docs/demo.md", "Use `demo_policy::REMOVED` or `demo_policy::KEPT`.\n")
+        self.commit_base()
+        # Removing a neighbour leaves the retained members, still named, passing.
+        self.write(self.REEXPORT, "pub use exports::{\n    KEPT,\n    REMOVED,\n};\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Moving the member to a single-line re-export in the same file re-adds its path.
+        self.write(self.REEXPORT,
+                   "pub use exports::{\n    KEPT,\n    OTHER,\n};\npub use more::REMOVED;\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # A block comment can hold a `pub use` spelling that is not code. The
+    # isolated hunk that adds that spelling must not stand in for the re-export.
+    COMMENTED_REEXPORT_BASE = "pub use exports::Removed;\n/*\nnote\n*/\n"
+    COMMENTED_REEXPORT_SPELLING = "/*\nnote\npub /* note */ use exports::Removed;\n*/\n"
+
+    def test_reexport_removed_while_its_spelling_sits_in_a_block_comment_fails(self):
+        self.write(self.REEXPORT, self.COMMENTED_REEXPORT_BASE)
+        self.write("docs/demo.md", "Use `demo_policy::Removed` for the policy.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, self.COMMENTED_REEXPORT_SPELLING)
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"demo_policy::Removed"', result.stderr)
+        self.assertIn(self.REEXPORT, result.stderr)
+        self.assertIn("docs/demo.md:1", result.stderr)
+
+    def test_reexport_readded_as_code_beside_a_commented_spelling_passes(self):
+        self.write(self.REEXPORT, self.COMMENTED_REEXPORT_BASE)
+        self.write("docs/demo.md", "Use `demo_policy::Removed` for the policy.\n")
+        self.commit_base()
+        self.write(self.REEXPORT,
+                   self.COMMENTED_REEXPORT_SPELLING + "pub use exports::Removed;\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_deleting_a_commented_out_reexport_is_not_a_removal(self):
+        self.write(self.REEXPORT, "pub use exports::Kept;\n/*\npub use exports::Gone;\n*/\n")
+        self.write("docs/demo.md", "Use `demo_policy::Gone` for the policy.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, "pub use exports::Kept;\n/*\n*/\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # A Rust item spelled only inside a block comment defines nothing. Items are
+    # judged from whole files, so moving a live item into a comment removes it,
+    # and deleting a spelling that was already commented out removes nothing.
+    COMMENTED_ITEM_BASE = "pub fn removed_fn() {}\n/*\nnote\n*/\n"
+
+    def test_live_item_moved_into_block_comment_is_removed(self):
+        self.write(self.REEXPORT, self.COMMENTED_ITEM_BASE)
+        self.write("docs/demo.md", "Call `removed_fn` for the policy.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, "/*\nnote\npub fn removed_fn() {}\n*/\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"removed_fn"', result.stderr)
+        self.assertIn(self.REEXPORT, result.stderr)
+        self.assertIn("docs/demo.md:1", result.stderr)
+
+    def test_deleting_item_spelling_only_in_block_comment_is_not_a_removal(self):
+        self.write(self.REEXPORT, "/*\npub fn removed_fn() {}\n*/\n")
+        self.write("docs/demo.md", "Call `removed_fn` for the policy.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, "/*\n*/\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_retained_or_restored_live_item_still_suppresses_removal(self):
+        self.write(self.REEXPORT, self.COMMENTED_ITEM_BASE)
+        self.write("docs/demo.md", "Call `removed_fn` for the policy.\n")
+        self.commit_base()
+        # The live item stays defined beside a new commented spelling.
+        self.write(self.REEXPORT,
+                   "pub fn removed_fn() {}\n/*\nnote\npub fn removed_fn() {}\n*/\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The live item moves into a comment while another file defines it live.
+        self.write(self.REEXPORT, "/*\npub fn removed_fn() {}\n*/\n")
+        self.write("crates/demo-policy/src/policy.rs", "pub fn removed_fn() {}\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # Escaped character literals: `'\u{2f}'` must close as one literal, or the
+    # next apostrophes pair up, `"` opens a string and the `/*` below runs to EOF.
+    ESCAPED_CHAR_LITERALS = ("macro_rules! consume { ($($token:tt)*) => {} }\n"
+                             "consume!('\\u{2f}' '\"');\n"
+                             "const MARKER: &str = \"/*\";\n")
+
+    def test_escaped_char_literals_beside_retained_reexport_pass(self):
+        self.write(self.REEXPORT, "pub use exports::Kept;\n")
+        self.write("docs/demo.md", "Use `demo_policy::Kept` for the policy.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, self.ESCAPED_CHAR_LITERALS + "pub use exports::Kept;\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_real_removal_beside_escaped_char_literals_is_detected(self):
+        self.write(self.REEXPORT,
+                   self.ESCAPED_CHAR_LITERALS + "pub use exports::Kept;\n"
+                   "pub use exports::Removed;\n/*\npub use exports::Gone;\n*/\n")
+        self.write("docs/demo.md", "Use `demo_policy::Removed` or `demo_policy::Gone` here.\n")
+        self.commit_base()
+        self.write(self.REEXPORT, self.ESCAPED_CHAR_LITERALS + "pub use exports::Kept;\n/*\n*/\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"demo_policy::Removed"', result.stderr)
+        self.assertIn("docs/demo.md:1", result.stderr)
+        self.assertNotIn("demo_policy::Gone", result.stderr)
+        self.assertNotIn("demo_policy::Kept", result.stderr)
+
+    def test_removed_css_class_named_in_doc_fails(self):
+        self.write("docs/design/user-interface/1_overview.md",
+                   "Each row's pill (`.ws-badge`) takes its workspace colour.\n")
+        self.commit_base()
+        self.write(self.CSS, "/* pill removed */\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('".ws-badge"', result.stderr)
+        self.assertIn("docs/design/user-interface/1_overview.md:1", result.stderr)
+
+    def test_removed_class_from_compound_selector_named_in_doc_fails(self):
+        self.write(self.CSS, ".active.retired { color: red; }\n")
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` pill dims the row.\n")
+        self.commit_base()
+        self.write(self.CSS, ".active { color: red; }\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('".retired"', result.stderr)
+        self.assertIn("docs/design/user-interface/1_overview.md:1", result.stderr)
+
+    def test_removed_element_compound_class_named_in_doc_fails(self):
+        self.write(self.CSS, "a.retired { color: red; }\n")
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` link dims the row.\n")
+        self.commit_base()
+        self.write(self.CSS, ".ws-badge { color: red; }\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('".retired"', result.stderr)
+        self.assertIn("docs/design/user-interface/1_overview.md:1", result.stderr)
+
+    def test_removed_standalone_class_still_in_compound_selector_passes(self):
+        self.write(self.CSS, ".retired { color: red; }\n.active.retired { opacity: 1; }\n")
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` pill dims the row.\n")
+        self.commit_base()
+        self.write(self.CSS, ".active.retired { opacity: 1; }\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_removed_standalone_class_still_in_element_qualified_selector_passes(self):
+        self.write(self.CSS, ".retired { color: red; }\na.retired:hover > span { opacity: 1; }\n")
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` pill dims the row.\n")
+        self.commit_base()
+        self.write(self.CSS, "@media (min-width: 40.5em) {\n  a.retired:hover > span { opacity: 1; }\n}\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # Class-shaped text in a declaration value, a URL, a string or an
+    # attribute selector's string.
+    CSS_WITHOUT_RETIRED_CLASS = (
+        '@import url(theme.retired);\n'
+        '.ws-badge { background: url(img/sprite.retired) 0 0; animation: fade.retired 1s;\n'
+        '  content: ".retired {"; }\n'
+        "a[href$='.retired'] { color: red; }\n")
+
+    def test_class_surviving_only_in_values_urls_and_strings_is_removed(self):
+        self.write(self.CSS, ".retired { color: red; }\n")
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` pill dims the row.\n")
+        self.commit_base()
+        self.write(self.CSS, self.CSS_WITHOUT_RETIRED_CLASS)
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('".retired"', result.stderr)
+        self.assertIn("docs/design/user-interface/1_overview.md:1", result.stderr)
+
+    def test_removed_values_urls_and_strings_are_not_removed_classes(self):
+        self.write(self.CSS, self.CSS_WITHOUT_RETIRED_CLASS)
+        self.write("docs/design/user-interface/1_overview.md",
+                   "Files ending `.retired` are sprites.\n")
+        self.commit_base()
+        self.write(self.CSS, ".ws-badge { color: red; }\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    # An attribute selector's quoted value names no class, in the same
+    # stylesheet or another one, so it never keeps a removed class alive.
+    QUOTED_SURVIVOR = 'a[data-file="asset.retired"] { opacity: 1; }\n'
+
+    def test_removed_class_surviving_only_in_quoted_value_is_removed(self):
+        self.write(self.CSS, ".retired { color: red; }\n" + self.QUOTED_SURVIVOR)
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` pill dims the row.\n")
+        self.commit_base()
+        self.write(self.CSS, self.QUOTED_SURVIVOR)
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('".retired"', result.stderr)
+        self.assertIn("docs/design/user-interface/1_overview.md:1", result.stderr)
+
+    def test_removed_class_surviving_only_in_quoted_value_of_another_sheet_is_removed(self):
+        other = "crates/demo-web/assets/dashboard/css/detail.css"
+        self.write(self.CSS, ".retired { color: red; }\n")
+        self.write(other, ".ws-badge { color: red; }\n")
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` pill dims the row.\n")
+        self.commit_base()
+        self.write(self.CSS, ".ws-badge { color: red; }\n")
+        self.write(other, ".ws-badge { color: red; }\n" + self.QUOTED_SURVIVOR)
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('".retired"', result.stderr)
+        self.assertIn("docs/design/user-interface/1_overview.md:1", result.stderr)
+
+    def test_classes_after_element_or_compound_still_count_beside_quoted_value(self):
+        self.write(self.CSS, "a.retired { color: red; }\n.active.pill { opacity: 1; }\n"
+                   + self.QUOTED_SURVIVOR)
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` link and `.pill` chip dim the row.\n")
+        self.commit_base()
+        self.write(self.CSS, self.QUOTED_SURVIVOR)
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('".retired"', result.stderr)
+        self.assertIn('".pill"', result.stderr)
+        self.assertIn("docs/design/user-interface/1_overview.md:1", result.stderr)
+
+    def test_removed_class_mention_in_css_comment_passes(self):
+        self.write(self.CSS, "/* .retired pill is gone */\n.ws-badge { color: red; }\n")
+        self.write("docs/design/user-interface/1_overview.md",
+                   "The `.retired` pill dims the row.\n")
+        self.commit_base()
+        self.write(self.CSS, ".ws-badge { color: red; }\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_allowlisted_keep_with_reason_passes_and_bad_entries_fail(self):
+        self.write(self.SOURCE, "// constant moved\n")
+        self.write_allowlist([{"identifier": self.CONST, "doc": self.DOC,
+                               "reason": "Historical note keeps the old name."}])
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.write_allowlist([{"identifier": self.CONST, "doc": self.DOC, "reason": " "}])
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("needs a reason", result.stderr)
+        self.write_allowlist([
+            {"identifier": self.CONST, "doc": self.DOC,
+             "reason": "Historical note keeps the old name."},
+            {"identifier": "NeverRemovedName", "doc": self.DOC, "reason": "Kept for history."},
+        ])
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("stale allowlist entry", result.stderr)
+        self.write(self.DOC, "# Overview\n\nThe contracts module owns the job name.\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("stale allowlist entry", result.stderr)
+        self.assertIn(self.CONST, result.stderr)
+        self.assertNotIn("NeverRemovedName", result.stderr)
+
+    def test_prose_fenced_and_non_live_mentions_do_not_count(self):
+        self.write(self.SOURCE, "// constant moved\n")
+        self.write(self.DOC, f"# Overview\n\nThe {self.CONST} job name is owned by contracts.\n\n"
+                   f"```text\n`{self.CONST}`\n```\n")
+        self.write("docs/design/orbit-core/4_decisions.md", f"Decided `{self.CONST}`.\n")
+        self.write("docs/agents/records/rca/2026-01-01-record.md", f"Cause: `{self.CONST}`.\n")
+        result = self.run_check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_nested_fences_do_not_count(self):
+        self.write(self.CSS, "/* removed */\n")
+        for document in (
+            "> ```css\n> `.ws-badge`\n> ```\n",
+            "- Example:\n\n     ```css\n     `.ws-badge`\n     ```\n",
+            "> - Example:\n>\n>   ~~~css\n>   `.ws-badge`\n>   ~~~\n",
+        ):
+            with self.subTest(document=document):
+                self.write(self.DOC, document)
+                result = self.run_check()
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_wrapped_inline_span_reports_the_identifier_line(self):
+        self.write(self.CSS, "/* removed */\n")
+        self.write(self.DOC, "# Overview\n\nThe `old selector\n.ws-badge` is gone.\n")
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('".ws-badge"', result.stderr)
+        self.assertIn(f"{self.DOC}:4", result.stderr)
 
 
 class ReleaseAndSmokeScriptRegressionTests(unittest.TestCase):

@@ -2,9 +2,8 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used)]
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
+use orbit_common::governance::decision::PLUGIN_RAISE_TOOL;
 use orbit_tools::plugin::PluginToolBinding;
 use orbit_tools::{
     Tool, ToolContext, ToolExecutionKind, ToolRegistry, builtin_mcp_rules,
@@ -16,6 +15,7 @@ use orbit_types::tool::{
     tool_family,
 };
 use serde_json::Value;
+use std::sync::Arc;
 
 struct TestTool(&'static str);
 
@@ -51,10 +51,69 @@ impl Tool for PluginImpersonator {
     }
 }
 
+/// A builtin fixture that addresses one id with an optional workspace but
+/// declares no id route at its definition site.
+struct UnclassifiedIdTool;
+
+impl Tool for UnclassifiedIdTool {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "orbit.experiment.unclassified_fixture".to_string(),
+            description: "unclassified id-addressing fixture".to_string(),
+            parameters: vec![
+                ToolParam {
+                    name: "id".to_string(),
+                    description: "one id".to_string(),
+                    param_type: "string".to_string(),
+                    required: true,
+                    enum_values: Vec::new(),
+                },
+                ToolParam {
+                    name: "workspace".to_string(),
+                    description: "optional workspace".to_string(),
+                    param_type: "string".to_string(),
+                    required: false,
+                    enum_values: Vec::new(),
+                },
+            ],
+            builtin: true,
+        }
+    }
+
+    fn execute(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, OrbitError> {
+        Ok(Value::Null)
+    }
+}
+
+struct ReadOnlyPlugin;
+
+impl Tool for ReadOnlyPlugin {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema {
+            name: "demo.inspect".to_string(),
+            description: "read-only plugin tool".to_string(),
+            parameters: Vec::new(),
+            builtin: false,
+        }
+    }
+
+    fn execution_kind(&self) -> ToolExecutionKind {
+        ToolExecutionKind::ReadOnly
+    }
+
+    fn execute(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, OrbitError> {
+        Ok(Value::Null)
+    }
+}
+
 #[test]
 fn canonical_builtin_definitions_preserve_the_exact_workspace_surface() {
     let definitions =
         canonical_builtin_mcp_tool_definitions().expect("builtin MCP definitions are valid");
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+    assert!(registry.is_active(PLUGIN_RAISE_TOOL));
+    assert_eq!(registry.mcp_scope(PLUGIN_RAISE_TOOL), None);
     assert_eq!(
         definitions
             .iter()
@@ -145,18 +204,27 @@ fn task_write_schemas_advertise_priority_and_complexity_values() {
             .iter()
             .find(|definition| definition.schema.name == tool_name)
             .unwrap_or_else(|| panic!("{tool_name} is advertised"));
-        let schema = orbit_common::governance::tool_schema::tool_input_schema(&definition.schema);
+        let schema = definition.input_schema.clone().unwrap_or_else(|| {
+            Value::Object(orbit_common::governance::tool_schema::tool_input_schema(
+                &definition.schema,
+            ))
+        });
         for (field, values) in [
             ("priority", &["low", "medium", "high", "critical"][..]),
             ("complexity", &["low", "medium", "hard", "xhard"][..]),
+            ("type", &["feature", "bug", "refactor", "chore"][..]),
+            (
+                "origin",
+                &["operator_request", "orchestrator_initiative", "automation"][..],
+            ),
         ] {
-            let description = schema["properties"][field]["description"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{tool_name} {field} description is advertised"));
+            let advertised = schema["properties"][field]["enum"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{tool_name}.{field} must advertise an enum: {schema}"));
+            let advertised: Vec<&str> = advertised.iter().filter_map(Value::as_str).collect();
             assert_eq!(
-                description.split('|').collect::<Vec<_>>(),
-                values,
-                "{tool_name} {field} description must list every accepted value"
+                advertised, values,
+                "{tool_name}.{field} enum must list every accepted value"
             );
         }
     }
@@ -174,36 +242,210 @@ fn task_write_schemas_advertise_priority_and_complexity_values() {
     );
 }
 
-/// A builtin fixture that addresses one id with an optional workspace but
-/// declares no id route at its definition site.
-struct UnclassifiedIdTool;
+#[test]
+fn every_declared_registry_enum_parameter_is_advertised_in_mcp_schema() {
+    use orbit_common::governance::operation::{OperationSpec, ParamType};
+    use orbit_types::tool::{TOOL_ACTION_FIELD, TOOL_MODE_FIELD, tool_family_of_operation};
 
-impl Tool for UnclassifiedIdTool {
-    fn schema(&self) -> ToolSchema {
-        ToolSchema {
-            name: "orbit.experiment.unclassified_fixture".to_string(),
-            description: "unclassified id-addressing fixture".to_string(),
-            parameters: vec![
-                ToolParam {
-                    name: "id".to_string(),
-                    description: "one id".to_string(),
-                    param_type: "string".to_string(),
-                    required: true,
-                },
-                ToolParam {
-                    name: "workspace".to_string(),
-                    description: "optional workspace".to_string(),
-                    param_type: "string".to_string(),
-                    required: false,
-                },
-            ],
-            builtin: true,
+    fn check_operations<V: 'static>(
+        operations: &[OperationSpec<V>],
+        definitions: &[orbit_types::tool::McpToolDefinition],
+        registry: &ToolRegistry,
+    ) -> usize {
+        let mut checked = 0usize;
+        for spec in operations {
+            for (param, _) in spec.mcp_params() {
+                let is_list = match param.param_type {
+                    ParamType::Enum(_) => false,
+                    ParamType::EnumList(_) => true,
+                    _ => continue,
+                };
+                let expected = param.param_type.wire_enum_values();
+                assert!(
+                    !expected.is_empty(),
+                    "{}.{}: ParamType::Enum/EnumList must declare at least one value",
+                    spec.tool_name,
+                    param.name
+                );
+
+                // Every active operation schema (standalone or family member)
+                // carries the declared enum values on its ToolParam.
+                if let Some(op_schema) = registry.get_schema(spec.tool_name) {
+                    let tool_param = op_schema
+                        .parameters
+                        .iter()
+                        .find(|entry| entry.name == param.name)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "{}.{} missing from registered ToolSchema",
+                                spec.tool_name, param.name
+                            )
+                        });
+                    assert_eq!(
+                        tool_param.enum_values, expected,
+                        "{}.{}: ToolParam.enum_values drifted from ParamType",
+                        spec.tool_name, param.name
+                    );
+                }
+
+                if spec.mcp_scope.is_none() {
+                    continue;
+                }
+                checked += 1;
+
+                let (tool_name, public_field) = match tool_family_of_operation(spec.tool_name) {
+                    Some((family, action)) => {
+                        let field = if action.takes_mode && param.name == TOOL_ACTION_FIELD {
+                            TOOL_MODE_FIELD
+                        } else {
+                            param.name
+                        };
+                        (family.name, field)
+                    }
+                    None => (spec.tool_name, param.name),
+                };
+
+                let definition = definitions
+                    .iter()
+                    .find(|definition| definition.schema.name == tool_name)
+                    .unwrap_or_else(|| panic!("{tool_name} must be advertised in MCP definitions"));
+                let input_schema = definition.input_schema.clone().unwrap_or_else(|| {
+                    Value::Object(orbit_common::governance::tool_schema::tool_input_schema(
+                        &definition.schema,
+                    ))
+                });
+                let property = &input_schema["properties"][public_field];
+                let advertised = if is_list {
+                    // A list that kept its legacy single-value form is an
+                    // `anyOf` of the array and one item.
+                    let property = property["anyOf"]
+                        .as_array()
+                        .and_then(|branches| branches.iter().find(|b| b["type"] == "array"))
+                        .unwrap_or(property);
+                    assert_eq!(
+                        property["type"], "array",
+                        "{tool_name}.{public_field} (from {}.{}): EnumList must have type array: {property}",
+                        spec.tool_name, param.name
+                    );
+                    property["items"]["enum"].as_array()
+                } else {
+                    property["enum"].as_array()
+                }
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{tool_name}.{public_field} (from {}.{}) lacks JSON-schema enum: {property}",
+                        spec.tool_name, param.name
+                    )
+                });
+                let advertised: Vec<&str> = advertised.iter().filter_map(Value::as_str).collect();
+                for value in &expected {
+                    assert!(
+                        advertised.contains(&value.as_str()),
+                        "{tool_name}.{public_field} (from {}.{}) missing enum value `{value}` in {advertised:?}",
+                        spec.tool_name,
+                        param.name
+                    );
+                }
+            }
         }
+        checked
     }
 
-    fn execute(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, OrbitError> {
-        Ok(Value::Null)
-    }
+    let definitions =
+        canonical_builtin_mcp_tool_definitions().expect("builtin MCP definitions are valid");
+    let mut registry = ToolRegistry::new();
+    registry.register_builtins();
+
+    let mut total_checked = 0usize;
+    total_checked += check_operations(
+        orbit_common::governance::agents::AGENTS_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::attention::ATTENTION_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::auto_task::AUTO_TASK_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::automation::AUTOMATION_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::codebase::CODEBASE_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::decision::DECISION_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::drain::DRAIN_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::evolution::EVOLUTION_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::experiment::EXPERIMENT_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::friction::FRICTION_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::memory::MEMORY_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::notice::NOTICE_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::resident::RESIDENT_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::search::SEARCH_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::task::TASK_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::workflow::WORKFLOW_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    total_checked += check_operations(
+        orbit_common::governance::workspace_claim::WORKSPACE_CLAIM_OPERATIONS,
+        &definitions,
+        &registry,
+    );
+    assert!(
+        total_checked >= 40,
+        "expected exhaustive enum check across registries, checked {total_checked}"
+    );
 }
 
 #[test]
@@ -251,6 +493,10 @@ fn every_builtin_id_route_is_declared_and_preserves_the_former_tables() {
     let experiment = "an experiment id is workspace-local and carries no host prefix";
     let run = "a run id is host-local: a run executes where it was admitted";
     let notice = "a notice id is workspace-local and carries no host prefix";
+    assert_eq!(
+        builtin_mcp_rules(PLUGIN_RAISE_TOOL).id_route,
+        McpIdRoute::Unspecified
+    );
     let workspace_local: [(&str, &str); 26] = [
         ("orbit.friction.show", friction),
         ("orbit.friction.update", friction),
@@ -397,27 +643,6 @@ fn register_plugin_tool_refuses_to_overwrite_a_builtin_name() {
     );
 }
 
-struct ReadOnlyPlugin;
-
-impl Tool for ReadOnlyPlugin {
-    fn schema(&self) -> ToolSchema {
-        ToolSchema {
-            name: "demo.inspect".to_string(),
-            description: "read-only plugin tool".to_string(),
-            parameters: Vec::new(),
-            builtin: false,
-        }
-    }
-
-    fn execution_kind(&self) -> ToolExecutionKind {
-        ToolExecutionKind::ReadOnly
-    }
-
-    fn execute(&self, _ctx: &ToolContext, _input: Value) -> Result<Value, OrbitError> {
-        Ok(Value::Null)
-    }
-}
-
 #[test]
 fn advertised_read_only_hint_agrees_with_every_tools_execution_kind() {
     let mut registry = ToolRegistry::new();
@@ -469,4 +694,44 @@ fn plugin_tools_advertise_only_the_read_only_fact_their_kind_proves() {
     assert_eq!(annotations.read_only, Some(true));
     assert_eq!(annotations.destructive, None);
     assert_eq!(annotations.open_world, None);
+}
+
+/// `orbit.decision` `gate` was one gate before `list` made it repeatable; the
+/// advertised schema accepts both forms, and other enum lists stay array-only.
+#[test]
+fn decision_list_gate_schema_accepts_one_gate_and_a_list() {
+    let definitions =
+        canonical_builtin_mcp_tool_definitions().expect("builtin MCP definitions are valid");
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.schema.name == "orbit.decision")
+        .expect("orbit.decision must be advertised");
+    let input_schema = definition.input_schema.clone().unwrap_or_else(|| {
+        Value::Object(orbit_common::governance::tool_schema::tool_input_schema(
+            &definition.schema,
+        ))
+    });
+    let validator = jsonschema::JSONSchema::compile(&input_schema).expect("schema compiles");
+    let accepts = |arguments: Value| validator.is_valid(&arguments);
+
+    assert!(accepts(
+        serde_json::json!({"action": "list", "gate": "agent_request"})
+    ));
+    assert!(accepts(
+        serde_json::json!({"action": "list", "gate": ["agent_request", "review_approval"]})
+    ));
+    assert!(accepts(serde_json::json!({"action": "list"})));
+    assert!(!accepts(
+        serde_json::json!({"action": "list", "gate": "not_a_gate"})
+    ));
+    assert!(!accepts(
+        serde_json::json!({"action": "list", "gate": ["not_a_gate"]})
+    ));
+    // `state` is new with the list form and stays array-only.
+    assert!(accepts(
+        serde_json::json!({"action": "list", "state": ["open"]})
+    ));
+    assert!(!accepts(
+        serde_json::json!({"action": "list", "state": "open"})
+    ));
 }

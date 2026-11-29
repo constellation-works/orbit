@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: operator-registered remote hosts — the host file, orbit host add/list/show/rename/remove, dashboard Observe › Fleet, live identity probe, retired destinations file recovery"
-last_validated: 2026-10-20
+last_validated: 2026-11-27
 title: Spec — Host commands
 owner: opus
 status: Draft
@@ -9,13 +9,13 @@ feature: host-registry
 tags: [host-registry, federated-mcp, distributed-drain, spec]
 related_features: [host-registry, federated-mcp, distributed-drain]
 related_artifacts: [ORB-14448, ORB-14449, ORB-14451, ORB-14447, ORB-14261, ORB-12725]
-last_updated: 2026-10-26
+last_updated: 2026-11-27
 ---
 
 # Spec: Host commands
 
 The operator registers each remote Orbit host once, with `orbit host add`. From then on the
-CLI-owned host file is the only record of remote membership. Federated MCP, pull drains,
+machine-global host file is the only record of remote membership. Federated MCP, pull drains,
 replica worktree GC and task-prefix routing ([host-routing](./host-routing.md)) all read it.
 An entry stores the operator's name for the host, its SSH target, and the host's stable
 `machine_id` and `task_prefix`. It may also store `host_os`, the operating system reported
@@ -25,6 +25,10 @@ The OS snapshot is not refreshed by probes; remove and add the host again to ref
 Operators manage entries from the CLI or from the dashboard's Observe › Fleet view. Status:
 the host file, `orbit host`, the envelope fields, the doctor row and retired-file recovery are
 implemented ([ORB-14448]), and so is the dashboard view ([ORB-14451]).
+
+`orbit-core::app::host` owns the shared operations. The CLI dispatches `orbit host` to its
+`run` entry, and the dashboard calls the same app operations. `orbit-cmd` supplies the app's
+federated probe, read-only pull-drain checkout inspection and registered-host routing adapters.
 
 ## Why This Exists
 
@@ -73,7 +77,7 @@ host_os = "macos" # optional; reported by the host during registration
 ### Invariants
 
 1. `schema_version` and each entry's `name`, `machine_id`, `ssh` and `task_prefix` are
-   required. The top-level `hosts` array and each entry's `host_os` are optional. Unknown
+   required. The top-level `hosts` array and each entry's `host_os` and `offline` are optional. Unknown
    keys and an unsupported `schema_version` fail the load and leave the file's bytes intact.
 2. `name` passes the `machine.name` validator. It is unique, compared case-insensitively,
    across all entries and the local `machine.name`.
@@ -93,6 +97,9 @@ host_os = "macos" # optional; reported by the host during registration
 8. Writes validate a clone, serialize canonically (entries sorted by `name`) and replace the
    file atomically. A refused mutation leaves the prior bytes. Hand edits are allowed and go
    through the same validation on load.
+9. An `offline` table records `reason`, `set_by` and `since`, with an optional `until`.
+   The mark expires when `until` is reached. Older Orbit builds refuse host files
+   containing this table. Clear the mark with `orbit host online` before downgrading.
 
 ## Identity probe
 
@@ -172,14 +179,21 @@ when the remote reports it; `--no-probe` uses the stored snapshot.
   have `reachable: null`; the local row stays `reachable: true`. A host that answers with
   another identity is reachable and carries `host_identity_mismatch` as its error.
   `error.message` does not repeat `error.code`.
+- With or without a probe, an active acknowledgement appears as `offline` in JSON
+  and as acknowledged offline with its reason in the table. A probe that confirms
+  the registered identity adds a responded indication. An unreachable probe on a
+  marked host carries no unreachable error.
 - Exit status is 0 when the file loads, whatever the hosts' reachability, because the
   command is a report. `orbit doctor` is the gate.
 
 ### `orbit host show <host>`
 
 One host, probed as in `list`. It also lists what on this machine depends on that host:
-local replica checkouts whose owner is the host, and running pull drains whose destination
-is the host. For the local host, it shows `[machine]` and the local workspaces.
+local replica checkouts whose owner is the host, and pull-drain runs whose destination is
+the host. Those runs are read as stored: `show` reports the `pending` and `running`
+pull-drain records without determining whether their process is alive, so a stale
+`pending` or `running` record may appear. For the local host, it shows `[machine]` and the
+local workspaces.
 
 ### `orbit host rename <host> <new-name>`
 
@@ -190,9 +204,31 @@ pointer to `orbit config set --global machine.name <value>`.
 ### `orbit host remove <host> [--force]`
 
 Refuses with `host_in_use` while a local replica checkout names the host as owner or a
-running `orbit run auto --pull` drain targets it. The error lists the dependents. `--force`
-removes the entry anyway and prints which dependents will lose their route. Removing the
-local host is `host_is_local`.
+`pending` or `running` `orbit run auto --pull` drain record targets it. Removal reads those
+records as stored, as `show` does, without determining process liveness, so a stale record
+can refuse removal. The error lists the dependents. `--force` removes the entry anyway and
+prints which dependents will lose their route. Removing the local host is `host_is_local`.
+
+### `orbit host offline <host> --reason <reason> [--until <timestamp>]`
+
+Acknowledges planned downtime for a registered remote host. The reason must be non-empty
+and on one line. The command records the OS login (or the local machine name when no login
+can be resolved) and the current time. Supply a future RFC 3339 timestamp to make the mark
+lapse automatically. Running the command again replaces the mark.
+
+`orbit host online <host>` clears the mark, including an expired one. If the mark is already
+clear, the command reports that and leaves the file alone. Both commands use the
+host's existing name or machine ID and write only the host file. The host keeps its SSH route,
+task prefix and other registered fields. Pull admission and lockstep still apply.
+
+Attention skips probing a marked host and reports it under `acknowledged`, once per read.
+`orbit doctor` and `orbit run readiness` also show the reason. Doctor can still detect that a
+marked host has responded, so the operator can clear the mark.
+
+Operators read the acknowledgement for the reason and deadline. Agents use it to recognize
+planned downtime. Each report adds at most one row per active mark and omits the field when
+there are no marks. A single outage contributes one row per poll (24 rows across 24 polls),
+with no history accumulated in the response.
 
 ## Dashboard
 
@@ -209,8 +245,9 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
 | `PATCH /api/hosts/:host` with `{name}` | `orbit host rename` |
 | `DELETE /api/hosts/:host[?force=true]` | `orbit host remove [--force]` |
 
-- Each route calls the orbit-cmd host operation the CLI calls. There is no second
-  implementation of validation or writes.
+- Each route calls the shared `orbit-core::app::host` operation used by the CLI. `orbit-cmd`
+  supplies its probe and pull-drain ports; there is no second implementation of validation or
+  writes.
 - Answers are the CLI's `--json` output, and so are the errors: `{error, code}` with the CLI's
   code. The HTTP status follows the code: `invalid_input` 400, `unknown_host` 404, a refusal
   about the file or its entries (`host_exists`, `host_name_conflict`, `task_prefix_conflict`,
@@ -232,6 +269,21 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
   them `authorization_denied` (403) before reading the body. The list reports the session's
   verdict as `host_edit` (`{authorized, reason}`), and the view is read-only when it is
   refused. `orbit host` from a terminal is not governed.
+- Each authorized add, rename or remove that reaches the host edit attempts to append a
+  `dashboard.operations` row (target type `host.edit`) to the machine's global store after the
+  mutation runs. The row records the host (the add's registered name on success, or the requested
+  one), operation arguments (`add`, `rename` or `remove`, with `force` for a remove), the outcome,
+  and the dashboard session id. Audit persistence is best effort: if resolving, opening or writing
+  the store fails, the server logs the failure and returns the mutation's original result, so an
+  edit can succeed or be refused without a persisted row. The audit stores the refusal's display
+  text, not the response code: invalid SSH input displays as `invalid input: …` while its response
+  code is `invalid_input`; registry refusals may include their code in the display text, such as
+  `host_in_use`. An authorization denial instead returns structured HTTP 403 JSON with code
+  `authorization_denied`; it creates no host-edit row or separate durable authorization-decision
+  record. Rejections before the edit also write no host-edit row: these include origin or request
+  extraction failures, invalid or missing JSON bodies, and failure to validate the global host
+  root. A valid body whose edit is refused, including an invalid SSH target, reaches the edit and
+  triggers an audit write attempt.
 - The `ssh` value is checked by the host-file `ssh` validator before any process starts: a
   leading `-`, whitespace and shell metacharacters are refused. The target is passed after
   `--`. No route accepts a command or extra ssh options.

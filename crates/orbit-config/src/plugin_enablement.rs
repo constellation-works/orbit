@@ -15,10 +15,9 @@
 //!   exactly as if the file did not exist. Toggling a plugin must never
 //!   silently reset the sandbox, approval, or environment allowlist.
 
+use orbit_common::OrbitError;
 use std::collections::BTreeMap;
 use std::path::Path;
-
-use orbit_common::OrbitError;
 
 use crate::ConfigRoots;
 use crate::config_document;
@@ -26,6 +25,15 @@ use crate::config_toml::read_config_toml;
 
 /// The reserved workspace table that holds per-plugin toggles.
 pub(crate) const PLUGIN_ENABLEMENT_TABLE: &str = "plugin_enablement";
+
+/// A `[plugin_enablement]` table found in a global `config.toml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MisplacedGlobalPluginEnablement {
+    /// Host label the global document names (`[machine] name` or `id`).
+    pub host: String,
+    /// Global config file holding the table.
+    pub path: std::path::PathBuf,
+}
 
 /// Dotted config-store key for one plugin's workspace toggle.
 pub fn plugin_enablement_key(namespace: &str) -> String {
@@ -78,9 +86,8 @@ pub(crate) fn plugin_enablement_from_document(
             return Err(config_document::invalid_runtime_config(
                 path,
                 format!(
-                    "'{PLUGIN_ENABLEMENT_TABLE}.{namespace}' is not a \
-                     plugin namespace: use lowercase letters, digits, '_' or '-', starting with a \
-                     letter"
+                    "'{PLUGIN_ENABLEMENT_TABLE}.{namespace}' is not a plugin namespace: {}",
+                    orbit_types::plugin::namespace_refusal(namespace)
                 ),
             ));
         }
@@ -121,15 +128,6 @@ pub fn global_plugin_enablement_fix(path: &Path) -> String {
          `orbit plugin enable|disable <plugin> --scope workspace`",
         config_document::redacted_display(path)
     )
-}
-
-/// A `[plugin_enablement]` table found in a global `config.toml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MisplacedGlobalPluginEnablement {
-    /// Host label the global document names (`[machine] name` or `id`).
-    pub host: String,
-    /// Global config file holding the table.
-    pub path: std::path::PathBuf,
 }
 
 /// Read `path` (a global `config.toml`) and report a misplaced

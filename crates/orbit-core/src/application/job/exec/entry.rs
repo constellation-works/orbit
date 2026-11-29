@@ -1,6 +1,7 @@
 use super::V2RunFinalizationOptions;
 use crate::OrbitRuntime;
 use crate::application::SYSTEM_AUDIT_IDENTITY;
+use crate::application::contracts::EngineHostPort;
 use crate::application::job::pipeline::{PipelineInvokeResult, PipelineSubmission};
 use crate::application::job::resume::ResumePlan;
 use crate::application::job::{
@@ -75,7 +76,12 @@ impl OrbitRuntime {
         claim_token: Option<&str>,
     ) -> Result<V2JobRunResult, OrbitError> {
         let (source, mut input) = self.admit_job_run_replay(source_run_id, claim_token)?;
-        self.install_review_admission(&source.job_id, &mut input, None, false)?;
+        crate::app::port::JobReview(self).install_review_admission(
+            &source.job_id,
+            &mut input,
+            None,
+            false,
+        )?;
         let task_writes = self.install_auto_crew_admission(
             &source.job_id,
             &mut input,
@@ -123,7 +129,7 @@ impl OrbitRuntime {
             .unwrap_or_default()
             .into_iter()
             .collect();
-        self.admit_explicit_drain_entry(
+        crate::app::port::JobDrain(self).admit_explicit_drain_entry(
             crate::application::contracts::DrainEntryPoint::Replay,
             &task_ids,
         )?;
@@ -177,7 +183,7 @@ impl OrbitRuntime {
         let mut input = input;
         self.validate_pilot_string_task_ids_input(&job_name, &spec, &input)?;
         delivery::normalize_delivery_input(&spec, &mut input)?;
-        self.install_auto_concurrency(
+        crate::app::port::JobAutoConcurrency(self).install_auto_concurrency(
             &job_name,
             &mut input,
             resume.is_some() || retry_source_run_id.is_some(),
@@ -239,7 +245,7 @@ impl OrbitRuntime {
         // Once Start succeeds, setup errors belong to this run and must reach
         // the same terminal lifecycle as execution errors in detached workers.
         let outcome = (|| {
-            let bundle = self.run_bundle_crews(&run, &input);
+            let bundle = crate::app::port::JobAutomation(self).run_bundle_crews(&run, &input);
             self.record_run_crew_for_job(&run.run_id, &input, yaml_path, bundle)?;
             self.record_event(OrbitEvent::JobRunStarted {
                 job_id: run.job_id.clone(),
@@ -335,7 +341,7 @@ impl OrbitRuntime {
         let workspace_path = self.paths().repo_root.clone();
         let writer = V2AuditWriter::with_disk_sinks(
             &audit_root,
-            self.v2_audit_store()?,
+            self.stores().host_store().clone(),
             self.workspace_id()?,
             &run_id,
             SYSTEM_AUDIT_IDENTITY,
@@ -357,8 +363,14 @@ impl OrbitRuntime {
             retry_source_run_id,
         });
 
-        let dispatch_result =
-            execute_job_with_resume(&asset.spec, input, &run_id, writer.clone(), self, resume);
+        let dispatch_result = execute_job_with_resume(
+            &asset.spec,
+            input,
+            &run_id,
+            writer.clone(),
+            &self.engine_host(),
+            resume,
+        );
         let error_diagnostic = dispatch_result
             .as_ref()
             .err()

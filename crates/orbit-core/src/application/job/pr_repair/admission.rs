@@ -11,7 +11,8 @@
 //! lock; it draws no crew and never dispatches an agent.
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_engine::{PrAutoFixAdmission, PrAutoFixRequest, RuntimeHost, TaskAutomationUpdate};
+use orbit_engine::RunLifecycle;
+use orbit_engine::{PrAutoFixAdmission, PrAutoFixRequest, TaskAutomationUpdate};
 use orbit_types::task::{TaskComplexity, TaskHistoryEntry};
 use orbit_types::workflow::{
     CrewPurpose, PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_BUDGET, PR_AUTO_FIX_CREWS_KEY,
@@ -20,6 +21,7 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use crate::OrbitRuntime;
+use crate::application::contracts::EngineHostPort;
 use crate::application::job::JobDrainPort;
 use crate::application::job::crew_pools::{complexity_crews_key, random_crew_ticket};
 use crate::runtime::engine::crew::enforce_crew_allowlist;
@@ -37,7 +39,7 @@ impl OrbitRuntime {
     ) -> Result<PrAutoFixAdmission, OrbitError> {
         // A claimed worker writes its owner's record only through the typed
         // handoff, so the ledger lives on the owning host.
-        if self.worker_invocation().is_some() {
+        if self.stored().task().held_by_owner() {
             return Ok(PrAutoFixAdmission::Refused(
                 "auto-fix repairs run on the host that owns the task".to_string(),
             ));
@@ -119,7 +121,7 @@ impl OrbitRuntime {
                             "auto-fix attempt could not be recorded: {error}"
                         ))
                     })?;
-                    self.apply_task_automation_update(
+                    self.engine_host().apply_task_automation_update(
                         primary,
                         TaskAutomationUpdate {
                             append_history: vec![TaskHistoryEntry {
@@ -131,6 +133,8 @@ impl OrbitRuntime {
                                 to_status: None,
                                 operation_id: None,
                                 decision: None,
+                                surface: None,
+                                caller: None,
                             }],
                             ..TaskAutomationUpdate::default()
                         },
@@ -149,40 +153,6 @@ impl OrbitRuntime {
     }
 }
 
-/// The repairs `pr_number` may receive from the watcher: [`PR_AUTO_FIX_BUDGET`],
-/// less the source repairs reserved for it, which spend the same budget.
-pub(crate) fn pr_auto_fix_budget(
-    history: &[TaskHistoryEntry],
-    pr_number: &str,
-) -> Result<u32, OrbitError> {
-    Ok(PR_AUTO_FIX_BUDGET.saturating_sub(source_repairs_reserved(history, pr_number)?))
-}
-
-/// The repairs `pr_number` has spent in all, against [`PR_AUTO_FIX_BUDGET`]:
-/// its admitted watcher attempts plus the source repairs reserved for it.
-pub(crate) fn pr_auto_fix_spent(
-    history: &[TaskHistoryEntry],
-    pr_number: &str,
-) -> Result<u32, OrbitError> {
-    let admitted =
-        u32::try_from(pr_auto_fix_attempts(history, pr_number).len()).unwrap_or(u32::MAX);
-    Ok(admitted.saturating_add(source_repairs_reserved(history, pr_number)?))
-}
-
-/// The source repairs reserved for `pr_number`. An unreadable ledger is an
-/// error, never a refund of its budget.
-fn source_repairs_reserved(
-    history: &[TaskHistoryEntry],
-    pr_number: &str,
-) -> Result<u32, OrbitError> {
-    let reserved = orbit_types::workflow::source_repair_reservations(history)
-        .map_err(|e| OrbitError::JobValidation(format!("unreadable source repair ledger: {e}")))?
-        .iter()
-        .filter(|record| record.binding.pull_request == pr_number)
-        .count();
-    Ok(u32::try_from(reserved).unwrap_or(u32::MAX))
-}
-
 impl OrbitRuntime {
     /// Reserve infrastructure recovery without drawing or invoking a crew.
     pub(crate) fn admit_pr_infrastructure(
@@ -194,7 +164,7 @@ impl OrbitRuntime {
         use orbit_types::workflow::{
             PR_INFRASTRUCTURE_RESERVED_EVENT, PrInfrastructureAdmission, decide_pr_infrastructure,
         };
-        if self.worker_invocation().is_some() {
+        if self.stored().task().held_by_owner() {
             return Ok(PrInfrastructureAdmission::Refused(
                 "infrastructure recovery requires the owning host".into(),
             ));
@@ -213,7 +183,7 @@ impl OrbitRuntime {
                 if let PrInfrastructureAdmission::Reserved(reservation) = &admitted {
                     let note = serde_json::to_string(reservation)
                         .map_err(|error| OrbitError::Execution(error.to_string()))?;
-                    self.apply_task_automation_update(
+                    self.engine_host().apply_task_automation_update(
                         primary,
                         TaskAutomationUpdate {
                             append_history: vec![TaskHistoryEntry {
@@ -225,6 +195,8 @@ impl OrbitRuntime {
                                 to_status: None,
                                 operation_id: None,
                                 decision: None,
+                                surface: None,
+                                caller: None,
                             }],
                             ..TaskAutomationUpdate::default()
                         },
@@ -275,8 +247,8 @@ impl OrbitRuntime {
             ));
         }
         if request.head_sha != accepted.handoff.candidate.candidate.commit {
-            let response = orbit_engine::RuntimeHost::run_private_vcs_operation(
-                self,
+            let response = orbit_engine::HostEnvironment::run_private_vcs_operation(
+                &self.engine_host(),
                 "pr.status",
                 serde_json::json!({
                     "workspace_path":self.paths().repo_root,"pr":request.pr_number,
@@ -289,16 +261,18 @@ impl OrbitRuntime {
                 ));
             }
             orbit_engine::verify_handoff_pull_request_head(
+                self.env(),
                 &self.paths().repo_root,
                 &accepted.handoff.candidate,
                 &status,
             )?;
         }
-        let observation = orbit_store::contracts::HandoffObservation {
+        let observation = orbit_store::contract::HandoffObservation {
             candidate: accepted.handoff.candidate.clone(),
             footprint_widening: accepted.handoff.footprint_widening.clone(),
             required_commands: self.workflow_required_validation_commands().to_vec(),
-            owner_completion_authority: self.handoff_completion_authority(),
+            owner_completion_authority: crate::app::port::JobDrain(self)
+                .handoff_completion_authority(),
             review: None,
             known_red: vec![],
             // Approval and landing recompute this owner's judgement of the
@@ -308,13 +282,14 @@ impl OrbitRuntime {
             light_delivery: self
                 .owner_light_delivery(&accepted.handoff.task_id, &accepted.handoff.candidate)?,
         };
-        let auth = orbit_store::contracts::ClaimInvocation::trusted_operator(
+        let auth = orbit_store::contract::ClaimInvocation::trusted_operator(
             claim.claim.task_id.clone(),
             claim.claim.claim_id,
             "owner-base-update".into(),
         )
         .with_handoff_observation(observation);
-        self.owner_commit_boundary()?
+        crate::app::port::JobDrain(self)
+            .owner_commit_boundary()?
             .reserve_handoff_base_update(&auth, request)
     }
 
@@ -327,7 +302,7 @@ impl OrbitRuntime {
             PR_BASE_UPDATE_RESERVED_EVENT, PrBaseUpdateAdmission, PrBaseUpdateRefusal,
             decide_pr_base_update,
         };
-        if self.worker_invocation().is_some() {
+        if self.stored().task().held_by_owner() {
             return Ok(PrBaseUpdateAdmission::Refused(
                 PrBaseUpdateRefusal::RequiresOwningHost,
             ));
@@ -342,7 +317,7 @@ impl OrbitRuntime {
             .with_task_write_lock(primary, &mut || {
                 let admitted = decide_pr_base_update(&self.get_task_history(primary)?, request);
                 if matches!(admitted, PrBaseUpdateAdmission::Reserved) {
-                    self.apply_task_automation_update(
+                    self.engine_host().apply_task_automation_update(
                         primary,
                         TaskAutomationUpdate {
                             append_history: vec![TaskHistoryEntry {
@@ -357,6 +332,8 @@ impl OrbitRuntime {
                                 to_status: None,
                                 operation_id: None,
                                 decision: None,
+                                surface: None,
+                                caller: None,
                             }],
                             ..Default::default()
                         },
@@ -384,7 +361,7 @@ impl OrbitRuntime {
             CiRerunAdmission, CiRerunRefusal, decide_ci_rerun_with_policy,
         };
         self.ensure_coordination_task_write_permitted()?;
-        if self.worker_invocation().is_some() {
+        if self.stored().task().held_by_owner() {
             return Ok(CiRerunAdmission::Refused(
                 CiRerunRefusal::RequiresOwningHost,
             ));
@@ -417,8 +394,8 @@ impl OrbitRuntime {
                 ));
             }
             if plan.head_sha != candidate.candidate.commit {
-                let response = orbit_engine::RuntimeHost::run_private_vcs_operation(
-                    self,
+                let response = orbit_engine::HostEnvironment::run_private_vcs_operation(
+                    &self.engine_host(),
                     "pr.status",
                     serde_json::json!({"workspace_path":self.paths().repo_root,"pr":plan.pr_number}),
                 )?;
@@ -429,33 +406,37 @@ impl OrbitRuntime {
                     ));
                 }
                 orbit_engine::verify_handoff_pull_request_head(
+                    self.env(),
                     &self.paths().repo_root,
                     candidate,
                     &status,
                 )?;
             }
-            let observation = orbit_store::contracts::HandoffObservation {
+            let observation = orbit_store::contract::HandoffObservation {
                 candidate: candidate.clone(),
                 footprint_widening: accepted.handoff.footprint_widening.clone(),
                 required_commands: self.workflow_required_validation_commands().to_vec(),
-                owner_completion_authority: self.handoff_completion_authority(),
+                owner_completion_authority: crate::app::port::JobDrain(self)
+                    .handoff_completion_authority(),
                 review: None,
                 known_red: vec![],
                 light_delivery: self.owner_light_delivery(&accepted.handoff.task_id, candidate)?,
             };
-            let auth = orbit_store::contracts::ClaimInvocation::trusted_operator(
+            let auth = orbit_store::contract::ClaimInvocation::trusted_operator(
                 claim.claim.task_id.clone(),
                 claim.claim.claim_id,
                 "owner-ci-retry".into(),
             )
             .with_handoff_observation(observation);
-            return self.owner_commit_boundary()?.reserve_handoff_ci_rerun(
-                &auth,
-                handoff_id,
-                plan,
-                self.pr_config().ci_infrastructure_retry,
-                now_ms,
-            );
+            return crate::app::port::JobDrain(self)
+                .owner_commit_boundary()?
+                .reserve_handoff_ci_rerun(
+                    &auth,
+                    handoff_id,
+                    plan,
+                    self.pr_config().ci_infrastructure_retry,
+                    now_ms,
+                );
         }
         let primary = task_ids
             .iter()
@@ -478,7 +459,7 @@ impl OrbitRuntime {
                     now_ms,
                 );
                 if matches!(admitted, CiRerunAdmission::Reserved) {
-                    self.apply_task_automation_update(
+                    self.engine_host().apply_task_automation_update(
                         primary,
                         TaskAutomationUpdate {
                             append_history: vec![
@@ -506,4 +487,38 @@ impl OrbitRuntime {
             OrbitError::Execution("CI retry admission did not run under the task lock".into())
         })
     }
+}
+
+/// The repairs `pr_number` may receive from the watcher: [`PR_AUTO_FIX_BUDGET`],
+/// less the source repairs reserved for it, which spend the same budget.
+pub(crate) fn pr_auto_fix_budget(
+    history: &[TaskHistoryEntry],
+    pr_number: &str,
+) -> Result<u32, OrbitError> {
+    Ok(PR_AUTO_FIX_BUDGET.saturating_sub(source_repairs_reserved(history, pr_number)?))
+}
+
+/// The repairs `pr_number` has spent in all, against [`PR_AUTO_FIX_BUDGET`]:
+/// its admitted watcher attempts plus the source repairs reserved for it.
+pub(crate) fn pr_auto_fix_spent(
+    history: &[TaskHistoryEntry],
+    pr_number: &str,
+) -> Result<u32, OrbitError> {
+    let admitted =
+        u32::try_from(pr_auto_fix_attempts(history, pr_number).len()).unwrap_or(u32::MAX);
+    Ok(admitted.saturating_add(source_repairs_reserved(history, pr_number)?))
+}
+
+/// The source repairs reserved for `pr_number`. An unreadable ledger is an
+/// error, never a refund of its budget.
+fn source_repairs_reserved(
+    history: &[TaskHistoryEntry],
+    pr_number: &str,
+) -> Result<u32, OrbitError> {
+    let reserved = orbit_types::workflow::source_repair_reservations(history)
+        .map_err(|e| OrbitError::JobValidation(format!("unreadable source repair ledger: {e}")))?
+        .iter()
+        .filter(|record| record.binding.pull_request == pr_number)
+        .count();
+    Ok(u32::try_from(reserved).unwrap_or(u32::MAX))
 }

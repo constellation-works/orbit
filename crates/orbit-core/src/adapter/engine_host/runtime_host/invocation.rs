@@ -1,5 +1,5 @@
 use orbit_engine::{DispatchError, DispatchInvocationTrace};
-use orbit_store::contracts::InvocationInsertParams;
+use orbit_store::contract::InvocationInsertParams;
 use orbit_types::workflow::Provider;
 use serde_json::Value;
 
@@ -65,8 +65,8 @@ pub(super) fn resolved_agent_model_pair(
 
 pub(super) fn invocation_records(
     runtime: &OrbitRuntime,
-    query: orbit_store::contracts::InvocationQuery,
-) -> Result<Vec<orbit_store::contracts::InvocationRecord>, orbit_common::OrbitError> {
+    query: orbit_store::contract::InvocationQuery,
+) -> Result<Vec<orbit_store::contract::InvocationRecord>, orbit_common::OrbitError> {
     crate::runtime::RuntimeKernel::invocation_records(runtime, query)
 }
 
@@ -95,5 +95,26 @@ pub(super) fn provider_cli_config(
     runtime: &OrbitRuntime,
     _provider: &str,
 ) -> std::collections::HashMap<String, String> {
-    orbit_engine::RuntimeHost::agent_provider_config(runtime)
+    orbit_engine::HostEnvironment::agent_provider_config(&super::EngineHost::new(runtime))
+}
+
+pub(super) fn begin_agent_execution(
+    runtime: &OrbitRuntime,
+    run_id: &str,
+    activity_id: &str,
+    provider: &str,
+    model: Option<&str>,
+    identity: &orbit_types::telemetry::AgentExecutionIdentity,
+) -> Result<Option<i64>, orbit_common::OrbitError> {
+    let workspace_id = runtime.stores().jobs().workspace_id();
+    Ok(Some(runtime.stores().host_store().write(|tx| {
+        tx.invocation().insert_agent_execution(
+            workspace_id,
+            run_id,
+            activity_id,
+            provider,
+            model,
+            identity,
+        )
+    })?))
 }

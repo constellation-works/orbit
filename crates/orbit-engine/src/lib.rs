@@ -1,12 +1,3 @@
-#![deny(clippy::print_stderr, clippy::print_stdout)]
-// Legacy execution-engine surfaces still need a focused documentation pass.
-#![allow(missing_docs)]
-// Unit tests use unwrap/expect for fixture setup; production call sites remain linted.
-#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
-#![cfg_attr(
-    not(any(test, feature = "test-support")),
-    deny(clippy::disallowed_methods)
-)]
 //! v2 activity/job execution engine with template rendering and retry logic.
 //!
 //! Orchestrates the full lifecycle of running a v2 activity or job:
@@ -20,7 +11,13 @@
 //! # Key exports
 //! - v2 dispatcher, job executor, and audit writer types re-exported at the
 //!   crate root
-//! - [`RuntimeHost`] — the single capability boundary used by job execution
+//! - [`RuntimeHost`] — the single capability boundary used by job execution,
+//!   the supertrait of [`RunLifecycle`], [`ReviewGate`], [`HostEnvironment`],
+//!   [`Dispatch`] and [`Recovery`]
+//! - [`RuntimeHostProcessEnvironment`] — the required process environment
+//!   capability inherited by [`RuntimeHost`]
+//! - [`RuntimeHostRunSettings`] — the [`RunSettings`] a host resolved once
+//!   when it was built, a supertrait of [`HostEnvironment`]
 //! - [`execute_deterministic_action`] — the built-in automation actions
 //!   (git/PR/worktree/task-update) v2 job steps invoke
 //! - [`ci_log_signature`] — the normalized CI error signature, shared by
@@ -32,34 +29,28 @@
 //! orbit-common, orbit-agent, orbit-exec, orbit-store, orbit-tools
 //! → `orbit-engine` → orbit-core
 
-#[cfg(test)]
-#[path = "../tests/support/git.rs"]
-mod git_test_support;
+#![deny(clippy::print_stderr, clippy::print_stdout)]
+// Legacy execution-engine surfaces still need a focused documentation pass.
+#![allow(missing_docs)]
+// Unit tests use unwrap/expect for fixture setup; production call sites remain linted.
+#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
+#![cfg_attr(
+    not(any(test, feature = "test-support")),
+    deny(clippy::disallowed_methods)
+)]
 
 pub mod activity_job;
-/// Scoped hooks and the null host base for test fixtures, enabled only in tests.
-#[cfg(feature = "test-support")]
-pub mod test_support {
-    pub use crate::activity_job::cli_runner::{
-        with_bwrap_probe_unavailable, with_cli_supervision_clock,
-    };
-    pub use crate::activity_job::job_executor::loop_clock::with_loop_clock;
-    pub use crate::context::NullRuntimeHost;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub use crate::executor::automation::vcs::with_host_target_removal_hook;
-    pub use crate::executor::automation::vcs::{
-        with_prerequisite_clock, with_remote_probe_backoff, with_vcs_retry_wait,
-        with_worktree_setup_fetch_limits,
-    };
-}
 mod condition;
 mod context;
 mod executor;
 mod sandbox_spawn;
 mod template;
 
-#[cfg(test)]
-mod tests;
+#[cfg(feature = "test-support")]
+pub mod test_support;
+
+pub use context::{Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RunSettings};
+pub use executor::automation::vcs::claim::CandidateCheckout;
 
 pub use activity_job::{
     DispatchError, DispatchInvocationTrace, DispatchOutcome, JobOutcome,
@@ -78,13 +69,13 @@ pub use context::{
     PluginBrokerRun, PrAutoFixAdmission, PrAutoFixRequest, PrConfig,
     PublishedCompletionObservation, RebaseRecoveryAttemptScope, ResolvedActivityTools,
     ReviewLandingRequest, ReviewReleaseRequest, ReviewReportCorrectionRequest,
-    ReviewerInvocationRequest, RuntimeHost, STEP_RECOVERY_DECISION_SCHEMA_VERSION, ScratchGcEntry,
-    ScratchGcReport, ScriptStepEnd, ScriptStepOutputs, ScriptStepRan, ScriptStepRequest,
-    ScriptStepRun, SteeringGateReading, SteeringRoundAdmission, StepRecoveryAdmission,
-    StepRecoveryDecisionRead, StepRecoveryDecisionRequest, StepRecoveryDecisionSlot,
-    StepRecoveryVerdict, TaskActivityUpdate, TaskAutomationUpdate, UnlockedPathValidation,
-    ValidatedTree, WORKFLOW_RUN_FAILED_EVENT, WORKFLOW_RUN_INTERRUPTED_EVENT,
-    WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
+    ReviewerInvocationRequest, RuntimeHost, RuntimeHostProcessEnvironment, RuntimeHostRunSettings,
+    STEP_RECOVERY_DECISION_SCHEMA_VERSION, ScratchGcEntry, ScratchGcReport, ScriptStepEnd,
+    ScriptStepOutputs, ScriptStepRan, ScriptStepRequest, ScriptStepRun, SteeringGateReading,
+    SteeringRoundAdmission, StepRecoveryAdmission, StepRecoveryDecisionRead,
+    StepRecoveryDecisionRequest, StepRecoveryDecisionSlot, StepRecoveryVerdict, TaskActivityUpdate,
+    TaskAutomationUpdate, UnlockedPathValidation, ValidatedTree, WORKFLOW_RUN_FAILED_EVENT,
+    WORKFLOW_RUN_INTERRUPTED_EVENT, WORKTREE_PARKED_RECLAIM_AFTER_HOURS, WorktreeGcTaskLookup,
     admit_published_completion_observation, baseline_red_hold_update,
     blocked_workflow_failure_update, blocked_workflow_interruption_update,
     blocked_workflow_owner_signoff_update,
@@ -108,13 +99,21 @@ pub use executor::automation::vcs::{
     compose_squash_merge_message, fetch_remote_base, judge_light_delivery,
     judge_light_delivery_with_key, recorded_baseline_hold_status, review_skip_decision,
     run_deferral_probe, run_review_skip_guard, run_worktree_has_reclaim_output, run_worktree_paths,
-    validate_claim_new_paths, verify_claimed_known_red, verify_claimed_known_red_base,
-    verify_refreshed_head_from_base,
+    undelivered_dependency_for_admission, validate_claim_new_paths, verify_claimed_known_red,
+    verify_claimed_known_red_base, verify_refreshed_head_from_base,
 };
 pub use executor::automation::vcs::{MergedBaseRefresh, verify_merged_base_refresh};
 pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_MERGE};
+pub use executor::automation::vcs::{bind_completion_core_hold, completion_core_capacity_restored};
 pub use orbit_agent::provider_supports_continuity;
 
 pub use executor::automation::vcs::completion_hold::{
     candidate_commit_completion_hold, candidate_completion_hold,
 };
+
+#[cfg(test)]
+#[path = "../tests/support/git.rs"]
+mod git_test_support;
+
+#[cfg(test)]
+mod tests;

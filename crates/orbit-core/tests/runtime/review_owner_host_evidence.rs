@@ -1,9 +1,10 @@
 //! Owner landing settlement must reach the host replay, just as a claimed
 //! settlement does, without accepting sandbox deferrals as execution.
+#![cfg(target_os = "linux")]
 
 use std::os::unix::fs::PermissionsExt;
 
-use orbit_core::TaskStatus;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{HostEvidenceReason, REVIEW_GATE_ARTIFACT, ReviewCertificate};
 use serde_json::{Value, json};
 
@@ -147,7 +148,7 @@ fn owner_landing_host_replay_preserves_refusals() {
             }
             "wrapped_broad_run" => {
                 report["validation"][0]["command"] =
-                    json!(format!("scripts/build-budget.py -- {BROAD}"));
+                    json!(format!("scripts/unknown-wrapper.py -- {BROAD}"));
             }
             "whole_crate_run" => {
                 report["validation"][0]["command"] = json!("cargo test -p orbit-exec");

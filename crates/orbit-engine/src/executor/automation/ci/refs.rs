@@ -5,10 +5,16 @@ use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use serde_json::{Value, json};
 
+use orbit_types::workflow::{CiErrorOperation, CiErrorStage};
+
 use super::collect::{Bounds, push_retryable_error};
 use super::optional_input_string;
 use super::partition::{is_dependabot_update, run_branch, run_is_completed, run_is_unsuccessful};
 use super::query::{CiQueries, RemoteBranchHeads};
+
+/// One closed-PR page is enough: it only has to reach back as far as the
+/// repository-wide run listing does, which is the newest 100 runs.
+const MAX_CLOSED_PULL_REQUESTS: u64 = 100;
 
 /// Which of the workspace's heads a run belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +41,14 @@ pub(super) struct ScannedRef {
     pub(super) head_sha: Option<String>,
     pub(super) pr_number: Option<Value>,
     pub(super) pr_url: Option<Value>,
+}
+
+pub(super) struct CandidateProbeResults {
+    pub(super) retired: std::collections::BTreeSet<String>,
+    /// Branches still on origin whose pull request was closed or merged at
+    /// the branch's current head, mapped to that pull request.
+    pub(super) closed: std::collections::BTreeMap<String, Value>,
+    pub(super) unverified: std::collections::BTreeMap<String, (CiErrorOperation, String)>,
 }
 
 /// Work out which heads to scan.
@@ -76,8 +90,8 @@ pub(super) fn derive_refs<Q: CiQueries + ?Sized>(
             Err(error) => {
                 push_retryable_error(
                     retryable_errors,
-                    "discovery",
-                    "remote_branch_head",
+                    CiErrorStage::Discovery,
+                    CiErrorOperation::RemoteBranchHead,
                     None,
                     &format!("branch {branch}: {error}"),
                 );
@@ -139,8 +153,8 @@ pub(super) fn derive_refs<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 retryable_errors,
-                "discovery",
-                "pr_list",
+                CiErrorStage::Discovery,
+                CiErrorOperation::PrList,
                 None,
                 &error.to_string(),
             );
@@ -152,18 +166,6 @@ pub(super) fn derive_refs<Q: CiQueries + ?Sized>(
     }
 
     Ok(refs)
-}
-
-/// One closed-PR page is enough: it only has to reach back as far as the
-/// repository-wide run listing does, which is the newest 100 runs.
-const MAX_CLOSED_PULL_REQUESTS: u64 = 100;
-
-pub(super) struct CandidateProbeResults {
-    pub(super) retired: std::collections::BTreeSet<String>,
-    /// Branches still on origin whose pull request was closed or merged at
-    /// the branch's current head, mapped to that pull request.
-    pub(super) closed: std::collections::BTreeMap<String, Value>,
-    pub(super) unverified: std::collections::BTreeMap<String, (String, String)>,
 }
 
 /// Branches that carry a red run but no longer exist on origin or whose pull
@@ -265,7 +267,7 @@ pub(super) fn probe_branches<Q: CiQueries + ?Sized>(
             unverified.insert(
                 (*branch).to_string(),
                 (
-                    "retired_ref_budget".to_string(),
+                    CiErrorOperation::RetiredRefBudget,
                     format!(
                         "candidate branch '{branch}' was not probed against origin because \
                          max_retired_ref_probes ({}) was exhausted; its failure remains deferred \
@@ -305,7 +307,7 @@ pub(super) fn probe_branches<Q: CiQueries + ?Sized>(
                                     unverified.insert(
                                         (*branch).to_string(),
                                         (
-                                            "closed_pull_request_head_page_truncated".to_string(),
+                                            CiErrorOperation::ClosedPullRequestHeadPageTruncated,
                                             message,
                                         ),
                                     );
@@ -321,7 +323,7 @@ pub(super) fn probe_branches<Q: CiQueries + ?Sized>(
                                 notes.push(message.clone());
                                 unverified.insert(
                                     (*branch).to_string(),
-                                    ("closed_pull_request_head".to_string(), message),
+                                    (CiErrorOperation::ClosedPullRequestHead, message),
                                 );
                                 None
                             }
@@ -350,7 +352,7 @@ pub(super) fn probe_branches<Q: CiQueries + ?Sized>(
                             notes.push(message.clone());
                             unverified.insert(
                                 (*branch).to_string(),
-                                ("open_pull_request_head_page_truncated".to_string(), message),
+                                (CiErrorOperation::OpenPullRequestHeadPageTruncated, message),
                             );
                         }
                         Ok(_) => {
@@ -365,7 +367,7 @@ pub(super) fn probe_branches<Q: CiQueries + ?Sized>(
                             notes.push(message.clone());
                             unverified.insert(
                                 (*branch).to_string(),
-                                ("open_pull_request_head".to_string(), message),
+                                (CiErrorOperation::OpenPullRequestHead, message),
                             );
                         }
                     }
@@ -380,7 +382,7 @@ pub(super) fn probe_branches<Q: CiQueries + ?Sized>(
                 unverified.insert(
                     (*branch).to_string(),
                     (
-                        "remote_branch_head".to_string(),
+                        CiErrorOperation::RemoteBranchHead,
                         format!(
                             "candidate branch '{branch}' could not be checked against origin \
                              ({error}); its failure remains deferred until verified"

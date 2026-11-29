@@ -4,20 +4,20 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
 
-use crate::context::{HandoffLandingContext, RuntimeHost};
+use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
 
 use super::super::git::{fetch_remote_base, git_output};
 use super::super::operations::{self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus};
 use super::super::pr::{
     BlockedCheckWait, OwedHostedChecks, PrMergeState, ReviewDecision, UnreportedChecks,
     checked_pr_state, classify_pr_state, owed_hosted_checks, read_pr_status,
-    read_required_checks_observed,
+    read_required_checks_observed, resolve_permitted_merge,
 };
 
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks
 /// every gate and identity before it may merge.
-pub fn landing_wait_gate_cleared<H: RuntimeHost + ?Sized>(
+pub fn landing_wait_gate_cleared<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     context: &HandoffLandingContext,
     gate: LandingWaitGate,
@@ -27,9 +27,19 @@ pub fn landing_wait_gate_cleared<H: RuntimeHost + ?Sized>(
     };
     let workspace = &context.workspace_path;
     let pr = number.to_string();
-    let status = read_pr_status(host, workspace, &pr)?;
+    let status = match read_pr_status(host, workspace, &pr) {
+        Ok(status) => status,
+        Err(error)
+            if gate == LandingWaitGate::ForgeObservationUnavailable
+                && super::run::transport_failure(&error) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
     if status.head_sha.as_deref() != Some(&context.candidate.candidate.commit)
         && super::super::checks::verify_published_base_update(
+            &host.process_env(),
             workspace,
             &context.candidate,
             &status,
@@ -56,8 +66,13 @@ pub fn landing_wait_gate_cleared<H: RuntimeHost + ?Sized>(
         // A base can turn green while the old candidate checks remain red.
         // Wake landing so its existing base-refresh machinery can act. Require
         // fresh exact-tip push evidence for every currently required check.
-        fetch_remote_base(workspace, &context.candidate.base_branch)?;
+        fetch_remote_base(
+            &host.process_env(),
+            workspace,
+            &context.candidate.base_branch,
+        )?;
         let tip = git_output(
+            &host.process_env(),
             workspace,
             &[
                 "rev-parse",
@@ -112,6 +127,28 @@ pub fn landing_wait_gate_cleared<H: RuntimeHost + ?Sized>(
                 deadline_ms,
             );
         }
+    }
+    if gate == LandingWaitGate::ForgeObservationUnavailable {
+        let mut unreported = UnreportedChecks::new();
+        let Ok(state) = checked_pr_state(
+            host,
+            workspace,
+            &pr,
+            &status,
+            BlockedCheckWait::Owner(&context.owed_hosted_checks),
+            &mut unreported,
+            None,
+        ) else {
+            return Ok(false);
+        };
+        if !matches!(state, PrMergeState::Merged) {
+            match resolve_permitted_merge(host, &workspace.to_string_lossy(), &pr) {
+                Ok(_) => {}
+                Err(error) if super::run::transport_failure(&error) => return Ok(false),
+                Err(error) => return Err(error),
+            }
+        }
+        return Ok(true);
     }
     let mut unreported = UnreportedChecks::new();
     let state = checked_pr_state(

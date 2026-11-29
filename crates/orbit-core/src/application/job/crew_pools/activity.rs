@@ -26,21 +26,39 @@ impl OrbitRuntime {
     /// earlier runs froze theirs under.
     ///
     /// The first dispatch draws over the enabled members this run's
-    /// `allowed_crews` permits. Every later dispatch of the key in this run,
-    /// and every resume seeded from it, reuses the record even if the pool
-    /// has since changed; the caller's allowlist gate still applies to the
-    /// frozen crew.
+    /// `allowed_crews` permits, then skips the crews at one of this host's
+    /// provider limits and the crews under a provider hold while another
+    /// member is left, as [`Self::purpose_activity_crew`] does. When every
+    /// member is limited or held, the draw keeps them all and its source
+    /// names the limit or hold. Every later dispatch of the key in this run,
+    /// and every resume seeded from it, reuses the record even if the pool or
+    /// the limits have since changed; the caller's allowlist gate still
+    /// applies to the frozen crew.
     pub(crate) fn final_recovery_crew(
         &self,
         input: &Value,
         random: &mut impl FnMut() -> Result<u64, OrbitError>,
     ) -> Result<Crew, OrbitError> {
         let source = FINAL_RECOVERY_CREWS_CONFIG_KEY;
+        let now = Utc::now();
+        // Holds are read only for a draw this run has not frozen yet.
+        let holds = if self
+            .frozen_activity_draw(input, FINAL_RECOVERY_CREWS_KEY)?
+            .is_some()
+        {
+            Vec::new()
+        } else {
+            crate::app::port::JobDrain(self).host_provider_holds(now)
+        };
         self.frozen_activity_crew(input, FINAL_RECOVERY_CREWS_KEY, &mut |allowlist| {
             let candidates = self.final_recovery_candidates()?;
             let candidates = permitted_candidates(candidates, source, allowlist)?;
+            let (candidates, pool_source) =
+                self.provider_unlimited_candidates(candidates, source.to_string(), now);
+            let (candidates, pool_source) =
+                skip_held_candidates(candidates, pool_source, &holds, now);
             Ok(self
-                .draw_crew_pool(candidates, source, random)?
+                .draw_crew_pool(candidates, &pool_source, random)?
                 .into_activity_draw())
         })
     }
@@ -79,7 +97,7 @@ impl OrbitRuntime {
         let holds = if self.frozen_activity_draw(input, &key)?.is_some() {
             Vec::new()
         } else {
-            self.host_provider_holds(now)
+            crate::app::port::JobDrain(self).host_provider_holds(now)
         };
         self.frozen_activity_crew(input, &key, &mut |allowlist| {
             let (candidates, source) =
@@ -130,7 +148,7 @@ impl OrbitRuntime {
         let holds = if frozen {
             Vec::new()
         } else {
-            self.host_provider_holds(now)
+            crate::app::port::JobDrain(self).host_provider_holds(now)
         };
         let crew = self.frozen_activity_crew(input, key, &mut |allowlist| {
             let (candidates, source) =
@@ -342,7 +360,7 @@ impl OrbitRuntime {
     /// configuration problem itself. A pool that still has a crew the hold
     /// does not cover returns `None`, and the draw skips the held crews.
     pub(crate) fn task_pilot_provider_withhold(&self, now: DateTime<Utc>) -> Option<String> {
-        let holds = self.host_provider_holds(now);
+        let holds = crate::app::port::JobDrain(self).host_provider_holds(now);
         if holds.is_empty() {
             return None;
         }

@@ -160,16 +160,18 @@ fn admitted_credentials_reach_the_scoped_worker_environment_and_stay_off_argv() 
         ("CLAUDE_CODE_OAUTH_TOKEN", None),
         ("ANTHROPIC_API_KEY", None),
     ]);
-    let policy =
-        orbit_config::ResolvedConfig::load(&orbit_config::ConfigRoots::global_only(root.path()))
-            .expect("policy loads")
-            .execution_env
-            .with_defaults(&[
-                ("CLAUDE_CODE_OAUTH_TOKEN".to_string(), OAUTH.to_string()),
-                ("ANTHROPIC_API_KEY".to_string(), API_KEY.to_string()),
-                ("GH_TOKEN".to_string(), CLOCK_GH.to_string()),
-                ("DATABASE_URL".to_string(), CLOCK_DATABASE.to_string()),
-            ]);
+    let policy = orbit_config::ResolvedConfig::load(
+        &orbit_common::Env::capture(),
+        &orbit_config::ConfigRoots::global_only(root.path()),
+    )
+    .expect("policy loads")
+    .execution_env
+    .with_defaults(&[
+        ("CLAUDE_CODE_OAUTH_TOKEN".to_string(), OAUTH.to_string()),
+        ("ANTHROPIC_API_KEY".to_string(), API_KEY.to_string()),
+        ("GH_TOKEN".to_string(), CLOCK_GH.to_string()),
+        ("DATABASE_URL".to_string(), CLOCK_DATABASE.to_string()),
+    ]);
     let limits =
         WorkerLimits::from_settings(&settings(MemoryLimit::Infinity, MemoryLimit::Infinity))
             .expect("enabled containment yields limits");
@@ -274,7 +276,7 @@ fn every_worker_launch_outranks_the_user_manager_as_an_oom_victim() {
             "run-1",
             limits,
             false,
-            Some(availability),
+            availability,
             true,
             &std::sync::Once::new(),
         )
@@ -314,6 +316,7 @@ fn script_scope_launcher_scopes_when_the_launch_env_reaches_the_bus() {
     .map(|(name, value)| (name.to_string(), value.to_string()))
     .collect();
     let launcher = script_scope_launcher_with_availability(
+        &orbit_common::Env::capture(),
         "run-1",
         "step-1",
         &settings(MemoryLimit::Infinity, MemoryLimit::Infinity),
@@ -366,6 +369,7 @@ fn script_scope_probe_reports_a_missing_bus_in_the_launch_env() {
     }
 
     let warn = script_scope_launcher_with_availability(
+        &orbit_common::Env::capture(),
         "run-1",
         "step-1",
         &settings(MemoryLimit::Infinity, MemoryLimit::Infinity),
@@ -387,6 +391,7 @@ fn script_scope_probe_reports_a_missing_bus_in_the_launch_env() {
         ..settings(MemoryLimit::Infinity, MemoryLimit::Infinity)
     };
     let refusal = script_scope_launcher_with_availability(
+        &orbit_common::Env::capture(),
         "run-1",
         "step-1",
         &strict_settings,

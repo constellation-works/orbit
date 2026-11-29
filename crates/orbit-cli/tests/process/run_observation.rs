@@ -19,18 +19,10 @@
 //! and the run must still end `cancelled`.
 //!
 //! A drain pass's surface reservation reaches readiness and `run show`.
-use crate::{fixture_crew, git_repo};
-use assert_cmd::Command;
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
-use orbit_core::OrbitRuntime;
-use orbit_types::workflow::{DrainAdmissionPass, PipelineState};
-use rusqlite::{Connection, params};
-use serde_json::Value;
-use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
+
 mod admission_forecast;
+#[cfg(unix)]
+mod agent_invoke;
 mod auth_exclusions;
 mod build_budget;
 mod capacity_backoff;
@@ -47,10 +39,37 @@ mod run_show_display;
 mod task_pilot_branch;
 mod wait;
 mod waiting_blockers;
+
+use crate::{fixture_crew, git_repo};
+use assert_cmd::Command;
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_types::workflow::{DrainAdmissionPass, PipelineState};
+use rusqlite::{Connection, params};
+use serde_json::Value;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+macro_rules! contract {
+    ($name:ident, $($f:ident),+ $(,)?) => {
+        #[test]
+        fn $name() {
+            if !isolated_run_observation(concat!("run_observation::", stringify!($name))) {
+                return;
+            }
+            run_rows(&[$((stringify!($f), $f as fn())),+]);
+        }
+    };
+}
+
 const STALE_RUNNING: &str = "jrun-20260920-0100";
 const STALE_PENDING: &str = "jrun-20260920-0200";
 const FAILED: &str = "jrun-20260920-0300";
+
 struct CalmHost;
+
 impl orbit_core::runtime::host_resource::HostResourceProbe for CalmHost {
     fn sample(
         &self,
@@ -72,115 +91,7 @@ impl orbit_core::runtime::host_resource::HostResourceProbe for CalmHost {
         }
     }
 }
-fn isolated_run_observation(test: &str) -> bool {
-    const MARKER: &str = "ORBIT_TEST_SECURITY_SWEEP_CHILD";
-    if std::env::var(MARKER).as_deref() == Ok(test) {
-        return true;
-    }
-    let home = tempfile::tempdir().unwrap();
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-    test_env::clear_inherited_authority(|name| {
-        command.env_remove(name);
-    });
-    command
-        .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env(MARKER, test)
-        .env("HOME", home.path())
-        .env("USERPROFILE", home.path())
-        .current_dir(home.path());
-    let logs = tempfile::tempdir().unwrap();
-    let output = test_env::run_child_test(&mut command, test, logs.path());
-    test_env::assert_child_test_passed(test, output.status, output.stdout, output.stderr);
-    false
-}
-fn successful_security_sweep_shows_filing_floor_source_and_excluded_alerts() {
-    let fixture = Fixture::init();
-    let runtime = fixture.runtime();
-    for source in [Some("workspace"), None] {
-        let id = format!("jrun-cli-security-{}", source.unwrap_or("historical"));
-        let now = chrono::Utc::now().to_rfc3339();
-        fixture.db().execute("INSERT INTO job_runs (run_id,workspace_id,job_id,attempt,state,scheduled_at,started_at,finished_at,created_at) VALUES (?1,?2,'dependabot_alert_sweep_pipeline',1,'success',?3,?3,?3,?3)", params![id, fixture.workspace_id(), now]).unwrap();
-        let mut state = fixture.empty_state(&runtime, &id, "dependabot_alert_sweep_pipeline");
-        let mut output = serde_json::json!({"filed_count": 1, "min_severity": "high", "excluded_below_min_severity": [{"family": "dependabot", "number": 71, "severity": "moderate"}, {"family": "code_scanning", "alert_number": 81, "security_severity": "moderate"}]});
-        if let Some(source) = source {
-            output["min_severity_source"] = serde_json::json!(source);
-        }
-        state.record_pipeline_output("file", output);
-        runtime.write_run_state(&id, &state).unwrap();
-        let text = fixture.show_text(&id);
-        contains(&text, "filed=1");
-        contains(
-            &text,
-            &format!("min_severity=high ({})", source.unwrap_or("unavailable")),
-        );
-        assert!(
-            text.contains("2 (dependabot #71, code_scanning #81)"),
-            "successful sweeps must expose excluded alerts (2026-10-06/07 incident): {text}"
-        );
-    }
-}
-fn shipped_security_job_uses_the_fixed_floor_unless_run_input_overrides_it() {
-    let fixture = Fixture::init();
-    let case_table = serde_json::json!({"cases": [["", null, "moderate", "built-in"], ["", "min_severity=critical", "critical", "input"]]});
-    for case in case_table["cases"].as_array().unwrap() {
-        let (config, input, floor, source) = (
-            case[0].as_str().unwrap(),
-            case[1].as_str(),
-            case[2].as_str().unwrap(),
-            case[3].as_str().unwrap(),
-        );
-        fs::write(fixture.work.join(".orbit/config.toml"), config).unwrap();
-        let mut command = fixture.orbit();
-        command.args(["run", "job", "dependabot_alert_sweep_pipeline", "--json"]);
-        if source == "built-in" {
-            command.arg("--wait");
-        }
-        if let Some(input) = input {
-            command.args(["--input", input]);
-        }
-        command.timeout(std::time::Duration::from_secs(30));
-        let result = command.output().unwrap();
-        assert!(
-            result.status.success(),
-            "stdout={} stderr={}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let submitted: Value = serde_json::from_slice(&result.stdout).unwrap();
-        if source != "built-in" {
-            let runtime = fixture.registered_runtime();
-            let waited = runtime
-                .wait_pipeline_runs(
-                    &[submitted["run_id"]
-                        .as_str()
-                        .expect("submitted sweep")
-                        .to_string()],
-                    30,
-                    1,
-                    None,
-                )
-                .expect("wait for the actual CLI-submitted security sweep");
-            assert_eq!(waited.results.len(), 1);
-            assert_eq!(
-                waited.results[0].status,
-                orbit_core::PipelineWaitStatus::Success
-            );
-        }
-        let shown = fixture.json(&[
-            "run",
-            "show",
-            submitted["run_id"].as_str().unwrap(),
-            "--json",
-        ]);
-        let expected_json =
-            serde_json::json!({"min_severity": floor, "min_severity_source": source});
-        assert_fields(&shown["pipeline_state"]["pipeline"]["file"], expected_json);
-        assert_eq!(
-            fs::read_to_string(fixture.work.join(".orbit/config.toml")).unwrap(),
-            config
-        );
-    }
-}
+
 struct Fixture {
     _temp: Option<tempfile::TempDir>,
     home: PathBuf,
@@ -340,13 +251,12 @@ impl Fixture {
         fs::write(jobs.join(file), yaml).unwrap();
     }
     fn registered_runtime(&self) -> OrbitRuntime {
-        orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(
-            orbit_core::runtime::OrbitRuntimeRoots {
-                global_root: self.home.join(".orbit"),
-                shared_root: self.work.join(".orbit"),
-                local_root: self.work.join(".orbit"),
-            },
-        )
+        orbit_cmd::test_support::open_resolved_roots(orbit_core::runtime::OrbitRuntimeRoots {
+            global_root: self.home.join(".orbit"),
+            shared_root: self.work.join(".orbit"),
+            local_root: self.work.join(".orbit"),
+        })
+        .map(orbit_core::composition::Opening::into_runtime)
         .expect("registered fixture runtime")
     }
     fn store(&self, runtime: &OrbitRuntime, id: &str, state: &PipelineState) {
@@ -479,6 +389,144 @@ impl Fixture {
             .unwrap_or_else(|_| panic!("{args:?} stderr is not one JSON error: {stderr}"))
     }
 }
+
+fn isolated_run_observation(test: &str) -> bool {
+    const MARKER: &str = "ORBIT_TEST_SECURITY_SWEEP_CHILD";
+    if std::env::var(MARKER).as_deref() == Ok(test) {
+        return true;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    test_env::clear_inherited_authority(|name| {
+        command.env_remove(name);
+    });
+    command
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env(MARKER, test)
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .current_dir(home.path());
+    let logs = tempfile::tempdir().unwrap();
+    let output = test_env::run_child_test(&mut command, test, logs.path());
+    test_env::assert_child_test_passed(test, output.status, output.stdout, output.stderr);
+    false
+}
+
+fn successful_security_sweep_shows_filing_floor_source_and_excluded_alerts() {
+    let fixture = Fixture::init();
+    let runtime = fixture.runtime();
+    for source in [Some("workspace"), None] {
+        let id = format!("jrun-cli-security-{}", source.unwrap_or("historical"));
+        let now = chrono::Utc::now().to_rfc3339();
+        fixture
+            .db()
+            .execute(
+                "INSERT INTO job_runs \
+                 (run_id,workspace_id,job_id,attempt,state,scheduled_at,\
+                  started_at,finished_at,created_at) \
+                 VALUES (?1,?2,'dependabot_alert_sweep_pipeline',1,'success',?3,?3,?3,?3)",
+                params![id, fixture.workspace_id(), now],
+            )
+            .unwrap();
+        let mut state = fixture.empty_state(&runtime, &id, "dependabot_alert_sweep_pipeline");
+        let mut output = serde_json::json!({
+            "filed_count": 1,
+            "min_severity": "high",
+            "excluded_below_min_severity": [
+                {"family": "dependabot", "number": 71, "severity": "moderate"},
+                {
+                    "family": "code_scanning",
+                    "alert_number": 81,
+                    "security_severity": "moderate",
+                }
+            ]
+        });
+        if let Some(source) = source {
+            output["min_severity_source"] = serde_json::json!(source);
+        }
+        state.record_pipeline_output("file", output);
+        runtime.write_run_state(&id, &state).unwrap();
+        let text = fixture.show_text(&id);
+        contains(&text, "filed=1");
+        contains(
+            &text,
+            &format!("min_severity=high ({})", source.unwrap_or("unavailable")),
+        );
+        assert!(
+            text.contains("2 (dependabot #71, code_scanning #81)"),
+            "successful sweeps must expose excluded alerts (2026-10-06/07 incident): {text}"
+        );
+    }
+}
+
+fn shipped_security_job_uses_the_fixed_floor_unless_run_input_overrides_it() {
+    let fixture = Fixture::init();
+    let case_table = serde_json::json!({
+        "cases": [
+            ["", null, "moderate", "built-in"],
+            ["", "min_severity=critical", "critical", "input"],
+        ]
+    });
+    for case in case_table["cases"].as_array().unwrap() {
+        let (config, input, floor, source) = (
+            case[0].as_str().unwrap(),
+            case[1].as_str(),
+            case[2].as_str().unwrap(),
+            case[3].as_str().unwrap(),
+        );
+        fs::write(fixture.work.join(".orbit/config.toml"), config).unwrap();
+        let mut command = fixture.orbit();
+        command.args(["run", "job", "dependabot_alert_sweep_pipeline", "--json"]);
+        if source == "built-in" {
+            command.arg("--wait");
+        }
+        if let Some(input) = input {
+            command.args(["--input", input]);
+        }
+        command.timeout(std::time::Duration::from_secs(30));
+        let result = command.output().unwrap();
+        assert!(
+            result.status.success(),
+            "stdout={} stderr={}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let submitted: Value = serde_json::from_slice(&result.stdout).unwrap();
+        if source != "built-in" {
+            let runtime = fixture.registered_runtime();
+            let waited = runtime
+                .wait_pipeline_runs(
+                    &[submitted["run_id"]
+                        .as_str()
+                        .expect("submitted sweep")
+                        .to_string()],
+                    30,
+                    1,
+                    None,
+                )
+                .expect("wait for the actual CLI-submitted security sweep");
+            assert_eq!(waited.results.len(), 1);
+            assert_eq!(
+                waited.results[0].status,
+                orbit_core::application::job::PipelineWaitStatus::Success
+            );
+        }
+        let shown = fixture.json(&[
+            "run",
+            "show",
+            submitted["run_id"].as_str().unwrap(),
+            "--json",
+        ]);
+        let expected_json =
+            serde_json::json!({"min_severity": floor, "min_severity_source": source});
+        assert_fields(&shown["pipeline_state"]["pipeline"]["file"], expected_json);
+        assert_eq!(
+            fs::read_to_string(fixture.work.join(".orbit/config.toml")).unwrap(),
+            config
+        );
+    }
+}
+
 fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -510,8 +558,8 @@ fn dispatch(
     ));
 }
 fn run_det(runtime: &OrbitRuntime, name: &str, input: Value) -> Value {
-    orbit_engine::RuntimeHost::run_deterministic(
-        runtime,
+    orbit_core::test_support::fixture_engine::Dispatch::run_deterministic(
+        &orbit_core::test_support::EngineHost::new(runtime),
         name,
         &serde_json::json!({}),
         &input,
@@ -523,7 +571,7 @@ fn submit_fixture_run(
     runtime: &OrbitRuntime,
     job: &str,
     input: Value,
-) -> orbit_core::PipelineInvokeResult {
+) -> orbit_core::application::job::PipelineInvokeResult {
     runtime
         .submit_pipeline_run(job, input, None, Some("fixture"))
         .unwrap()
@@ -531,13 +579,13 @@ fn submit_fixture_run(
 fn task_params(
     title: String,
     description: String,
-    status: orbit_core::TaskStatus,
+    status: orbit_types::task::TaskStatus,
 ) -> orbit_core::application::task::TaskAddParams {
     orbit_core::application::task::TaskAddParams {
         title,
         description,
-        task_type: Some(orbit_core::TaskType::Feature),
-        complexity: orbit_core::TaskComplexity::Low,
+        task_type: Some(orbit_types::task::TaskType::Feature),
+        complexity: orbit_types::task::TaskComplexity::Low,
         status: Some(status),
         ..Default::default()
     }
@@ -564,15 +612,7 @@ fn assert_fields(value: &Value, expected: Value) {
 fn assert_cap(report: &Value, expected: Value) {
     assert_fields(cap(report), expected);
 }
-macro_rules! contract {
-    ($name:ident, $($f:ident),+ $(,)?) => {
-        #[test]
-        fn $name() {
-            if !isolated_run_observation(concat!("run_observation::", stringify!($name))) { return; }
-            run_rows(&[$((stringify!($f), $f as fn())),+]);
-        }
-    };
-}
+
 fn run_rows(rows: &[(&str, fn())]) {
     for (name, check) in rows {
         tracing::info!(case = name, "CLI contract row");
@@ -599,7 +639,7 @@ fn readiness_bootstrap_preserves_stale_runs_and_held_reservations() {
     fixture.assert_snapshot(&before, "invalid readiness must also preserve state");
 }
 fn readiness_repeated_task_ids_are_counted_once_before_limit() {
-    use orbit_core::TaskStatus;
+    use orbit_types::task::TaskStatus;
 
     let fixture = Fixture::init();
     let task_id = fixture
@@ -757,7 +797,7 @@ fn readiness_reuses_validation_warning_across_processes() {
     }
 }
 fn readiness_reports_total_and_notifies_only_when_backlog_is_truncated() {
-    use orbit_core::TaskStatus;
+    use orbit_types::task::TaskStatus;
     let fixture = Fixture::init();
     let runtime = fixture.runtime();
     for index in 0..3 {
@@ -1024,6 +1064,82 @@ fn run_events_select_resolved_steps_and_add_inherited_step_ids() {
             .as_str()
             .is_some_and(|m| m.contains("does not match any step")),
         "an unknown step selector is refused: {error}"
+    );
+
+    // Plain summaries keep label order, drop a malformed field without
+    // losing its siblings, print an explicit `false`, and fall back to the
+    // raw `body_kind` or a dash for an unrecognised event.
+    let summaries = [
+        (
+            "s0",
+            r#"{"event_id":"s0","event_type":"cli.invocation.finished","provider":"codex","exit_code":0,"duration_ms":"slow","timed_out":false}"#,
+        ),
+        (
+            "s1",
+            r#"{"event_id":"s1","event_type":"step.finished","step_id":7,"outcome":"failed"}"#,
+        ),
+        (
+            "s2",
+            r#"{"event_id":"s2","event_type":"fs.call.denied","op":"read","path":"/x","allowed":false}"#,
+        ),
+        (
+            "s3",
+            r#"{"event_id":"s3","event_type":"run.cancelled","reason":"stop"}"#,
+        ),
+        (
+            "s4",
+            r#"{"event_id":"s4","event_type":"worker.state","step_id":"fan","worker_index":2,"state":"done"}"#,
+        ),
+        (
+            "s5",
+            r#"{"event_id":"s5","event_type":"future.event","body_kind":"future_body"}"#,
+        ),
+        (
+            "s6",
+            r#"{"event_id":"s6","event_type":"future.event","body_kind":9}"#,
+        ),
+    ];
+    for (offset, (event_id, payload)) in summaries.iter().enumerate() {
+        let ts = format!("2026-09-20T03:02:{offset:02}+00:00");
+        db.execute("INSERT INTO v2_audit_events (workspace_id, event_id, source, schema_version, event_type, ts, run_id, agent_identity, payload_json) VALUES (?1, ?2, 'v2_envelope', 1, 'fixture', ?3, ?4, 'test', ?5)", params![workspace_id, event_id, ts, FAILED, payload]).expect("seed summary event");
+    }
+    let plain = fixture.text(&["run", "events", FAILED, "--no-reconcile"]);
+    let trace = fixture.text(&["run", "trace", FAILED]);
+    for (event_type, summary) in [
+        (
+            "cli.invocation.finished",
+            "provider=codex exit=0 timed_out=false",
+        ),
+        ("step.finished", "outcome=failed"),
+        ("fs.call.denied", "op=read path=/x allowed=false"),
+        ("run.cancelled", "reason=stop"),
+        ("worker.state", "step=fan worker=2 state=done"),
+        ("future.event", "future_body"),
+    ] {
+        assert!(
+            plain
+                .lines()
+                .any(|line| line.contains(event_type) && line.trim_end().ends_with(summary)),
+            "plain events show `{summary}` for {event_type}:\n{plain}"
+        );
+        assert!(
+            trace.lines().any(|line| line
+                .trim_end()
+                .ends_with(&format!("{event_type} {summary}"))),
+            "trace shows `{summary}` for {event_type}:\n{trace}"
+        );
+    }
+    assert!(
+        plain
+            .lines()
+            .any(|line| line.contains("future.event")
+                && line.trim_end().ends_with("future.event\t-")),
+        "an unknown event without a string body_kind shows a dash:\n{plain}"
+    );
+    let raw = fixture.json(&["run", "events", FAILED, "--no-reconcile", "--json"]);
+    assert_eq!(
+        raw["events"][4]["duration_ms"], "slow",
+        "JSON keeps the raw payload: {raw}"
     );
 }
 fn job_run_alias_produces_a_completed_trace_and_terminal_cancel_is_stable() {
@@ -1407,7 +1523,7 @@ fn cancelling_a_live_run_keeps_the_signalled_worker_exit_as_its_outcome() {
     assert_eq!(fixture.run_state(&run_id), "cancelled");
 }
 fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish() {
-    use orbit_core::TaskStatus;
+    use orbit_types::task::TaskStatus;
     use orbit_types::workflow::PipelineState;
     use serde_json::json;
     let fixture = Fixture::init();
@@ -1481,14 +1597,18 @@ fn replacement_drain_counts_and_reports_inherited_workers_until_they_finish() {
         json!([]),
         "the CLI returns the stop projection MCP and the dashboard return: {stopped}"
     );
-    assert!(coordinator["remaining_children"].as_array().is_some_and(
-        |children| !children.is_empty()
-            && children.iter().all(|child| {
-                ["run_id", "job_name", "phase", "child_status"]
-                    .iter()
-                    .all(|key| child.get(key).is_some())
-            })
-    ));
+    // The coordinator's one open dispatch is the running wrapper; the finished
+    // wrapper is terminal and is not listed. Its phase is the seeded dispatch's.
+    assert_eq!(
+        coordinator["remaining_children"],
+        json!([{
+            "run_id": &old_wrapper,
+            "job_name": "task_auto_pipeline",
+            "phase": "submitted",
+            "child_status": "running",
+        }]),
+        "the stop lists the coordinator's open child dispatch: {stopped}"
+    );
     assert!(
         runtime
             .read_run_state(&old)
@@ -1820,7 +1940,7 @@ fn run_show_counts_local_deferred_tasks_once() {
     );
     let dated = format!(
         "(as of the last completed pass at {})",
-        completed.format("%Y-%m-%d %H:%M:%SZ")
+        crate::short_time::short_utc(completed)
     );
     assert!(
         text.contains(&dated) && !text.contains("the owner answered"),
@@ -1851,7 +1971,10 @@ fn run_show_names_the_tasks_a_pull_drains_owner_kept_off_this_host() {
     contains_all(
         &text,
         &[
-            "Still waiting: 9 admissible, 2 deferred and 5 excluded backlog task(s) were never started at the last pass (the owner answered 2026-10-07 06:44:53Z)",
+            &format!(
+                "Still waiting: 9 admissible, 2 deferred and 5 excluded backlog task(s) were never started at the last pass (the owner answered {})",
+                crate::short_time::short_utc(answered)
+            ),
             "Task ORB-101: context_lock_conflict blocked-by=ORB-900",
             "Task ORB-102: owner_hold (held for a red base: make ci-lint)",
             "Task ORB-103: unmet_dependency waits-on ORB-901",
@@ -1956,8 +2079,8 @@ fn run_show_exposes_degraded_pull_pass_health() {
     let skew_message = pass.last_pass_error.clone();
     runtime.write_run_state(id, &state).unwrap();
     fixture.db().execute("INSERT INTO job_run_steps (workspace_id, run_id, step_index, target_type, target_id, state, started_at, finished_at, error_code, error_message) VALUES (?1, ?2, 0, 'job', 'workspace_pull_pipeline', 'failed', ?3, ?3, 'protocol_skew', ?4)", params![fixture.workspace_id(), id, now.to_rfc3339(), skew_message]).unwrap();
-    orbit_engine::RuntimeHost::finalize_job_run(
-        &runtime,
+    orbit_core::test_support::fixture_engine::RunLifecycle::finalize_job_run(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         id,
         orbit_types::workflow::JobRunState::Failed,
         now,
@@ -1989,8 +2112,6 @@ fn doctor_warns_when_the_replicas_gates_differ_from_the_owners() {
             .contains("`.orbit/config.toml`")
     );
 }
-#[cfg(unix)]
-mod agent_invoke;
 fn force_cancel_reports_unstopped_local_children_and_exits_one() {
     for as_json in [true, false] {
         let fixture = Fixture::init();
@@ -2039,7 +2160,7 @@ fn force_cancel_reports_unstopped_local_children_and_exits_one() {
     }
 }
 fn a_surface_reservation_reaches_readiness_and_drain_run_show() {
-    use orbit_core::{TaskComplexity, TaskPriority, TaskStatus};
+    use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus};
     let fixture = Fixture::init();
     let runtime = fixture.runtime();
     for file in ["held.rs", "shared.rs"] {
@@ -2253,7 +2374,7 @@ contract!(
     force_cancel_reports_unstopped_local_children_and_exits_one
 );
 fn warnings_hold_findings_reach_run_show_and_readiness() {
-    use orbit_core::TaskStatus;
+    use orbit_types::task::TaskStatus;
     let fixture = Fixture::init();
     fs::write(fixture.work.join("README.md"), "fixture\n").unwrap();
     for args in [
@@ -2349,9 +2470,211 @@ fn warnings_hold_findings_reach_run_show_and_readiness() {
     assert_eq!(held["reason"], "warnings");
     assert_eq!(held["findings"], findings);
 }
+
+fn run_show_distinguishes_pull_supervisor_local_review_from_claimed_owner_review() {
+    let fixture = Fixture::init();
+    fs::write(
+        fixture.work.join(".orbit/config.toml"),
+        "[review]\ntiming = \"before_landing\"\n",
+    )
+    .unwrap();
+    let workspace = fixture.workspace_id();
+    let db = fixture.db();
+    let at = chrono::Utc::now();
+    let drain = "jrun-cli-pull-review-drain";
+    let repair_leaf = "jrun-cli-pull-review-repair";
+    let legacy_leaf = "jrun-cli-pull-review-legacy";
+
+    let supervisor_input = serde_json::json!({
+        "review": {
+            "contract_version": orbit_types::workflow::REVIEW_CONTRACT_VERSION,
+            "policy_version": 1,
+            "timing": "before-landing",
+            "timing_source": "workspace",
+            "crew": "sol",
+            "crew_source": "workspace",
+            "budget": orbit_types::workflow::ReviewBudget::default(),
+            "required_validation_commands": [],
+            "captured_at": at,
+        }
+    });
+    let repair_input = serde_json::json!({
+        "review": {
+            "contract_version": orbit_types::workflow::REVIEW_CONTRACT_VERSION,
+            "policy_version": 1,
+            "timing": "none",
+            "timing_source": "claim",
+            "crew_source": "claim",
+            "budget": orbit_types::workflow::ReviewBudget::default(),
+            "captured_at": at,
+        }
+    });
+    let legacy_input = serde_json::json!({});
+
+    for (run_id, job_id, input) in [
+        (drain, "workspace_pull_pipeline", &supervisor_input),
+        (repair_leaf, "task_claimed_pr_pipeline", &repair_input),
+        (legacy_leaf, "task_claimed_pr_pipeline", &legacy_input),
+    ] {
+        db.execute(
+            "INSERT INTO job_runs (run_id, workspace_id, job_id, attempt, state, input_json, scheduled_at, started_at, created_at, pid) \
+             VALUES (?1,?2,?3,1,'running',?4,?5,?5,?5,?6)",
+            params![
+                run_id,
+                workspace,
+                job_id,
+                input.to_string(),
+                at.to_rfc3339(),
+                std::process::id()
+            ],
+        )
+        .unwrap();
+    }
+
+    let make_record =
+        |req_id: &str, claim_id: &str, leaf_id: &str, repair: Option<serde_json::Value>| {
+            let request = serde_json::json!({
+                "request_id": req_id,
+                "caller_version": "fixture",
+                "caller_schema": 1,
+                "run_context": {
+                    "run_id": drain,
+                    "job_name": "workspace_pull_pipeline",
+                    "machine_name": "fixture-mac"
+                },
+                "ship": {
+                    "mode": "pr",
+                    "base_branch": "agent-main",
+                    "landing_branch": "agent-main",
+                    "completion": "owner"
+                }
+            });
+            serde_json::json!({
+                "destination": {
+                    "owner_machine_id": "fixture-owner",
+                    "owner_workspace_id": "owner-workspace",
+                    "execution_machine_id": "fixture-host",
+                    "selector": "fixture-owner/owner-workspace"
+                },
+                "request": request,
+                "receipt": {
+                    "schema_version": 1,
+                    "request": request,
+                    "machine_id": "fixture-host",
+                    "claim": {
+                        "claim_id": claim_id,
+                        "task_id": "ORB-99999",
+                        "request_id": req_id,
+                        "executed_on": {
+                            "machine_id": "fixture-host",
+                            "machine_name": "fixture-mac"
+                        },
+                        "run_context": {
+                            "run_id": drain,
+                            "job_name": "workspace_pull_pipeline",
+                            "machine_name": "fixture-mac"
+                        },
+                        "footprint": [],
+                        "reservation_id": "res-fixture",
+                        "reservation_expires_at": at.to_rfc3339(),
+                        "phase": "claimed",
+                        "repair": repair
+                    },
+                    "task": null,
+                    "invalid_candidates": [],
+                    "deferred_conflicts": [],
+                    "queue_depth": 0
+                },
+                "leaf_run_id": leaf_id,
+                "phase": "launched",
+                "settlement": null
+            })
+        };
+
+    let repair_payload = serde_json::json!({
+        "repairs_claim_id": "claim-prev",
+        "handoff_id": "handoff-prev",
+        "owner_review_timing": "none",
+        "candidate": {
+            "repository": "owner/repository",
+            "source_branch": "orbit/ORB-99999",
+            "base_branch": "agent-main",
+            "landing_branch": "agent-main",
+            "base": {
+                "commit": "1111111111111111111111111111111111111111",
+                "tree": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "candidate": {
+                "commit": "2222222222222222222222222222222222222222",
+                "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "delivery": { "kind": "pull_request", "number": 42 }
+        },
+        "stop_evidence": "conflicts with base"
+    });
+    for (req_id, claim_id, leaf_id, repair) in [
+        (
+            "req-repair",
+            "claim-repair",
+            repair_leaf,
+            Some(repair_payload),
+        ),
+        ("req-legacy", "claim-legacy", legacy_leaf, None),
+    ] {
+        let record = make_record(req_id, claim_id, leaf_id, repair);
+        db.execute(
+            "INSERT INTO local_pull_admissions VALUES (?1,'fixture-owner','owner-workspace','fixture-host',?2,?3,?4,?5)",
+            params![workspace, req_id, claim_id, leaf_id, record.to_string()],
+        )
+        .unwrap();
+    }
+
+    let drain_text = fixture.show_text(drain);
+    contains(
+        &drain_text,
+        "Local review: before-landing (workspace policy, workspace; owner decides per claim)",
+    );
+    contains(&drain_text, "owner_review=none");
+    let drain_json = fixture.show_json(drain);
+    assert_eq!(
+        drain_json["run"]["review_layer"],
+        serde_json::json!({
+            "timing": "before-landing",
+            "source": "workspace",
+            "scope": "supervisor_local"
+        })
+    );
+    assert_eq!(
+        drain_json["claimed_leaves"][0]["owner_review_timing"],
+        "none"
+    );
+
+    let repair_text = fixture.show_text(repair_leaf);
+    contains(&repair_text, "Review: none (the owner's claim)");
+    contains(&repair_text, "repairs claim-prev");
+    contains(&repair_text, "owner_review=none");
+    let repair_json = fixture.show_json(repair_leaf);
+    assert_eq!(
+        repair_json["run"]["review_layer"],
+        serde_json::json!({"timing": "none", "source": "claim"})
+    );
+    assert_eq!(repair_json["pull_claim"]["owner_review_timing"], "none");
+    assert_eq!(repair_json["pull_claim"]["repairs_claim_id"], "claim-prev");
+
+    let legacy_text = fixture.show_text(legacy_leaf);
+    contains(&legacy_text, "Review: none (the owner's claim)");
+    assert!(
+        !legacy_text.contains("before-landing"),
+        "legacy owner-off claim must not infer follower before-landing config:\n{legacy_text}"
+    );
+    let legacy_json = fixture.show_json(legacy_leaf);
+    assert!(legacy_json["run"]["review_layer"].is_null());
+    assert_eq!(legacy_json["pull_claim"]["owner_review_timing"], "none");
+}
 contract!(
     run_observation_contracts_7,
-    warnings_hold_findings_reach_run_show_and_readiness
+    warnings_hold_findings_reach_run_show_and_readiness,
+    run_show_distinguishes_pull_supervisor_local_review_from_claimed_owner_review
 );
 #[test]
 fn run_observation_contracts_6() {

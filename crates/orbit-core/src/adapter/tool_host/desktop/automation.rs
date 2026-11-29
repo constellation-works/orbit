@@ -5,19 +5,14 @@ use orbit_common::{OrbitError, protocol::tool_input::required_string};
 use orbit_types::workflow::{JobRunTrigger, RoutineTrigger};
 use serde_json::{Value, json};
 
-use crate::runtime::audit::run_logs::bounded_redacted_text;
-use crate::{
-    OrbitRuntime,
-    application::{
-        auto_tasks::AutoTaskToggleProfile,
-        job::JobCatalogFilter,
-        routines::{
-            FireField, RoutineField,
-            status::{checkout_routine_statuses, toggle_checkout_routine},
-            trigger_edit::edit_checkout_routine_trigger,
-        },
-    },
+use crate::OrbitRuntime;
+use crate::app::auto_task::AutoTaskToggleProfile;
+use crate::app::routine::{
+    FireField, RoutineField, checkout_routine_statuses, edit_checkout_routine_trigger,
+    toggle_checkout_routine,
 };
+use crate::application::job::JobCatalogFilter;
+use crate::runtime::audit::run_logs::bounded_redacted_text;
 
 /// A routine list item's status columns; `description` is bounded on render.
 const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[
@@ -39,6 +34,13 @@ const ROUTINE_COLUMNS: &[(&str, RoutineField)] = &[
         ]),
     ),
 ];
+
+struct AutoTaskProjection {
+    rows: Vec<Value>,
+    cursor_state_error: Option<String>,
+    errors: Vec<Value>,
+    error_total: usize,
+}
 
 fn text(value: &str) -> String {
     let (value, truncated) = bounded_redacted_text(value, 4096);
@@ -130,25 +132,20 @@ pub(super) fn read(
     }
     Ok(result)
 }
-struct AutoTaskProjection {
-    rows: Vec<Value>,
-    cursor_state_error: Option<String>,
-    errors: Vec<Value>,
-    error_total: usize,
-}
 
 /// The shared listing's rows and bounded diagnostics.
 fn auto_task_rows(
     runtime: &OrbitRuntime,
     coordination_refusal: Option<&str>,
 ) -> Result<AutoTaskProjection, OrbitError> {
-    use crate::application::auto_tasks::projection::AutoTaskListingProfile;
-    let listing = runtime.auto_task_listing_state(true, Utc::now())?;
+    use crate::app::auto_task::AutoTaskListingProfile;
+    let listing = crate::app::auto_task::auto_task_listing_state(runtime, true, Utc::now())?;
     let rows = listing
         .rows
         .iter()
         .map(|row| {
-            runtime.project_auto_task_listing_row(
+            crate::app::auto_task::project_auto_task_listing_row(
+                runtime,
                 row,
                 AutoTaskListingProfile::BoundedMcp {
                     coordination_refusal,
@@ -244,11 +241,15 @@ pub(in crate::adapter::tool_host) fn control(
             let profile = AutoTaskToggleProfile::Checked {
                 expected_enabled: boolean(&input, "expected_enabled")?,
             };
-            let d = runtime
-                .auto_task_toggle_command(&name, boolean(&input, "enabled")?, profile)?
-                .into_definition(&name)?;
+            let d = crate::app::auto_task::auto_task_toggle_command(
+                runtime,
+                &name,
+                boolean(&input, "enabled")?,
+                profile,
+            )?
+            .into_definition(&name)?;
             json!({"enabled":d.enabled,
-                "effective_enabled":runtime.auto_task_enabled(&d)})
+                "effective_enabled":crate::app::automation::auto_task_enabled(runtime, &d)})
         }
         ("auto_task", "mint") => {
             if !boolean(&input, "acknowledge_unconditional")? {
@@ -256,7 +257,7 @@ pub(in crate::adapter::tool_host) fn control(
                     "mint requires acknowledgement that schedule, enabled and dedupe are ignored",
                 ));
             }
-            let task = runtime.auto_task_mint(&name)?;
+            let task = crate::app::auto_task::auto_task_mint(runtime, &name)?;
             json!({"task_id":task.id})
         }
         ("job", "run") => {

@@ -13,6 +13,83 @@ use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
 use orbit_tools::OrbitBuiltinAction;
 
+const NO_REDACTION: ActionPolicy = ActionPolicy {
+    declared: &[],
+    free_text_fields: &[],
+    free_text_arrays: &[],
+    path_fields: &[],
+    path_arrays: &[],
+    nested_arrays: &[],
+    nested_objects: &[],
+};
+
+/// A memory write's file text is free prose that persists in the audit row.
+const MEMORY_WRITE_FILES: &[NestedArrayPolicy] = &[NestedArrayPolicy {
+    array_key: "files",
+    field_key: "text",
+    field_alias: None,
+    mode: TextMode::Free,
+}];
+
+/// Free text in the choices of an agent or plugin decision request.
+const DECISION_REQUEST_CHOICES: &[NestedArrayPolicy] = &[
+    NestedArrayPolicy {
+        array_key: "options",
+        field_key: "label",
+        field_alias: None,
+        mode: TextMode::Free,
+    },
+    NestedArrayPolicy {
+        array_key: "options",
+        field_key: "consequence",
+        field_alias: None,
+        mode: TextMode::Free,
+    },
+    NestedArrayPolicy {
+        array_key: "answers",
+        field_key: "label",
+        field_alias: None,
+        mode: TextMode::Free,
+    },
+    NestedArrayPolicy {
+        array_key: "answers",
+        field_key: "consequence",
+        field_alias: None,
+        mode: TextMode::Free,
+    },
+];
+
+const TASK_HOLD: NestedObjectPolicy = NestedObjectPolicy {
+    object_key: "hold",
+    free_text_fields: &["reason", "until"],
+    free_text_arrays: &[],
+};
+
+/// The free text among `orbit task add`'s nested objects.
+const TASK_ADD_OBJECTS: &[NestedObjectPolicy] = &[
+    TASK_HOLD,
+    NestedObjectPolicy {
+        object_key: TASK_CLI_OPTIONS_PARAM,
+        free_text_fields: &["plan"],
+        free_text_arrays: &[],
+    },
+];
+
+/// A template replacement and a field-scoped template edit carry the same
+/// free-text fields.
+const AUTO_TASK_TEMPLATE: &[NestedObjectPolicy] = &[
+    NestedObjectPolicy {
+        object_key: "template",
+        free_text_fields: &["title", "description"],
+        free_text_arrays: &["acceptance_criteria"],
+    },
+    NestedObjectPolicy {
+        object_key: "template_patch",
+        free_text_fields: &["title", "description"],
+        free_text_arrays: &["acceptance_criteria"],
+    },
+];
+
 #[derive(Clone, Copy)]
 pub(super) enum TextMode {
     Free,
@@ -45,62 +122,6 @@ pub(super) struct ActionPolicy {
     pub(super) nested_arrays: &'static [NestedArrayPolicy],
     pub(super) nested_objects: &'static [NestedObjectPolicy],
 }
-
-const NO_REDACTION: ActionPolicy = ActionPolicy {
-    declared: &[],
-    free_text_fields: &[],
-    free_text_arrays: &[],
-    path_fields: &[],
-    path_arrays: &[],
-    nested_arrays: &[],
-    nested_objects: &[],
-};
-
-/// The free text of each option an agent raises on a decision request.
-/// A memory write's file text is free prose that persists in the audit row.
-const MEMORY_WRITE_FILES: &[NestedArrayPolicy] = &[NestedArrayPolicy {
-    array_key: "files",
-    field_key: "text",
-    field_alias: None,
-    mode: TextMode::Free,
-}];
-
-const DECISION_RAISE_OPTIONS: &[NestedArrayPolicy] = &[
-    NestedArrayPolicy {
-        array_key: "options",
-        field_key: "label",
-        field_alias: None,
-        mode: TextMode::Free,
-    },
-    NestedArrayPolicy {
-        array_key: "options",
-        field_key: "consequence",
-        field_alias: None,
-        mode: TextMode::Free,
-    },
-];
-
-/// The free text among `orbit task add`'s CLI options.
-const TASK_ADD_CLI_OPTIONS: &[NestedObjectPolicy] = &[NestedObjectPolicy {
-    object_key: TASK_CLI_OPTIONS_PARAM,
-    free_text_fields: &["plan"],
-    free_text_arrays: &[],
-}];
-
-/// A template replacement and a field-scoped template edit carry the same
-/// free-text fields.
-const AUTO_TASK_TEMPLATE: &[NestedObjectPolicy] = &[
-    NestedObjectPolicy {
-        object_key: "template",
-        free_text_fields: &["title", "description"],
-        free_text_arrays: &["acceptance_criteria"],
-    },
-    NestedObjectPolicy {
-        object_key: "template_patch",
-        free_text_fields: &["title", "description"],
-        free_text_arrays: &["acceptance_criteria"],
-    },
-];
 
 /// Every builtin action must make an explicit redaction decision here.
 ///
@@ -163,7 +184,7 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             // text too.
             TaskVerb::Add => ActionPolicy {
                 declared: verb.spec().params,
-                nested_objects: TASK_ADD_CLI_OPTIONS,
+                nested_objects: TASK_ADD_OBJECTS,
                 ..NO_REDACTION
             },
             // Each parameter redacts per its declared class; the task reads
@@ -171,8 +192,12 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             // reconciliation's `command` selects an already-authorized stored
             // command, so it is declared plain and kept byte-for-byte; its
             // serialized reports are redacted at the response boundary.
-            TaskVerb::Update
-            | TaskVerb::List
+            TaskVerb::Update => ActionPolicy {
+                declared: verb.spec().params,
+                nested_objects: &[TASK_HOLD],
+                ..NO_REDACTION
+            },
+            TaskVerb::List
             | TaskVerb::Eligible
             | TaskVerb::Show
             | TaskVerb::Lint
@@ -262,9 +287,9 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
         OrbitBuiltinAction::Decision(verb) => match verb {
             // A raised option's label and consequence persist in task history,
             // so they redact beside the declared question.
-            DecisionVerb::Raise => ActionPolicy {
+            DecisionVerb::Raise | DecisionVerb::PluginRaise => ActionPolicy {
                 declared: verb.spec().params,
-                nested_arrays: DECISION_RAISE_OPTIONS,
+                nested_arrays: DECISION_REQUEST_CHOICES,
                 ..NO_REDACTION
             },
             DecisionVerb::List
@@ -278,7 +303,10 @@ pub(super) fn policy_for_action(action: OrbitBuiltinAction) -> ActionPolicy {
             | DecisionVerb::ChannelRegister
             | DecisionVerb::ChannelList
             | DecisionVerb::ChannelRevoke
-            | DecisionVerb::ChannelRotateKey => ActionPolicy {
+            | DecisionVerb::ChannelRotateKey
+            | DecisionVerb::ApplyToolAllow
+            | DecisionVerb::ApplyToolRevoke
+            | DecisionVerb::ApplyToolList => ActionPolicy {
                 declared: verb.spec().params,
                 ..NO_REDACTION
             },

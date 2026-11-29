@@ -6,20 +6,38 @@ use std::path::Path;
 use orbit_common::OrbitError;
 use serde_json::Value;
 
-use crate::context::RuntimeHost;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 use super::super::super::input::input_string_field;
 use super::super::git::git_output;
-use super::already_landed::{self, AlreadyLanded};
-use super::already_resolved;
+use super::already::landed::{self as already_landed, AlreadyLanded};
+use super::already::resolved as already_resolved;
 use super::clean_tree::Verifier;
 use super::no_diff::{self, NoDiff};
 use super::tagged_no_diff;
 
+/// Persisted author of a host system write (`ActorIdentity::System`).
+///
+/// Ordinary task updates stamp the caller's identity instead, so this label
+/// is the provenance of a legacy settlement comment, not a string the
+/// subject can choose.
+const SYSTEM_STAMPED_AUTHOR: &str = "system";
+
+/// Outcome of comparing `input.base_sha` with the worktree's current HEAD.
+pub(super) enum PinnedHead {
+    /// No base was pinned by the caller, so this step attributes no history.
+    Unpinned,
+    Matched(String),
+    Changed {
+        base_sha: String,
+        head_sha: String,
+    },
+}
+
 /// The `regression_from` culprits this run's implementer supplied, which the
 /// owner records as relations on acceptance [ORB-24696]. Read through the
 /// same implementation-output channel the commit step uses for its summary.
-fn supplied_regression_from_input<H: RuntimeHost + ?Sized>(
+fn supplied_regression_from_input<H: RunLifecycle + ?Sized>(
     host: &H,
     run_id: &str,
     input: &Value,
@@ -42,7 +60,9 @@ fn supplied_regression_from_input<H: RuntimeHost + ?Sized>(
 /// are reported. Without either report, admitted implementation selectors may
 /// settle a claimed task as already resolved at this pinned base; its host
 /// replays the selectors before handoff. Owner runs require a report.
-pub(super) fn verify_clean_tree<H: RuntimeHost + ?Sized>(
+pub(super) fn verify_clean_tree<
+    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     task: &orbit_types::task::Task,
     workspace_path: &Path,
@@ -129,7 +149,9 @@ pub(in crate::executor::automation::vcs) fn verified_clean_tree_checkpoint(
 }
 
 /// Recheck a [`verified_clean_tree_checkpoint`] against live task and Git state.
-pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff<H: RuntimeHost + ?Sized>(
+pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff<
+    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     tasks: &[orbit_types::task::Task],
     workspace_path: &Path,
@@ -141,13 +163,23 @@ pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff<H: Runtime
             NoDiff::verify_handoff(host, tasks, workspace_path, run_id, checkpoint)
         }
         Some(tagged_no_diff::DECISION) => match tasks {
-            [task] => tagged_no_diff::verify_handoff(task, workspace_path, checkpoint),
+            [task] => tagged_no_diff::verify_handoff(
+                &host.process_env(),
+                task,
+                workspace_path,
+                checkpoint,
+            ),
             _ => Err(OrbitError::PolicyDenied(
                 "a no-diff-expected checkpoint covers exactly one task".into(),
             )),
         },
         Some(already_resolved::DECISION) => match tasks {
-            [task] => already_resolved::verify_handoff(task, workspace_path, checkpoint),
+            [task] => already_resolved::verify_handoff(
+                &host.process_env(),
+                task,
+                workspace_path,
+                checkpoint,
+            ),
             _ => Err(OrbitError::PolicyDenied(
                 "an already-resolved checkpoint covers exactly one task".into(),
             )),
@@ -174,7 +206,7 @@ pub(in crate::executor::automation::vcs) fn claimed_clean_base_checkpoint(
 /// Owner revalidation on an independently observed base, without modifying
 /// the owner's checkout or requiring the executor's branch to exist there.
 pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff_at_revision<
-    H: RuntimeHost + ?Sized,
+    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
 >(
     host: &H,
     task: &orbit_types::task::Task,
@@ -209,17 +241,6 @@ pub(in crate::executor::automation::vcs) fn verify_clean_tree_handoff_at_revisio
     }
 }
 
-/// Outcome of comparing `input.base_sha` with the worktree's current HEAD.
-pub(super) enum PinnedHead {
-    /// No base was pinned by the caller, so this step attributes no history.
-    Unpinned,
-    Matched(String),
-    Changed {
-        base_sha: String,
-        head_sha: String,
-    },
-}
-
 /// Compare HEAD with the immutable checkpoint `worktree_setup` pinned for this
 /// run without traversing or interpreting provider-created history.
 ///
@@ -229,6 +250,7 @@ pub(super) enum PinnedHead {
 /// commit step that re-resolved the name failed every older in-flight run by
 /// construction. Nothing here resolves a ref.
 pub(super) fn validate_pinned_head(
+    process_env: &orbit_common::Env,
     workspace_path: &Path,
     input: &Value,
 ) -> Result<PinnedHead, OrbitError> {
@@ -238,6 +260,7 @@ pub(super) fn validate_pinned_head(
     let pinned = pinned_object_id(&pinned)?;
 
     let base_sha = git_output(
+        process_env,
         workspace_path,
         &["rev-parse", "--verify", &format!("{pinned}^{{commit}}")],
     )
@@ -248,7 +271,11 @@ pub(super) fn validate_pinned_head(
             workspace_path.display()
         ))
     })?;
-    let head_sha = git_output(workspace_path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+    let head_sha = git_output(
+        process_env,
+        workspace_path,
+        &["rev-parse", "--verify", "HEAD^{commit}"],
+    )?;
 
     if base_sha == head_sha {
         return Ok(PinnedHead::Matched(base_sha));
@@ -264,11 +291,17 @@ pub(super) fn validate_pinned_head(
 /// HEAD sits on the pin (the run's own commits — ORB-12683). A non-descendant
 /// HEAD, including an orphan/unrelated root, still fails closed (ORB-12690).
 pub(super) fn head_descends_from_pin(
+    process_env: &orbit_common::Env,
     workspace_path: &Path,
     base_sha: &str,
     head_sha: &str,
 ) -> Result<bool, OrbitError> {
-    crate::executor::automation::vcs::git::is_ancestor(workspace_path, base_sha, head_sha)
+    crate::executor::automation::vcs::git::is_ancestor(
+        process_env,
+        workspace_path,
+        base_sha,
+        head_sha,
+    )
 }
 
 /// Accept only the exact repair HEAD observed during final recovery, after its
@@ -281,7 +314,9 @@ pub(super) fn head_descends_from_pin(
 /// state. That receipt counts only when the executing run is a bounded
 /// same-job retry descendant of the checkpoint owner, the receipt was recorded
 /// on that chain, and the task is still bound to the checkpoint owner.
-pub(super) fn head_matches_final_recovery<H: RuntimeHost + ?Sized>(
+pub(super) fn head_matches_final_recovery<
+    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     input: &Value,
     checkpoint_owner: &str,
@@ -316,8 +351,18 @@ pub(super) fn head_matches_final_recovery<H: RuntimeHost + ?Sized>(
     if repair.head_sha != head_sha
         || repair.head_sha_before == head_sha
         || repair.workspace_path != workspace_path.canonicalize()?
-        || !head_descends_from_pin(workspace_path, base_sha, &repair.head_sha_before)?
-        || !head_descends_from_pin(workspace_path, &repair.head_sha_before, head_sha)?
+        || !head_descends_from_pin(
+            &host.process_env(),
+            workspace_path,
+            base_sha,
+            &repair.head_sha_before,
+        )?
+        || !head_descends_from_pin(
+            &host.process_env(),
+            workspace_path,
+            &repair.head_sha_before,
+            head_sha,
+        )?
     {
         return Ok(false);
     }
@@ -331,13 +376,6 @@ pub(super) fn head_matches_final_recovery<H: RuntimeHost + ?Sized>(
     Ok(chain.contains(&checkpoint.key.run_id)
         && host.get_task(task_id)?.job_run_id.as_deref() == Some(checkpoint_owner))
 }
-
-/// Persisted author of a host system write (`ActorIdentity::System`).
-///
-/// Ordinary task updates stamp the caller's identity instead, so this label
-/// is the provenance of a legacy settlement comment, not a string the
-/// subject can choose.
-const SYSTEM_STAMPED_AUTHOR: &str = "system";
 
 /// Accept HEAD only when a settled before-landing review recorded it as its
 /// final commit and it descends from the pinned base.
@@ -355,14 +393,16 @@ const SYSTEM_STAMPED_AUTHOR: &str = "system";
 /// whose stored author is `SYSTEM_STAMPED_AUTHOR`. The public task update
 /// accepts the same display prose from an implementer; that prose is not
 /// provenance (STD-05 §R1).
-pub(super) fn head_matches_settled_review<H: RuntimeHost + ?Sized>(
+pub(super) fn head_matches_settled_review<
+    H: RunLifecycle + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     task_id: &str,
     workspace_path: &Path,
     base_sha: &str,
     head_sha: &str,
 ) -> Result<bool, OrbitError> {
-    if !head_descends_from_pin(workspace_path, base_sha, head_sha)? {
+    if !head_descends_from_pin(&host.process_env(), workspace_path, base_sha, head_sha)? {
         return Ok(false);
     }
     let history = host.get_task_history(task_id)?;
@@ -393,6 +433,7 @@ pub(super) fn head_matches_settled_review<H: RuntimeHost + ?Sized>(
             continue;
         }
         if let Ok(resolved) = git_output(
+            &host.process_env(),
             workspace_path,
             &[
                 "rev-parse",

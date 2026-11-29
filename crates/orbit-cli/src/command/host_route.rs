@@ -8,20 +8,24 @@
 //! `orbit_cmd::hosts`; this module only maps commands to tool calls and
 //! renders the answer.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use orbit_cmd::hosts::{self, HostWorkspaceRoute, TaskIdRoute};
+use orbit_common::Env;
+use orbit_common::OrbitError;
 use orbit_common::governance::authorization::{CallerCapabilities, CallerEnvelope};
 use orbit_common::governance::notice::NoticeVerb;
 use orbit_common::governance::task::TaskVerb;
-use orbit_core::application::task::TaskArtifactRead;
-use orbit_core::{OrbitError, OrbitRuntime};
+use orbit_core::app::task::TaskArtifactRead;
 use orbit_mcp::McpSessionAuthority;
 use orbit_mcp::federated::{MachineQualifiedSelector, is_id_routed_tool};
 use orbit_registry::hosts::HostEntry;
 use orbit_registry::{MachineIdentityState, inspect_machine_identity};
 use orbit_types::tool::{McpCapability, ToolSessionContext, tool_family, tool_operation_name};
 use serde_json::{Map, Value, json};
+
+use crate::entry::resolved::Resolved;
 
 use super::run::RunSubcommand;
 use super::task::TaskInvocation;
@@ -37,14 +41,43 @@ pub(crate) enum Preflight {
     Remote(CommandOut),
 }
 
+/// How a workspace-less notice list's merged answer renders.
+enum AggregateRender {
+    Notice(NoticeVerb),
+    ToolRun(tool::ToolRunShape),
+}
+
+/// One tool call a command reduces to, and how its answer renders.
+struct RoutedCall {
+    name: String,
+    input: Value,
+    render: Render,
+}
+
+enum Render {
+    TaskShow { fields: Vec<String> },
+    TaskWrite { verb: &'static str },
+    ArtifactGet { out: Option<PathBuf> },
+    Notice { verb: NoticeVerb },
+    ReviewReset,
+    Requeue,
+    Reconcile,
+    Pilot,
+    ToolRun(tool::ToolRunShape),
+}
+
 /// Route `cli` before bootstrap: resolve `--host`, then deliver a call that
 /// belongs to another host there.
-pub(crate) fn preflight(cli: &mut Cli) -> Result<Preflight, OrbitError> {
+pub(crate) fn preflight(
+    cli: &mut Cli,
+    env: &Env,
+    resolved: &Resolved,
+) -> Result<Preflight, OrbitError> {
     let host = requested_host(&cli.command);
     if host.is_none() && !may_route(cli) {
         return Ok(Preflight::Local);
     }
-    let global_root = orbit_core::runtime::resolve_global_root()?;
+    let global_root = resolved.global_root()?;
     // Plugin callbacks cannot use the host's SSH credentials. Refuse before
     // discovery as well as delivery, using the same root that authenticates
     // local callback sessions. Resolving --host can itself attempt SSH.
@@ -53,18 +86,18 @@ pub(crate) fn preflight(cli: &mut Cli) -> Result<Preflight, OrbitError> {
         && let Some(selector) = workspace_value(cli)?
     {
         let destination = if let Some(host) = host.as_deref()
-            && hosts::host_ssh_target(&global_root, host)?.is_some()
+            && hosts::host_ssh_target(global_root, host)?.is_some()
         {
             Some(format!("--host {host} --workspace {selector}"))
-        } else if hosts::selector_remote_host(&global_root, &selector)?.is_some() {
+        } else if hosts::selector_remote_host(global_root, &selector)?.is_some() {
             Some(selector)
         } else {
             None
         };
         if let Some(destination) = destination {
-            let callback_root = orbit_core::runtime::resolve_generation_root(cli.root.as_deref())?;
-            orbit_core::adapter::command::refuse_plugin_child_remote_callback(
-                &callback_root,
+            orbit_core::app::plugin::refuse_plugin_child_remote_callback(
+                env,
+                resolved.generation_root()?,
                 &args.name,
                 &destination,
             )?;
@@ -74,15 +107,14 @@ pub(crate) fn preflight(cli: &mut Cli) -> Result<Preflight, OrbitError> {
         && let ToolSubcommand::Run(args) = &tool.command
         && let Some(selector) = workspace_value(cli)?
     {
-        let callback_root = orbit_core::runtime::resolve_generation_root(cli.root.as_deref())?;
         orbit_cmd::registry_runtime::refuse_cli_callback_workspace(
-            &callback_root,
+            resolved.generation_root()?,
             &args.name,
             &selector,
         )?;
     }
     // A claimed worker's calls follow its owner binding, never a prefix.
-    if OrbitRuntime::current_worker_invocation(&global_root)?.is_some() {
+    if resolved.worker_binding(env)?.is_some() {
         if host.is_some() {
             return Err(OrbitError::InvalidInput(
                 "--host is not available to a claimed worker; its calls follow the owner \
@@ -97,7 +129,7 @@ pub(crate) fn preflight(cli: &mut Cli) -> Result<Preflight, OrbitError> {
         && let Some(selector) = workspace_value(cli)?
         && let Ok(qualified) = selector.parse::<MachineQualifiedSelector>()
         && !matches!(
-            inspect_machine_identity(&global_root)?,
+            inspect_machine_identity(global_root)?,
             MachineIdentityState::Present(identity) if identity.id == qualified.machine_id()
         )
     {
@@ -112,15 +144,15 @@ pub(crate) fn preflight(cli: &mut Cli) -> Result<Preflight, OrbitError> {
         && let RunSubcommand::Auto(auto) = &mut run.command
     {
         if let Some(pull) = auto.pull.as_mut() {
-            *pull = hosts::pull_selector(&global_root, auto.host.as_deref(), pull)?;
+            *pull = hosts::pull_selector(global_root, auto.host.as_deref(), pull)?;
         }
         return Ok(Preflight::Local);
     }
     if matches!(&cli.command, Commands::Notice(_)) {
-        return notice_preflight(cli, &global_root);
+        return notice_preflight(cli, global_root, env);
     }
     if let Commands::Attention(attention) = &cli.command {
-        return attention_preflight(cli, attention, &global_root);
+        return attention_preflight(cli, attention, global_root, env);
     }
     if let Some(host) = host {
         let value = workspace_value(cli)?.ok_or_else(|| {
@@ -130,40 +162,39 @@ pub(crate) fn preflight(cli: &mut Cli) -> Result<Preflight, OrbitError> {
                     .into(),
             )
         })?;
-        let resolved = match hosts::resolve_host_workspace(&global_root, &host, &value)? {
+        let resolved = match hosts::resolve_host_workspace(global_root, &host, &value)? {
             HostWorkspaceRoute::Local { workspace_id } => workspace_id,
             HostWorkspaceRoute::Remote { selector, .. } => selector,
         };
         set_workspace_value(cli, resolved)?;
     }
     let Some(task_id) = routed_task_id(&cli.command)? else {
-        return deliver_by_selector(cli, &global_root);
+        return deliver_by_selector(cli, global_root, env);
     };
     if let Some(selector) = workspace_value(cli)? {
-        let Some(holder) = hosts::selector_remote_host(&global_root, &selector)? else {
+        let Some(holder) = hosts::selector_remote_host(global_root, &selector)? else {
             return Ok(Preflight::Local);
         };
-        return deliver(cli, &global_root, &holder, Some(selector));
+        return deliver(cli, global_root, &holder, Some(selector), env);
     }
     // `--root` / `ORBIT_ROOT` names the store explicitly, as a selector does.
-    if explicit_root(cli) {
+    if explicit_root(cli, env) {
         return Ok(Preflight::Local);
     }
-    match hosts::route_task_id(&global_root, &task_id)? {
+    match hosts::route_task_id(global_root, &task_id)? {
         TaskIdRoute::Local => Ok(Preflight::Local),
         TaskIdRoute::Remote(holder) => {
             if let Commands::Tool(tool) = &cli.command
                 && let ToolSubcommand::Run(args) = &tool.command
             {
-                let callback_root =
-                    orbit_core::runtime::resolve_generation_root(cli.root.as_deref())?;
-                orbit_core::adapter::command::refuse_plugin_child_remote_callback(
-                    &callback_root,
+                orbit_core::app::plugin::refuse_plugin_child_remote_callback(
+                    env,
+                    resolved.generation_root()?,
                     &args.name,
                     &task_id,
                 )?;
             }
-            deliver(cli, &global_root, &holder, None)
+            deliver(cli, global_root, &holder, None, env)
         }
     }
 }
@@ -174,10 +205,10 @@ pub(crate) fn preflight(cli: &mut Cli) -> Result<Preflight, OrbitError> {
 /// owner through the federated client. Anything else runs locally, as
 /// before. (`--host` is a notice flag of its own — the machines a
 /// maintenance notice concerns — so the selector is the owner address.)
-fn notice_preflight(cli: &mut Cli, global_root: &Path) -> Result<Preflight, OrbitError> {
+fn notice_preflight(cli: &mut Cli, global_root: &Path, env: &Env) -> Result<Preflight, OrbitError> {
     if let Some(selector) = workspace_value(cli)? {
         if let Some(holder) = hosts::selector_remote_host(global_root, &selector)? {
-            return deliver(cli, global_root, &holder, Some(selector));
+            return deliver(cli, global_root, &holder, Some(selector), env);
         }
         if let Ok(qualified) = selector.parse::<MachineQualifiedSelector>() {
             // The selector names a host, and no remote holder answered for
@@ -197,7 +228,7 @@ fn notice_preflight(cli: &mut Cli, global_root: &Path) -> Result<Preflight, Orbi
     let Commands::Notice(notice) = &cli.command else {
         return Ok(Preflight::Local);
     };
-    if notice.command.spec.verb != NoticeVerb::List || !workspace_less(cli)? {
+    if notice.command.spec.verb != NoticeVerb::List || !workspace_less(cli, env)? {
         return Ok(Preflight::Local);
     }
     if orbit_mcp::federated::load_destinations(global_root)?.is_empty() {
@@ -209,6 +240,7 @@ fn notice_preflight(cli: &mut Cli, global_root: &Path) -> Result<Preflight, Orbi
         notice.command.spec.tool_name,
         input,
         AggregateRender::Notice(NoticeVerb::List),
+        env,
     )
 }
 
@@ -221,10 +253,11 @@ fn attention_preflight(
     cli: &Cli,
     attention: &super::attention::AttentionCommand,
     global_root: &Path,
+    env: &Env,
 ) -> Result<Preflight, OrbitError> {
     // A wait is always a local read bounded by its session grant.
     if attention.wait.is_some()
-        || explicit_root(cli)
+        || explicit_root(cli, env)
         || orbit_mcp::federated::load_destinations(global_root)?.is_empty()
     {
         return Ok(Preflight::Local);
@@ -233,13 +266,14 @@ fn attention_preflight(
     let scoped = input.get("all") == Some(&Value::Bool(true))
         || input.contains_key("host")
         || input.contains_key("workspace");
-    if !scoped && !workspace_less(cli)? {
+    if !scoped && !workspace_less(cli, env)? {
         return Ok(Preflight::Local);
     }
     // A caller holding no capability gets no federated read, and no selector
     // is a way around that: it is refused here as the local read refuses a
     // bare call. A shell waits only through a grant its session minted.
     let caller = CallerCapabilities::resolve(&CallerEnvelope::from_process_env(
+        env,
         &ToolSessionContext::default(),
     ));
     if !caller.grants().contains(&McpCapability::Agent)
@@ -260,8 +294,11 @@ fn attention_preflight(
             "this machine has no [machine] identity yet; run `orbit init` first".into(),
         ));
     }
-    let client =
-        super::mcp::federated_aggregate_client(global_root.to_path_buf(), caller_authority())?;
+    let client = super::mcp::federated_aggregate_client(
+        global_root.to_path_buf(),
+        caller_authority(env),
+        env,
+    )?;
     let answer = orbit_mcp::McpHost::call_tool(
         &client,
         attention.query.spec.tool_name,
@@ -269,14 +306,14 @@ fn attention_preflight(
         ToolSessionContext::default(),
     );
     Ok(Preflight::Remote(
-        answer.and_then(super::attention::render_attention_envelope),
+        answer.and_then(crate::output::attention::envelope_output),
     ))
 }
 
 /// Whether this invocation names no workspace at all: no selector, no
 /// explicit root, and no initialized workspace discoverable from the cwd.
-fn workspace_less(cli: &Cli) -> Result<bool, OrbitError> {
-    if workspace_value(cli)?.is_some() || explicit_root(cli) {
+fn workspace_less(cli: &Cli, env: &Env) -> Result<bool, OrbitError> {
+    if workspace_value(cli)?.is_some() || explicit_root(cli, env) {
         return Ok(false);
     }
     let cwd = std::env::current_dir()?;
@@ -288,12 +325,6 @@ fn workspace_less(cli: &Cli) -> Result<bool, OrbitError> {
     )
 }
 
-/// How a workspace-less notice list's merged answer renders.
-enum AggregateRender {
-    Notice(NoticeVerb),
-    ToolRun(tool::ToolRunShape),
-}
-
 /// Deliver a workspace-less `orbit.notice.list` to the federated client,
 /// whose mux fans out one aggregate read per owner and merges them. The
 /// client composes this machine in-process beside the SSH remotes, so
@@ -303,6 +334,7 @@ fn deliver_notice_aggregate(
     name: &str,
     input: Value,
     render: AggregateRender,
+    env: &Env,
 ) -> Result<Preflight, OrbitError> {
     if matches!(
         inspect_machine_identity(global_root)?,
@@ -312,18 +344,21 @@ fn deliver_notice_aggregate(
             "this machine has no [machine] identity yet; run `orbit init` first".into(),
         ));
     }
-    let authority = caller_authority_for_declared_model(input_declared_model(&input).as_deref());
-    let client = super::mcp::federated_aggregate_client(global_root.to_path_buf(), authority)?;
+    let authority =
+        caller_authority_for_declared_model(input_declared_model(&input).as_deref(), env);
+    let client = super::mcp::federated_aggregate_client(global_root.to_path_buf(), authority, env)?;
     let answer = orbit_mcp::McpHost::call_tool(&client, name, input, ToolSessionContext::default());
     Ok(Preflight::Remote(answer.and_then(|value| match render {
-        AggregateRender::Notice(verb) => Ok(super::notice::render_notice(verb, value).into()),
+        AggregateRender::Notice(verb) => {
+            Ok(crate::output::notice::render_notice(verb, value).into())
+        }
         AggregateRender::ToolRun(shape) => shape.render_tool_run_output(value),
     })))
 }
 
 /// A non-id call (`orbit tool run` of any tool) whose selector names a
 /// registered remote host goes there too, as the raw token does.
-fn deliver_by_selector(cli: &Cli, global_root: &Path) -> Result<Preflight, OrbitError> {
+fn deliver_by_selector(cli: &Cli, global_root: &Path, env: &Env) -> Result<Preflight, OrbitError> {
     let Commands::Tool(tool) = &cli.command else {
         return Ok(Preflight::Local);
     };
@@ -334,17 +369,23 @@ fn deliver_by_selector(cli: &Cli, global_root: &Path) -> Result<Preflight, Orbit
     // does; inside a workspace it stays the local workspace's list.
     if args.name == "orbit.notice.list"
         && !args.dry_run
-        && workspace_less(cli)?
+        && workspace_less(cli, env)?
         && !orbit_mcp::federated::load_destinations(global_root)?.is_empty()
     {
         let mut input = args.prepare_tool_run_input()?;
-        carry_declared_model(args.agent.as_deref(), args.model.as_deref(), &mut input);
+        carry_declared_model(
+            args.agent.as_deref(),
+            args.model.as_deref(),
+            &mut input,
+            env,
+        );
         let shape = args.prepare_tool_run_shape(&mut input)?;
         return deliver_notice_aggregate(
             global_root,
             &args.name,
             input,
             AggregateRender::ToolRun(shape),
+            env,
         );
     }
     let Some(selector) = workspace_value(cli)? else {
@@ -353,7 +394,7 @@ fn deliver_by_selector(cli: &Cli, global_root: &Path) -> Result<Preflight, Orbit
     let Some(holder) = hosts::selector_remote_host(global_root, &selector)? else {
         return Ok(Preflight::Local);
     };
-    deliver(cli, global_root, &holder, Some(selector))
+    deliver(cli, global_root, &holder, Some(selector), env)
 }
 
 /// Whether this command needs host preflight, so commands without routing
@@ -399,8 +440,12 @@ fn requested_host(command: &Commands) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn explicit_root(cli: &Cli) -> bool {
-    cli.root.is_some() || std::env::var("ORBIT_ROOT").is_ok_and(|value| !value.trim().is_empty())
+fn explicit_root(cli: &Cli, env: &Env) -> bool {
+    cli.root.is_some()
+        || env
+            .orbit_root()
+            .and_then(OsStr::to_str)
+            .is_some_and(|value| !value.trim().is_empty())
 }
 
 /// The id an id-routed `orbit task` subcommand addresses.
@@ -491,8 +536,8 @@ fn set_workspace_value(cli: &mut Cli, selector: String) -> Result<(), OrbitError
 /// The authority a routed call asks for: an operator only when this process
 /// resolves as one and declares no agent. An agent never propagates
 /// `--operator`; the destination's own rules decide the rest.
-pub(crate) fn caller_authority() -> McpSessionAuthority {
-    let envelope = CallerEnvelope::from_process_env(&ToolSessionContext::default());
+pub(crate) fn caller_authority(env: &Env) -> McpSessionAuthority {
+    let envelope = CallerEnvelope::from_process_env(env, &ToolSessionContext::default());
     let caller = CallerCapabilities::resolve(&envelope);
     if caller.grants().contains(&McpCapability::Operator) && !envelope.agent_declared {
         McpSessionAuthority::Operator
@@ -523,22 +568,23 @@ fn declared_tool_run_model(
     agent: Option<&str>,
     model: Option<&str>,
     input: &Value,
+    env: &Env,
 ) -> Option<String> {
     input_declared_model(input)
         .or_else(|| trimmed_identity(model))
         .or_else(|| trimmed_identity(agent))
-        .or_else(|| trimmed_identity(std::env::var("ORBIT_AGENT_MODEL").ok().as_deref()))
-        .or_else(|| trimmed_identity(std::env::var("ORBIT_AGENT_NAME").ok().as_deref()))
+        .or_else(|| trimmed_identity(env.orbit_agent_model().and_then(OsStr::to_str)))
+        .or_else(|| trimmed_identity(env.orbit_agent_name().and_then(OsStr::to_str)))
 }
 
 /// Carry a routed `orbit tool run`'s declared model in its forwarded input,
 /// as the tool boundary's one identity key. An input that already declares
 /// a model is forwarded unchanged.
-fn carry_declared_model(agent: Option<&str>, model: Option<&str>, input: &mut Value) {
+fn carry_declared_model(agent: Option<&str>, model: Option<&str>, input: &mut Value, env: &Env) {
     if input_declared_model(input).is_some() {
         return;
     }
-    let Some(declared) = declared_tool_run_model(agent, model, input) else {
+    let Some(declared) = declared_tool_run_model(agent, model, input, env) else {
         return;
     };
     if let Some(object) = input.as_object_mut() {
@@ -549,34 +595,15 @@ fn carry_declared_model(agent: Option<&str>, model: Option<&str>, input: &mut Va
 /// The authority for a routed call whose forwarded input declares a model:
 /// never Operator, exactly as a local agent call is attributed. A call
 /// that declares none keeps the caller's own authority.
-fn caller_authority_for_declared_model(declared: Option<&str>) -> McpSessionAuthority {
+fn caller_authority_for_declared_model(declared: Option<&str>, env: &Env) -> McpSessionAuthority {
     if trimmed_identity(declared).is_some() {
         McpSessionAuthority::Agent
     } else {
-        caller_authority()
+        caller_authority(env)
     }
 }
 
-/// One tool call a command reduces to, and how its answer renders.
-struct RoutedCall {
-    name: String,
-    input: Value,
-    render: Render,
-}
-
-enum Render {
-    TaskShow { fields: Vec<String> },
-    TaskWrite { verb: &'static str },
-    ArtifactGet { out: Option<PathBuf> },
-    Notice { verb: NoticeVerb },
-    ReviewReset,
-    Requeue,
-    Reconcile,
-    Pilot,
-    ToolRun(tool::ToolRunShape),
-}
-
-fn routed_call(cli: &Cli, holder: &HostEntry) -> Result<RoutedCall, OrbitError> {
+fn routed_call(cli: &Cli, holder: &HostEntry, env: &Env) -> Result<RoutedCall, OrbitError> {
     match &cli.command {
         Commands::Notice(notice) => {
             let invocation = &notice.command;
@@ -592,7 +619,7 @@ fn routed_call(cli: &Cli, holder: &HostEntry) -> Result<RoutedCall, OrbitError> 
                 },
             })
         }
-        Commands::Task(task) => task_call(&task.command, holder),
+        Commands::Task(task) => task_call(&task.command, holder, env),
         Commands::Tool(tool) => match &tool.command {
             ToolSubcommand::Run(args) => {
                 if args.dry_run {
@@ -603,7 +630,12 @@ fn routed_call(cli: &Cli, holder: &HostEntry) -> Result<RoutedCall, OrbitError> 
                     )));
                 }
                 let mut input = args.prepare_tool_run_input()?;
-                carry_declared_model(args.agent.as_deref(), args.model.as_deref(), &mut input);
+                carry_declared_model(
+                    args.agent.as_deref(),
+                    args.model.as_deref(),
+                    &mut input,
+                    env,
+                );
                 let shape = args.prepare_tool_run_shape(&mut input)?;
                 Ok(RoutedCall {
                     name: args.name.clone(),
@@ -617,113 +649,120 @@ fn routed_call(cli: &Cli, holder: &HostEntry) -> Result<RoutedCall, OrbitError> 
     }
 }
 
-fn task_call(command: &TaskSubcommand, holder: &HostEntry) -> Result<RoutedCall, OrbitError> {
+fn task_call(
+    command: &TaskSubcommand,
+    holder: &HostEntry,
+    env: &Env,
+) -> Result<RoutedCall, OrbitError> {
     Ok(match command {
-        TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) => match invocation
-            .spec
-            .verb
-        {
-            TaskVerb::Show => {
-                let id = invocation.target_id().unwrap_or_default();
-                let fields = invocation
-                    .input
-                    .get("fields")
-                    .and_then(Value::as_array)
-                    .map(|fields| {
-                        fields
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(ToOwned::to_owned)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
-                let mut input = json!({ "id": id });
-                if !fields.is_empty() {
-                    input["fields"] = json!(fields);
-                }
-                RoutedCall {
-                    name: invocation.spec.tool_name.into(),
-                    input,
-                    render: Render::TaskShow { fields },
-                }
-            }
-            TaskVerb::Update => RoutedCall {
-                name: invocation.spec.tool_name.into(),
-                input: super::task::operation::remote_update_input(&invocation.input, &holder.ssh)?,
-                render: Render::TaskWrite { verb: "Updated" },
-            },
-            TaskVerb::ArtifactPut => {
-                let mut input = invocation.input.clone();
-                input.shift_remove("host");
-                let model = input
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .map(ToOwned::to_owned);
-                if let (_, Some(model)) = super::task::mutation_identity(model) {
-                    input.insert("model".into(), json!(model));
-                }
-                let cwd = std::env::current_dir()?;
-                RoutedCall {
-                    name: invocation.spec.tool_name.into(),
-                    input: orbit_cmd::prepare_remote_task_artifact_put(
-                        Value::Object(input),
-                        Some(&cwd),
-                        Some(&cwd),
-                        None,
-                    )?,
-                    render: Render::TaskWrite {
-                        verb: "Stored an artifact on",
-                    },
-                }
-            }
-            TaskVerb::ArtifactGet => RoutedCall {
-                name: invocation.spec.tool_name.into(),
-                input: json!({ "id": invocation.input.get("id"), "path": invocation.input.get("path") }),
-                render: Render::ArtifactGet {
-                    out: invocation
+        TaskSubcommand::Operation(TaskInvocation::Registry(invocation)) => {
+            match invocation.spec.verb {
+                TaskVerb::Show => {
+                    let id = invocation.target_id().unwrap_or_default();
+                    let fields = invocation
                         .input
-                        .get("out")
-                        .and_then(Value::as_str)
-                        .map(PathBuf::from),
+                        .get("fields")
+                        .and_then(Value::as_array)
+                        .map(|fields| {
+                            fields
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(ToOwned::to_owned)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    let mut input = json!({ "id": id });
+                    if !fields.is_empty() {
+                        input["fields"] = json!(fields);
+                    }
+                    RoutedCall {
+                        name: invocation.spec.tool_name.into(),
+                        input,
+                        render: Render::TaskShow { fields },
+                    }
+                }
+                TaskVerb::Update => RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: super::task::operation::remote_update_input(
+                        &invocation.input,
+                        &holder.ssh,
+                        env,
+                    )?,
+                    render: Render::TaskWrite { verb: "Updated" },
                 },
-            },
-            TaskVerb::ReviewReset => RoutedCall {
-                name: invocation.spec.tool_name.into(),
-                input: without_host(&invocation.input),
-                render: Render::ReviewReset,
-            },
-            TaskVerb::ReconcileReview => RoutedCall {
-                name: invocation.spec.tool_name.into(),
-                input: without_host(&invocation.input),
-                render: Render::Reconcile,
-            },
-            TaskVerb::Repilot => RoutedCall {
-                name: invocation.spec.tool_name.into(),
-                input: without_host(&invocation.input),
-                render: Render::Pilot,
-            },
-            TaskVerb::Requeue => RoutedCall {
-                name: invocation.spec.tool_name.into(),
-                input: without_host(&invocation.input),
-                render: Render::Requeue,
-            },
-            TaskVerb::RetryHandoff
-            | TaskVerb::ResumeDelivery
-            | TaskVerb::RecoverClaim
-            | TaskVerb::RevokeHandoff
-            | TaskVerb::LocksList
-            | TaskVerb::LocksReserve
-            | TaskVerb::LocksRelease
-            | TaskVerb::Add
-            | TaskVerb::List
-            | TaskVerb::Eligible
-            | TaskVerb::Lint
-            | TaskVerb::BlockTriage
-            | TaskVerb::Reject
-            | TaskVerb::Delete => {
-                return Err(not_routable());
+                TaskVerb::ArtifactPut => {
+                    let mut input = invocation.input.clone();
+                    input.shift_remove("host");
+                    let model = input
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .map(ToOwned::to_owned);
+                    if let (_, Some(model)) = super::task::mutation_identity(model, env) {
+                        input.insert("model".into(), json!(model));
+                    }
+                    let cwd = std::env::current_dir()?;
+                    RoutedCall {
+                        name: invocation.spec.tool_name.into(),
+                        input: orbit_cmd::prepare_remote_task_artifact_put(
+                            Value::Object(input),
+                            Some(&cwd),
+                            Some(&cwd),
+                            None,
+                        )?,
+                        render: Render::TaskWrite {
+                            verb: "Stored an artifact on",
+                        },
+                    }
+                }
+                TaskVerb::ArtifactGet => RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: json!({ "id": invocation.input.get("id"), "path": invocation.input.get("path") }),
+                    render: Render::ArtifactGet {
+                        out: invocation
+                            .input
+                            .get("out")
+                            .and_then(Value::as_str)
+                            .map(PathBuf::from),
+                    },
+                },
+                TaskVerb::ReviewReset => RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: without_host(&invocation.input),
+                    render: Render::ReviewReset,
+                },
+                TaskVerb::ReconcileReview => RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: without_host(&invocation.input),
+                    render: Render::Reconcile,
+                },
+                TaskVerb::Repilot => RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: without_host(&invocation.input),
+                    render: Render::Pilot,
+                },
+                TaskVerb::Requeue => RoutedCall {
+                    name: invocation.spec.tool_name.into(),
+                    input: without_host(&invocation.input),
+                    render: Render::Requeue,
+                },
+                TaskVerb::RetryHandoff
+                | TaskVerb::ResumeDelivery
+                | TaskVerb::RecoverClaim
+                | TaskVerb::RevokeHandoff
+                | TaskVerb::LocksList
+                | TaskVerb::LocksReserve
+                | TaskVerb::LocksRelease
+                | TaskVerb::Add
+                | TaskVerb::List
+                | TaskVerb::Eligible
+                | TaskVerb::Lint
+                | TaskVerb::BlockTriage
+                | TaskVerb::Reject
+                | TaskVerb::Delete => {
+                    return Err(not_routable());
+                }
             }
-        },
+        }
         _ => return Err(not_routable()),
     })
 }
@@ -744,8 +783,9 @@ fn deliver(
     global_root: &Path,
     holder: &HostEntry,
     selector: Option<String>,
+    env: &Env,
 ) -> Result<Preflight, OrbitError> {
-    let call = routed_call(cli, holder)?;
+    let call = routed_call(cli, holder, env)?;
     let caller = match inspect_machine_identity(global_root)? {
         MachineIdentityState::Present(identity) => identity.id,
         MachineIdentityState::Absent => {
@@ -755,7 +795,7 @@ fn deliver(
         }
     };
     let authority =
-        caller_authority_for_declared_model(input_declared_model(&call.input).as_deref());
+        caller_authority_for_declared_model(input_declared_model(&call.input).as_deref(), env);
     let client = hosts::routed_client(global_root, &caller, authority)?;
     let mut input = call.input;
     if let Some(selector) = selector
@@ -763,8 +803,16 @@ fn deliver(
     {
         object.insert("workspace".into(), Value::String(selector));
     }
-    let answer =
-        orbit_mcp::McpHost::call_tool(&client, &call.name, input, ToolSessionContext::default());
+    let answer = orbit_mcp::McpHost::call_tool(
+        &client,
+        &call.name,
+        input,
+        ToolSessionContext {
+            write_surface: Some(orbit_types::task::TaskWriteSurface::Cli),
+            write_caller: Some(caller),
+            ..ToolSessionContext::default()
+        },
+    );
     Ok(Preflight::Remote(
         answer.and_then(|value| render(call.render, value, holder)),
     ))
@@ -784,7 +832,7 @@ fn with_host(mut value: Value, holder: &HostEntry) -> Value {
 
 fn render(render: Render, value: Value, holder: &HostEntry) -> CommandOut {
     match render {
-        Render::Notice { verb } => Ok(super::notice::render_notice(verb, value).into()),
+        Render::Notice { verb } => Ok(crate::output::notice::render_notice(verb, value).into()),
         Render::TaskShow { fields } => {
             // The CLI's single-field JSON is the bare value. A current host
             // keys a `fields` projection by field name, so unwrap that key;
@@ -853,10 +901,11 @@ fn render(render: Render, value: Value, holder: &HostEntry) -> CommandOut {
 /// `Next:` and `Final Recovery:` use the same words as the local show.
 fn task_summary(task: &Value, holder: &HostEntry) -> String {
     let text = |key: &str| task.get(key).and_then(Value::as_str).unwrap_or_default();
-    let mut lines = vec![
-        format!("ID: {}", text("id")),
-        format!("Host: {} ({})", holder.name, holder.machine_id),
-    ];
+    let mut lines = vec![format!("ID: {}", text("id"))];
+    if !text("url").is_empty() {
+        lines.push(format!("URL: {}", text("url")));
+    }
+    lines.push(format!("Host: {} ({})", holder.name, holder.machine_id));
     if let Some(workspace) = task.get("workspace").and_then(Value::as_object) {
         let field = |key: &str| {
             workspace

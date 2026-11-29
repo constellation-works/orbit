@@ -1,0 +1,42 @@
+//! State automation's side of the job-owned port [ORB-17938].
+
+use orbit_common::OrbitError;
+use orbit_types::workflow::JobRun;
+use serde_json::Value;
+
+use super::pilot_presence::task_pilot_warning;
+use super::preparation::active_task_pilot_preparations;
+use crate::OrbitRuntime;
+use crate::app::automation::members::bundle_crews;
+use crate::app::automation::source::Source;
+use crate::application::job::JobAutomationPort;
+use crate::runtime::engine::crew::BundleCrews;
+
+/// State automation's implementation of the job-owned
+/// [`JobAutomationPort`], bound in `app::port`.
+pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
+
+impl JobAutomationPort for JobPort<'_> {
+    fn run_bundle_crews(&self, run: &JobRun, input: &Value) -> BundleCrews {
+        bundle_crews(self.0, run, input)
+    }
+
+    fn source_repository(&self) -> Option<String> {
+        Source::new(
+            &self.0.paths().repo_root,
+            self.0.execution_env_policy().process_env(),
+        )
+        .repository()
+        .ok()
+    }
+
+    fn pilot_routine_warning(&self) -> Option<String> {
+        task_pilot_warning(self.0)
+    }
+
+    fn pilot_holder_run(&self, task_id: &str) -> Result<Option<String>, OrbitError> {
+        Ok(active_task_pilot_preparations(self.0)?
+            .remove(task_id)
+            .and_then(|holders| holders.into_iter().next()))
+    }
+}

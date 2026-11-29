@@ -17,7 +17,8 @@ orbit decision answer '<request-id>' approve --note 'Reviewed the proposed scope
 ```
 
 `list` shows open requests. Add `--all` for answered, superseded and expired
-ones, or filter with `--task`, `--gate` or `--topic`. `show` prints the
+ones; a closed listing shows 50 per page, and `--limit` and `--offset` page through the
+rest. You can also filter with `--task`, `--gate` or `--topic`. `show` prints the
 request's allowed answer IDs. A stale or expired request refuses the answer.
 
 The dashboard offers the same answers. Answering directly needs no channel and
@@ -48,7 +49,7 @@ Over MCP the same call is `orbit.decision` action `raise`.
 | `--question` | One or two sentences, at most 600 characters. |
 | `--options` | A JSON array of two to four objects, each with a one-line `label`, a one-line `consequence` and a `recommended` boolean. Exactly one option is recommended. |
 | `risk_tier` (per option, optional) | `routine`, `reversible`, `irreversible`, `authority` or `spend`. Omitted means `unknown`. Any other value refuses the raise. The request takes the highest tier among its options, and `unknown` ranks above `spend`. |
-| `--topic` (optional) | A structured topic or a corpus rule ID. If it names a current rule the operator has set to auto, the request is answered from that rule at once and recorded as a precedent, not a human answer. |
+| `--topic` (optional) | A structured topic or corpus rule ID. See [Precedent for repeated decisions](#precedent-for-repeated-decisions) for the auto-answer conditions. An identical open question reuses the existing request unchanged. |
 
 A workspace holds at most 20 open agent-raised requests, and one filer at most
 5. Past either cap the raise is refused.
@@ -68,8 +69,12 @@ its human crew since the raise, the answer is refused and the request stays open
 
 ### Precedent for repeated decisions
 
-A corpus rule lets the operator answer a kind of decision once. Later raises
-with that topic are answered from the rule. These commands are CLI only:
+A corpus rule lets the operator answer a kind of decision once. A precedent
+answers an eligible newly raised request only when its topic matches the exact
+qualified rule (`topic/rule`) or a unique bare rule ID, the rule is current and
+operator-approved for auto-answer (`auto`), and its answer chooses one of the
+request's offered options. Re-raising an identical open question returns the
+existing request unchanged. These commands are CLI only:
 
 | Command | Effect |
 |---|---|
@@ -151,9 +156,11 @@ orbit decision channel register human-approvals \
 orbit decision channel list
 ```
 
-Registration creates a key, mirrors it to the plugin's `channel_key` secret and
-starts key epoch 1. `list` shows each registration with its epoch and revocation
-state, never key material.
+Registration creates a key and mirrors it to the plugin's `channel_key` secret;
+a new channel name starts at key epoch 1. An active name cannot be registered
+again; revoke it first (or use `rotate-key` to replace its key). Re-registering
+a revoked name uses the previous epoch + 1. `list` shows each registration with
+its epoch and revocation state, never key material.
 
 | Argument | Rules |
 |---|---|
@@ -181,16 +188,29 @@ orbit tool run orbit.decision.digest --input '{"channel":"human-approvals"}'
 ```
 
 This is a write. It raises missing `proposed_approval` and `review_approval`
-requests, each with `approve` and `reject` answers. Calling again does not
-raise a duplicate while the request is open.
+requests, each with `approve` and `reject` answers. A proposed or review task
+with an open plugin request is skipped, so this call raises no approval request
+for it. Calling again does not raise a duplicate while the request is open.
 
-The JSON has three lists:
+The JSON includes these lists:
 
 | Field | Contents |
 |---|---|
 | `requests` | The digest: approval requests, plus requests nearing expiry. |
 | `raised` | Requests this call created. |
-| `expiring` | Open requests that expire within 24 hours. |
+| `expiring` | Open requests that expire within 24 hours. Legacy `model_answer_review` requests (nothing raises that gate now) and approval requests on a task with an open plugin request are left out. |
+| `notices` | Optional standing notices; omitted when none qualify or notices are disabled. |
+
+Each `notices` entry has five fields: `id`, `title`, `workspace` (the notice's
+home workspace `id` and `name`), `linked_task` (the linked task, or `null`) and `age_seconds`
+(whole seconds since it was opened). Only readable, effective-open `warn`
+notices from this workspace or the global scope qualify. Operator-authored
+notices and resident status-line notices are excluded, and a notice must have
+been open for at least `[decision_channel] notice_after` (60 minutes by
+default). The list includes notices that still stand whether or not the
+transport has already notified the human. It is ordered oldest first, with
+notice id breaking ties.
+Setting `notice_after = "off"` or disabling the decision channel omits it.
 
 The digest sends no message and approves nothing. The plugin renders and
 delivers it. For every open request, use `orbit decision list`. Agents are

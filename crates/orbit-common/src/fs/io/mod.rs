@@ -28,9 +28,9 @@ pub(crate) use atomic::{DURABLE_SYNC_HOLDS, atomic_write_private_bytes};
 pub use atomic::{
     RELAXED_DURABILITY_ENV, StagedTextFile, atomic_write_bytes, atomic_write_text,
     atomic_write_text_volatile, durability_syncs_relaxed, durability_syncs_requested,
-    relaxed_durability_requested, remove_path_if_exists, sqlite_synchronous, sync_file,
-    sync_file_data, sync_parent_dir, write_new_private_text, write_private_text_beneath,
-    write_text_with_parent,
+    init_durability, relaxed_durability_requested, remove_path_if_exists, sqlite_synchronous,
+    sync_file, sync_file_data, sync_parent_dir, write_new_private_text,
+    write_private_bytes_beneath, write_private_text_beneath, write_text_with_parent,
 };
 pub use lock::{
     HeldFileLock, hold_exclusive_file_lock_options, try_with_exclusive_file_lock,
@@ -48,7 +48,8 @@ pub use private::{
 };
 pub(crate) use private::{
     append_private_file, create_new_private_file, open_private_file,
-    set_private_file_permissions_for_open_file, write_access_error_message,
+    open_read_only_no_follow_with_path, set_private_file_permissions_for_open_file,
+    write_access_error_message,
 };
 #[cfg(all(unix, feature = "sqlite"))]
 pub(crate) use private::{

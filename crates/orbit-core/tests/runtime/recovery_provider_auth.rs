@@ -1,8 +1,10 @@
 //! Recovery authentication through the public CLI runner, readiness and purpose draw.
+#![cfg(unix)]
 
 use chrono::{DateTime, Duration, Utc};
-use orbit_engine::{RuntimeHost, V2AuditWriter};
-use orbit_store::contracts::JobRunStepParams;
+use orbit_engine::V2AuditWriter;
+use orbit_engine::{Recovery, RunLifecycle};
+use orbit_store::contract::JobRunStepParams;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::workflow::activity_job::{AgentLoopSpec, Provider};
@@ -33,7 +35,7 @@ model = "fixture"
 fn audit(fx: &Fixture, run: &str) -> std::sync::Arc<V2AuditWriter> {
     V2AuditWriter::with_disk_sinks(
         &fx.repo.join(".orbit/audit"),
-        std::sync::Arc::new(fx.runtime.sqlite_store().unwrap()),
+        fx.runtime.sqlite_store().unwrap(),
         fx.runtime.workspace_id().unwrap(),
         run,
         "fixture",
@@ -43,15 +45,13 @@ fn audit(fx: &Fixture, run: &str) -> std::sync::Arc<V2AuditWriter> {
 }
 
 fn auth_card(fx: &Fixture) -> Value {
-    fx.runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
+    orbit_core::unit::workspace_auto::workspace_auto_readiness(&fx.runtime, &[], None, 50, &[])
         .unwrap()["provider_auth_failures"]
         .clone()
 }
 
 fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
-    let run = fx
-        .runtime
+    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run("fixture_draw", 1, Utc::now(), Some(json!({})), None)
         .unwrap();
     fx.runtime
@@ -60,7 +60,7 @@ fn purpose_draw(fx: &Fixture, only_credits: bool) -> String {
             &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
         )
         .unwrap();
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .agent_crew_config_for_input(&json!({
             "job_run_id":run.run_id, "crew_config_key":"workflow.purpose_crews.failure_recovery",
             "allowed_crews": if only_credits { vec!["credits"] } else { vec!["credits", "sol"] },
@@ -80,8 +80,7 @@ fn success(
     host: Option<&str>,
     started: DateTime<Utc>,
 ) {
-    let run = fx
-        .runtime
+    let run = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run("fixture_success", 1, Utc::now(), None, None)
         .unwrap();
     let mut stored = fx.runtime.show_job_run(&run.run_id).unwrap();
@@ -94,7 +93,10 @@ fn success(
     fx.runtime
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&fx.runtime.workspace_id().unwrap(), &stored, None)
+        .write(|tx| {
+            tx.job_run()
+                .put(&fx.runtime.workspace_id().unwrap(), &stored, None)
+        })
         .unwrap();
     audit(fx, &stored.run_id)
         .emit(V2AuditEventKind::ProviderInvocationObserved {
@@ -119,7 +121,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
     let run = fx.admit(&task, "sol");
     let before_recovery = Utc::now() - Duration::minutes(1);
     let primary_at = Utc::now();
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .complete_job_run_step(
             &run,
             &JobRunStepParams {
@@ -167,7 +169,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
         )
     };
     let outcome = orbit_engine::activity_job::cli_runner::run_cli_backend(
-        &fx.runtime,
+        &orbit_core::test_support::EngineHost::new(&fx.runtime),
         &spec,
         "final_recovery",
         &run,
@@ -177,7 +179,7 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
     )
     .unwrap();
     assert!(!outcome.success);
-    fx.runtime
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
         .finalize_job_run(&run, JobRunState::Failed, Utc::now(), Some(1))
         .unwrap();
     let primary = fx.runtime.show_job_run(&run).unwrap();
@@ -208,7 +210,10 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
         fx.runtime
             .sqlite_store()
             .unwrap()
-            .upsert_job_run_for_workspace(&fx.runtime.workspace_id().unwrap(), &parent, None)
+            .write(|tx| {
+                tx.job_run()
+                    .put(&fx.runtime.workspace_id().unwrap(), &parent, None)
+            })
             .unwrap();
         assert_eq!(auth_card(&fx), card, "{state:?}");
         assert_eq!(purpose_draw(&fx, false), "sol");
@@ -231,13 +236,12 @@ fn recovery_failure_is_observed_and_cleared_only_by_its_account_and_host() {
 cat > /dev/null
 printf '%s\n' '{"type":"result","is_error":false,"result":"{\"schemaVersion\":1,\"status\":\"success\",\"result\":{},\"error\":null}"}'
 "#).unwrap();
-    let next = fx
-        .runtime
+    let next = orbit_core::test_support::EngineHost::new(&fx.runtime)
         .insert_job_run("recovery_probe_fixture", 1, Utc::now(), None, None)
         .unwrap();
     assert!(
         orbit_engine::activity_job::cli_runner::run_cli_backend(
-            &fx.runtime,
+            &orbit_core::test_support::EngineHost::new(&fx.runtime),
             &spec,
             "final_recovery",
             &next.run_id,

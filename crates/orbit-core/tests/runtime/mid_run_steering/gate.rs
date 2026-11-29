@@ -9,20 +9,22 @@
 //! reading, its rounds, delivery and the `steering_unconsumed` hold are all
 //! the runtime's own records.
 
+use orbit_engine::test_support::impl_test_host;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use orbit_common::OrbitError;
-use orbit_core::OrbitRuntime;
-use orbit_core::TaskStatus;
 use orbit_core::application::task::TaskUpdateParams;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::activity_job::load_job_asset;
+use orbit_engine::{Dispatch, RunLifecycle};
 use orbit_engine::{
-    DispatchError, JobOutcome, RuntimeHost, SteeringGateReading, SteeringRoundAdmission,
-    TaskAutomationUpdate, V2AuditWriter, execute_job_with_resume,
+    DispatchError, JobOutcome, SteeringGateReading, SteeringRoundAdmission, TaskAutomationUpdate,
+    V2AuditWriter, execute_job_with_resume,
 };
 use orbit_tools::ToolContext;
 use orbit_types::task::ExecutionLocation;
+use orbit_types::task::TaskStatus;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::activity_job::JobV2;
 use orbit_types::workflow::{CommentLogMark, JobRunState, PipelineState};
@@ -172,7 +174,7 @@ impl<'a> Pipeline<'a> {
     ) -> Result<JobOutcome, String> {
         let audit = V2AuditWriter::with_disk_sinks(
             &self.fx.workspace.join("audit"),
-            std::sync::Arc::new(orbit_store::Store::open_in_memory().unwrap()),
+            orbit_store::Store::open_in_memory().unwrap(),
             "ws_fixture",
             &self.run,
             "fixture",
@@ -222,114 +224,143 @@ impl<'a> Pipeline<'a> {
     }
 }
 
-impl orbit_engine::test_support::NullRuntimeHost for Pipeline<'_> {
-    fn run_deterministic(
-        &self,
-        action: &str,
-        _config: &Value,
-        input: &Value,
-        _context: ToolContext,
-    ) -> Result<Value, DispatchError> {
-        assert_eq!(action, "probe");
-        let label = input["label"].as_str().unwrap().to_string();
-        self.calls
-            .lock()
-            .unwrap()
-            .push((label.clone(), input.clone()));
-        Ok(match label.as_str() {
-            "worktree" => json!({
-                "job_run_id": self.run,
-                "workspace_path": self.candidate.as_ref().map_or(&self.fx.workspace, |(repo, _)| repo),
-                "base_sha": self.candidate.as_ref().map_or("base", |(_, base)| base.as_str()),
-                "base_ref": "main",
-                "prior_job_run_id": null,
-                "prior_foreign_run": null,
-            }),
-            "resume_candidate" => json!({
-                "implement": self.implement,
-                "repair": null,
-                "source_run_id": self.source,
-            }),
-            "implement_one" => {
-                // Agent dispatch builds the envelope's task context this way.
-                let task = if self.round_read_fails && input.get("steering_round").is_some() {
-                    "ORB-missing"
-                } else {
-                    input["task_id"].as_str().unwrap()
-                };
-                let prompt = RuntimeHost::task_context_for_agent_input(
-                    &self.runtime(),
-                    &self.run,
-                    "implement_one",
-                    &json!({ "task_id": task }),
-                )?
-                .unwrap();
-                let built = {
-                    let mut prompts = self.prompts.lock().unwrap();
-                    prompts.push(prompt);
-                    prompts.len() - 1
-                };
-                (self.on_implement)(self.fx, built);
-                json!({})
-            }
-            "commit" if self.candidate.is_some() => {
-                return orbit_engine::execute_deterministic_action(
-                    &self.runtime(),
-                    "git_commit",
-                    &json!({}),
-                    input,
-                    false,
-                    &std::collections::HashMap::new(),
-                    None,
-                )
-                .map_err(|error| DispatchError::CliInvocationFailed(error.to_string()));
-            }
-            _ => json!({ "probed": label }),
-        })
-    }
-
-    fn steering_gate(
-        &self,
-        run_id: &str,
-        task_id: &str,
-        candidate_source: Option<&str>,
-    ) -> Result<SteeringGateReading, OrbitError> {
-        let task = if self.unreadable {
-            "ORB-missing"
-        } else {
-            task_id
-        };
-        let reading = RuntimeHost::steering_gate(&self.runtime(), run_id, task, candidate_source);
-        if std::mem::take(&mut *self.comment_after_gate_read.lock().unwrap()) {
-            self.fx
-                .operator_comment("STEER-LATE: written while the gate's verdict stands.");
+impl_test_host! {
+    impl Dispatch for Pipeline<'_> {
+        fn run_deterministic(
+            &self,
+            action: &str,
+            _config: &Value,
+            input: &Value,
+            _context: ToolContext,
+        ) -> Result<Value, DispatchError> {
+            assert_eq!(action, "probe");
+            let label = input["label"].as_str().unwrap().to_string();
+            self.calls
+                .lock()
+                .unwrap()
+                .push((label.clone(), input.clone()));
+            Ok(match label.as_str() {
+                "worktree" => json!({
+                    "job_run_id": self.run,
+                    "workspace_path": self.candidate
+                        .as_ref()
+                        .map_or(&self.fx.workspace, |(repo, _)| repo),
+                    "base_sha": self.candidate.as_ref().map_or("base", |(_, base)| base.as_str()),
+                    "base_ref": "main",
+                    "prior_job_run_id": null,
+                    "prior_foreign_run": null,
+                }),
+                "resume_candidate" => json!({
+                    "implement": self.implement,
+                    "repair": null,
+                    "source_run_id": self.source,
+                }),
+                "implement_one" => {
+                    // Agent dispatch builds the envelope's task context this way.
+                    let task = if self.round_read_fails && input.get("steering_round").is_some() {
+                        "ORB-missing"
+                    } else {
+                        input["task_id"].as_str().unwrap()
+                    };
+                    let prompt = Dispatch::task_context_for_agent_input(
+                        &orbit_core::test_support::EngineHost::new(&self.runtime()),
+                        &self.run,
+                        "implement_one",
+                        &json!({ "task_id": task }),
+                    )?
+                    .unwrap();
+                    let built = {
+                        let mut prompts = self.prompts.lock().unwrap();
+                        prompts.push(prompt);
+                        prompts.len() - 1
+                    };
+                    (self.on_implement)(self.fx, built);
+                    json!({})
+                }
+                "commit" if self.candidate.is_some() => {
+                    return orbit_engine::execute_deterministic_action(
+                        &orbit_core::test_support::EngineHost::new(&self.runtime()),
+                        "git_commit",
+                        &json!({}),
+                        input,
+                        false,
+                        &std::collections::HashMap::new(),
+                        None,
+                    )
+                    .map_err(|error| DispatchError::CliInvocationFailed(error.to_string()));
+                }
+                _ => json!({ "probed": label }),
+            })
         }
-        reading
-    }
 
-    fn admit_steering_round(
-        &self,
-        run_id: &str,
-        task_id: &str,
-        outstanding: &[CommentLogMark],
-        candidate_source: Option<&str>,
-    ) -> Result<SteeringRoundAdmission, OrbitError> {
-        RuntimeHost::admit_steering_round(
-            &self.fx.runtime,
-            run_id,
-            task_id,
-            outstanding,
-            candidate_source,
-        )
-    }
+        fn steering_gate(
+            &self,
+            run_id: &str,
+            task_id: &str,
+            candidate_source: Option<&str>,
+        ) -> Result<SteeringGateReading, OrbitError> {
+            let task = if self.unreadable {
+                "ORB-missing"
+            } else {
+                task_id
+            };
+            let reading = Dispatch::steering_gate(
+                &orbit_core::test_support::EngineHost::new(&self.runtime()),
+                run_id,
+                task,
+                candidate_source,
+            );
+            if std::mem::take(&mut *self.comment_after_gate_read.lock().unwrap()) {
+                self.fx
+                    .operator_comment("STEER-LATE: written while the gate's verdict stands.");
+            }
+            reading
+        }
 
-    fn apply_task_automation_update(
-        &self,
-        task_id: &str,
-        update: TaskAutomationUpdate,
-    ) -> Result<(), OrbitError> {
-        RuntimeHost::apply_task_automation_update(&self.fx.runtime, task_id, update)
+        fn admit_steering_round(
+            &self,
+            run_id: &str,
+            task_id: &str,
+            outstanding: &[CommentLogMark],
+            candidate_source: Option<&str>,
+        ) -> Result<SteeringRoundAdmission, OrbitError> {
+            Dispatch::admit_steering_round(
+                &orbit_core::test_support::EngineHost::new(&self.fx.runtime),
+                run_id,
+                task_id,
+                outstanding,
+                candidate_source,
+            )
+        }
     }
+}
+
+impl_test_host! { impl HostEnvironment for Pipeline<'_> {} }
+
+impl_test_host! { impl RuntimeHostRunSettings for Pipeline<'_> {} }
+
+impl_test_host! {
+    impl RunLifecycle for Pipeline<'_> {
+        fn apply_task_automation_update(
+            &self,
+            task_id: &str,
+            update: TaskAutomationUpdate,
+        ) -> Result<(), OrbitError> {
+            RunLifecycle::apply_task_automation_update(
+                &orbit_core::test_support::EngineHost::new(&self.fx.runtime),
+                task_id,
+                update,
+            )
+        }
+    }
+}
+
+impl_test_host! { impl Recovery for Pipeline<'_> {} }
+
+impl_test_host! { impl ReviewGate for Pipeline<'_> {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for Pipeline<'_> {}
 }
 
 /// The task, moved to `in-progress` as admission leaves it.
@@ -479,7 +510,13 @@ fn a_refusal_spends_one_round_whose_prompt_delivers_and_then_commits() {
         assert_eq!(fx.deliveries().len(), 1, "{pipeline}: delivered once");
         assert_eq!(rounds(&fx, &run), 1, "{pipeline}");
         assert_eq!(
-            RuntimeHost::steering_gate(&fx.runtime, &run, &fx.task, None).unwrap(),
+            Dispatch::steering_gate(
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
+                &run,
+                &fx.task,
+                None
+            )
+            .unwrap(),
             SteeringGateReading::Clear
         );
     }
@@ -617,7 +654,13 @@ fn a_fresh_run_carrying_a_candidate_delivers_guidance_written_after_its_source_p
         );
         assert_eq!(fx.deliveries().len(), 1, "{pipeline}");
         assert_eq!(
-            RuntimeHost::steering_gate(&fx.runtime, &run, &fx.task, Some(&source)).unwrap(),
+            Dispatch::steering_gate(
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
+                &run,
+                &fx.task,
+                Some(&source)
+            )
+            .unwrap(),
             SteeringGateReading::Clear
         );
     }
@@ -848,9 +891,13 @@ fn an_unreadable_gate_fails_closed_and_a_later_comment_waits_for_the_next_gate()
         assert_eq!(host.labels(), with(head_labels(pipeline), &["commit"]));
         assert!(fx.deliveries().is_empty(), "{pipeline}");
         let late = fx.runtime.get_task_comments(&fx.task).unwrap().len() - 1;
-        let SteeringGateReading::Outstanding(outstanding) =
-            RuntimeHost::steering_gate(&fx.runtime, &run, &fx.task, None).unwrap()
-        else {
+        let SteeringGateReading::Outstanding(outstanding) = Dispatch::steering_gate(
+            &orbit_core::test_support::EngineHost::new(&fx.runtime),
+            &run,
+            &fx.task,
+            None,
+        )
+        .unwrap() else {
             panic!("{pipeline}: the late comment is the next gate's steering");
         };
         assert_eq!(
@@ -871,8 +918,8 @@ fn a_terminal_task_stops_the_run_and_reports_its_outstanding_steering() {
         let mut host = Pipeline::new(&fx, &run);
         host.on_implement = Box::new(|fx, _| {
             fx.operator_comment("STEER: never mind, this is done elsewhere.");
-            RuntimeHost::apply_task_automation_update(
-                &fx.runtime,
+            RunLifecycle::apply_task_automation_update(
+                &orbit_core::test_support::EngineHost::new(&fx.runtime),
                 &fx.task,
                 TaskAutomationUpdate {
                     status: Some(TaskStatus::Archived),

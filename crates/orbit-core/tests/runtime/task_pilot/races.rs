@@ -1,7 +1,8 @@
 //! Admission and operator interleavings through the composed runtime.
 
-use orbit_core::TaskComplexity;
 use orbit_core::application::task::TaskUpdateParams;
+use orbit_engine::RunLifecycle;
+use orbit_types::task::TaskComplexity;
 
 use super::*;
 
@@ -74,8 +75,7 @@ fn admitted_and_retired_targets_settle_as_superseded_without_pilot_writes() {
         .collect::<Vec<_>>();
     let prepared = workspace.prepare(&ids);
     for task in &tasks[..2] {
-        workspace
-            .runtime
+        orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .admit_task_for_workflow(&task.id, "worktree_setup")
             .unwrap();
     }
@@ -150,8 +150,7 @@ fn human_material_edits_supersede_preparation_without_writes() {
                 .unwrap();
             let prepared = workspace.prepare(&[&task.id]);
             if admitted {
-                workspace
-                    .runtime
+                orbit_core::test_support::EngineHost::new(&workspace.runtime)
                     .admit_task_for_workflow(&task.id, "worktree_setup")
                     .unwrap();
             }
@@ -390,7 +389,7 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
     }
     let held_ship = workspace
         .runtime
-        .submit_ship_run(orbit_core::ShipRunRequest {
+        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
             mode: orbit_types::workflow::ShipMode::Local,
             base_branch: Some("main"),
             task_ids: std::slice::from_ref(&task.id),
@@ -457,10 +456,14 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
         json!({"max_active_leaf_runs": 1}),
     );
     assert_eq!(wave["loose_task_ids"], json!([]), "{wave}");
-    let ready = workspace
-        .runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let ready = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        &workspace.runtime,
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
     assert_eq!(
         ready["tasks"][0]["reason"], "active_pilot_preparation",
         "{ready}"
@@ -550,7 +553,7 @@ fn mixed_named_shipment_dispatches_eligible_and_audits_hold() {
     let request = |ids: &[String]| {
         workspace
             .runtime
-            .submit_ship_run(orbit_core::ShipRunRequest {
+            .submit_ship_run(orbit_core::application::job::ShipRunRequest {
                 mode: orbit_types::workflow::ShipMode::Local,
                 base_branch: Some("main"),
                 task_ids: ids,

@@ -1,19 +1,23 @@
-use super::support::{Fixture, Server, isolated};
 use axum::http::{HeaderValue, StatusCode, header};
 use orbit_common::test_fixtures::TEST_CODEX_MODEL;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
-use orbit_core::{OrbitRuntime, TaskStatus};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::test_support::fixture_store;
+use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     ArtifactManifestV2, TASK_ARTIFACT_MANIFEST_FILE_NAME, TASK_ARTIFACTS_DIR_NAME, TaskArtifact,
 };
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
 use reqwest::blocking::Response;
 use serde_json::{Value, json};
+use std::io::Read;
 use std::sync::Arc;
+
+use super::support::{Fixture, Server, isolated};
 
 const SECRET_CONTENT: &str = "TOP-SECRET-OUTSIDE-ARTIFACT-ROOT";
 
-fn seed_backlog_task(runtime: &OrbitRuntime, title: &str) -> orbit_core::Task {
+fn seed_backlog_task(runtime: &OrbitRuntime, title: &str) -> orbit_types::task::Task {
     runtime
         .add_task(TaskAddParams {
             title: title.to_string(),
@@ -24,7 +28,7 @@ fn seed_backlog_task(runtime: &OrbitRuntime, title: &str) -> orbit_core::Task {
         .expect("seed backlog task")
 }
 
-fn seed_task_with_artifact(runtime: &OrbitRuntime) -> orbit_core::Task {
+fn seed_task_with_artifact(runtime: &OrbitRuntime) -> orbit_types::task::Task {
     seed_task_with_artifact_payload(
         runtime,
         "subdir/file.json",
@@ -38,7 +42,7 @@ fn seed_task_with_artifact_payload(
     path: &str,
     media_type: &str,
     content: Vec<u8>,
-) -> orbit_core::Task {
+) -> orbit_types::task::Task {
     let task = runtime
         .add_task(TaskAddParams {
             title: "Artifact task".to_string(),
@@ -340,11 +344,12 @@ fn swap_artifact_blob_for_symlink(
 /// ORB-10008: a manifest-listed blob replaced on disk by a symlink pointing
 /// outside the artifact root must be refused, not followed.
 ///
-/// The v2 bundle read sha256/size-verifies every manifest entry before any
-/// artifact is served, so the path-containment check (canonicalize +
-/// `starts_with`) is only reachable when the escape target is byte-identical
-/// to the recorded artifact. This test plants exactly that worst case and
-/// asserts the containment validator still rejects the escaping link.
+/// The v2 bundle read resolves each manifest blob through the path-containment
+/// check (canonicalize + `starts_with`) before it checks size and sha256. A
+/// target with different bytes would therefore fail the digest check whether
+/// or not containment held, so this test plants a target that is byte-identical
+/// to the recorded artifact. Then only containment can refuse the escaping
+/// link, and a regression that followed it would serve the artifact.
 #[cfg(unix)]
 #[test]
 fn get_task_artifact_refuses_symlink_escaping_artifact_root() {
@@ -355,8 +360,8 @@ fn get_task_artifact_refuses_symlink_escaping_artifact_root() {
             let server = fixture.server(true);
             let runtime = fixture.runtime.clone();
             let task = seed_task_with_artifact(&runtime);
-            // Byte-identical to the seeded artifact so integrity checks pass and the
-            // containment check itself is exercised.
+            // Byte-identical to the seeded artifact, so size and digest would pass
+            // and only the containment check can refuse the link.
             let outside_twin = runtime.data_root().join("outside-twin.json");
             std::fs::write(&outside_twin, br#"{"ok":true}"#).expect("write outside twin");
             swap_artifact_blob_for_symlink(&runtime, &task.id, &outside_twin);
@@ -416,7 +421,7 @@ fn seed_task_with_status(
     runtime: &OrbitRuntime,
     title: &str,
     status: TaskStatus,
-) -> orbit_core::Task {
+) -> orbit_types::task::Task {
     runtime
         .add_task(TaskAddParams {
             title: title.to_string(),
@@ -676,11 +681,558 @@ fn body_json(response: Response) -> Value {
 }
 
 #[test]
+fn pilot_warnings_are_observational_in_task_displays() {
+    isolated(
+        "task_contracts::pilot_warnings_are_observational_in_task_displays",
+        || {
+            let fixture = Fixture::new();
+            let runtime = &fixture.runtime;
+            let leaf = seed_backlog_task(runtime, "Transitive prerequisite");
+            let add = |title: &str, status, dependency: &str| {
+                runtime
+                    .add_task(TaskAddParams {
+                        title: title.into(),
+                        status: Some(status),
+                        dependencies: vec![dependency.into()],
+                        ..Default::default()
+                    })
+                    .unwrap()
+            };
+            let middle = add("Direct prerequisite", TaskStatus::Backlog, &leaf.id);
+            let proposal = add("Assessed proposal", TaskStatus::Proposed, &middle.id);
+            let unpiloted = add("Unpiloted proposal", TaskStatus::Proposed, &middle.id);
+            let audit = json!({"assessment": {"blocked_by": [
+                format!("Wait for {} to land", leaf.id),
+                "Confirm the operator workflow"
+            ]}});
+            let content = serde_json::to_vec(&audit).unwrap();
+            let digest = orbit_common::security::release::sha256_hex(&content);
+            let path = "pilot/assessment.json";
+            runtime
+                .update_task_as_human(
+                    &proposal.id,
+                    TaskUpdateParams {
+                        comment: Some(format!(
+                            "operation_id={}\n{}",
+                            "a".repeat(64),
+                            json!({"assessment_artifact": path, "assessment_sha256": digest}),
+                        )),
+                        upsert_artifacts: vec![TaskArtifact {
+                            path: path.into(),
+                            media_type: "application/json".into(),
+                            content,
+                            created_by: None,
+                        }],
+                        ..Default::default()
+                    },
+                    "task-pilot".into(),
+                )
+                .unwrap();
+
+            let server = fixture.server(true);
+            // Warm the independent riskiness model before trapping task-store reads.
+            let list = "/tasks?status=proposed";
+            assert_eq!(request(&server, list).status(), StatusCode::OK);
+            let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+                &fixture_store::maintenance::task_registry::task_registry_path(&fixture.global),
+            )
+            .unwrap();
+            let binding = registry.find_task_binding(&proposal.id).unwrap().unwrap();
+            let partition = binding.canonical_path.parent().unwrap();
+            let connection = rusqlite::Connection::open(fixture.global.join("orbit.db")).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO task_commit_journal \
+                 (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+                 VALUES ('pilot-display', ?1, ?2, 'prepared', '{}', ?3)",
+                    rusqlite::params![
+                        runtime.workspace_id().unwrap(),
+                        leaf.id,
+                        chrono::Utc::now().to_rfc3339()
+                    ],
+                )
+                .unwrap();
+            let client = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(2))
+                .build()
+                .unwrap();
+            let get = |path: &str, sep: char| -> Value {
+                let response = client
+                    .get(format!(
+                        "{}/api{path}{sep}workspace=ws_http_fixture",
+                        server.origin
+                    ))
+                    .send()
+                    .unwrap_or_else(|error| panic!("{path} waited on the task writer: {error}"));
+                assert_eq!(response.status(), StatusCode::OK, "{path}");
+                body_json(response)
+            };
+            let expected = json!([{"kind": "blocked_by", "text": "Confirm the operator workflow"}]);
+            orbit_common::fs::io::with_exclusive_file_lock::<_, orbit_common::OrbitError, _>(
+                &partition.join("task-commit"),
+                "HTTP pilot warning observation",
+                || {
+                    let page = get(list, '&');
+                    let items = page["items"].as_array().unwrap();
+                    let row = |id: &str| items.iter().find(|row| row["id"] == id).unwrap();
+                    assert_eq!(row(&unpiloted.id)["pilot_warnings"], json!([]));
+                    assert_eq!(row(&proposal.id)["pilot_warnings"], expected);
+                    let detail = get(&format!("/tasks/{}", proposal.id), '?');
+                    assert_eq!(detail["pilot_warnings"], expected);
+                    assert_eq!(detail["escalation_triage"]["subject"], "pilot_warning");
+                    assert_eq!(detail["escalation_triage"]["available"], true);
+                    assert_eq!(detail["escalation_triage"]["reason"], "qualifies");
+                    let filtered = get("/tasks?pilot=warnings", '&');
+                    assert_eq!(filtered["total"], 1);
+                    assert_eq!(filtered["items"][0]["id"], proposal.id);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let state = || {
+                connection
+                    .query_row(
+                        "SELECT state FROM task_commit_journal WHERE journal_id = 'pilot-display'",
+                        [],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(state(), "prepared");
+            runtime.get_task(&leaf.id).unwrap();
+            assert_eq!(state(), "aborted");
+        },
+    );
+}
+
+#[test]
+fn backlog_open_decisions_are_observational_in_task_detail() {
+    isolated(
+        "task_contracts::backlog_open_decisions_are_observational_in_task_detail",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+            use orbit_types::task::{
+                DecisionBinding, DecisionGate, DecisionRequest, PilotAdmissionVerdict,
+            };
+
+            let fixture = Fixture::new();
+            let runtime = &fixture.runtime;
+            let duplicate = seed_backlog_task(runtime, "Existing duplicate target");
+            let backlog = seed_backlog_task(runtime, "Backlog task with pilot decision");
+            let operation_id = "b".repeat(64);
+            let audit = json!({"assessment": {"duplicate_of": duplicate.id}});
+            let content = serde_json::to_vec(&audit).unwrap();
+            let digest = orbit_common::security::release::sha256_hex(&content);
+            let path = "pilot/assessment.json";
+            runtime
+                .update_task_as_human(
+                    &backlog.id,
+                    TaskUpdateParams {
+                        comment: Some(format!(
+                            "operation_id={operation_id}\n{}",
+                            json!({"assessment_artifact": path, "assessment_sha256": digest}),
+                        )),
+                        upsert_artifacts: vec![TaskArtifact {
+                            path: path.into(),
+                            media_type: "application/json".into(),
+                            content,
+                            created_by: None,
+                        }],
+                        ..Default::default()
+                    },
+                    "task-pilot".into(),
+                )
+                .unwrap();
+            let decision = DecisionRequest::new(
+                backlog.id.clone(),
+                DecisionGate::PilotAdmission,
+                PilotAdmissionVerdict::decision_answers(),
+                DecisionBinding::PilotOperation { operation_id },
+                "task_pilot".into(),
+                chrono::Utc::now(),
+            );
+            let request_id = decision.id.clone();
+            orbit_core::test_support::EngineHost::new(runtime)
+                .apply_task_automation_update(
+                    &backlog.id,
+                    TaskAutomationUpdate {
+                        append_history: vec![decision.history_entry("task-pilot")],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+
+            let server = fixture.server(true);
+            // Warm the riskiness model before holding the partition's commit lock.
+            assert_eq!(
+                request(&server, "/tasks?status=backlog").status(),
+                StatusCode::OK
+            );
+            let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+                &fixture_store::maintenance::task_registry::task_registry_path(&fixture.global),
+            )
+            .unwrap();
+            let binding = registry.find_task_binding(&backlog.id).unwrap().unwrap();
+            let partition = binding.canonical_path.parent().unwrap();
+            let connection = rusqlite::Connection::open(fixture.global.join("orbit.db")).unwrap();
+            connection
+                .execute(
+                    "INSERT INTO task_commit_journal \
+                 (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+                 VALUES ('backlog-open-decisions', ?1, ?2, 'prepared', '{}', ?3)",
+                    rusqlite::params![
+                        runtime.workspace_id().unwrap(),
+                        backlog.id,
+                        chrono::Utc::now().to_rfc3339()
+                    ],
+                )
+                .unwrap();
+            let client = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(2))
+                .build()
+                .unwrap();
+            orbit_common::fs::io::with_exclusive_file_lock::<_, orbit_common::OrbitError, _>(
+                &partition.join("task-commit"),
+                "HTTP backlog open_decisions observation",
+                || {
+                    let response = client
+                        .get(format!(
+                            "{}/api/tasks/{}?workspace=ws_http_fixture",
+                            server.origin, backlog.id
+                        ))
+                        .send()
+                        .unwrap_or_else(|error| {
+                            panic!(
+                                "GET /api/tasks/{} waited on the task writer: {error}",
+                                backlog.id
+                            )
+                        });
+                    assert_eq!(response.status(), StatusCode::OK);
+                    let detail = body_json(response);
+                    assert_eq!(detail["id"], backlog.id);
+                    assert_eq!(detail["resolvable_pilot_admission_hold"], true);
+                    assert_eq!(detail["open_decisions"][0]["id"], request_id, "{detail}");
+                    assert_eq!(
+                        detail["open_decisions"][0]["gate"], "pilot_admission",
+                        "{detail}"
+                    );
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let state = || {
+                connection
+                    .query_row(
+                        "SELECT state FROM task_commit_journal WHERE journal_id = 'backlog-open-decisions'",
+                        [],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(state(), "prepared");
+            runtime.get_task(&backlog.id).unwrap();
+            assert_eq!(state(), "aborted");
+        },
+    );
+}
+
+#[test]
+fn blocked_open_decisions_are_observational_in_task_detail() {
+    isolated(
+        "task_contracts::blocked_open_decisions_are_observational_in_task_detail",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+            use orbit_types::task::{
+                ACCEPT_FINDINGS_ANSWER_ID, DecisionAction, DecisionBinding, DecisionGate,
+                DecisionOptionInput, DecisionRequest, DecisionRewrite, ExecutionLocation,
+                decision_option_answers,
+            };
+            use orbit_types::workflow::{
+                FindingDisposition, REVIEW_CONTRACT_VERSION, REVIEW_REPORT_ARTIFACT, ReviewFinding,
+                ReviewReport, ReviewVerdict,
+            };
+
+            let fixture = Fixture::new();
+            let runtime = &fixture.runtime;
+            let task = seed_backlog_task(runtime, "Blocked task with candidate decision");
+            let report = ReviewReport {
+                external_evidence: Vec::new(),
+                schema_version: REVIEW_CONTRACT_VERSION,
+                attempt_id: "attempt-blocked-open-decisions".into(),
+                verdict: ReviewVerdict::Reject,
+                summary: "One low finding remains open".into(),
+                findings: vec![ReviewFinding {
+                    id: "low-1".into(),
+                    severity: "low".into(),
+                    summary: "one low finding remains open".into(),
+                    paths: Vec::new(),
+                    disposition: FindingDisposition::Open,
+                    change: None,
+                }],
+                validation: Vec::new(),
+                retired_validation: Vec::new(),
+                escalation: None,
+            };
+            let blocked = runtime
+                .update_task_as_human(
+                    &task.id,
+                    TaskUpdateParams {
+                        upsert_artifacts: vec![TaskArtifact {
+                            path: REVIEW_REPORT_ARTIFACT.into(),
+                            media_type: "application/json".into(),
+                            content: serde_json::to_vec(&report).unwrap(),
+                            created_by: None,
+                        }],
+                        ..Default::default()
+                    },
+                    "codex".into(),
+                )
+                .unwrap();
+
+            let now = chrono::Utc::now();
+            let answers = decision_option_answers(
+                &[
+                    DecisionOptionInput {
+                        summary: "Narrow the task".into(),
+                        consequence: "Narrow the task lands.".into(),
+                        rewrite: Some(DecisionRewrite {
+                            description: Some("Repair only the remaining error.".into()),
+                            acceptance_criteria: None,
+                        }),
+                        action: None,
+                    },
+                    DecisionOptionInput {
+                        summary: "Resume the candidate as it is".into(),
+                        consequence: "Resume the candidate lands.".into(),
+                        rewrite: None,
+                        action: Some(DecisionAction::Requeue),
+                    },
+                ],
+                1,
+            )
+            .unwrap();
+            orbit_core::test_support::EngineHost::new(runtime)
+                .apply_task_automation_update(
+                    &blocked.id,
+                    TaskAutomationUpdate {
+                        status: Some(TaskStatus::Blocked),
+                        status_note: Some("blocked with open findings".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let blocked_at = runtime
+                .get_task_history(&blocked.id)
+                .unwrap()
+                .into_iter()
+                .rfind(|entry| entry.to_status == Some(TaskStatus::Blocked))
+                .expect("blocked status history entry")
+                .at;
+            let decision = DecisionRequest::new(
+                blocked.id.clone(),
+                DecisionGate::BlockTriage,
+                answers,
+                DecisionBinding::BlockEpisode {
+                    episode: blocked_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+                },
+                "block_triage".into(),
+                now,
+            );
+            let request_id = decision.id.clone();
+            orbit_core::test_support::EngineHost::new(runtime)
+                .apply_task_automation_update(
+                    &blocked.id,
+                    TaskAutomationUpdate {
+                        append_history: vec![decision.history_entry("system")],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let blocked = runtime.get_task(&blocked.id).unwrap();
+
+            let machine_id = fixture.machine_id();
+            let claim = fixture_store::contract::ExecutionClaim {
+                claim_id: "claim-blocked-open-decisions".into(),
+                task_id: blocked.id.clone(),
+                request_id: "req-blocked-open-decisions".into(),
+                executed_on: ExecutionLocation {
+                    machine_id: machine_id.clone(),
+                    machine_name: Some("http-fixture".into()),
+                },
+                run_context: fixture_store::contract::AdmissionRunContext {
+                    run_id: "jrun-leaf-1".into(),
+                    job_name: "task_claimed_pr_pipeline".into(),
+                    machine_name: Some("http-fixture".into()),
+                },
+                footprint: Vec::new(),
+                reservation_id: "res-blocked-open-decisions".into(),
+                reservation_expires_at: now.to_rfc3339(),
+                phase: fixture_store::contract::ExecutionClaimPhase::Failed,
+                repair: None,
+            };
+            let lifecycle = fixture_store::contract::ClaimInspection {
+                claim: claim.clone(),
+                bound_run: None,
+                created_at: now.to_rfc3339(),
+                updated_at: now.to_rfc3339(),
+                last_event: "failed".into(),
+                age_seconds: Some(1),
+                unresolved_merge_intent: None,
+                landing_invalidated: false,
+                release: None,
+                preserved_candidate: Some(fixture_store::contract::PreservedClaimCandidate {
+                    candidate: fixture_store::contract::ClaimCandidateRef {
+                        branch: format!("orbit/{}-kept", blocked.id),
+                        head_sha: "a".repeat(40),
+                        pull_request: None,
+                        pull_request_head: None,
+                        source_run_id: Some("jrun-leaf-1".into()),
+                        failed_step_id: Some("review".into()),
+                        published: false,
+                        durable_ref: Some(format!(
+                            "refs/orbit/candidates/{}/jrun-leaf-1",
+                            blocked.id
+                        )),
+                        carry_failure: None,
+                        interrupted_review: None,
+                        landing_stop: None,
+                    },
+                    task_spec_digest: blocked.spec_digest(),
+                    recorded_at: now.to_rfc3339(),
+                }),
+                settlement: None,
+                steering: None,
+                leaf_run_evidence: None,
+                late_leaf_effort: None,
+                late_leaf_model: None,
+            };
+
+            let server = fixture.server(true);
+            // Warm the riskiness model before holding the partition's commit lock.
+            assert_eq!(
+                request(&server, "/tasks?status=blocked").status(),
+                StatusCode::OK
+            );
+            let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+                &fixture_store::maintenance::task_registry::task_registry_path(&fixture.global),
+            )
+            .unwrap();
+            let binding = registry.find_task_binding(&blocked.id).unwrap().unwrap();
+            let partition = binding.canonical_path.parent().unwrap();
+            let connection = rusqlite::Connection::open(fixture.global.join("orbit.db")).unwrap();
+            let workspace_id = runtime.workspace_id().unwrap();
+            for (kind, payload) in [
+                (
+                    "distributed-execution-claim-v1",
+                    serde_json::to_string(&claim).unwrap(),
+                ),
+                (
+                    "distributed-claim-lifecycle-v1",
+                    serde_json::to_string(&lifecycle).unwrap(),
+                ),
+            ] {
+                connection
+                    .execute(
+                        "INSERT INTO task_coordination_rows \
+                         (workspace_id, kind, row_id, payload_json, journal_id, created_at) \
+                         VALUES (?1, ?2, ?3, ?4, 'sql-only', ?5)",
+                        rusqlite::params![
+                            workspace_id,
+                            kind,
+                            claim.claim_id,
+                            payload,
+                            now.to_rfc3339()
+                        ],
+                    )
+                    .unwrap();
+            }
+            connection
+                .execute(
+                    "INSERT INTO task_commit_journal \
+                     (journal_id, workspace_id, task_id, state, intent_json, created_at) \
+                     VALUES ('blocked-open-decisions', ?1, ?2, 'prepared', '{}', ?3)",
+                    rusqlite::params![workspace_id, blocked.id, now.to_rfc3339()],
+                )
+                .unwrap();
+
+            let client = reqwest::blocking::Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(2))
+                .build()
+                .unwrap();
+            orbit_common::fs::io::with_exclusive_file_lock::<_, orbit_common::OrbitError, _>(
+                &partition.join("task-commit"),
+                "HTTP blocked open_decisions observation",
+                || {
+                    let response = client
+                        .get(format!(
+                            "{}/api/tasks/{}?workspace=ws_http_fixture",
+                            server.origin, blocked.id
+                        ))
+                        .send()
+                        .unwrap_or_else(|error| {
+                            panic!(
+                                "GET /api/tasks/{} waited on the task writer: {error}",
+                                blocked.id
+                            )
+                        });
+                    assert_eq!(response.status(), StatusCode::OK);
+                    let detail = body_json(response);
+                    assert_eq!(detail["id"], blocked.id);
+                    assert_eq!(detail["open_decisions"][0]["id"], request_id, "{detail}");
+                    assert_eq!(
+                        detail["open_decisions"][0]["gate"], "block_triage",
+                        "{detail}"
+                    );
+                    let answers = detail["open_decisions"][0]["answers"]
+                        .as_array()
+                        .expect("answers array");
+                    assert!(
+                        answers
+                            .iter()
+                            .any(|answer| answer == ACCEPT_FINDINGS_ANSWER_ID),
+                        "accept_findings offered from observational review report: {detail}"
+                    );
+                    let rewrite_option = detail["open_decisions"][0]["options"]
+                        .as_array()
+                        .expect("options array")
+                        .iter()
+                        .find(|option| option["id"] == "1")
+                        .expect("rewrite option");
+                    assert!(
+                        rewrite_option["label"]
+                            .as_str()
+                            .is_some_and(|label| label.contains("candidate is discarded")),
+                        "rewrite option discloses candidate discard: {rewrite_option}"
+                    );
+                    Ok(())
+                },
+            )
+            .unwrap();
+            let state = || {
+                connection
+                    .query_row(
+                        "SELECT state FROM task_commit_journal WHERE journal_id = 'blocked-open-decisions'",
+                        [],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(state(), "prepared");
+            runtime.get_task(&blocked.id).unwrap();
+            assert_eq!(state(), "aborted");
+        },
+    );
+}
+
+#[test]
 fn delivery_attention_survives_unrelated_run_history() {
     isolated(
         "task_contracts::delivery_attention_survives_unrelated_run_history",
         || {
-            use orbit_core::JobRunState;
+            use orbit_types::workflow::JobRunState;
             let fixture = Fixture::new();
             let seed_task = |title: &str| {
                 fixture
@@ -801,9 +1353,9 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
     isolated(
         "task_contracts::delivery_attention_flags_failed_review_and_omits_healthy",
         || {
-            use orbit_core::{JobRun, JobRunState};
             use orbit_types::task::ExternalRef;
             use orbit_types::workflow::PipelineState;
+            use orbit_types::workflow::{JobRun, JobRunState};
 
             let fixture = Fixture::new();
             let runtime = fixture.runtime.clone();
@@ -908,7 +1460,9 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                 base - chrono::Duration::hours(4),
             );
             {
-                use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+                use orbit_core::test_support::fixture_engine::{
+                    RunLifecycle, TaskAutomationUpdate,
+                };
                 use orbit_types::task::TaskHistoryEntry;
                 let entry = |at: chrono::DateTime<chrono::Utc>, event: &str, note: Value| {
                     TaskHistoryEntry {
@@ -920,9 +1474,11 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                         to_status: None,
                         operation_id: None,
                         decision: None,
+                        surface: None,
+                        caller: None,
                     }
                 };
-                runtime
+                orbit_core::test_support::EngineHost::new(&runtime)
                     .apply_task_automation_update(
                         &recovered.id,
                         TaskAutomationUpdate {
@@ -942,7 +1498,7 @@ fn delivery_attention_flags_failed_review_and_omits_healthy() {
                         },
                     )
                     .expect("record recovered repair history");
-                runtime
+                orbit_core::test_support::EngineHost::new(&runtime)
                     .apply_task_automation_update(
                         &stale.id,
                         TaskAutomationUpdate {
@@ -1225,8 +1781,8 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             // A legacy bundle can predate write-time selector validation. Seed
             // that persisted input here; the public HTTP read must canonicalize
             // aliases and omit declarations escaping the workspace.
-            let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-                &orbit_store::maintenance::task_registry::task_registry_path(&fixture.global),
+            let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+                &fixture_store::maintenance::task_registry::task_registry_path(&fixture.global),
             )
             .unwrap();
             let binding = registry.find_task_binding(&active.id).unwrap().unwrap();
@@ -1243,7 +1799,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                         .sqlite_store()
                         .unwrap()
                         .reserve_task_reservation(
-                            &orbit_store::contracts::TaskReservationReserveParams {
+                            &fixture_store::contract::TaskReservationReserveParams {
                                 workspace_orbit_dir: runtime
                                     .paths()
                                     .orbit_dir
@@ -1271,12 +1827,12 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                 tx.connection().execute(
                     "UPDATE task_reservations SET expires_at = '2000-01-01T00:00:00Z' WHERE reservation_id = ?1",
                     [expired["reservation_id"].as_str().unwrap()],
-                ).map_err(|error| orbit_core::OrbitError::Store(error.to_string()))?;
+                ).map_err(|error| orbit_common::OrbitError::Store(error.to_string()))?;
                 Ok(())
             }).unwrap();
             let server = fixture.counted_task_server();
             let registry_connection = rusqlite::Connection::open(
-                orbit_store::maintenance::task_registry::task_registry_path(&fixture.global),
+                fixture_store::maintenance::task_registry::task_registry_path(&fixture.global),
             )
             .unwrap();
             let version = |connection: &rusqlite::Connection| {
@@ -1334,18 +1890,18 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
                     .is_none()
             );
             let expiry_events = || {
-                runtime
-                    .list_audit_events(
-                        None,
-                        Some("orbit.task.locks.reserve".into()),
-                        None,
-                        None,
-                        100,
-                    )
-                    .unwrap()
-                    .into_iter()
-                    .filter(|event| event.command == "task.locks.reserve.expired")
-                    .collect::<Vec<_>>()
+                orbit_core::app::audit::list_audit_events(
+                    runtime,
+                    None,
+                    Some("orbit.task.locks.reserve".into()),
+                    None,
+                    None,
+                    100,
+                )
+                .unwrap()
+                .into_iter()
+                .filter(|event| event.command == "task.locks.reserve.expired")
+                .collect::<Vec<_>>()
             };
             assert_eq!(
                 expiry_events().len(),
@@ -1440,7 +1996,7 @@ fn task_locks_matches_shared_listing_and_excludes_non_holding_contenders() {
             // A deterministic boundary trap: the GET must complete while the
             // partition is exclusively held. A boundary-entering read cannot.
             let partition = binding.canonical_path.parent().unwrap();
-            orbit_common::fs::io::with_exclusive_file_lock::<_, orbit_core::OrbitError, _>(
+            orbit_common::fs::io::with_exclusive_file_lock::<_, orbit_common::OrbitError, _>(
                 &partition.join("task-commit"),
                 "HTTP observational regression",
                 || {
@@ -1745,8 +2301,8 @@ fn task_locks_paced_history_probe() {
         let template = seed(TaskStatus::Done, "Historical template");
         let holder = seed(TaskStatus::InProgress, "Active holder");
         seed(TaskStatus::Review, "Review holder");
-        let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
-            &orbit_store::maintenance::task_registry::task_registry_path(&fixture.global),
+        let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+            &fixture_store::maintenance::task_registry::task_registry_path(&fixture.global),
         )
         .unwrap();
         let template_path = registry
@@ -1803,7 +2359,7 @@ fn task_locks_paced_history_probe() {
         let reserved = runtime
             .sqlite_store()
             .unwrap()
-            .reserve_task_reservation(&orbit_store::contracts::TaskReservationReserveParams {
+            .reserve_task_reservation(&fixture_store::contract::TaskReservationReserveParams {
                 workspace_orbit_dir: fixture.work.display().to_string(),
                 workspace_id: Some("ws_http_fixture".into()),
                 task_ids: vec![holder.id],
@@ -1823,26 +2379,77 @@ fn task_locks_paced_history_probe() {
             "{}/api/tasks/locks?workspace=ws_http_fixture",
             server.origin
         );
-        let script = r#"import urllib.request,time,json,sys,math
+        // The probe's opener has no proxy handler, and every proxy variable names
+        // a closed loopback port, so a request that consulted the host proxy
+        // would fail instead of reaching the fixture. Only reachability and the
+        // transport are checked here; the latency assertion below is unchanged.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let proxy = format!("http://{closed}");
+        let script = r#"import urllib.request,time,json,sys
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 samples=[]
 for i in range(21):
     if i: time.sleep(.250)
     start=time.perf_counter()
-    with urllib.request.urlopen(sys.argv[1]) as response: body=response.read()
+    with opener.open(sys.argv[1], timeout=5) as response: body=response.read()
     samples.append({'ms':(time.perf_counter()-start)*1000,'bytes':len(body)})
 warm=sorted(x['ms'] for x in samples[1:])
 print(json.dumps({'first':samples[0],'samples':samples[1:],'p50_ms':warm[9],'p95_ms':warm[18]}))
 "#;
-        let output = std::process::Command::new("python3")
+        let mut child = std::process::Command::new("python3")
             .args(["-c", script, &uri])
-            .output()
+            .envs(
+                [
+                    "HTTP_PROXY",
+                    "http_proxy",
+                    "HTTPS_PROXY",
+                    "https_proxy",
+                    "ALL_PROXY",
+                    "all_proxy",
+                ]
+                .map(|name| (name, proxy.as_str())),
+            )
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let mut report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        // 21 requests at a 5 s timeout each, paced 250 ms apart, end inside the
+        // step deadline. That deadline still bounds the wait, so a stuck child
+        // cannot hang the suite.
+        let deadline = std::time::Instant::now() + orbit_common::test_env::FIXTURE_STEP_DEADLINE;
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!(
+                    "the paced history probe ran past its {:?} deadline",
+                    orbit_common::test_env::FIXTURE_STEP_DEADLINE
+                );
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        // Reports are a few kilobytes, far below a pipe buffer, so reading after exit cannot block.
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_end(&mut stdout)
+            .unwrap();
+        child
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_end(&mut stderr)
+            .unwrap();
+        assert!(status.success(), "{}", String::from_utf8_lossy(&stderr));
+        let mut report: Value = serde_json::from_slice(&stdout).unwrap();
         drop(server);
         let server = fixture.counted_task_server();
         let start = server.task_query_trace().len();

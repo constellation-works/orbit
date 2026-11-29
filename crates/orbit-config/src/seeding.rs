@@ -1,6 +1,6 @@
 //! `seeding.routines` and `seeding.auto_tasks`: which of Orbit's shipped
 //! default routines and auto-tasks a workspace carries (design
-//! `docs/design/distributions/1_scope.md`).
+//! `docs/design/distributions/2_design.md`).
 //!
 //! Each key takes `"all"` (the default), `"none"`, or a list of shipped
 //! default names. Admission refuses a name this Orbit has never shipped, so a
@@ -12,11 +12,10 @@
 //! see the embedded assets; `orbit-core` asserts at compile time that its
 //! asset tables carry exactly these names.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde::{Deserialize, Serialize, Serializer};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::ConfigRoots;
 use crate::config_document;
@@ -35,7 +34,6 @@ pub const SHIPPED_DEFAULT_ROUTINES: &[&str] = &[
     "worktree_gc",
     "task_publication",
     "store_gc",
-    "crew_memory_dream",
 ];
 
 /// Default routines a prior release shipped and this one no longer seeds.
@@ -49,6 +47,7 @@ pub const RETIRED_DEFAULT_ROUTINES: &[&str] = &[
     "ux-rules",
     "finding_verification",
     "pilot_warning_triage",
+    "crew_memory_dream",
 ];
 
 /// Names of the default auto-tasks this Orbit ships, in seeding order.
@@ -67,12 +66,9 @@ pub const SHIPPED_DEFAULT_AUTO_TASKS: &[&str] = &[
     "full-code-review",
     "host-health",
     "path-risk-review",
-    "pilot-block-patterns",
     "qa-full-sweep",
     "qa-sweep",
-    "recovery-fault-audit",
     "regression-label-audit",
-    "run-failure-patterns",
     "security-review",
 ];
 
@@ -89,6 +85,9 @@ pub const DEMOTED_DEFAULT_AUTO_TASKS: &[&str] = &[
     "ci-budget-watch",
     "design-sync",
     "flaky-test-hunt",
+    "pilot-block-patterns",
+    "recovery-fault-audit",
+    "run-failure-patterns",
     "structure-sweep",
     "suppression-ratchet",
     "workflow-health-audit",

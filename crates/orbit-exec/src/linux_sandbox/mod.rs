@@ -26,6 +26,9 @@ mod types;
 mod wrapper;
 mod write_grants;
 
+use orbit_common::OrbitError;
+use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex};
+use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 #[cfg(unix)]
@@ -33,42 +36,6 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, OnceLock};
-
-use orbit_common::OrbitError;
-use orbit_types::policy::{ResolvedFsProfile, compile_glob_regex};
-use regex::Regex;
-
-pub use argv::{compile_linux_bwrap_argv, compile_linux_bwrap_argv_with_authority};
-#[cfg(target_os = "linux")]
-pub use probe::probe_bwrap_fresh_for_user;
-pub use probe::{
-    bwrap_deferral_notice, bwrap_path, bwrap_program_for_audit, probe_bwrap, probe_bwrap_fresh,
-    report_bwrap_deferral,
-};
-pub use spawn::spawn_under_linux_bwrap;
-pub use types::{
-    BwrapProbeOutcome, LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapMask,
-    LinuxBwrapMountAuthority, LinuxBwrapMountEvidence, LinuxBwrapPlan, LinuxBwrapPostRunGuard,
-    LinuxBwrapScratchRemoval, LinuxBwrapSpawnRequest,
-};
-pub use wrapper::{BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapSource, HOST_BWRAP_PATH};
-pub use write_grants::{
-    UnsatisfiedWriteGrant, WriteAnchorKind, linux_bwrap_write_grant_diagnostic,
-    linux_bwrap_write_grants, prepare_linux_bwrap_write_grants,
-};
-
-/// Every existing path matched by any of `rules`: absolute globs in the
-/// profile grammar, resolved canonically from one walk per search root. A
-/// matched dangling symlink is returned as its own entry, so an exclusion
-/// still names it; any other resolution failure is an error.
-///
-/// A kernel ruleset binds inodes, so a caller compiling one from glob rules
-/// needs the paths those rules name today: the plugin backend's boundary
-/// ([`crate::linux_landlock::LandlockBoundary::read_exclusions`]) and the
-/// write roots a brokered backend may keep.
-pub fn existing_glob_matches(rules: &[String]) -> Result<BTreeSet<PathBuf>, OrbitError> {
-    expand_rules(rules)
-}
 
 use crate::credential_paths::CredentialReadDeny;
 use argv::base_namespace_args;
@@ -91,6 +58,38 @@ use spawn::inherit_mount_sources;
 use spawn::prepare_mount_source;
 use wrapper::verified_bwrap_path;
 use write_grants::{CompiledModifyRules, compile_rule_regex, render_glob_path};
+
+pub use argv::{compile_linux_bwrap_argv, compile_linux_bwrap_argv_with_authority};
+#[cfg(target_os = "linux")]
+pub use probe::probe_bwrap_fresh_for_user;
+pub use probe::{
+    bwrap_deferral_notice, bwrap_path, bwrap_program_for_audit, probe_bwrap, probe_bwrap_fresh,
+    report_bwrap_deferral,
+};
+pub use spawn::spawn_under_linux_bwrap;
+pub use types::{
+    BwrapProbeOutcome, LINUX_STABLE_BUILD_MOUNT, LINUX_STABLE_WORKSPACE_MOUNT, LinuxBwrapCommand,
+    LinuxBwrapMask, LinuxBwrapMountAuthority, LinuxBwrapMountEvidence, LinuxBwrapPlan,
+    LinuxBwrapPostRunGuard, LinuxBwrapScratchRemoval, LinuxBwrapSpawnRequest,
+};
+pub use wrapper::{BUNDLED_BWRAP_PATH, BUNDLED_BWRAP_VERSION, BwrapSource, HOST_BWRAP_PATH};
+pub use write_grants::{
+    UnsatisfiedWriteGrant, WriteAnchorKind, linux_bwrap_write_grant_diagnostic,
+    linux_bwrap_write_grants, prepare_linux_bwrap_write_grants,
+};
+
+/// Every existing path matched by any of `rules`: absolute globs in the
+/// profile grammar, resolved canonically from one walk per search root. A
+/// matched dangling symlink is returned as its own entry, so an exclusion
+/// still names it; any other resolution failure is an error.
+///
+/// A kernel ruleset binds inodes, so a caller compiling one from glob rules
+/// needs the paths those rules name today: the plugin backend's boundary
+/// ([`crate::linux_landlock::LandlockBoundary::read_exclusions`]) and the
+/// write roots a brokered backend may keep.
+pub fn existing_glob_matches(rules: &[String]) -> Result<BTreeSet<PathBuf>, OrbitError> {
+    expand_rules(rules)
+}
 
 #[cfg(test)]
 mod tests;

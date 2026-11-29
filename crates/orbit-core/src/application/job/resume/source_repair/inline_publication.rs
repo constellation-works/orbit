@@ -1,114 +1,24 @@
 //! Fresh operator authority over a kept inline publication, never completion reuse.
 use super::observation::authenticated_checkpoint;
 use super::*;
-use orbit_types::workflow::SourceRepairSuccessor;
+use orbit_types::workflow::{SourceRepairRetainedPatch, SourceRepairSuccessor};
 
 const LINEAGE_WINDOW: usize = 64;
-
-pub(super) fn kept_inline_publication(state: &PipelineState) -> bool {
-    state
-        .failure_activity_checkpoint
-        .as_ref()
-        .is_some_and(|receipt| {
-            matches!(
-                receipt.output["decision"].as_str(),
-                Some("review_completion_failure" | "landing_review_failure")
-            )
-        })
-}
-
-pub(super) fn requires_fresh_rework_authority(source: &JobRun, state: &PipelineState) -> bool {
-    source.state == JobRunState::Success
-        || (source.state == JobRunState::Failed && kept_inline_publication(state))
-}
-
-/// The kept publication's own run applied a final-recovery `resume` in place
-/// and later failed again, after which the final-recovery receipt it inherited
-/// kept the run from settling (`escalated` or `requeued`). Only the host's
-/// receipt on the run's own checkpoints proves this: the decision was applied
-/// to this task by this very run, resumed no host repair commit, and still
-/// stands as that run's one final recovery. Repair of the published head and
-/// its recorded auto-fix chain is then explicit operator work, like any other
-/// kept inline publication; nothing here grants completion or auto-fix.
-pub(super) fn resumed_in_place_publication(
-    source: &JobRun,
-    state: &PipelineState,
-    task_id: &str,
-) -> bool {
-    source.state == JobRunState::Failed
-        && kept_inline_publication(state)
-        && state.run_id == source.run_id
-        && state.final_recovery.as_ref().is_some_and(|checkpoint| {
-            checkpoint.task_id == task_id
-                && checkpoint.key.run_id == source.run_id
-                && matches!(
-                    checkpoint.outcome,
-                    Some(orbit_types::workflow::FinalRecoveryCheckpointOutcome::Resume)
-                )
-                && checkpoint.repair_commit.is_none()
-                && matches!(
-                    checkpoint.decision,
-                    Some(orbit_types::workflow::FinalRecoveryDecision::Resume { .. })
-                )
-        })
-}
-
-/// A kept receipt certifies scope and preservation only. The ordinary host
-/// commit/review/push/PR chain independently authenticates the publication.
-pub(super) fn authenticate_kept_inline_receipt(
-    source: &JobRun,
-    task: &Task,
-    state: &PipelineState,
-    definition: &JobV2,
-) -> Result<(), OrbitError> {
-    let receipt = state
-        .failure_activity_checkpoint
-        .as_ref()
-        .ok_or_else(|| refuse("kept inline publication receipt missing"))?;
-    let output = &receipt.output;
-    let failed = definition
-        .steps
-        .iter()
-        .position(|step| step.id == receipt.failed_step_id)
-        .ok_or_else(|| refuse("kept publication failed step absent from definition"))?;
-    let opened = definition
-        .steps
-        .iter()
-        .position(|step| step.id == "pr_open")
-        .ok_or_else(|| refuse("kept publication lacks original PR step"))?;
-    if definition.failure_activity.as_deref() != Some("pr_failure_handoff")
-        || !definition.resolved_failure_activity.as_ref().is_some_and(|activity|
-            matches!(&activity.spec, ActivityV2Spec::Deterministic(spec) if spec.action == "pr_failure_handoff"))
-        || receipt.activity_name != "pr_failure_handoff"
-        || !kept_inline_publication(state)
-        || field(output, "phase")? != "failure_handoff"
-        || field(output, "failed_step_id")? != receipt.failed_step_id
-        || field(output, "handoff_run_id")? != source.run_id
-        || field(output, "task_id")? != task.id
-        || output["candidate_preserved"] != true
-        || failed <= opened
-        || state.step_states.get(&(failed as u32)) == Some(&JobRunState::Success)
-    {
-        return Err(refuse("kept inline publication ownership or failure proof disagrees"));
-    }
-    if !task.spec_digest_matches(field(output, "task_spec_digest")?) {
-        return Err(refuse(
-            "task specification changed after inline publication",
-        ));
-    }
-    Ok(())
-}
 
 impl OrbitRuntime {
     /// Bind every task delivery since the original publisher, including
     /// retries that reused its checkpoints without rebinding the task. Older
     /// retry ancestors are also retained. Only the admitted repair itself is
     /// excluded when rechecking this evidence before source effects.
+    /// `adopt_retained` accepts uncommitted edits in the publisher's own
+    /// checkout because the binding adopts them explicitly as its
+    /// `retained_patch`, which is read and checked separately.
     pub(super) fn observe_inline_repair_lineage(
         &self,
         source: &JobRun,
         task: &Task,
         admitted: Option<&str>,
+        adopt_retained: bool,
     ) -> Result<SourceRepairSuccessor, OrbitError> {
         let bound = task
             .job_run_id
@@ -155,18 +65,21 @@ impl OrbitRuntime {
             }
         }
         // A failed completion may have left uncommitted repairs even without
-        // a later retry. They must not be dropped when adopting the PR head.
-        let clean = match self.retained_candidate(task, Some(&source.run_id), Some(source)) {
-            crate::application::task::RetainedCandidate::Absent { .. } => true,
-            crate::application::task::RetainedCandidate::Present {
-                changed_paths: Ok(paths),
-                ..
-            } => paths.is_empty(),
-            _ => false,
-        };
+        // a later retry. They must not be dropped when adopting the PR head:
+        // the operator either adopts them explicitly or reconciles them.
+        let clean = adopt_retained
+            || match self.retained_candidate(task, Some(&source.run_id), Some(source)) {
+                crate::application::task::RetainedCandidate::Absent { .. } => true,
+                crate::application::task::RetainedCandidate::Present {
+                    changed_paths: Ok(paths),
+                    ..
+                } => paths.is_empty(),
+                _ => false,
+            };
         if !clean {
             return Err(refuse(
-                "inline publication left uncommitted work; reconcile its candidate explicitly",
+                "inline publication left uncommitted work; reconcile its candidate explicitly, \
+                 or inspect with adopt_retained_edits to carry those edits into the repair",
             ));
         }
         let mut evidence = Vec::new();
@@ -417,7 +330,7 @@ impl OrbitRuntime {
         } else {
             Value::Null
         };
-        let rows = self.list_v2_audit_events(orbit_store::contracts::V2AuditEventFilter {
+        let rows = self.list_v2_audit_events(orbit_store::contract::V2AuditEventFilter {
             workspace_id: self.workspace_id()?,
             run_id: Some(retry.run_id.clone()),
             source: Some("v2_envelope".into()),
@@ -572,6 +485,189 @@ impl OrbitRuntime {
         }
         Ok(json!({"record":record,"origin":origin,"marker":marker}))
     }
+}
+
+/// Explicit adoption of the edits a kept inline publication's final recovery
+/// left uncommitted in its retained checkout. Inspection reads them without
+/// writing; the binding records their digest, and every recheck reads the same
+/// checkout again, so a changed, missing or unreadable patch refuses before any
+/// reservation or source effect. The successor applies the exact bound bytes
+/// over the candidate head; the original checkout stays untouched.
+impl OrbitRuntime {
+    /// Read and bind the source's retained final-recovery edits over the
+    /// binding's candidate head. Returns the bound record and the exact bytes.
+    pub(super) fn observe_retained_patch(
+        &self,
+        source: &JobRun,
+        binding: &SourceRepairBinding,
+    ) -> Result<(SourceRepairRetainedPatch, Vec<u8>), OrbitError> {
+        let state = self
+            .read_run_state(&source.run_id)?
+            .ok_or_else(|| refuse("source checkpoints missing"))?;
+        // Final recovery settled on the task (escalated or requeued), or
+        // applied its `resume` in place and the run failed again.
+        if source.state != JobRunState::Failed
+            || !kept_inline_publication(&state)
+            || !self.repairable_published_source(source, &binding.task_id)?
+        {
+            return Err(refuse(
+                "retained edits can be adopted only from a failed kept inline publication with settled final recovery",
+            ));
+        }
+        let patch = self
+            .retained_patch(source)
+            .map_err(|error| refuse(format!("retained edits unreadable: {error}")))?
+            .ok_or_else(|| refuse("the retained checkout has no uncommitted edits to adopt"))?;
+        if patch.head != binding.candidate_head() {
+            return Err(refuse(format!(
+                "the retained checkout is at {}, not the bound candidate head {}",
+                patch.head,
+                binding.candidate_head()
+            )));
+        }
+        let bound = SourceRepairRetainedPatch {
+            sha256: sha256_hex(&patch.bytes),
+            bytes: patch.bytes.len() as u64,
+            base_sha: patch.head,
+            paths: patch.paths,
+        };
+        Ok((bound, patch.bytes))
+    }
+
+    /// Recheck the bound edits against the source's retained checkout.
+    pub(super) fn retained_patch_unchanged(
+        &self,
+        binding: &SourceRepairBinding,
+    ) -> Result<Option<Vec<u8>>, OrbitError> {
+        let Some(expected) = &binding.retained_patch else {
+            return Ok(None);
+        };
+        let source = self
+            .get_job_run_backend(&binding.source_run_id)?
+            .ok_or_else(|| refuse("source disappeared"))?;
+        let (observed, bytes) = self.observe_retained_patch(&source, binding)?;
+        if observed != *expected {
+            return Err(refuse(
+                "retained final-recovery edits changed after binding; inspect again",
+            ));
+        }
+        Ok(Some(bytes))
+    }
+
+    /// The exact bound retained edits for an admitted repair run, after
+    /// revalidating its admission. `None` when the admission binds none.
+    pub(crate) fn source_repair_retained_patch(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<Vec<u8>>, OrbitError> {
+        self.validate_source_repair_admission(run_id)?;
+        let run = self
+            .get_job_run_backend(run_id)?
+            .ok_or_else(|| refuse("repair run missing"))?;
+        let record: SourceRepairAdmission = serde_json::from_value(
+            run.input
+                .as_ref()
+                .and_then(|input| input.get(SOURCE_REPAIR_KEY))
+                .cloned()
+                .ok_or_else(|| refuse("admission missing"))?,
+        )
+        .map_err(|error| refuse(error.to_string()))?;
+        self.retained_patch_unchanged(&record.binding)
+    }
+}
+
+pub(super) fn kept_inline_publication(state: &PipelineState) -> bool {
+    state
+        .failure_activity_checkpoint
+        .as_ref()
+        .is_some_and(|receipt| {
+            matches!(
+                receipt.output["decision"].as_str(),
+                Some("review_completion_failure" | "landing_review_failure")
+            )
+        })
+}
+
+pub(super) fn requires_fresh_rework_authority(source: &JobRun, state: &PipelineState) -> bool {
+    source.state == JobRunState::Success
+        || (source.state == JobRunState::Failed && kept_inline_publication(state))
+}
+
+/// The kept publication's own run applied a final-recovery `resume` in place
+/// and later failed again, after which the final-recovery receipt it inherited
+/// kept the run from settling (`escalated` or `requeued`). Only the host's
+/// receipt on the run's own checkpoints proves this: the decision was applied
+/// to this task by this very run, resumed no host repair commit, and still
+/// stands as that run's one final recovery. Repair of the published head and
+/// its recorded auto-fix chain is then explicit operator work, like any other
+/// kept inline publication; nothing here grants completion or auto-fix.
+pub(super) fn resumed_in_place_publication(
+    source: &JobRun,
+    state: &PipelineState,
+    task_id: &str,
+) -> bool {
+    source.state == JobRunState::Failed
+        && kept_inline_publication(state)
+        && state.run_id == source.run_id
+        && state.final_recovery.as_ref().is_some_and(|checkpoint| {
+            checkpoint.task_id == task_id
+                && checkpoint.key.run_id == source.run_id
+                && matches!(
+                    checkpoint.outcome,
+                    Some(orbit_types::workflow::FinalRecoveryCheckpointOutcome::Resume)
+                )
+                && checkpoint.repair_commit.is_none()
+                && matches!(
+                    checkpoint.decision,
+                    Some(orbit_types::workflow::FinalRecoveryDecision::Resume { .. })
+                )
+        })
+}
+
+/// A kept receipt certifies scope and preservation only. The ordinary host
+/// commit/review/push/PR chain independently authenticates the publication.
+pub(super) fn authenticate_kept_inline_receipt(
+    source: &JobRun,
+    task: &Task,
+    state: &PipelineState,
+    definition: &JobV2,
+) -> Result<(), OrbitError> {
+    let receipt = state
+        .failure_activity_checkpoint
+        .as_ref()
+        .ok_or_else(|| refuse("kept inline publication receipt missing"))?;
+    let output = &receipt.output;
+    let failed = definition
+        .steps
+        .iter()
+        .position(|step| step.id == receipt.failed_step_id)
+        .ok_or_else(|| refuse("kept publication failed step absent from definition"))?;
+    let opened = definition
+        .steps
+        .iter()
+        .position(|step| step.id == "pr_open")
+        .ok_or_else(|| refuse("kept publication lacks original PR step"))?;
+    if definition.failure_activity.as_deref() != Some("pr_failure_handoff")
+        || !definition.resolved_failure_activity.as_ref().is_some_and(|activity|
+            matches!(&activity.spec, ActivityV2Spec::Deterministic(spec) if spec.action == "pr_failure_handoff"))
+        || receipt.activity_name != "pr_failure_handoff"
+        || !kept_inline_publication(state)
+        || field(output, "phase")? != "failure_handoff"
+        || field(output, "failed_step_id")? != receipt.failed_step_id
+        || field(output, "handoff_run_id")? != source.run_id
+        || field(output, "task_id")? != task.id
+        || output["candidate_preserved"] != true
+        || failed <= opened
+        || state.step_states.get(&(failed as u32)) == Some(&JobRunState::Success)
+    {
+        return Err(refuse("kept inline publication ownership or failure proof disagrees"));
+    }
+    if !task.spec_digest_matches(field(output, "task_spec_digest")?) {
+        return Err(refuse(
+            "task specification changed after inline publication",
+        ));
+    }
+    Ok(())
 }
 
 /// Whether an out-of-run repair grant names what it resumed delivery for: a

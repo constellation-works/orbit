@@ -1,5 +1,5 @@
 //! Concurrent rotations through the public response-update boundary.
-use super::support::{CasSource, context, spec, stub_backend, tool};
+
 use orbit_tools::{
     Tool,
     plugin::{PluginBackendSpec, PluginSecretDelivery, take_plugin_secret_updates},
@@ -7,6 +7,8 @@ use orbit_tools::{
 use orbit_types::plugin::{PluginGrant, PluginPermissions, PluginSecretUpdateStatus};
 use serde_json::json;
 use std::{path::Path, sync::Arc};
+
+use super::support::{CasSource, context, spec, stub_backend, tool};
 
 /// A spec declaring `refresh_token` (rotatable) and `api_key` (not), over
 /// an in-memory store with the host's compare-and-swap.

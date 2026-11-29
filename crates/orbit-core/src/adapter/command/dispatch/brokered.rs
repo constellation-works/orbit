@@ -1,11 +1,12 @@
 //! The host side of a run's plugin broker: execute one authenticated request
 //! — a plugin tool, one of the read-only `github.*` built-ins that need the
 //! host's `gh` credentials, one of a claimed worker's owner calls that need
-//! the claim's owner route, a resident cycle's ship or re-pilot whose
-//! worker must not start inside the cycle's sandbox, its requeue, a resident cycle's
+//! the claim's owner route, a managed activity's notice write, a resident cycle's ship
+//! or re-pilot whose worker must start outside the cycle's sandbox, its requeue, a resident cycle's
 //! decision raise whose lock that sandbox mounts read-only, or a resident
 //! cycle's landing or move to `done` that reads the forge — through the audited
-//! dispatch, under the run's authority (`docs/design/plugins/2_agent_call_broker.md` §3, §4.3–§4.4, §5).
+//! dispatch, under the run's authority
+//! (`docs/design/plugins/specs/agent-call-broker.md` §3, §4.3–§4.4, §5).
 //!
 //! Everything that decides authority — task, job run, activity policy, agent
 //! identity, filesystem profile and program policy — comes from the
@@ -14,49 +15,31 @@
 //! within the run's worktree; this process's environment describes the host,
 //! not the agent, and is never read for the call.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_common::governance::workflow::WorkflowVerb;
+use orbit_common::{NoticeRefusalCode, OrbitError};
 use orbit_engine::PluginBrokerRun;
 use orbit_tools::{ActivityBinding, OrbitBuiltinAction, ToolContext};
 use orbit_types::tool::{McpCapability, ToolSessionContext, is_claimed_owner_tool};
 use orbit_types::workflow::tool_allowed;
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
+use super::audit::{AuditContext, brokered_agent_identity, brokered_role_label};
+use super::execute::{BrokeredAudit, ToolEntryPoint};
 use crate::OrbitRuntime;
+use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
+use crate::app::resident;
+use crate::runtime::authorization::is_resident_drain_status_call;
 use crate::runtime::plugin::broker::{
-    BROKERED_RESIDENT_LAND_TOOL, BROKERED_RESIDENT_RAISE_TOOL, BROKERED_RESIDENT_REFRESH_TOOL,
-    BROKERED_RESIDENT_REPILOT_TOOL, BROKERED_RESIDENT_REQUEUE_TOOL,
+    BROKERED_RESIDENT_ANSWER_TOOL, BROKERED_RESIDENT_LAND_TOOL, BROKERED_RESIDENT_RAISE_TOOL,
+    BROKERED_RESIDENT_REFRESH_TOOL, BROKERED_RESIDENT_REPILOT_TOOL, BROKERED_RESIDENT_REQUEUE_TOOL,
     BROKERED_RESIDENT_RESUME_DELIVERY_TOOL, BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch,
     BrokerRequest, EntryPoint, is_brokered_resident_completion, is_host_credentialed_read,
 };
 use crate::runtime::tool_exec::CapabilityEnforcement;
-
-use super::audit::{AuditContext, brokered_agent_identity, brokered_role_label};
-use super::execute::{BrokeredAudit, ToolEntryPoint};
-
-/// The action a resident cycle's brokered built-in runs on the tool host.
-fn brokered_resident_action(tool: &str, input: &Value) -> Option<OrbitBuiltinAction> {
-    match tool {
-        BROKERED_RESIDENT_SHIP_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Ship)),
-        BROKERED_RESIDENT_RAISE_TOOL => Some(OrbitBuiltinAction::Decision(DecisionVerb::Raise)),
-        BROKERED_RESIDENT_LAND_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Land)),
-        BROKERED_RESIDENT_REFRESH_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Refresh)),
-        BROKERED_RESIDENT_REPILOT_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Repilot)),
-        BROKERED_RESIDENT_REQUEUE_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Requeue)),
-        BROKERED_RESIDENT_RESUME_DELIVERY_TOOL => {
-            Some(OrbitBuiltinAction::Task(TaskVerb::ResumeDelivery))
-        }
-        _ if is_brokered_resident_completion(tool, input) => {
-            Some(OrbitBuiltinAction::Task(TaskVerb::Update))
-        }
-        _ => None,
-    }
-}
 
 /// Executes a broker's requests for the one run it serves.
 pub(crate) struct RunDispatch {
@@ -196,10 +179,23 @@ impl RunDispatch {
         Ok(())
     }
 
+    fn resident_run_id(&self, tool: &str) -> Result<&str, OrbitError> {
+        self.run
+            .job_run_id
+            .as_deref()
+            .filter(|run_id| self.runtime.is_resident_cycle_run(run_id))
+            .ok_or_else(|| {
+                OrbitError::CapabilityDenied(format!(
+                    "only a resident cycle's run may call '{tool}' through its broker"
+                ))
+            })
+    }
+
     fn tool_context(&self, cwd: &Path, session_context: ToolSessionContext) -> ToolContext {
         let run = &self.run;
         let agent = brokered_agent_identity(run.agent_name.as_deref(), run.model_name.as_deref());
         let mut tool_context = ToolContext {
+            env: self.runtime.env().clone(),
             cwd: Some(cwd.to_string_lossy().into_owned()),
             session_context,
             allowed_tools: run.allowed_tools.clone(),
@@ -281,7 +277,7 @@ impl BrokerDispatch for RunDispatch {
             EntryPoint::Cli => ToolEntryPoint::Cli,
             EntryPoint::Mcp => ToolEntryPoint::Mcp,
         };
-        crate::application::resident::clear_failed_resident_action_key();
+        crate::app::resident::clear_failed_resident_action_key();
         let result = self
             .runtime
             .execute_brokered_dispatch(
@@ -292,10 +288,13 @@ impl BrokerDispatch for RunDispatch {
                 audit,
                 |input| {
                     checked?;
+                    let notice_write = super::is_notice_mutation(&tool);
                     // A claimed worker's owner calls reach the owner over
                     // the claim's route, which the sandbox cannot open; the
                     // broker carries exactly the closed allowlist of them.
-                    if is_claimed_owner_tool(&tool) {
+                    if is_claimed_owner_tool(&tool)
+                        && (!notice_write || self.runtime.run().claim_owner().is_some())
+                    {
                         self.runtime.ensure_tool_agent_facing(&tool)?;
                         self.refuse_outside_activity_policy(&tool)?;
                         if let Some(policy) = &run.tool_deny_policy
@@ -320,34 +319,27 @@ impl BrokerDispatch for RunDispatch {
                     // the request names. The filer is the run's identity too.
                     if let Some(action) = brokered_resident_action(&tool, &input) {
                         self.runtime.check_tool_enabled(&tool)?;
-                        self.runtime.ensure_tool_agent_facing(&tool)?;
+                        // The answer stays inactive on the agent surface; a
+                        // cycle reaches it only here, under its guard.
+                        if tool != BROKERED_RESIDENT_ANSWER_TOOL {
+                            self.runtime.ensure_tool_agent_facing(&tool)?;
+                        }
                         self.refuse_outside_activity_policy(&tool)?;
                         if let Some(policy) = &run.tool_deny_policy
                             && policy.denies(&tool)
                         {
                             return Err(OrbitError::PolicyDenied(policy.denial_message(&tool)));
                         }
-                        let run_id = run
-                            .job_run_id
-                            .as_deref()
-                            .filter(|run_id| self.runtime.is_resident_cycle_run(run_id))
-                            .ok_or_else(|| {
-                                OrbitError::CapabilityDenied(format!(
-                                    "only a resident cycle's run may call '{tool}' through \
-                                         its broker"
-                                ))
-                            })?;
+                        let run_id = self.resident_run_id(&tool)?;
                         let target = if recovery {
-                            self.runtime.resident_recovery_workspace(run_id, &input)?
+                            resident::resident_recovery_workspace(&self.runtime, run_id, &input)?
                         } else {
                             self.runtime.clone()
                         };
-                        return crate::adapter::tool_host::build_orbit_tool_host(
-                            &target,
+                        return build_orbit_tool_host(
+                            crate::Core::within_tool_entry(target),
                             run.task_id.clone(),
-                            crate::adapter::tool_host::ToolHostRun::BrokeredResident(
-                                run_id.to_string(),
-                            ),
+                            ToolHostRun::BrokeredResident(run_id.to_string()),
                             session_context,
                         )
                         .execute(
@@ -358,15 +350,46 @@ impl BrokerDispatch for RunDispatch {
                             None,
                         );
                     }
-                    // A built-in tool is answered by the nested `orbit`
-                    // itself; the broker exists to run plugin backends and
-                    // the closed set of reads that need the host's `gh`
-                    // credentials.
+                    if is_resident_drain_status_call(&tool, &input) {
+                        self.runtime.ensure_tool_agent_facing(&tool)?;
+                        self.refuse_outside_activity_policy(&tool)?;
+                        let run_id = self.resident_run_id(&tool)?;
+                        // The broker serves the launch's workspace. The nested
+                        // client still reads other covered workspaces there.
+                        if let Some(selector) = input.get("workspace").and_then(Value::as_str)
+                            && !resident::resident_workspace_is_local(&self.runtime, selector)
+                        {
+                            return Err(OrbitError::PolicyDenied(format!(
+                                "resident_scope_refused: workspace '{selector}' is outside this broker's workspace"
+                            )));
+                        }
+                        let host = build_orbit_tool_host(
+                            crate::Core::within_tool_entry(self.runtime.clone()),
+                            run.task_id.clone(),
+                            ToolHostRun::BrokeredResident(run_id.to_string()),
+                            session_context.clone(),
+                        );
+                        let mut context = self.tool_context(&cwd, session_context);
+                        context.orbit_host = Some(host);
+                        return self.runtime.run_tool_with_context_and_capability(
+                            &tool,
+                            input,
+                            context,
+                            CapabilityEnforcement::McpSessionOnly,
+                        );
+                    }
+                    if notice_write && run.job_run_id.is_none() {
+                        return Err(OrbitError::notice_refused(
+                            NoticeRefusalCode::PosterUnidentified,
+                            "this activity has no host-attested job run",
+                        ));
+                    }
                     if self.runtime.tool_registry().plugin_binding(&tool).is_none()
                         && !is_host_credentialed_read(&tool)
+                        && !notice_write
                     {
                         return Err(OrbitError::PolicyDenied(format!(
-                            "the plugin broker runs plugin tools, the read-only github.* tools, \
+                            "the plugin broker runs plugin tools, the read-only github.* tools, managed notice writes, \
                              a claimed worker's owner calls and a \
                              resident cycle's approved host-side actions \
                              only; '{tool}' is none of these"
@@ -391,11 +414,31 @@ impl BrokerDispatch for RunDispatch {
             )
             .map(|outcome| outcome.value);
         let action_key = if result.is_err() {
-            crate::application::resident::take_failed_resident_action_key()
+            crate::app::resident::take_failed_resident_action_key()
         } else {
-            crate::application::resident::clear_failed_resident_action_key();
+            crate::app::resident::clear_failed_resident_action_key();
             None
         };
         (result, action_key)
+    }
+}
+
+/// The action a resident cycle's brokered built-in runs on the tool host.
+fn brokered_resident_action(tool: &str, input: &Value) -> Option<OrbitBuiltinAction> {
+    match tool {
+        BROKERED_RESIDENT_SHIP_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Ship)),
+        BROKERED_RESIDENT_RAISE_TOOL => Some(OrbitBuiltinAction::Decision(DecisionVerb::Raise)),
+        BROKERED_RESIDENT_ANSWER_TOOL => Some(OrbitBuiltinAction::Decision(DecisionVerb::Answer)),
+        BROKERED_RESIDENT_LAND_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Land)),
+        BROKERED_RESIDENT_REFRESH_TOOL => Some(OrbitBuiltinAction::Workflow(WorkflowVerb::Refresh)),
+        BROKERED_RESIDENT_REPILOT_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Repilot)),
+        BROKERED_RESIDENT_REQUEUE_TOOL => Some(OrbitBuiltinAction::Task(TaskVerb::Requeue)),
+        BROKERED_RESIDENT_RESUME_DELIVERY_TOOL => {
+            Some(OrbitBuiltinAction::Task(TaskVerb::ResumeDelivery))
+        }
+        _ if is_brokered_resident_completion(tool, input) => {
+            Some(OrbitBuiltinAction::Task(TaskVerb::Update))
+        }
+        _ => None,
     }
 }

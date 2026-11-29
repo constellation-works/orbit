@@ -14,6 +14,11 @@ use sha2::{Digest, Sha256};
 
 use orbit_types::identity::lower_hex;
 
+use super::rendering::rewrite_rules_section;
+use crate::application::task::corpus_path;
+
+pub use super::rendering::set_rule_auto_in_markdown;
+
 const RULES_HEADING: &str = "## Rules";
 const REVIEW_WINDOW_DAYS: i64 = 90;
 pub(super) const OPERATOR_AUTO: &str = "operator";
@@ -216,33 +221,34 @@ pub fn match_auto_decision_rule(
     today: &str,
     digests: &[CorpusDigest],
 ) -> Option<CorpusDecisionRule> {
-    let candidates: Vec<(String, CorpusDecisionRule)> = documents
+    let candidates: Vec<(&str, CorpusDecisionRule)> = documents
         .iter()
         .flat_map(|document| {
-            let stem = document
-                .path
-                .strip_prefix("decisions/")
-                .and_then(|rest| rest.strip_suffix(".md"))
-                .unwrap_or("")
-                .to_string();
+            let slug = decision_document_slug(&document.path).unwrap_or("");
             citable_decision_rules(&document.markdown, today, digests)
                 .into_iter()
                 .filter(|rule| rule.auto && rule.auto_set_by.as_deref() == Some(OPERATOR_AUTO))
-                .map(move |rule| (stem.clone(), rule))
+                .map(move |rule| (slug, rule))
         })
         .collect();
-    let rule = if let Some((stem, rule_id)) = topic.split_once('/') {
-        if topic.matches('/').count() != 1 {
+    let rule = if let Some((slug, rule_id)) = topic.split_once('/') {
+        if rule_id.contains('/')
+            || documents
+                .iter()
+                .filter(|document| decision_document_slug(&document.path) == Some(slug))
+                .nth(1)
+                .is_some()
+        {
             return None;
         }
         candidates
             .into_iter()
-            .find_map(|(file, rule)| (file == stem && rule.id == rule_id).then_some(rule))
+            .find_map(|(file, rule)| (file == slug && rule.id == rule_id).then_some(rule))
     } else {
         // A bare topic is a rule id. It answers only when that id appears in
         // exactly one rule across every decision file, whatever its status or
         // auto flag, so a collision anywhere keeps the request open. A file
-        // stem is not a topic.
+        // slug is not a topic.
         let id_count = documents
             .iter()
             .flat_map(|document| parse_decision_rules(&document.markdown))
@@ -336,13 +342,17 @@ fn apply_answer(
     answer: &ConsolidationAnswer,
     digests: &[CorpusDigest],
 ) {
-    let Some((stem, rule_id)) = answer_target(rules_by_path, &answer.topic) else {
+    let Some((path, rule_id)) = answer_target(rules_by_path, &answer.topic) else {
         return;
     };
-    let path = format!("decisions/{stem}.md");
     let rules = rules_by_path.entry(path.clone()).or_default();
-    if !documents.contains_key(&path) {
-        documents.insert(path.clone(), new_topic_document(&stem));
+    if let Some(slug) = decision_document_slug(&path) {
+        documents.entry(path.clone()).or_insert_with(|| {
+            let first_seen = decision_document_stem(&path)
+                .and_then(corpus_path::numbered_corpus_stem)
+                .map(|_| answer.answered_on.as_str());
+            new_topic_document(slug, first_seen)
+        });
     }
     let citation = CorpusRuleCitation {
         task: answer.task_id.clone(),
@@ -493,46 +503,68 @@ fn review_by_from(answered_on: &str) -> String {
         .unwrap_or_else(|| answered_on.to_string())
 }
 
-/// The `(file stem, rule id)` an answer's topic names. A qualified topic names
-/// both. A bare topic names the one existing rule with that id, in whichever
-/// file holds it; with no such rule, or several, it keeps the new-file default
-/// of `topic/topic`.
+/// The `(document path, rule id)` an answer's topic names. A bare topic
+/// uses the document with the unique matching rule, otherwise `topic/topic`.
 fn answer_target(
     rules_by_path: &BTreeMap<String, Vec<CorpusDecisionRule>>,
     topic: &str,
 ) -> Option<(String, String)> {
-    let default = topic_file_and_rule(topic)?;
-    if topic.trim().contains('/') {
-        return Some(default);
+    let (slug, rule_id) = topic_file_and_rule(topic)?;
+    if !topic.contains('/') {
+        let mut holders = rules_by_path.iter().filter(|(path, rules)| {
+            decision_document_stem(path).is_some() && rules.iter().any(|rule| rule.id == rule_id)
+        });
+        if let (Some((path, _)), None) = (holders.next(), holders.next()) {
+            return Some((path.clone(), rule_id));
+        }
     }
-    let mut holders = rules_by_path.iter().filter_map(|(path, rules)| {
-        let holds = rules.iter().any(|rule| rule.id == default.1);
-        let stem = path
-            .strip_prefix("decisions/")
-            .and_then(|rest| rest.strip_suffix(".md"))?;
-        holds.then(|| stem.to_string())
-    });
-    match (holders.next(), holders.next()) {
-        (Some(stem), None) => Some((stem, default.1)),
-        _ => Some(default),
+    let path = match rules_by_path
+        .keys()
+        .find(|path| decision_document_slug(path) == Some(slug))
+    {
+        Some(path) => path.clone(),
+        None => new_topic_path(rules_by_path, slug)?,
+    };
+    Some((path, rule_id))
+}
+
+pub(super) fn decision_document_slug(path: &str) -> Option<&str> {
+    let stem = decision_document_stem(path)?;
+    Some(corpus_path::numbered_corpus_stem(stem).map_or(stem, |(_, slug)| slug))
+}
+
+fn decision_document_stem(path: &str) -> Option<&str> {
+    path.strip_prefix("decisions/")?.strip_suffix(".md")
+}
+
+fn new_topic_path(
+    rules_by_path: &BTreeMap<String, Vec<CorpusDecisionRule>>,
+    slug: &str,
+) -> Option<String> {
+    let last_number = rules_by_path
+        .keys()
+        .filter_map(|path| decision_document_stem(path))
+        .filter_map(corpus_path::numbered_corpus_stem)
+        .map(|(number, _)| number)
+        .max();
+    match last_number {
+        None => Some(format!("decisions/{slug}.md")),
+        Some(9999) => {
+            tracing::warn!(slug, "no corpus decision numbers remain for a new topic");
+            None
+        }
+        Some(number) => Some(format!("decisions/{:04}-{slug}.md", number + 1)),
     }
 }
 
-fn topic_file_and_rule(topic: &str) -> Option<(String, String)> {
+fn topic_file_and_rule(topic: &str) -> Option<(&str, String)> {
     let topic = topic.trim();
     if topic.is_empty() || topic.matches('/').count() > 1 {
         return None;
     }
-    let (stem, rule) = topic.split_once('/').unwrap_or((topic, topic));
-    (valid_slug(stem) && valid_slug(rule)).then(|| (stem.to_string(), rule.to_string()))
-}
-
-pub(super) fn valid_slug(value: &str) -> bool {
-    let mut chars = value.chars();
-    matches!(chars.next(), Some(first) if first.is_ascii_lowercase() || first.is_ascii_digit())
-        && value
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    let (slug, rule) = topic.split_once('/').unwrap_or((topic, topic));
+    (corpus_path::valid_corpus_slug(slug) && corpus_path::valid_corpus_slug(rule))
+        .then(|| (slug, rule.to_string()))
 }
 
 fn superseded_id(taken: &BTreeSet<String>, id: &str, date: &str) -> String {
@@ -584,7 +616,7 @@ pub fn parse_decision_rules(markdown: &str) -> Vec<CorpusDecisionRule> {
 fn parse_rule_yaml(body: &str) -> Option<CorpusDecisionRule> {
     let parsed: RuleYaml = serde_yaml::from_str(body).ok()?;
     let status = CorpusRuleStatus::parse(&parsed.status)?;
-    if !valid_slug(&parsed.id)
+    if !corpus_path::valid_corpus_slug(&parsed.id)
         || parsed.question.trim().is_empty()
         || parsed.answer.trim().is_empty()
     {
@@ -710,8 +742,8 @@ pub(super) fn fence_is_unclosed(section: &str, start: usize, end: usize) -> bool
         .unwrap_or(true)
 }
 
-fn new_topic_document(stem: &str) -> String {
-    let title = stem
+fn new_topic_document(slug: &str, first_seen: Option<&str>) -> String {
+    let title = slug
         .split('-')
         .map(|word| {
             let mut chars = word.chars();
@@ -722,10 +754,8 @@ fn new_topic_document(stem: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ");
+    let date = first_seen.map_or_else(String::new, |date| format!("first_seen: {date}\n"));
     format!(
-        "---\ntype: decision\napplies_to: [agent_implement]\nstatus: active\nlinks: []\n---\n\n# {title}\n\n## Scope\n\nCurated rules for this topic. Only a current rule may be cited. A rule answers a new request only when the operator has set auto on it and a human has merged that edit.\n\n## Entries\n\nRaw decision history is not a rule. Human answers land here only as citations on a rule under Rules.\n\n"
+        "---\ntype: decision\napplies_to: [agent_implement]\nstatus: active\nlinks: []\n{date}---\n\n# {title}\n\n## Scope\n\nCurated rules for this topic. Only a current rule may be cited. A rule answers a new request only when the operator has set auto on it and a human has merged that edit.\n\n## Entries\n\nRaw decision history is not a rule. Human answers land here only as citations on a rule under Rules.\n\n"
     )
 }
-
-use super::rendering::rewrite_rules_section;
-pub use super::rendering::set_rule_auto_in_markdown;

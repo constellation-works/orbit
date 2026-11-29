@@ -1,15 +1,16 @@
 //! The stateless scheduler tick shared by `orbit clock tick` and `orbit sweep`.
 
+use std::ffi::OsStr;
 use std::path::Path;
 
 use clap::Args;
 use orbit_cmd::registry_routines::{run_sweep, run_sweep_at};
-use orbit_core::{
-    OrbitError, OrbitRuntime,
-    application::routines::{
-        AutoTaskSweepReport, ExternalMergeSweepReport, RoutineSweepReport, SweepOptions,
-        SweepOutcome, clock_unit_drift_warning,
-    },
+use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
+use orbit_common::Env;
+use orbit_common::OrbitError;
+use orbit_core::app::routine::{
+    AutoTaskSweepReport, ExternalMergeSweepReport, RoutineSweepReport, SweepOptions, SweepOutcome,
+    clock_unit_drift_warning,
 };
 use orbit_types::workflow::automation::members::BatchMember;
 use serde_json::json;
@@ -19,12 +20,23 @@ use crate::command::{Block, CommandOut, Payload};
 #[derive(Args)]
 #[command(
     about = "Evaluate due routines and auto-tasks on this host",
-    after_help = "Loads routines and auto-task definitions from every registered, active owner\n\
-                  checkout on this host, and a replica's host-local worktree GC and store GC.\n\
-                  Due routines dispatch normal runs; due auto-tasks mint tasks in-process. The\n\
-                  OS clock invokes this pass, for example:\n  orbit clock tick --json\n\n\
-                  By default only noteworthy rows print. Use --verbose for every row.\n\n\
-                  Pass the global `--workspace <selector>` to evaluate only that workspace."
+    after_help = "Evaluates due routines and auto-tasks. By default only noteworthy rows \
+                  print. `--dry-run` dispatches nothing, but it still persists checkout \
+                  validation. Pass the global `--workspace` to evaluate one workspace.\n\n\
+                  Examples:\n  \
+                  orbit clock tick --json\n  \
+                  orbit clock tick --dry-run",
+    after_long_help = "Evaluates due routines and auto-tasks on this host. Due routines \
+                       dispatch normal runs; due auto-tasks mint tasks in-process. The OS \
+                       clock invokes this pass. By default only noteworthy rows print; \
+                       `--verbose` prints every row. `--dry-run` dispatches nothing, but it \
+                       still persists checkout validation and opens the scheduler store. Pass \
+                       the global `--workspace` to evaluate one workspace.\n\n\
+                       Which checkouts a tick loads: installed orbit-setup skill \
+                       `references/automation-scheduler.md`.\n\n\
+                       Examples:\n  \
+                       orbit clock tick --json\n  \
+                       orbit --workspace <name> clock tick --dry-run --verbose"
 )]
 pub struct ClockTickArgs {
     /// Report what would fire without dispatching or minting it. Still persists checkout validation and opens the scheduler store.
@@ -35,67 +47,12 @@ pub struct ClockTickArgs {
     pub verbose: bool,
 }
 
-fn report_is_noteworthy(action: &str) -> bool {
-    matches!(
-        action,
-        "fired" | "retry_fired" | "baselined" | "error" | "minted"
-    )
-}
-
-fn format_routine_report_line(report: &RoutineSweepReport) -> String {
-    let mut line = format!("{} ({}): {}", report.routine, report.source, report.action);
-    append_report_details(&mut line, &report.reason, &report.slot);
-    if let Some(run_id) = &report.run_id {
-        line.push_str(&format!(" — run {run_id}"));
-    }
-    if !report.batch.is_empty() {
-        line.push_str(&format!(" — batch [{}]", format_batch(&report.batch)));
-    }
-    line
-}
-
-/// `key (reason)` per batch member, in admission order.
-pub(crate) fn format_batch(batch: &[BatchMember]) -> String {
-    batch
-        .iter()
-        .map(|member| format!("{} ({})", member.key, member.reason))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn format_external_merge_settlement_line(report: &ExternalMergeSweepReport) -> String {
-    format!(
-        "{} ({}): settled — PR #{}",
-        report.task_id, report.source, report.pr_number
-    )
-}
-
-fn format_auto_task_report_line(report: &AutoTaskSweepReport) -> String {
-    let mut line = format!(
-        "{} ({}, auto-task): {}",
-        report.name, report.source, report.action
-    );
-    append_report_details(&mut line, &report.reason, &report.slot);
-    if let Some(task_id) = &report.task_id {
-        line.push_str(&format!(" — task {task_id}"));
-    }
-    line
-}
-
-fn append_report_details(line: &mut String, reason: &Option<String>, slot: &Option<String>) {
-    if let Some(reason) = reason {
-        line.push_str(&format!(" — {reason}"));
-    }
-    if let Some(slot) = slot {
-        line.push_str(&format!(" — slot {slot}"));
-    }
-}
-
 impl ClockTickArgs {
     pub fn execute_without_runtime(
         self,
         root_override: Option<&Path>,
         workspace_selector: Option<&str>,
+        env: &Env,
     ) -> CommandOut {
         let options = SweepOptions {
             dry_run: self.dry_run,
@@ -111,7 +68,7 @@ impl ClockTickArgs {
             eprintln!("{warning}");
         }
 
-        let outcome = run_sweep_for_selected_root(root_override, workspace_selector, options)?;
+        let outcome = run_sweep_for_selected_root(root_override, workspace_selector, options, env)?;
 
         if let Some(row) = &outcome.no_workspace_loaded {
             eprintln!("{row}");
@@ -202,18 +159,78 @@ impl ClockTickArgs {
     }
 }
 
+fn report_is_noteworthy(action: &str) -> bool {
+    matches!(
+        action,
+        "fired" | "retry_fired" | "baselined" | "error" | "minted"
+    )
+}
+
+fn format_routine_report_line(report: &RoutineSweepReport) -> String {
+    let mut line = format!("{} ({}): {}", report.routine, report.source, report.action);
+    append_report_details(&mut line, &report.reason, &report.slot);
+    if let Some(run_id) = &report.run_id {
+        line.push_str(&format!(" — run {run_id}"));
+    }
+    if !report.batch.is_empty() {
+        line.push_str(&format!(" — batch [{}]", format_batch(&report.batch)));
+    }
+    line
+}
+
+/// `key (reason)` per batch member, in admission order.
+pub(crate) fn format_batch(batch: &[BatchMember]) -> String {
+    batch
+        .iter()
+        .map(|member| format!("{} ({})", member.key, member.reason))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn format_external_merge_settlement_line(report: &ExternalMergeSweepReport) -> String {
+    format!(
+        "{} ({}): settled — PR #{}",
+        report.task_id, report.source, report.pr_number
+    )
+}
+
+fn format_auto_task_report_line(report: &AutoTaskSweepReport) -> String {
+    let mut line = format!(
+        "{} ({}, auto-task): {}",
+        report.name, report.source, report.action
+    );
+    append_report_details(&mut line, &report.reason, &report.slot);
+    if let Some(task_id) = &report.task_id {
+        line.push_str(&format!(" — task {task_id}"));
+    }
+    line
+}
+
+fn append_report_details(line: &mut String, reason: &Option<String>, slot: &Option<String>) {
+    if let Some(reason) = reason {
+        line.push_str(&format!(" — {reason}"));
+    }
+    if let Some(slot) = slot {
+        line.push_str(&format!(" — slot {slot}"));
+    }
+}
+
 fn run_sweep_for_selected_root(
     root_override: Option<&Path>,
     workspace_selector: Option<&str>,
     options: SweepOptions,
+    env: &Env,
 ) -> Result<SweepOutcome, OrbitError> {
-    let has_env_override = std::env::var("ORBIT_ROOT").is_ok_and(|root| !root.trim().is_empty());
+    let has_env_override = env
+        .orbit_root()
+        .and_then(OsStr::to_str)
+        .is_some_and(|root| !root.trim().is_empty());
     if root_override.is_none() && !has_env_override {
         return run_sweep(options, workspace_selector);
     }
 
     let cwd = std::env::current_dir().map_err(|error| OrbitError::Io(error.to_string()))?;
-    let roots = OrbitRuntime::resolve_roots_for_cwd(&cwd, root_override)?;
+    let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&cwd, root_override)?;
     run_sweep_at(&roots.global_root, options, workspace_selector)
 }
 

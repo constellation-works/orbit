@@ -28,7 +28,7 @@
 //! The review keys are resolved per layer by [`crate::operation`] rather than
 //! from the merged document, so their provenance is exact. Each document's
 //! deprecated spellings are translated to their replacement keys before the
-//! merge ([`crate::aliases`]), the workspace file against the global file
+//! merge ([`crate::alias`]), the workspace file against the global file
 //! beneath it, so the merge, the snapshot and `orbit config get` all see the
 //! translated value.
 
@@ -62,4 +62,3 @@ pub(crate) const WORKSPACE_REPLACE_ONLY_KEYS: &[&str] = &[
 
 /// The one key an environment variable can supply, below both files.
 const DEFAULT_CREW_KEY: &str = "workflow.default_crew";
-const DEFAULT_PROVIDER_ENV: &str = "CONSTELLATION_DEFAULT_PROVIDER";

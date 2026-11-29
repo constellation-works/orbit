@@ -1,0 +1,182 @@
+---
+type: design
+summary: "Spec (proposal): when no task pilot is enabled, automatic admission starts a backlog task that has no context files or no assessed complexity beside other work, and warns"
+last_validated: 2026-11-28
+title: Spec — Unprepared admission when the task pilot is off
+owner: claude
+status: Draft
+feature: automation-triggers
+tags: [automation-triggers, spec, pilot, admission, readiness]
+related_features: [automation-triggers, distributed-drain, user-interface]
+related_artifacts: [ORB-30077, ORB-15191, ORB-25084]
+last_updated: 2026-11-28
+---
+
+# Spec: Unprepared admission when the task pilot is off
+
+Status: proposal ([ORB-30077]). Nothing here is built, and no build task is filed until the
+operator approves this spec.
+
+When no task pilot is enabled for a workspace, automatic admission treats every backlog task
+as if the operator had waived its readiness gaps. A task with no `context_files` starts
+beside other work and holds no file lock, and a task with unassessed complexity starts with
+its configured or default crew. Every surface that reports the task or the drain says so. In
+every other pilot state, admission is unchanged.
+
+## Why This Exists
+
+A backlog task is *unprepared* when it has no `context_files` (and no `no-diff-expected`
+tag), or its complexity is `unassessed`. The task pilot is what prepares it. Admission today
+holds unprepared work whether or not a pilot exists
+([design §8](../2_design.md#8-proposed-yaml-examples),
+[distributed-drain §2](../../distributed-drain/2_design.md)):
+
+| Unprepared backlog task | Admission today, with no pilot that would prepare it |
+| --- | --- |
+| No `context_files`, drain with more than one slot | Starts only when no other leaf is in flight (`awaiting_exclusive_slot`). The first such task reserves the whole tree, so lower-ranked editing work stops filling slots, and the task holds the tree while it runs [ORB-15191]. |
+| Unassessed complexity, any slot count | Withheld until someone sets a complexity. |
+
+With the pilot routine disabled, nothing on the host will ever supply either value. A drain
+with several slots then runs unprepared work one task at a time, and never starts a task
+nobody sized. The only release is the operator adding the `readiness-waived` tag to each task
+([decision](../4_decisions.md#readiness-waived-is-an-operator-waiver-of-readiness-gaps))
+[ORB-25084]. The rule was written for a workspace whose pilot is on and late. It was not
+meant to make a workspace without a pilot serial.
+
+No host of ours runs with the pilot off, so this cost is read from
+`crates/orbit-core/src/unit/admission/unknown_footprint.rs` and
+`crates/orbit-types/src/task/readiness.rs`, not measured.
+
+## 1. When the pilot is off
+
+The pilot is **off** for a checkout when its routine definitions declare no enabled routine
+whose state trigger is `preparation_eligible`, whatever machine owns it. `enabled` is the
+definition's versioned field, which only an operator changes (`orbit routine disable`,
+audited). A new workspace seeds the routine enabled, so the pilot is off only after an
+operator turned it off or removed it.
+
+These states are **not** off, and admission in them does not change:
+
+| State | Admission of a backlog task with no `context_files`, more than one slot |
+| --- | --- |
+| A pilot this host owns would still prepare the task | Waits as `awaiting_footprint`, bounded as today. |
+| The bounded wait elapsed: the routine is paused on this host, its breaker is open, its runs fail or the clock is stopped | Runs only alone (`awaiting_exclusive_slot`). |
+| A pilot assessed the task and left it without selectors | Runs only alone. |
+| A pilot is enabled and its eligibility excludes the task (`no-pilot`, a tag, type or status filter) | Runs only alone. |
+| A pilot is enabled and another machine owns it | Runs only alone. |
+
+A pause is host-local and is how an operator stops the pilot for a while. It must not remove
+the collision guard, so only the versioned `enabled: false` counts.
+
+The state is read once per admission pass from the checkout the drain runs in, by the same
+read that loads the pilots today
+(`crates/orbit-core/src/app/automation/preparation.rs`, `FootprintPilots::load`).
+Nothing is stored on a task. Enabling the routine again applies the present rule from the
+next pass: unprepared backlog tasks wait for the pilot, and a leaf that was admitted without
+a lock holds the tree until it ends.
+
+## 2. Admission while the pilot is off
+
+While the pilot is off, a backlog task is admitted as a task tagged `readiness-waived` is
+admitted today, with no tag written:
+
+- **No `context_files`.** The task waits for no pilot and no exclusive slot, reserves
+  nothing, and does not hold the tree while it runs. It holds no file lock. In its wave it
+  counts as editing work: it defers to a task that holds or reserves the tree. Other work
+  may run beside it and may edit the same files. Conflicts are handled at landing by rebase
+  and conflict repair, as for any undeclared edit.
+- **Unassessed complexity.** The task is admitted at any slot count, and its crew resolves
+  from the task's configured crew or the workspace default.
+- **Declared selectors.** A task that declares `context_files` keeps its file locks. Only its
+  complexity gate is lifted.
+
+Unchanged while the pilot is off:
+
+- The proposed stage. A drain started with `--approve-proposed` pilots the proposals it
+  selects itself and approves on that assessment, with or without the routine. A proposal
+  that assessment leaves without selectors or complexity stays `proposed`.
+- Host OS, `requires_labels`, the browser kit, a human-crew assignment, dependencies, real
+  lock holders, pilot holds on an existing receipt, schedules and `no-drain`. None is a
+  readiness gap.
+- `no-diff-expected` work, a single-slot drain's footprint handling, an explicit
+  `orbit run ship <id>` and owner pull admission, none of which applies the footprint rule.
+
+One rule decides it for every reader. The drain, the backlog forecast, the readiness readout
+and the task write warning all ask whether a task's readiness is waived and by what: the
+operator's tag, or the pilot being off. `readiness_gaps` in `orbit-types` takes the pilot
+state as an input, because it holds no runtime. No caller derives the state a second way.
+
+## 3. The warning
+
+The warning is the readiness gap itself, so every surface that reads readiness shows the
+same words. A waived gap gains `waived_by`: `operator` for the tag, `pilot_off` for this
+rule.
+
+| Gap, backlog stage, pilot off | Severity | Message |
+| --- | --- | --- |
+| `missing_context_files` | advisory, `waived: true`, `waived_by: pilot_off` | No context files and no task pilot enabled: it holds no file lock, so a drain runs it beside work it can conflict with. |
+| `unassessed_complexity` | advisory, `waived: true`, `waived_by: pilot_off` | Complexity unassessed and no task pilot enabled: a drain admits it with its configured or default crew. |
+
+The fix line is unchanged: add context files or set a complexity, or enable the task pilot.
+
+Where it appears:
+
+1. **The task.** `orbit task show`, the task write tools' readiness enrichment and the
+   dashboard Readiness card show the gaps above. Readiness labels the waiver "task pilot
+   off" and offers no **Waive readiness** button, because nothing is left to waive.
+2. **The write.** A task write that leaves a task in `backlog` with no footprint returns the
+   `missing_context_files` message and fix as its warning, as it does today with the
+   run-alone wording.
+3. **The drain.** `orbit run readiness`, `GET /api/workflows/auto/readiness` and the Drain
+   card report `pilot: off` and the unprepared backlog tasks it would admit. A drain with
+   more than one slot prints one line at start: "Task pilot is off: backlog tasks with no
+   context files run beside other work without file locks."
+4. **The switch.** `orbit routine disable` on the last enabled preparation routine prints
+   what changes for admission, and `orbit routine enable` prints that the footprint and
+   complexity rules apply again.
+5. **The record.** When a drain admits a task under this rule, the task history gains one
+   `admitted_unprepared` entry with the drain run id and the gaps that were waived. After a
+   landing conflict, this entry shows that the task ran without a lock.
+
+## 4. Implementation slices
+
+Two slices. The second depends on the first.
+
+1. **The rule.** The pilot-off read, the pilot state as an input to `readiness_gaps`, the
+   footprint rule and the complexity gate reading the one waiver predicate, the backlog
+   forecast, the two gap messages with `waived_by`, the task write warning and the
+   `admitted_unprepared` history entry. The same change updates
+   [workflow configuration](../../../config/03-workflow.md),
+   [Declared footprints](../../../principles/04-declared-footprints.md),
+   [Pilot before promote](../../../principles/06-pilot-before-promote.md), this feature's design
+   and the distributed-drain design.
+2. **The surfaces.** The drain readiness readout and its start line, the `orbit routine`
+   notices, and the dashboard Readiness and Drain cards.
+
+## 5. Concerns & Honest Limitations
+
+- **Collisions return.** The run-alone rule followed 2026-10-10, when three backlog tasks
+  with no selectors were admitted together, edited one stylesheet, and two runs were
+  cancelled. With the pilot off that can happen again. A warning explains it afterwards and
+  does not prevent it. The cost is a rebase and conflict repair at landing, or a wasted run.
+- **Disabling the pilot now changes two things.** An operator who disables the routine to
+  save provider runs also loses the run-alone guard. A workspace that wants both the pilot
+  off and no unlocked parallel work runs a single-slot drain or files tasks with selectors.
+  There is no setting that keeps the guard with the pilot off.
+- **A narrowed pilot is not off.** A routine whose eligibility excludes some tasks leaves
+  those tasks under the present rule, and the operator's `readiness-waived` tag is still
+  the release for them.
+- **Each checkout reads its own definitions.** Routine definitions are per checkout and not
+  synced, so two checkouts of one workspace can disagree about whether the pilot is off.
+- **The cost is not measured.** No host here runs with the pilot off. Slice 1 lands the
+  `admitted_unprepared` entry so the first workspace that does can count unlocked
+  admissions against landing conflicts.
+
+## Task References
+
+- [ORB-30077] — wrote this proposal.
+- [ORB-15191] — made a multi-slot drain wait for the task pilot and then run a task with no
+  footprint only alone.
+- [ORB-25084] — added the operator's `readiness-waived` waiver of backlog readiness gaps.
+
+> Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

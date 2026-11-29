@@ -1,4 +1,4 @@
-//! Domain contracts for this Orbit types module.
+//! Stable identity contracts (`OrbitId`, `ActorIdentity`, machine/workspace/agent/human crew identifiers); imports `task` and `workflow` within `orbit-types` only (I/O-free).
 
 mod actor;
 mod agent_family;
@@ -37,9 +37,9 @@ pub use human_crew::{
 };
 pub use id::OrbitId;
 pub use machine::{
-    LEGACY_TASK_PREFIX, MACHINE_ID_PREFIX, REGISTRY_IDENTIFIER_MAX_BYTES, validate_machine_id,
-    validate_machine_name, validate_new_task_prefix, validate_registry_identifier,
-    validate_stored_task_prefix,
+    AcknowledgedHost, HostOffline, LEGACY_TASK_PREFIX, MACHINE_ID_PREFIX,
+    REGISTRY_IDENTIFIER_MAX_BYTES, validate_machine_id, validate_machine_name,
+    validate_new_task_prefix, validate_registry_identifier, validate_stored_task_prefix,
 };
 pub use workspace::{
     WORKSPACE_ID_PREFIX, canonicalize_workspace_id, validate_workspace_id,

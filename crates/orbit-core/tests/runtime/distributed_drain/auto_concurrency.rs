@@ -14,12 +14,14 @@
 
 use super::*;
 use chrono::{Duration as ChronoDuration, DurationRound};
+use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::host_resource::accuracy::AccuracySelection;
 use orbit_core::runtime::host_resource::forecast::{AdmissionReservationRequest, ForecastDecision};
 use orbit_core::runtime::host_resource::profile::ProfileLookup;
-use orbit_store::contracts::{
-    AdmissionForecastRecord, AdmissionLoadQuery, AdmissionLoadStoreBackend, AdmissionReservation,
-    HostResourceMinute, ResourceUsageStoreBackend, RunResourceMinute,
+use orbit_engine::Dispatch;
+use orbit_engine::HostEnvironment;
+use orbit_store::contract::{
+    AdmissionForecastRecord, AdmissionReservation, HostResourceMinute, RunResourceMinute,
 };
 use orbit_types::workflow::{DrainPassOutcome, JobRun, PullAdmissionFit};
 
@@ -93,26 +95,28 @@ fn finished_delivery_of(
         steps: Vec::new(),
     };
     store
-        .upsert_job_run_for_workspace(&workspace, &run, None)
+        .write(|tx| tx.job_run().put(&workspace, &run, None))
         .unwrap();
     for minute in 0..31 {
         store
-            .record_run_resource_minute(&RunResourceMinute {
-                workspace_id: workspace.clone(),
-                run_id: run.run_id.clone(),
-                minute_index: minute,
-                minute_started_at: admitted + ChronoDuration::minutes(i64::from(minute)),
-                task_id: task.into(),
-                work_class: work_class.into(),
-                complexity: (!work_class.starts_with("auto-task:")).then(|| "low".into()),
-                resumed: false,
-                delivery_admitted_at: Some(admitted),
-                cpu_cores: cores,
-                cpu_accounting: Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.into()),
-                memory_bytes: bytes,
-                samples: 12,
-                crew_model: None,
-                orbit_version: None,
+            .write(|tx| {
+                tx.resource_usage().put_run_minute(&RunResourceMinute {
+                    workspace_id: workspace.clone(),
+                    run_id: run.run_id.clone(),
+                    minute_index: minute,
+                    minute_started_at: admitted + ChronoDuration::minutes(i64::from(minute)),
+                    task_id: task.into(),
+                    work_class: work_class.into(),
+                    complexity: (!work_class.starts_with("auto-task:")).then(|| "low".into()),
+                    resumed: false,
+                    delivery_admitted_at: Some(admitted),
+                    cpu_cores: cores,
+                    cpu_accounting: Some(orbit_store::contract::CPU_ACCOUNTING_LINUX.into()),
+                    memory_bytes: bytes,
+                    samples: 12,
+                    crew_model: None,
+                    orbit_version: None,
+                })
             })
             .unwrap();
     }
@@ -122,8 +126,8 @@ fn finished_delivery_of(
 /// minutes ago and still running: past its borrowed 31-minute profile,
 /// with nothing measured, it adds no load, but the forecast is not idle.
 /// Returns the store that ends it.
-fn neighbour_delivery(follower: &OrbitRuntime) -> (Arc<dyn JobRunStoreBackend>, String) {
-    let jobs = orbit_store::compose::workspace_job_run_store(
+fn neighbour_delivery(follower: &OrbitRuntime) -> (Arc<JobRuns>, String) {
+    let jobs = orbit_core::runtime::JobRuns::shared(
         follower.sqlite_store().unwrap(),
         "ws-neighbour".to_string(),
     );
@@ -179,24 +183,15 @@ fn admission_fit(pair: &Pair, drain: &str) -> Option<PullAdmissionFit> {
 /// Every reservation on the follower's host, superseded or not.
 fn reservations(follower: &OrbitRuntime) -> Vec<AdmissionReservation> {
     let now = Utc::now();
-    let mut seen = Vec::new();
     follower
         .sqlite_store()
         .unwrap()
-        .admit_under_host_lock(
-            &AdmissionLoadQuery {
-                now,
-                delivery_jobs: &[],
-                reservations_expire_before: now - ChronoDuration::minutes(5),
-                resource_minutes_since: None,
-            },
-            &mut |load| {
-                seen = load.reservations.clone();
-                Ok(Vec::new())
-            },
-        )
-        .unwrap();
-    seen
+        .write(|tx| {
+            let repo = tx.admission_load();
+            repo.delete_expired_reservations(now - ChronoDuration::minutes(5))?;
+            repo.reservations()
+        })
+        .unwrap()
 }
 
 /// Forecast records on the follower, in request order.
@@ -204,7 +199,10 @@ fn forecasts(pair: &Pair) -> Vec<AdmissionForecastRecord> {
     pair.follower
         .sqlite_store()
         .unwrap()
-        .admission_forecasts(Utc::now() - ChronoDuration::hours(1))
+        .read()
+        .unwrap()
+        .resource_usage()
+        .forecasts(Utc::now() - ChronoDuration::hours(1))
         .unwrap()
 }
 
@@ -458,7 +456,8 @@ fn shadow_and_off_followers_request_without_a_list() {
                     .all(|point| point.memory_bytes == expected),
                 "{records:?}"
             );
-            let report = pair.follower.forecast_accuracy().unwrap();
+            let report =
+                orbit_core::unit::workspace_auto::forecast_accuracy(&pair.follower).unwrap();
             let counts = &report.drains[0];
             assert_eq!(
                 (
@@ -548,7 +547,7 @@ fn another_workspace(pair: &Pair, proc_root: &Path) -> Pair {
     .with_coordination_write_owner(Some(OWNER.into()))
     .with_drain_owner_transport(pair.wire.clone())
     .with_host_load_proc_root(proc_root.to_path_buf());
-    let jobs = orbit_store::compose::workspace_job_run_store(
+    let jobs = orbit_core::runtime::JobRuns::shared(
         follower.sqlite_store().unwrap(),
         follower.workspace_id().unwrap(),
     );
@@ -727,8 +726,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     !counters.held_by_reason.contains_key("admissions_stopped"),
                     "{counters:?}"
                 );
-                let shown = pair
-                    .follower
+                let shown = orbit_core::test_support::EngineHost::new(&pair.follower)
                     .run_tool_with_context(
                         "orbit.workflow.run.show",
                         json!({"id": drain}),
@@ -747,18 +745,17 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                         .is_some_and(|reason| reason.starts_with("forecast_no_headroom:")),
                     "{shown}"
                 );
-                let report = pair
-                    .follower
-                    .forecast_accuracy_selected(
-                        AccuracySelection {
-                            since: Utc::now() - ChronoDuration::minutes(1),
-                            last: None,
-                            drain: Some(drain.clone()),
-                            mode: None,
-                        },
-                        Utc::now(),
-                    )
-                    .unwrap();
+                let report = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
+                    &pair.follower,
+                    AccuracySelection {
+                        since: Utc::now() - ChronoDuration::minutes(1),
+                        last: None,
+                        drain: Some(drain.clone()),
+                        mode: None,
+                    },
+                    Utc::now(),
+                )
+                .unwrap();
                 let workspace = pair.follower.workspace_id().unwrap();
                 let limiter = report
                     .limiters
@@ -771,16 +768,11 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 pair.follower
                     .sqlite_store()
                     .unwrap()
-                    .admit_under_host_lock_replacing(
-                        &AdmissionLoadQuery {
-                            now,
-                            delivery_jobs: &[],
-                            reservations_expire_before: now - ChronoDuration::minutes(5),
-                            resource_minutes_since: None,
-                        },
-                        &[("ws-local", "local-after-expiry")],
-                        &mut |_| Ok(vec![]),
-                    )
+                    .write(|tx| {
+                        let repo = tx.admission_load();
+                        repo.delete_expired_reservations(now - ChronoDuration::minutes(5))?;
+                        repo.delete_task_reservations("ws-local", "local-after-expiry")
+                    })
                     .unwrap();
                 let follower = pair.follower.clone();
                 *pair.wire.before_pull.lock().unwrap() = Some(Box::new(move || {
@@ -881,7 +873,9 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 pull: None,
             };
             let store = pair.follower.sqlite_store().unwrap();
-            store.record_admission_forecast(&record).unwrap();
+            store
+                .write(|tx| tx.resource_usage().put_forecast(&record))
+                .unwrap();
 
             let minute_at = record
                 .forecast_at
@@ -925,49 +919,54 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                 ),
             ] {
                 store
-                    .record_run_resource_minute(&RunResourceMinute {
-                        workspace_id: workspace.clone(),
-                        run_id: run_id.clone(),
-                        minute_index: 0,
-                        minute_started_at: minute_at,
-                        task_id: task_id.to_string(),
-                        work_class: "change".into(),
-                        complexity: Some("low".into()),
-                        resumed: false,
-                        delivery_admitted_at: Some(delivery_admitted_at),
-                        cpu_cores,
-                        cpu_accounting: Some(orbit_store::contracts::CPU_ACCOUNTING_LINUX.into()),
-                        memory_bytes,
-                        samples: 12,
-                        crew_model: None,
-                        orbit_version: None,
+                    .write(|tx| {
+                        tx.resource_usage().put_run_minute(&RunResourceMinute {
+                            workspace_id: workspace.clone(),
+                            run_id: run_id.clone(),
+                            minute_index: 0,
+                            minute_started_at: minute_at,
+                            task_id: task_id.to_string(),
+                            work_class: "change".into(),
+                            complexity: Some("low".into()),
+                            resumed: false,
+                            delivery_admitted_at: Some(delivery_admitted_at),
+                            cpu_cores,
+                            cpu_accounting: Some(
+                                orbit_store::contract::CPU_ACCOUNTING_LINUX.into(),
+                            ),
+                            memory_bytes,
+                            samples: 12,
+                            crew_model: None,
+                            orbit_version: None,
+                        })
                     })
                     .unwrap();
             }
             store
-                .offer_host_resource_minute(&HostResourceMinute {
-                    minute_at,
-                    cpu_cores: 5.0,
-                    cpu_count: 15,
-                    memory_bytes: 5 * GIB,
-                    memory_total_bytes: 32 * GIB,
-                    samples: 12,
-                    recorded_by_run_id: Some(leaf),
+                .write(|tx| {
+                    tx.resource_usage().put_host_minute(&HostResourceMinute {
+                        minute_at,
+                        cpu_cores: 5.0,
+                        cpu_count: 15,
+                        memory_bytes: 5 * GIB,
+                        memory_total_bytes: 32 * GIB,
+                        samples: 12,
+                        recorded_by_run_id: Some(leaf),
+                    })
                 })
                 .unwrap();
 
-            let report = pair
-                .follower
-                .forecast_accuracy_selected(
-                    AccuracySelection {
-                        since: record.forecast_at - ChronoDuration::minutes(1),
-                        last: None,
-                        drain: Some(record.run_id.clone()),
-                        mode: Some("enforce".into()),
-                    },
-                    minute_at + ChronoDuration::minutes(1),
-                )
-                .unwrap();
+            let report = orbit_core::unit::workspace_auto::forecast_accuracy_selected(
+                &pair.follower,
+                AccuracySelection {
+                    since: record.forecast_at - ChronoDuration::minutes(1),
+                    last: None,
+                    drain: Some(record.run_id.clone()),
+                    mode: Some("enforce".into()),
+                },
+                minute_at + ChronoDuration::minutes(1),
+            )
+            .unwrap();
             let [pair] = report.pairs.as_slice() else {
                 panic!("expected the mature +5 minute pair: {report:#?}");
             };
@@ -1015,7 +1014,8 @@ fn pending_pull_capacity_is_released_when_no_claim_will_execute() {
                 }
                 Ok(())
             }));
-            let result = pair.follower.run_deterministic("pull_refill", &json!({}), &json!({
+            let result = orbit_core::test_support::EngineHost::new(&pair.follower)
+                .run_deterministic("pull_refill", &json!({}), &json!({
             "run_id": drain, "destination": pair.destination, "window_expired": false, "max_active_leaf_runs": 1,
         }), ToolContext::default());
             if outcome == "refusal" {
@@ -1102,13 +1102,15 @@ fn an_operator_stop_during_pull_reconciliation_is_counted_as_stopped() {
                     .unwrap();
             } else {
                 operator
-                    .stop_workspace_auto_admissions(orbit_core::DrainAdmissionsStopRequest {
-                        actor: "operator",
-                        source: "run_auto_stop",
-                        reason: None,
-                        claim_token: None,
-                        force: false,
-                    })
+                    .stop_workspace_auto_admissions(
+                        orbit_core::application::job::DrainAdmissionsStopRequest {
+                            actor: "operator",
+                            source: "run_auto_stop",
+                            reason: None,
+                            claim_token: None,
+                            force: false,
+                        },
+                    )
                     .unwrap();
             }
         }));

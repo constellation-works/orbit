@@ -6,26 +6,23 @@
 //! Notice polling and the SSE event stream share their handlers too
 //! ([`super::lease_notices`]), so both servers frame the same pages the same way.
 
-use crate::api::helpers;
-use std::sync::Arc;
-
 use axum::Router;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use orbit_auth::scope::LeaseTokenScope;
-use orbit_common::governance::authorization::DASHBOARD_LEASE_WRITE;
 use orbit_common::protocol::tool_input::optional_string_alias;
-use orbit_core::OrbitRuntime;
-use orbit_core::runtime::task::locks::lease;
+use orbit_core::Core;
+use orbit_core::app::lease::{self, Command, Outcome};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use super::lease_notices;
-use super::routines::{authorization_denied, authorized_caller};
 use super::{OptionalJson, bad_request, map_runtime_error};
+use crate::api::helpers;
 use crate::state::DashboardState;
 
 /// Caller attribution and workspace selection for a lease operation.
@@ -124,6 +121,102 @@ pub trait LeaseBackend: Send + Sync + 'static {
     ) -> Result<LeaseNoticePages, Box<Response>>;
 }
 
+/// The dashboard's runtime adapter; the listener supplies its own backend.
+pub(super) struct RuntimeLeaseBackend {
+    pub(super) state: DashboardState,
+}
+
+impl RuntimeLeaseBackend {
+    pub(super) fn lease_core(&self, caller: &LeaseCaller) -> Result<Arc<Core>, Box<Response>> {
+        let pinned = self.state.pin();
+        let workspace = caller
+            .workspace
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| pinned.default_workspace())
+            .ok_or_else(|| {
+                Box::new(bad_request(
+                    "no workspace selected and no default is configured; pass ?workspace=<id>"
+                        .to_string(),
+                ))
+            })?;
+        pinned
+            .core_for(workspace)
+            .map_err(|error| Box::new(error.into_response()))
+    }
+}
+
+impl RuntimeLeaseBackend {
+    /// Run one lease write. The session is refused before the selected
+    /// workspace is opened, so a caller without the grant learns nothing
+    /// about which workspaces exist.
+    fn write(&self, caller: &LeaseCaller, command: Command) -> LeaseBackendResult {
+        lease::admit(self.state.session(), &command)
+            .map_err(|error| Box::new(map_runtime_error(error)))?;
+        let core = self.lease_core(caller)?;
+        lease::exec(&core, command)
+            .and_then(Outcome::into_value)
+            .map_err(|error| Box::new(map_runtime_error(error)))
+    }
+}
+
+impl LeaseBackend for RuntimeLeaseBackend {
+    fn request(&self, caller: &LeaseCaller, mut input: Value) -> LeaseBackendResult {
+        if let Some(principal) = &caller.principal {
+            input["principal"] = json!(principal);
+        }
+        self.write(caller, Command::Request(input))
+    }
+
+    fn renew(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
+        self.write(caller, Command::Renew(input))
+    }
+
+    fn expand(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
+        self.write(caller, Command::Expand(input))
+    }
+
+    fn release(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
+        self.write(caller, Command::Release(input))
+    }
+
+    fn show(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
+        let core = self.lease_core(caller)?;
+        lease::exec(&core, Command::Show(input))
+            .and_then(Outcome::into_value)
+            .map_err(|error| Box::new(map_runtime_error(error)))
+    }
+
+    fn list(&self, caller: &LeaseCaller) -> LeaseBackendResult {
+        let core = self.lease_core(caller)?;
+        lease::exec(&core, Command::List)
+            .and_then(Outcome::into_value)
+            .map_err(|error| Box::new(map_runtime_error(error)))
+    }
+
+    fn check(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
+        let core = self.lease_core(caller)?;
+        lease::exec(&core, Command::Check(input))
+            .and_then(Outcome::into_value)
+            .map_err(|error| Box::new(map_runtime_error(error)))
+    }
+
+    fn notices(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
+        let core = self.lease_core(caller)?;
+        lease::exec(&core, Command::Notices(input))
+            .and_then(Outcome::into_value)
+            .map_err(|error| Box::new(map_runtime_error(error)))
+    }
+
+    fn notice_stream(
+        &self,
+        caller: &LeaseCaller,
+        input: Value,
+    ) -> Result<LeaseNoticePages, Box<Response>> {
+        lease_notices::open_runtime_notice_stream(self, caller, input)
+    }
+}
+
 /// Build only the `/leases` routes over a caller-supplied backend.
 ///
 /// Nest this router under `/api`. It contains the lease operations, notice
@@ -141,92 +234,6 @@ pub fn lease_router(backend: impl LeaseBackend) -> Router {
         .route("/leases/{id}/renew", post(renew_lease))
         .route("/leases/{id}/expand", post(expand_lease))
         .with_state(backend)
-}
-
-/// The dashboard's runtime adapter; the listener supplies its own backend.
-pub(super) struct RuntimeLeaseBackend {
-    pub(super) state: DashboardState,
-}
-
-impl RuntimeLeaseBackend {
-    pub(super) fn lease_runtime(
-        &self,
-        caller: &LeaseCaller,
-        write: bool,
-    ) -> Result<Arc<OrbitRuntime>, Box<Response>> {
-        if write {
-            authorized_caller(&DASHBOARD_LEASE_WRITE, self.state.operator_session())
-                .map_err(|denial| Box::new(authorization_denied(denial)))?;
-        }
-        let pinned = self.state.pin();
-        let workspace = caller
-            .workspace
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .or_else(|| pinned.default_workspace())
-            .ok_or_else(|| {
-                Box::new(bad_request(
-                    "no workspace selected and no default is configured; pass ?workspace=<id>"
-                        .to_string(),
-                ))
-            })?;
-        pinned
-            .runtime_for(workspace)
-            .map_err(|error| Box::new(error.into_response()))
-    }
-}
-
-impl LeaseBackend for RuntimeLeaseBackend {
-    fn request(&self, caller: &LeaseCaller, mut input: Value) -> LeaseBackendResult {
-        let runtime = self.lease_runtime(caller, true)?;
-        if let Some(principal) = &caller.principal {
-            input["principal"] = json!(principal);
-        }
-        lease::request(&runtime, input, None, None).map_err(|e| Box::new(map_runtime_error(e)))
-    }
-
-    fn renew(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
-        let runtime = self.lease_runtime(caller, true)?;
-        lease::renew(&runtime, input).map_err(|e| Box::new(map_runtime_error(e)))
-    }
-
-    fn expand(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
-        let runtime = self.lease_runtime(caller, true)?;
-        lease::expand(&runtime, input, None, None).map_err(|e| Box::new(map_runtime_error(e)))
-    }
-
-    fn release(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
-        let runtime = self.lease_runtime(caller, true)?;
-        lease::release(&runtime, input, None, None).map_err(|e| Box::new(map_runtime_error(e)))
-    }
-
-    fn show(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
-        let runtime = self.lease_runtime(caller, false)?;
-        lease::show(&runtime, input).map_err(|e| Box::new(map_runtime_error(e)))
-    }
-
-    fn list(&self, caller: &LeaseCaller) -> LeaseBackendResult {
-        let runtime = self.lease_runtime(caller, false)?;
-        lease::list(&runtime).map_err(|e| Box::new(map_runtime_error(e)))
-    }
-
-    fn check(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
-        let runtime = self.lease_runtime(caller, false)?;
-        lease::check(&runtime, input).map_err(|e| Box::new(map_runtime_error(e)))
-    }
-
-    fn notices(&self, caller: &LeaseCaller, input: Value) -> LeaseBackendResult {
-        let runtime = self.lease_runtime(caller, false)?;
-        lease::notices(&runtime, input).map_err(|e| Box::new(map_runtime_error(e)))
-    }
-
-    fn notice_stream(
-        &self,
-        caller: &LeaseCaller,
-        input: Value,
-    ) -> Result<LeaseNoticePages, Box<Response>> {
-        lease_notices::open_runtime_notice_stream(self, caller, input)
-    }
 }
 
 pub(super) fn lease_call_input(

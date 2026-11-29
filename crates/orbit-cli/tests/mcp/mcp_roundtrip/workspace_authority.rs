@@ -38,12 +38,15 @@ impl TwoAuthorities {
         let current = orbit_core::composition::compiled_compatibility()
             .workspace_layout
             .version;
+        let authority_a = protected.home.join(".orbit");
+        let authority_b = foreign.home.join(".orbit");
+        let workspace_root = protected.work.join(".orbit");
         let fixture = Self {
-            authority_a: protected.home.join(".orbit"),
-            authority_b: foreign.home.join(".orbit"),
-            workspace_root: protected.work.join(".orbit"),
             protected,
             foreign,
+            authority_a,
+            authority_b,
+            workspace_root,
             current,
             old_layout: current - 1,
         };
@@ -205,7 +208,7 @@ fn assert_refused_with(output: &std::process::Output, needle: &str) {
 
 /// Whether some participant of `authority` is live: an update cannot take it.
 fn has_live_participant(authority: &Path) -> bool {
-    GenerationUpdate::acquire(authority).is_err()
+    GenerationUpdate::acquire(&orbit_common::Env::capture(), authority).is_err()
 }
 
 /// [ORB-20272] Neither the workspace data directory as an explicit `--root`

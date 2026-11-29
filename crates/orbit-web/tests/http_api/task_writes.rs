@@ -2,13 +2,13 @@
 //! warnings, as the CLI and the task tools do. Warnings are identified by the
 //! record they name, never by their wording.
 
-use orbit_core::JobRunState;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
+use orbit_core::test_support::fixture_store;
 use orbit_types::task::TaskStatus;
+use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
 
 use super::support::Server;
-
 use super::support::{Fixture, isolated, json_ok};
 
 const WORKSPACE: &str = "?workspace=ws_http_fixture";
@@ -479,7 +479,110 @@ fn dashboard_approval_refuses_while_a_local_run_owns_the_task() {
     );
 }
 
-fn own_pending(fixture: &Fixture, task_id: &str) -> orbit_core::JobRun {
+#[test]
+fn dashboard_approval_preserves_open_revision_decisions() {
+    isolated(
+        "task_writes::dashboard_approval_preserves_open_revision_decisions",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+            use orbit_types::task::{
+                DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+            };
+            let fixture = Fixture::new();
+            let proposed = seed(&fixture, "Decision on proposal", TaskStatus::Proposed);
+            let review = seed(&fixture, "Decision on review", TaskStatus::Backlog);
+            for status in [TaskStatus::InProgress, TaskStatus::Review] {
+                fixture
+                    .runtime
+                    .update_task_as_human(
+                        &review,
+                        TaskUpdateParams {
+                            status: Some(status),
+                            execution_summary: Some("Delivered for review.".into()),
+                            ..Default::default()
+                        },
+                        "dashboard-fixture".into(),
+                    )
+                    .expect("move review fixture");
+            }
+            let server = fixture.server(true);
+            for id in [&proposed, &review] {
+                let task = fixture.runtime.get_task(id).expect("task");
+                let request = DecisionRequest::new(
+                    id.clone(),
+                    DecisionGate::AgentRequest,
+                    vec![
+                        DecisionAnswer {
+                            id: "approve".into(),
+                            label: "Approve".into(),
+                            consequence: "Accept".into(),
+                            option: None,
+                            risk_tier: Default::default(),
+                        },
+                        DecisionAnswer {
+                            id: "reject".into(),
+                            label: "Reject".into(),
+                            consequence: "Decline".into(),
+                            option: None,
+                            risk_tier: Default::default(),
+                        },
+                    ],
+                    DecisionBinding::for_task(&task, None),
+                    "agent_request".into(),
+                    chrono::Utc::now(),
+                );
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                    .apply_task_automation_update(
+                        id,
+                        TaskAutomationUpdate {
+                            append_history: vec![request.history_entry("system")],
+                            ..Default::default()
+                        },
+                    )
+                    .expect("record decision");
+                let path = format!("/api/tasks/{id}{WORKSPACE}");
+                let before = json_ok(server.get(&path));
+                assert_eq!(
+                    before["open_decisions"][0]["binding"]["kind"],
+                    "task_revision"
+                );
+                let listed = json_ok(server.get(&format!("/api/tasks{WORKSPACE}")));
+                let row = listed["items"]
+                    .as_array()
+                    .expect("items")
+                    .iter()
+                    .find(|row| row["id"] == *id)
+                    .expect("task row");
+                assert_eq!(row["open_decisions"][0]["id"], request.id);
+                let refused = server.send(
+                    "POST",
+                    &format!("/api/tasks/{id}/approve{WORKSPACE}"),
+                    json!({"comment":"must not persist"}),
+                );
+                assert!(!refused.status().is_success());
+                let body: Value = refused.json().expect("refusal");
+                let error = body["error"].as_str().expect("error");
+                assert!(
+                    error.contains(&request.id) && error.to_lowercase().contains("answer"),
+                    "{body}"
+                );
+                let after = json_ok(server.get(&path));
+                for field in ["status", "comments", "history"] {
+                    assert_eq!(after[field], before[field], "{field}");
+                }
+            }
+            let plain = seed(&fixture, "No decision", TaskStatus::Proposed);
+            let approved = json_ok(server.send(
+                "POST",
+                &format!("/api/tasks/{plain}/approve{WORKSPACE}"),
+                json!({}),
+            ));
+            assert_eq!(approved["status"], "backlog");
+        },
+    );
+}
+
+fn own_pending(fixture: &Fixture, task_id: &str) -> orbit_types::workflow::JobRun {
     let mut run = fixture.seed_run(
         &format!("jrun-owner-{task_id}"),
         "fixture",
@@ -582,7 +685,8 @@ fn dashboard_answers_a_decision_request_as_human() {
     isolated(
         "task_writes::dashboard_answers_a_decision_request_as_human",
         || {
-            use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+            use orbit_core::test_support::fixture_engine::RunLifecycle;
+            use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
             use orbit_types::task::{
                 DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
             };
@@ -621,8 +725,7 @@ fn dashboard_answers_a_decision_request_as_human() {
                 chrono::Utc::now(),
             );
             let request_id = request.id.clone();
-            fixture
-                .runtime
+            orbit_core::test_support::EngineHost::new(&fixture.runtime)
                 .apply_task_automation_update(
                     &id,
                     TaskAutomationUpdate {
@@ -717,6 +820,152 @@ fn dashboard_answers_a_decision_request_as_human() {
                 still["history"], after["history"],
                 "the refusal changed nothing"
             );
+        },
+    );
+}
+
+/// ORB-26919: Web status updates stamp `surface: "web"` and the operator
+/// session `caller` in task history, accept both legacy payloads without
+/// `note`/`surface`/`caller` and hold transitions carrying `note`, write an
+/// owner-side `task.mutation` audit row, and load alongside pre-change
+/// `events.jsonl` rows that lack the new fields.
+#[test]
+fn web_status_updates_record_surface_caller_note_audit_and_preserve_legacy_events() {
+    isolated(
+        "task_writes::web_status_updates_record_surface_caller_note_audit_and_preserve_legacy_events",
+        || {
+            let fixture = Fixture::new();
+            let id = seed(&fixture, "Trace web status move", TaskStatus::Proposed);
+
+            // Append a pre-change event row (no `surface` or `caller` keys)
+            // directly to `events.jsonl` to prove older history still loads.
+            let registry = fixture_store::maintenance::task_registry::TaskRegistryStore::open(
+                &fixture_store::maintenance::task_registry::task_registry_path(
+                    &fixture.runtime.global_root(),
+                ),
+            )
+            .expect("open task registry");
+            let events_path = registry
+                .find_task_binding(&id)
+                .expect("read task binding")
+                .expect("task binding")
+                .canonical_path
+                .join("events.jsonl");
+            let mut raw_events =
+                std::fs::read_to_string(&events_path).expect("read seeded events.jsonl");
+            if !raw_events.ends_with('\n') {
+                raw_events.push('\n');
+            }
+            raw_events.push_str(
+                &serde_json::to_string(&json!({
+                    "schema_version": 1,
+                    "event_id": "evt-legacy-pre-26919",
+                    "at": "2026-11-01T00:00:00Z",
+                    "by": "human:legacy",
+                    "type": "status_changed",
+                    "note": "legacy pre-change transition",
+                    "from_status": "proposed",
+                    "to_status": "proposed"
+                }))
+                .expect("serialize legacy event"),
+            );
+            raw_events.push('\n');
+            std::fs::write(&events_path, raw_events).expect("append legacy event");
+
+            let server = fixture.server(true);
+            let uri = format!("/api/tasks/{id}{WORKSPACE}");
+
+            // 1. Client payload without `note` / `surface` / `caller` is accepted.
+            let backlog =
+                json_ok(server.send("PATCH", &uri, json!({ "status": "backlog", "force": true })));
+            assert_eq!(backlog["status"], json!("backlog"), "{backlog}");
+
+            // 2. Hold move to `blocked` carrying `note` records `surface`,
+            //    `caller` (`web-operator-...`), and `note` in history.
+            let hold_note = "Holding for upstream contract verification";
+            let blocked = json_ok(server.send(
+                "PATCH",
+                &uri,
+                json!({ "status": "blocked", "note": hold_note }),
+            ));
+            assert_eq!(blocked["status"], json!("blocked"), "{blocked}");
+
+            let history = blocked["history"].as_array().expect("history array");
+            let legacy = history
+                .iter()
+                .find(|entry| entry["by"] == json!("human:legacy"))
+                .unwrap_or_else(|| panic!("legacy event missing: {blocked}"));
+            assert!(legacy.get("surface").is_none(), "{legacy}");
+            assert!(legacy.get("caller").is_none(), "{legacy}");
+
+            let hold_entry = history
+                .iter()
+                .rev()
+                .find(|entry| {
+                    entry["event"] == json!("status_changed")
+                        && entry["to_status"] == json!("blocked")
+                })
+                .unwrap_or_else(|| panic!("blocked status_changed entry missing: {blocked}"));
+            assert_eq!(hold_entry["surface"], json!("web"), "{hold_entry}");
+            let web_caller = hold_entry["caller"]
+                .as_str()
+                .unwrap_or_else(|| panic!("web caller missing: {hold_entry}"));
+            assert!(
+                web_caller.starts_with("web-operator-"),
+                "unexpected web caller `{web_caller}`: {hold_entry}"
+            );
+            assert_eq!(hold_entry["note"], json!(hold_note), "{hold_entry}");
+
+            // `note` without `status` is rejected cleanly as 400.
+            let invalid_note = server.send("PATCH", &uri, json!({ "note": "orphan note" }));
+            assert_eq!(invalid_note.status().as_u16(), 400);
+            let body: Value = invalid_note.json().unwrap();
+            assert!(
+                body["error"].as_str().unwrap().contains(
+                    "`note` requires a status change; use `comment` for free-form discussion"
+                ),
+                "{body}"
+            );
+            let unchanged = server.send(
+                "PATCH",
+                &uri,
+                json!({ "status": "blocked", "note": "orphan note" }),
+            );
+            assert_eq!(unchanged.status().as_u16(), 400);
+            let body: Value = unchanged.json().unwrap();
+            assert!(
+                body["error"].as_str().unwrap().contains(
+                    "`note` requires a status change; use `comment` for free-form discussion"
+                ),
+                "{body}"
+            );
+
+            // 3. Owning host recorded `task.mutation` audit rows for the web writes.
+            let audits = orbit_core::app::audit::list_audit_events(
+                &fixture.runtime,
+                None,
+                Some("task.mutation".to_string()),
+                None,
+                None,
+                20,
+            )
+            .expect("list task.mutation audit rows");
+            let task_audits = audits
+                .iter()
+                .filter(|event| event.target_id.as_deref() == Some(id.as_str()))
+                .collect::<Vec<_>>();
+            assert_eq!(task_audits.len(), 4, "{audits:?}");
+            for row in &task_audits {
+                assert_eq!(row.command, "task.mutation");
+                assert_eq!(row.subcommand.as_deref(), Some("update"));
+                assert_eq!(row.target_type.as_deref(), Some("task"));
+                assert_eq!(row.origin_session_id.as_deref(), Some(web_caller));
+                let args: Value =
+                    serde_json::from_str(row.arguments_json.as_deref().expect("arguments_json"))
+                        .expect("parse arguments_json");
+                assert_eq!(args["surface"], json!("web"), "{args}");
+                assert_eq!(args["caller"], json!(web_caller), "{args}");
+            }
         },
     );
 }

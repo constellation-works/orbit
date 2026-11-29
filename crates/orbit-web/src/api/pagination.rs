@@ -3,9 +3,9 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
-use orbit_core::application::task::TaskListFilter;
-use orbit_core::{DEFAULT_TASK_LIST_LIMIT, TaskStatus, TaskType};
+use orbit_core::app::task::TaskListFilter;
 use orbit_types::task::TaskOrigin;
+use orbit_types::task::{DEFAULT_TASK_LIST_LIMIT, TaskStatus, TaskType};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -42,6 +42,7 @@ pub(super) struct TaskPageQuery {
     search: Option<String>,
     detail_id: Option<String>,
     detail_runs: bool,
+    pub(super) detail_candidate: bool,
     limit: usize,
     /// `group=status`: answer one section per status, each with its own
     /// total, rows and continuation, instead of one page across statuses.
@@ -66,6 +67,7 @@ impl Default for TaskPageQuery {
             search: None,
             detail_id: None,
             detail_runs: false,
+            detail_candidate: false,
             limit: DEFAULT_TASK_LIST_LIMIT,
             group_by_status: false,
             status_limits: Vec::new(),
@@ -109,6 +111,7 @@ impl TaskPageQuery {
                         Some(value.trim().to_string()).filter(|value| !value.is_empty());
                 }
                 "detail_runs" => query.detail_runs = value == "true",
+                "detail_candidate" => query.detail_candidate = value == "true",
                 "limit" => {
                     if let Some(raw) = split_values(&value).next_back() {
                         query.limit = parse_limit(raw)?;
@@ -350,26 +353,6 @@ impl TaskPageQuery {
     }
 }
 
-fn split_values(value: &str) -> impl DoubleEndedIterator<Item = &str> {
-    value
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-}
-
-fn parse_limit(raw: &str) -> Result<usize, String> {
-    let value = raw
-        .parse::<usize>()
-        .map_err(|_| format!("invalid `limit` value `{raw}` (expected a positive integer)"))?;
-    if value == 0 {
-        return Err("`limit` must be at least 1".to_string());
-    }
-    // Clamp here, before `filter_key` embeds the limit in the cursor, so an
-    // oversized request cannot force an unbounded scan and cursors minted for
-    // it stay valid for the clamped page size.
-    Ok(value.min(HISTORY_MAX_LIMIT))
-}
-
 impl TaskCursor {
     pub(super) fn new(
         scope: &str,
@@ -448,4 +431,24 @@ impl TaskCursor {
         }
         blake3::hash(material.as_bytes()).to_hex().to_string()
     }
+}
+
+fn split_values(value: &str) -> impl DoubleEndedIterator<Item = &str> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+}
+
+fn parse_limit(raw: &str) -> Result<usize, String> {
+    let value = raw
+        .parse::<usize>()
+        .map_err(|_| format!("invalid `limit` value `{raw}` (expected a positive integer)"))?;
+    if value == 0 {
+        return Err("`limit` must be at least 1".to_string());
+    }
+    // Clamp here, before `filter_key` embeds the limit in the cursor, so an
+    // oversized request cannot force an unbounded scan and cursors minted for
+    // it stay valid for the clamped page size.
+    Ok(value.min(HISTORY_MAX_LIMIT))
 }

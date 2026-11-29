@@ -19,6 +19,10 @@ use super::{
     PullDrainState, SteeringRound, SteeringWatermark, TaskCancellationPolicy,
 };
 
+/// The PR leaf step that admits the before-landing review of its open pull
+/// request [ORB-14849]; its output's `applies` says whether that review runs.
+const LANDING_REVIEW_ADMIT_STEP: &str = "landing_review_gate_admit";
+
 /// A crew whose `[crews.<name>] env` entries read sources the launching
 /// environment does not hold, or `file:` sources that cannot be read. Names
 /// and paths only, never values.
@@ -52,10 +56,6 @@ impl CrewEnvUnset {
     }
 }
 
-/// The PR leaf step that admits the before-landing review of its open pull
-/// request [ORB-14849]; its output's `applies` says whether that review runs.
-const LANDING_REVIEW_ADMIT_STEP: &str = "landing_review_gate_admit";
-
 /// A successful indexed checkpoint checked against its named pipeline entry.
 /// This borrowed read result is not part of the persisted checkpoint format.
 pub enum SuccessfulCheckpoint<'a> {
@@ -65,6 +65,18 @@ pub enum SuccessfulCheckpoint<'a> {
     Absent,
     /// Successful indexed output disagrees with the named pipeline entry.
     Inconsistent,
+}
+
+/// Latest rejected checkpoint validation refusal observed for a live resident
+/// cycle on this run, so terminal synthesis can surface the cause and field
+/// instead of reporting an unknown termination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResidentCheckpointRefusal {
+    pub cycle: String,
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    pub message: String,
 }
 
 /// Persistent pipeline state for a job run.
@@ -241,18 +253,23 @@ pub struct PipelineState {
     /// run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_task: Option<super::AutoTaskRunCheckpoint>,
+    /// Latest rejected checkpoint validation refusal observed for a live
+    /// resident cycle on this run; cleared once a valid checkpoint is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resident_checkpoint_refusal: Option<ResidentCheckpointRefusal>,
     pub updated_at: DateTime<Utc>,
 }
 
 impl PipelineState {
     /// Create a new pipeline state from initial inputs.
     pub fn new(run_id: String, job_id: String, initial_input: Value) -> Self {
+        let pipeline = initial_input.clone();
         Self {
             run_id,
             job_id,
-            pipeline: initial_input.clone(),
             initial_input,
             crew_selection: None,
+            pipeline,
             step_outputs: BTreeMap::new(),
             compound_outputs: BTreeMap::new(),
             script_output_sets: BTreeMap::new(),
@@ -280,6 +297,7 @@ impl PipelineState {
             steering_watermarks: BTreeMap::new(),
             steering_rounds: BTreeMap::new(),
             auto_task: None,
+            resident_checkpoint_refusal: None,
             updated_at: Utc::now(),
         }
     }
@@ -616,6 +634,35 @@ impl PipelineState {
         self.compound_outputs.clear();
         self.skipped_steps.clear();
         compacted
+    }
+
+    /// Put back the step outputs [`Self::compact_for_terminal`] replaced by
+    /// pointers, so a resumed copy of a finished run reads each one from
+    /// `step_outputs` as a checkpoint again. Resume readers, the executor's
+    /// `steps.*` seeding among them, read only `step_outputs`. An output
+    /// still held there wins over its pointer.
+    ///
+    /// Compaction also dropped `compound_outputs` and `skipped_steps`, and
+    /// they cannot be restored. A step skipped by its `when:` keeps its null
+    /// output, as checkpoints from before the skip marker did. Refuses a
+    /// pointer `pipeline` no longer resolves, naming the step index; nothing
+    /// is changed then.
+    pub fn restore_compacted_outputs(&mut self) -> Result<(), String> {
+        let mut restored = Vec::with_capacity(self.step_output_pointers.len());
+        for (index, pointer) in &self.step_output_pointers {
+            if self.step_outputs.contains_key(index) {
+                continue;
+            }
+            let output = self.pipeline.pointer(pointer).ok_or_else(|| {
+                format!(
+                    "step {index}'s compacted output pointer `{pointer}` names no pipeline entry"
+                )
+            })?;
+            restored.push((*index, output.clone()));
+        }
+        self.step_outputs.extend(restored);
+        self.step_output_pointers.clear();
+        Ok(())
     }
 
     /// Replace the nested pipeline entries recorded for `step_index`; an

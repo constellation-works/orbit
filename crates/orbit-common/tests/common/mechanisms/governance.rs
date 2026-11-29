@@ -1,12 +1,11 @@
 //! Caller capability resolution from the signals a chokepoint observed.
 
-use std::collections::BTreeSet;
-
 use orbit_common::governance::authorization::{
     CallerCapabilities, CallerEnvelope, CallerProvenance, ToolGrantability,
     classify_agent_tool_grant, governed_command, governed_tool,
 };
 use orbit_types::tool::McpCapability;
+use std::collections::BTreeSet;
 
 #[test]
 fn agent_envelope_outranks_a_terminal() {

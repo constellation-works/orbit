@@ -1,12 +1,25 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use crate::context::RuntimeHost;
+use crate::context::HostEnvironment;
 
 use super::super::super::operations;
 use super::super::answers::{PullRequestStatus, PullRequestSummary};
 
-pub(super) fn view_pr<H: RuntimeHost + ?Sized>(
+pub(super) struct PrOutput<'a> {
+    pub(super) decision: &'a str,
+    pub(super) pr_created: bool,
+    pub(super) pr_reused: bool,
+    pub(super) pr_number: String,
+    pub(super) pr_url: Option<String>,
+    pub(super) base: &'a str,
+    pub(super) head: &'a str,
+    pub(super) base_ref: &'a str,
+    pub(super) base_sha: &'a str,
+    pub(super) freshness: &'a super::super::super::freshness::BranchFreshness,
+}
+
+pub(super) fn view_pr<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &std::path::Path,
     selector: &str,
@@ -24,7 +37,7 @@ pub(super) fn view_pr<H: RuntimeHost + ?Sized>(
     Ok((pr_number, pull_request.url.clone(), pull_request))
 }
 
-pub(super) fn find_pr_by_head<H: RuntimeHost + ?Sized>(
+pub(super) fn find_pr_by_head<H: HostEnvironment + ?Sized>(
     host: &H,
     workspace_path: &std::path::Path,
     head: &str,
@@ -127,19 +140,6 @@ fn ensure_live_base(
         )));
     }
     Ok(())
-}
-
-pub(super) struct PrOutput<'a> {
-    pub(super) decision: &'a str,
-    pub(super) pr_created: bool,
-    pub(super) pr_reused: bool,
-    pub(super) pr_number: String,
-    pub(super) pr_url: Option<String>,
-    pub(super) base: &'a str,
-    pub(super) head: &'a str,
-    pub(super) base_ref: &'a str,
-    pub(super) base_sha: &'a str,
-    pub(super) freshness: &'a super::super::super::freshness::BranchFreshness,
 }
 
 pub(super) fn pr_output(output: PrOutput<'_>) -> Value {

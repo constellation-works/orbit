@@ -6,10 +6,12 @@
 //! provider-limit view.
 
 use chrono::{DateTime, Duration, Utc};
+use orbit_core::app::run::ShipMode;
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
-use orbit_core::{OrbitRuntime, ShipMode, TaskComplexity, TaskStatus};
-use orbit_store::contracts::InvocationInsertParams;
+use orbit_store::contract::InvocationInsertParams;
+use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::telemetry::{
     InvocationTrace, ProviderLimitObservation, ProviderLimitSource, TokenUsage,
 };
@@ -125,7 +127,7 @@ impl Fixture {
                 plan: "1. Deliver it.".into(),
                 complexity: TaskComplexity::Hard,
                 context_files: vec!["dir:.".into()],
-                task_type: Some(orbit_core::TaskType::Chore),
+                task_type: Some(orbit_types::task::TaskType::Chore),
                 status: Some(TaskStatus::Backlog),
                 ..Default::default()
             })
@@ -135,10 +137,14 @@ impl Fixture {
 
     /// `task`'s entry in `orbit run readiness --json`.
     fn readiness(&self, task: &str) -> Value {
-        let readiness = self
-            .runtime
-            .workspace_auto_readiness(&[], None, 50, &[])
-            .unwrap();
+        let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+            &self.runtime,
+            &[],
+            None,
+            50,
+            &[],
+        )
+        .unwrap();
         readiness["tasks"]
             .as_array()
             .unwrap()
@@ -251,10 +257,9 @@ fn an_empty_budget_window_reports_positive_zero() {
     assert!(description.contains("0%"), "{description}");
     assert!(!description.contains("-0%"), "{description}");
 
-    let readiness = fx
-        .runtime
-        .workspace_auto_readiness(&[], None, 50, &[])
-        .unwrap();
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&fx.runtime, &[], None, 50, &[])
+            .unwrap();
     let json_reading = readiness["provider_limits"]
         .as_array()
         .unwrap()

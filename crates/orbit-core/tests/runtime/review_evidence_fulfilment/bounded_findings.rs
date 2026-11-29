@@ -1,10 +1,10 @@
 //! Multiple completed checks must leave findings readable through the artifact tool.
 
-use orbit_core::TaskStatus;
 use orbit_core::test_support::with_review_evidence_completion;
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
 use orbit_tools::{ReservationOwnerContext, ToolContext};
 use orbit_types::task::MAX_TASK_ARTIFACT_CONTENT_BYTES;
+use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{
     REVIEW_EVIDENCE_FINDINGS_ARTIFACT, ReviewEvidenceFinding, ReviewEvidenceFindings,
     ReviewEvidenceFlowStep,
@@ -59,8 +59,7 @@ fn combined_findings_remain_readable_with_near_limit_results_and_json_escaping()
             || {},
             || {},
             || {
-                fixture
-                    .runtime
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
                     .run_deterministic(
                         "fulfil_review_evidence",
                         &json!({}),

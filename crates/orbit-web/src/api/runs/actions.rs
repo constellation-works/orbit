@@ -1,28 +1,29 @@
 //! Ship and auto-drain workflow actions.
 
-use crate::api::helpers;
-use crate::state::{DashboardState, Ws};
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Json, Response};
-use orbit_common::governance::authorization::{
-    DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED, DASHBOARD_AUTO_DRAIN_AUTO_FIX,
-    DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_AUTO_DRAIN_MODE, DASHBOARD_AUTO_DRAIN_STOP,
-};
 use orbit_common::protocol::tool_input::parse_duration_seconds;
-use orbit_core::OrbitRuntime;
-use orbit_core::application::distributed::PullStartOptionsSupplied;
-use orbit_core::application::job::{
-    AutoDrainSubmissionProfile, AutoDrainSubmissionSource, DrainAdmissionsStopRequest,
-    ShipModeResolutionProfile, ShipSubmissionProfile,
-};
-use orbit_core::{DrainEntryPoint, WorkspacePullRequest};
+use orbit_core::Core;
+use orbit_core::app::run::PullStartOptionsSupplied;
+use orbit_core::app::run::WorkspacePullRequest;
+use orbit_core::app::run::{AutoDrainSubmissionProfile, ShipSubmissionProfile};
+use orbit_core::app::run::{Command, exec};
 use orbit_types::workflow::{JobRunTrigger, ReviewLayer};
 use serde_json::{Value, json};
 
-use super::super::routines::{
-    OperationsQuery, authorization_denied, authorized_caller, explicit_workspace,
-};
-use super::super::{OptionalJson, bad_request, blocking, validate_id};
+use crate::api::helpers;
+use crate::api::routines::{OperationsQuery, explicit_workspace};
+use crate::api::{OptionalJson, bad_request, blocking, validate_id};
+use crate::state::{DashboardState, WsCore};
+
+/// Minimum window this endpoint accepts for `for_duration`, in seconds. A
+/// single pass is asked for explicitly with `one_pass`, so `0s` or a blank
+/// duration is rejected rather than silently read as one.
+const MIN_AUTO_DRAIN_SECONDS: u64 = 1;
+
+/// Read-only eligible/waiting projection for backlog-discovery auto-drain,
+/// same limit the CLI's `orbit run readiness` defaults to.
+const AUTO_DRAIN_READINESS_LIMIT: usize = 50;
 
 /// Request body for `POST /workflows/ship`.
 ///
@@ -52,76 +53,6 @@ pub(in crate::api) struct ShipBody {
     /// operator holds one.
     #[serde(default)]
     claim_token: Option<String>,
-}
-
-/// Submit a `ship` workflow run (`POST /workflows/ship?workspace=<id>`).
-///
-/// One-shot: responds as soon as the run is persisted, with the same
-/// `queued`/`submitted` states the CLI reports, and the same submission
-/// notices (`warning`, `validation_env_warning`) `orbit run ship` and
-/// `orbit.workflow` action `ship` report. Callers poll `GET /runs/:id` for progress.
-///
-/// An omitted `mode` resolves to the selected workspace's own ship mode
-/// (ORB-10444), so the dashboard's one-click Ship needs no PR/local toggle;
-/// a workspace with no registry binding (single/embedded mode) keeps the
-/// historical `pr` default.
-///
-/// [ORB-10544] Duplicate dispatch of an explicitly-selected task is refused by
-/// the shared submission path, not here: `submit_ship_run` returns
-/// `OrbitError::ShipRunInFlight` when one of the named tasks is already carried
-/// by a non-terminal delivery run, which `map_runtime_error` projects to this
-/// endpoint's stable 409. Auto (backlog-discovery) mode has no task ids to guard
-/// and is unaffected.
-pub(in crate::api) async fn ship_workflow_action(
-    Ws(runtime): Ws,
-    OptionalJson(body): OptionalJson<ShipBody>,
-) -> Response {
-    let explicit = match body.mode.as_deref() {
-        Some(raw) => match orbit_core::ShipMode::parse(raw) {
-            Ok(mode) => Some(mode),
-            Err(e) => return bad_request(e.to_string()),
-        },
-        None => None,
-    };
-    let mode =
-        match runtime.resolve_ship_mode(explicit, ShipModeResolutionProfile::BoundRuntimeOnly) {
-            Ok(mode) => mode,
-            Err(e) => return bad_request(e.to_string()),
-        };
-    match blocking("ship workflow", move || {
-        let invoke = runtime.submit_ship_run(orbit_core::ShipRunRequest {
-            mode,
-            base_branch: body.base.as_deref(),
-            task_ids: &body.task_ids,
-            // [ORB-11187] Completion authority is granted per invocation at the CLI
-            // (`orbit run ship --complete`); the dashboard does not offer it, so
-            // this endpoint always ends successful work at `review`.
-            completion: orbit_core::CompletionPolicy::Review,
-            allowed_crews: &[],
-            actor: Some("dashboard"),
-            claim_token: body.claim_token.as_deref(),
-            trigger: JobRunTrigger::dashboard(),
-            // Strict worker containment is a CLI-only flag.
-            strict_containment: false,
-            review: body.review,
-            // The dashboard's Ship is an operator's explicit ship: it
-            // overrides the drain's readiness gates for the named tasks.
-            operator_override: true,
-            ignore_dependency_delivery: false,
-        })?;
-        Ok(runtime
-            .ship_submission_receipt(
-                &invoke,
-                !body.task_ids.is_empty(),
-                ShipSubmissionProfile::Http,
-            )?
-            .to_json())
-    })
-    .await
-    {
-        Ok(shipped) => Json(shipped).into_response(),
-        Err(response) => *response,
-    }
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -193,8 +124,8 @@ pub(in crate::api) struct AutoDrainBody {
 }
 
 impl AutoDrainBody {
-    fn complexity_crews(&self) -> orbit_core::ComplexityCrewPools {
-        orbit_core::ComplexityCrewPools {
+    fn complexity_crews(&self) -> orbit_config::ComplexityCrewPools {
+        orbit_config::ComplexityCrewPools {
             low: self.low_complexity_crews.clone(),
             medium: self.medium_complexity_crews.clone(),
             hard: self.hard_complexity_crews.clone(),
@@ -222,21 +153,110 @@ impl AutoDrainBody {
     }
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(in crate::api) struct AutoDrainStopBody {
+    /// Free-text reason recorded on the coordinator's stop marker and audit.
+    #[serde(default)]
+    reason: Option<String>,
+    /// [ORB-10709] Token for this workspace's exclusive claim, when another
+    /// operator holds one.
+    #[serde(default)]
+    claim_token: Option<String>,
+}
+
+#[derive(serde::Deserialize, Default)]
+pub(in crate::api) struct AutoDrainReadinessQuery {
+    #[serde(default)]
+    concurrency: Option<u32>,
+    /// Comma-separated task ids to explain instead of the bounded backlog
+    /// listing, so a task detail gets its own answer wherever it ranks.
+    #[serde(default)]
+    task: Option<String>,
+    /// Add one task's full readiness entry beside the bounded workspace list.
+    #[serde(default)]
+    also_task: Option<String>,
+    /// Maximum tasks to explain, including an explicit selection (1-500).
+    #[serde(default)]
+    limit: Option<usize>,
+    /// Comma-separated configured crews to evaluate.
+    #[serde(default)]
+    allow_crew: Option<String>,
+}
+
+/// Submit a `ship` workflow run (`POST /workflows/ship?workspace=<id>`).
+///
+/// One-shot: responds as soon as the run is persisted, with the same
+/// `queued`/`submitted` states the CLI reports, and the same submission
+/// notices (`warning`, `validation_env_warning`) `orbit run ship` and
+/// `orbit.workflow` action `ship` report. Callers poll `GET /runs/:id` for progress.
+///
+/// An omitted `mode` resolves to the selected workspace's own ship mode
+/// (ORB-10444), so the dashboard's one-click Ship needs no PR/local toggle;
+/// a workspace with no registry binding (single/embedded mode) keeps the
+/// historical `pr` default.
+///
+/// [ORB-10544] Duplicate dispatch of an explicitly-selected task is refused by
+/// the shared submission path, not here: `submit_ship_run` returns
+/// `OrbitError::ShipRunInFlight` when one of the named tasks is already carried
+/// by a non-terminal delivery run, which `map_runtime_error` projects to this
+/// endpoint's stable 409. Auto (backlog-discovery) mode has no task ids to guard
+/// and is unaffected.
+pub(in crate::api) async fn ship_workflow_action(
+    WsCore(core): WsCore,
+    OptionalJson(body): OptionalJson<ShipBody>,
+) -> Response {
+    let explicit = match body.mode.as_deref() {
+        Some(raw) => match orbit_core::app::run::ShipMode::parse(raw) {
+            Ok(mode) => Some(mode),
+            Err(e) => return bad_request(e.to_string()),
+        },
+        None => None,
+    };
+    match blocking("ship workflow", move || {
+        let receipt = exec(
+            &core,
+            Command::ship(
+                explicit,
+                orbit_core::app::run::ShipRunRequest {
+                    base_branch: body.base.as_deref(),
+                    task_ids: &body.task_ids,
+                    // [ORB-11187] Completion authority is granted per invocation at the CLI
+                    // (`orbit run ship --complete`); the dashboard does not offer it, so
+                    // this endpoint always ends successful work at `review`.
+                    completion: orbit_core::app::run::CompletionPolicy::Review,
+                    allowed_crews: &[],
+                    actor: Some("dashboard"),
+                    claim_token: body.claim_token.as_deref(),
+                    trigger: JobRunTrigger::dashboard(),
+                    // Strict worker containment is a CLI-only flag.
+                    strict_containment: false,
+                    review: body.review,
+                    // The dashboard's Ship is an operator's explicit ship: it
+                    // overrides the drain's readiness gates for the named tasks.
+                    operator_override: true,
+                    ignore_dependency_delivery: false,
+                    ..Default::default()
+                },
+                ShipSubmissionProfile::Http,
+            ),
+        )?
+        .value;
+        Ok(receipt.to_json())
+    })
+    .await
+    {
+        Ok(shipped) => Json(shipped).into_response(),
+        Err(response) => *response,
+    }
+}
+
 fn explicit_auto_concurrency<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<orbit_types::workflow::AutoConcurrencyMode>, D::Error> {
     <orbit_types::workflow::AutoConcurrencyMode as serde::Deserialize>::deserialize(deserializer)
         .map(Some)
 }
-
-/// Minimum window this endpoint accepts for `for_duration`, in seconds. A
-/// single pass is asked for explicitly with `one_pass`, so `0s` or a blank
-/// duration is rejected rather than silently read as one.
-const MIN_AUTO_DRAIN_SECONDS: u64 = 1;
-
-/// Read-only eligible/waiting projection for backlog-discovery auto-drain,
-/// same limit the CLI's `orbit run readiness` defaults to.
-const AUTO_DRAIN_READINESS_LIMIT: usize = 50;
 
 /// Parses a "30m"/"2h"/"1d"-shaped duration the same way the CLI's `--for`
 /// does, then requires a non-empty window.
@@ -245,7 +265,7 @@ fn parse_drain_duration_seconds(raw: &str) -> Result<u64, String> {
         return Err("for_duration must not be empty".to_string());
     }
     let seconds = parse_duration_seconds(raw).map_err(|error| match error {
-        orbit_core::OrbitError::InvalidInput(message) => message,
+        orbit_common::OrbitError::InvalidInput(message) => message,
         other => other.to_string(),
     })?;
     if seconds < MIN_AUTO_DRAIN_SECONDS {
@@ -271,8 +291,8 @@ fn drain_window_seconds(body: &AutoDrainBody) -> Result<Option<u64>, String> {
 /// A refusal the runtime raises before any run exists keeps the words the CLI
 /// prints for it. Checkout-role and owner-route refusals are a conflict with
 /// this host, not a server fault.
-fn map_start_refusal(error: orbit_core::OrbitError) -> Response {
-    use orbit_core::OrbitError;
+fn map_start_refusal(error: orbit_common::OrbitError) -> Response {
+    use orbit_common::OrbitError;
     match error {
         error @ (OrbitError::CapabilityRefused(_)
         | OrbitError::UnknownSelector(_)
@@ -318,7 +338,7 @@ fn map_start_refusal(error: orbit_core::OrbitError) -> Response {
 pub(in crate::api) async fn auto_drain_workflow_action(
     State(state): State<DashboardState>,
     Query(query): Query<OperationsQuery>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     OptionalJson(body): OptionalJson<AutoDrainBody>,
 ) -> Response {
     if let Err(rejection) = explicit_workspace(&query) {
@@ -334,71 +354,49 @@ pub(in crate::api) async fn auto_drain_workflow_action(
     if body.pull.is_some() {
         let global_root = state.global_root().to_path_buf();
         return start_blocking("pull-drain workflow", move || {
-            pull_drain_start(&runtime, &global_root, &body, for_seconds)
+            pull_drain_start(&core, &global_root, &body, for_seconds)
         })
         .await;
     }
-    let completion = if body.complete {
-        match authorized_caller(&DASHBOARD_AUTO_DRAIN_COMPLETE, state.operator_session()) {
-            Ok(_) => orbit_core::CompletionPolicy::Done,
-            Err(denial) => return authorization_denied(denial),
-        }
-    } else {
-        orbit_core::CompletionPolicy::Review
-    };
-    let approve_proposed = body.approve_proposed;
-    if approve_proposed
-        && let Err(denial) = authorized_caller(
-            &DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED,
-            state.operator_session(),
+    match helpers::blocking_join("auto-drain workflow", move || {
+        let completion = if body.complete {
+            orbit_core::app::run::CompletionPolicy::Done
+        } else {
+            orbit_core::app::run::CompletionPolicy::Review
+        };
+        exec(
+            &core,
+            Command::dashboard_auto(orbit_core::app::run::AutoDrainRequest {
+                for_seconds,
+                max_active_leaf_runs: body.concurrency,
+                completion,
+                allowed_crews: &body.allow_crew,
+                complexity_crews: body.complexity_crews(),
+                actor: Some("dashboard"),
+                claim_token: body.claim_token.as_deref(),
+                trigger: JobRunTrigger::dashboard(),
+                strict_containment: body.strict_worker_containment,
+                approve_proposed: body.approve_proposed,
+                auto_fix: body.auto_fix,
+                auto_concurrency: body.auto_concurrency,
+                review: body.review,
+            }),
         )
-    {
-        return authorization_denied(denial);
-    }
-    let auto_fix = body.auto_fix;
-    if auto_fix
-        && let Err(denial) =
-            authorized_caller(&DASHBOARD_AUTO_DRAIN_AUTO_FIX, state.operator_session())
-    {
-        return authorization_denied(denial);
-    }
-    if body.auto_concurrency.is_some()
-        && let Err(denial) = authorized_caller(&DASHBOARD_AUTO_DRAIN_MODE, state.operator_session())
-    {
-        return authorization_denied(denial);
-    }
-    start_blocking("auto-drain workflow", move || {
-        let invoke = runtime.submit_workspace_auto_run(orbit_core::AutoDrainRequest {
-            for_seconds,
-            max_active_leaf_runs: body.concurrency,
-            completion,
-            allowed_crews: &body.allow_crew,
-            complexity_crews: body.complexity_crews(),
-            actor: Some("dashboard"),
-            claim_token: body.claim_token.as_deref(),
-            trigger: JobRunTrigger::dashboard(),
-            strict_containment: body.strict_worker_containment,
-            approve_proposed,
-            auto_fix,
-            auto_concurrency: body.auto_concurrency,
-            review: body.review,
-        })?;
-        Ok(runtime
-            .auto_drain_submission_receipt(
-                &invoke,
-                AutoDrainSubmissionSource::Local,
-                AutoDrainSubmissionProfile::Http,
-            )?
-            .to_json())
+        .map(|outcome| outcome.value)
     })
     .await
+    {
+        Ok(Ok(receipt)) => Json(receipt.to_json()).into_response(),
+        Ok(Err(error)) => map_start_refusal(error),
+        Err(response) => *response,
+    }
 }
 
 /// Run a start on the blocking pool, answering with its receipt or with the
 /// refusal [`map_start_refusal`] words.
 async fn start_blocking<F>(label: &'static str, op: F) -> Response
 where
-    F: FnOnce() -> Result<Value, orbit_core::OrbitError> + Send + 'static,
+    F: FnOnce() -> Result<Value, orbit_common::OrbitError> + Send + 'static,
 {
     match helpers::blocking_join(label, op).await {
         Ok(Ok(started)) => Json(started).into_response(),
@@ -412,44 +410,29 @@ where
 /// window pulls from and, like the CLI, warns when this replica's validation
 /// gates drifted from the owner's.
 fn pull_drain_start(
-    runtime: &OrbitRuntime,
+    core: &Core,
     global_root: &std::path::Path,
     body: &AutoDrainBody,
     for_seconds: Option<u64>,
-) -> Result<Value, orbit_core::OrbitError> {
+) -> Result<Value, orbit_common::OrbitError> {
     let pull = body.pull.as_deref().unwrap_or_default();
     let selector = orbit_cmd::hosts::pull_selector(global_root, body.host.as_deref(), pull)?;
-    let invoke = runtime.submit_workspace_pull_run(
-        WorkspacePullRequest {
-            selector: &selector,
-            for_seconds,
-            max_active_leaf_runs: body.concurrency,
-            allowed_crews: &body.allow_crew,
-            actor: Some("dashboard"),
-        },
-        JobRunTrigger::dashboard(),
-    )?;
-    Ok(runtime
-        .auto_drain_submission_receipt(
-            &invoke,
-            AutoDrainSubmissionSource::Pull {
+    let receipt = exec(
+        core,
+        Command::pull(
+            WorkspacePullRequest {
                 selector: &selector,
+                for_seconds,
+                max_active_leaf_runs: body.concurrency,
+                allowed_crews: &body.allow_crew,
+                actor: Some("dashboard"),
             },
+            JobRunTrigger::dashboard(),
             AutoDrainSubmissionProfile::Http,
-        )?
-        .to_json())
-}
-
-#[derive(serde::Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-pub(in crate::api) struct AutoDrainStopBody {
-    /// Free-text reason recorded on the coordinator's stop marker and audit.
-    #[serde(default)]
-    reason: Option<String>,
-    /// [ORB-10709] Token for this workspace's exclusive claim, when another
-    /// operator holds one.
-    #[serde(default)]
-    claim_token: Option<String>,
+        ),
+    )?
+    .value;
+    Ok(receipt.to_json())
 }
 
 /// Stop new admissions for one workspace's live `auto` window
@@ -470,60 +453,33 @@ pub(in crate::api) struct AutoDrainStopBody {
 /// governed dashboard controls (`--operator` session) and refused before any
 /// runtime call.
 pub(in crate::api) async fn auto_drain_stop_action(
-    State(state): State<DashboardState>,
     Query(query): Query<OperationsQuery>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     body: Result<OptionalJson<AutoDrainStopBody>, Response>,
 ) -> Response {
     if let Err(rejection) = explicit_workspace(&query) {
         return rejection.into_response();
     }
-    if let Err(denial) = authorized_caller(&DASHBOARD_AUTO_DRAIN_STOP, state.operator_session()) {
-        return authorization_denied(denial);
-    }
-    // Stop is always operator-only, including requests with malformed bodies.
-    // Defer the extractor's rejection until after authority is established.
-    let body = match body {
-        Ok(OptionalJson(body)) => body,
-        Err(rejection) => return rejection,
-    };
     match blocking("auto-drain stop", move || {
-        runtime.stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
-            actor: "dashboard",
-            source: "dashboard",
-            reason: body.reason.as_deref(),
-            claim_token: body.claim_token.as_deref(),
-            force: false,
-        })
+        exec(
+            &core,
+            Command::dashboard_stop(
+                body.map(|OptionalJson(body)| (body.reason, body.claim_token))
+                    .map_err(Box::new),
+            ),
+        )
+        .map(|outcome| outcome.value)
     })
     .await
     {
-        Ok(result) => {
+        Ok(Err(response)) => *response,
+        Ok(Ok(result)) => {
             let mut stopped = result.to_json();
             stopped["workflow"] = json!("auto");
             Json(stopped).into_response()
         }
         Err(response) => *response,
     }
-}
-
-#[derive(serde::Deserialize, Default)]
-pub(in crate::api) struct AutoDrainReadinessQuery {
-    #[serde(default)]
-    concurrency: Option<u32>,
-    /// Comma-separated task ids to explain instead of the bounded backlog
-    /// listing, so a task detail gets its own answer wherever it ranks.
-    #[serde(default)]
-    task: Option<String>,
-    /// Add one task's full readiness entry beside the bounded workspace list.
-    #[serde(default)]
-    also_task: Option<String>,
-    /// Maximum tasks to explain, including an explicit selection (1-500).
-    #[serde(default)]
-    limit: Option<usize>,
-    /// Comma-separated configured crews to evaluate.
-    #[serde(default)]
-    allow_crew: Option<String>,
 }
 
 /// The explicit selection a `?task=` value names; empty when it is absent.
@@ -538,7 +494,7 @@ fn readiness_task_ids(raw: Option<&str>) -> Result<Vec<String>, String> {
 
 /// `GET /workflows/auto/readiness?workspace=<id>[&concurrency=N][&task=<id>,…][&also_task=<id>][&limit=N][&allow_crew=<crew>,…]`
 /// — the read-only eligible/waiting snapshot for backlog-discovery
-/// auto-drain, projected straight from `OrbitRuntime::workspace_auto_readiness`
+/// auto-drain, projected straight from `workspace_auto_readiness`
 /// (the same snapshot `orbit run readiness` prints) rather than a
 /// dashboard-local recomputation of eligibility. `task` explains exactly
 /// those tasks, as `orbit run readiness <id>…` does; an unknown id is a 400.
@@ -548,7 +504,7 @@ fn readiness_task_ids(raw: Option<&str>) -> Result<Vec<String>, String> {
 /// and reports its id in `detail_unavailable`.
 pub(in crate::api) async fn auto_drain_readiness(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    WsCore(core): WsCore,
     Query(query): Query<AutoDrainReadinessQuery>,
 ) -> Response {
     let task_ids = match readiness_task_ids(query.task.as_deref()) {
@@ -567,18 +523,18 @@ pub(in crate::api) async fn auto_drain_readiness(
         .unwrap_or_default();
     let hosts = state.hosts().snapshot;
     match blocking("auto-drain readiness", move || {
-        let mut payload = runtime.workspace_auto_readiness_with_detail(
-            &task_ids,
-            also_task_ids.first().map(String::as_str),
-            query.concurrency,
-            query.limit.unwrap_or(AUTO_DRAIN_READINESS_LIMIT),
-            &allowed_crews,
-        )?;
-        payload["start_options"] = drain_start_options(
-            &runtime,
-            hosts.as_deref().map(|snapshot| &snapshot.registry),
-        )?;
-        Ok(payload)
+        exec(
+            &core,
+            Command::dashboard_readiness(
+                &task_ids,
+                also_task_ids.first().map(String::as_str),
+                query.concurrency,
+                query.limit.unwrap_or(AUTO_DRAIN_READINESS_LIMIT),
+                &allowed_crews,
+                hosts.as_deref().map(|snapshot| &snapshot.registry),
+            ),
+        )
+        .map(|outcome| outcome.value)
     })
     .await
     {
@@ -596,106 +552,8 @@ pub(in crate::api) async fn auto_drain_readiness(
                     }
                 }
             }
-            // So the form can hide/disable the `complete` and
-            // `approve_proposed`, `auto_fix` and forecast-mode opt-ins and the stop control before the
-            // operator ever hits the separately-governed 403 at submission.
-            // All five operations admit the same operator capability, so one
-            // flag describes them.
-            if let Some(object) = payload.as_object_mut() {
-                let operator_session = state.operator_session();
-                object.insert(
-                    "controls_authorized".to_string(),
-                    Value::Bool(
-                        authorized_caller(&DASHBOARD_AUTO_DRAIN_COMPLETE, operator_session).is_ok()
-                            && authorized_caller(
-                                &DASHBOARD_AUTO_DRAIN_APPROVE_PROPOSED,
-                                operator_session,
-                            )
-                            .is_ok()
-                            && authorized_caller(&DASHBOARD_AUTO_DRAIN_AUTO_FIX, operator_session)
-                                .is_ok()
-                            && authorized_caller(&DASHBOARD_AUTO_DRAIN_STOP, operator_session)
-                                .is_ok()
-                            && authorized_caller(&DASHBOARD_AUTO_DRAIN_MODE, operator_session)
-                                .is_ok(),
-                    ),
-                );
-            }
             Json(payload).into_response()
         }
         Err(response) => *response,
     }
-}
-
-/// What the Start a window composer offers on this checkout: whether it is
-/// the workspace's owner (a local drain) or a replica (a pull drain from its
-/// owner, with the owner's host name and the selector `--pull` resolves to),
-/// the runtime's own refusal for the source this checkout cannot start, the
-/// configured crews for `--allow-crew`, the workspace pools each
-/// `--<tier>-complexity-crews` override replaces, and the review layer
-/// before landing workspace policy applies (`review`, as a run would capture
-/// it: `{"timing", "source"}`) [ORB-20510]. A pool configuration the
-/// runtime cannot read leaves `complexity_pools` null; submission reports why.
-fn drain_start_options(
-    runtime: &OrbitRuntime,
-    hosts: Option<&orbit_registry::hosts::HostRegistry>,
-) -> Result<Value, orbit_core::OrbitError> {
-    let workspace_id = runtime
-        .workspace_runtime_binding()
-        .map(|binding| binding.logical_workspace_id.clone());
-    let owner = runtime.replica_owner_machine().map(str::to_string);
-    let owner_host = owner.as_deref().and_then(|machine_id| {
-        hosts?
-            .hosts()
-            .entries()
-            .iter()
-            .find(|entry| entry.machine_id == machine_id)
-            .map(|entry| entry.name.clone())
-    });
-    let local_refusal = match owner {
-        Some(_) => runtime
-            .drain_entry_admission(DrainEntryPoint::OwnerDrain, &[])?
-            .into_result()
-            .err()
-            .map(|error| error.to_string()),
-        None => None,
-    };
-    let crews = runtime
-        .configured_crew_registry_projection()
-        .crews
-        .into_iter()
-        .map(|crew| json!({"name": crew.name, "enabled": crew.enabled}))
-        .collect::<Vec<_>>();
-    let complexity_pools = runtime
-        .workspace_complexity_crew_pools()
-        .unwrap_or_else(|error| {
-            tracing::warn!(%error, "workspace complexity pools unreadable; the composer shows none");
-            Value::Null
-        });
-    let policy = runtime.operation_policy();
-    let review = if policy.review_before_pr.value {
-        json!({"timing": "before-pr", "source": policy.review_before_pr.source.label()})
-    } else if policy.review_before_landing.value {
-        json!({"timing": "before-landing", "source": policy.review_before_landing.source.label()})
-    } else {
-        json!({"timing": "none", "source": policy.review_before_landing.source.label()})
-    };
-    Ok(json!({
-        "checkout": if owner.is_some() { "replica" } else { "owner" },
-        "workspace_id": workspace_id,
-        "this_host": hosts.and_then(|hosts| hosts.local()).map(|local| local.name.clone()),
-        "owner_machine_id": owner,
-        "owner_host": owner_host,
-        "pull_selector": owner
-            .as_deref()
-            .zip(workspace_id.as_deref())
-            .map(|(machine, workspace)| format!("{machine}/{workspace}")),
-        "local_refusal": local_refusal,
-        "pull_refusal": runtime
-            .pull_drain_checkout_refusal()
-            .map(|error| error.to_string()),
-        "crews": crews,
-        "complexity_pools": complexity_pools,
-        "review": review,
-    }))
 }

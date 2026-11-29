@@ -2,14 +2,17 @@
 //! must land exactly between a committed transition into done and its
 //! post-commit effects, which no public boundary can time deterministically.
 
+use crate::application::contracts::EngineHostPort;
+use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use chrono::Utc;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
-use orbit_store::friction_store::{FrictionAddParams, FrictionStore};
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::{FrictionRecord, FrictionStatus};
 use orbit_types::task::{TaskRelation, TaskRelationType, TaskStatus};
 use serde_json::json;
 
-use super::{enter_isolated_child, test_runtime};
+use super::task::{enter_isolated_child, test_runtime};
 use crate::application::task::resolves::FAIL_HISTORY_READ;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 
@@ -59,17 +62,18 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
             title: "Landing resolves its frictions".to_string(),
             description: format!("Fix {}; {} is already settled.", described.id, settled.id),
             acceptance_criteria: vec![format!("Friction {} is resolved.", criterion.id)],
-            plan: "1) implement 2) validate".to_string(),
             relations: vec![TaskRelation {
                 relation_type: TaskRelationType::Resolves,
                 target: related.id.clone(),
                 regression: None,
             }],
+            plan: "1) implement 2) validate".to_string(),
             status: Some(TaskStatus::InProgress),
             ..Default::default()
         })
         .expect("add task");
     runtime
+        .engine_host()
         .apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {
@@ -81,6 +85,7 @@ fn landing_keeps_every_named_target_through_a_failed_history_read() {
     let commit = "e".repeat(40);
     FAIL_HISTORY_READ.with(|fail| fail.set(true));
     runtime
+        .engine_host()
         .apply_task_automation_update(
             &task.id,
             TaskAutomationUpdate {

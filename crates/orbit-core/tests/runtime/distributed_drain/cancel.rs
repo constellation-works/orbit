@@ -2,6 +2,8 @@
 
 use super::*;
 use orbit_core::application::job::JobRunCancelOutcome;
+use orbit_core::test_support::{deliver_recorded_pull_settlements, pending_pull_settlements};
+use orbit_engine::HostEnvironment;
 
 /// A dead owner cannot authorize releasing a live provider's ownership.
 /// Corrupting one audit row deterministically fails the actual store read while
@@ -16,7 +18,7 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
         return;
     }
     use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
-    use orbit_store::contracts::V2AuditEventInsertParams;
+    use orbit_store::contract::V2AuditEventInsertParams;
 
     let cases = vec![
         (None, false),
@@ -72,10 +74,13 @@ fn cancellation_retains_claim_and_reservation_until_provider_teardown_is_confirm
                 payload_json: payload.to_string(),
             })
             .unwrap();
-        let database = orbit_config::resolved_audit_db_path(&orbit_config::ConfigRoots::new(
-            pair.follower.global_root(),
-            pair.follower_repo.join(".orbit"),
-        ))
+        let database = orbit_config::resolved_audit_db_path(
+            &orbit_common::Env::capture(),
+            &orbit_config::ConfigRoots::new(
+                pair.follower.global_root(),
+                pair.follower_repo.join(".orbit"),
+            ),
+        )
         .unwrap();
         let connection = rusqlite::Connection::open(database).unwrap();
         if audit_fault {
@@ -349,11 +354,11 @@ fn worker_cleanup_retains_completion_and_joins_the_reaper() {
         let pid = worker.pid;
         let completion = Arc::clone(&worker.completion);
         let fixture = Fixture {
+            _worker: worker,
             _resources: Resources {
                 pid,
                 completion: Arc::clone(&completion),
             },
-            _worker: worker,
         };
         let (returned, on_returned) = mpsc::channel();
         let cleanup = std::thread::spawn(move || {
@@ -503,7 +508,7 @@ fn a_graceful_drain_cancel_releases_unlaunched_claims_and_waits_for_running_leav
         "the leaf's own success is delivered: {settles:?}"
     );
     assert_eq!(pair.run_state(&drain), JobRunState::Cancelled);
-    assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 0);
+    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
     let state = pair
         .follower
         .read_run_state(&drain)
@@ -545,7 +550,7 @@ fn a_forced_drain_cancel_refuses_an_unconfirmed_drain_owner() {
     }
     assert_eq!(pair.owner_claims(), claims_before);
     assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
-    assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 0);
+    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
 }
 
 /// An owner that already exited still permits forced leaf cancellation and
@@ -590,7 +595,7 @@ fn a_forced_drain_cancel_accepts_an_already_exited_drain_owner() {
             .iter()
             .all(|settle| settle["settlement"].get("Release").is_some())
     );
-    assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 0);
+    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
 }
 
 /// [ORB-13892] `force` stops a running leaf instead of waiting for it: its
@@ -647,7 +652,7 @@ fn a_forced_drain_cancel_stops_running_leaves_and_returns_their_tasks_to_backlog
             .all(|settle| settle["settlement"].get("Release").is_some()),
         "nothing is failed: {settles:?}"
     );
-    assert_eq!(pair.follower.pending_pull_settlements().unwrap().count, 0);
+    assert_eq!(pending_pull_settlements(&pair.follower).unwrap().count, 0);
 }
 
 /// [ORB-13892] `force` stops only what the cancelled drain carries: a leaf
@@ -715,7 +720,7 @@ fn a_forced_drain_cancel_keeps_the_claim_of_a_leaf_it_cannot_confirm_stopped() {
     assert!(pair.wire.calls("orbit.drain.claim.settle").is_empty());
 
     pair.leaf_hands_off(&leaf);
-    pair.follower.deliver_recorded_pull_settlements();
+    deliver_recorded_pull_settlements(&pair.follower);
     let settles = pair.wire.calls("orbit.drain.claim.settle");
     assert_eq!(settles.len(), 1, "{settles:?}");
     assert!(
@@ -734,8 +739,7 @@ fn the_mcp_stop_control_with_force_stops_claimed_leaves() {
     let (leaf, worker) = pair.running_leaf_with_worker(&drain, 1);
     let task = pair.claimed_task(&leaf);
 
-    let stopped = pair
-        .follower
+    let stopped = orbit_core::test_support::EngineHost::new(&pair.follower)
         .run_tool_with_context(
             "orbit.workflow.auto",
             json!({
@@ -848,7 +852,7 @@ fn a_forced_local_drain_cancel_reports_mixed_child_outcomes() {
     pair.follower
         .write_run_state(&another.run_id, &state)
         .unwrap();
-    let error = pair.follower.run_tool_with_context(
+    let error = orbit_core::test_support::EngineHost::new(&pair.follower).run_tool_with_context(
         "orbit.workflow.auto",
         json!({"workspace": pair.follower.workspace_id().unwrap(), "action": "stop", "force": true}),
         ToolContext {

@@ -9,20 +9,56 @@
 //! reverse. The two [`OrbitRuntime`] methods forward to them for the callers
 //! that already hold a runtime (`gc`, `review`, `job/exec`, orphan adoption,
 //! upgrade resume, composition and the run controls).
+//!
+//! The live drain controls (stop admissions, the worker ceiling and the window
+//! extension) share one completion audit: each keeps its own event name, and
+//! the arguments, the detail merge and the status mapping are one rule.
 
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_store::contracts::{
-    AuditEventInsertParams, AuditEventStoreBackend, JobRunStepParams, JobRunStoreBackend,
-};
+use orbit_runtime::JobRuns;
+use orbit_store::Store;
+use orbit_store::contract::{AuditEventInsertParams, JobRunStepParams};
 use orbit_types::telemetry::AuditEventStatus;
-use orbit_types::workflow::{JobRun, JobRunState, JobTargetType};
-use serde_json::Value;
+use orbit_types::workflow::{JobRun, JobRunState, JobTargetType, PipelineState};
+use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+
+/// The run reads and step writes the diagnostic writers and the pipeline's
+/// worker supervisor make. [`JobRuns`] is the one production implementation;
+/// the seam lets a supervisor unit test fault the startup observer's run
+/// reads against a real store.
+pub(crate) trait SupervisedRuns: Send + Sync {
+    fn get_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError>;
+    fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError>;
+    fn complete_job_run_step(
+        &self,
+        run_id: &str,
+        params: &JobRunStepParams,
+    ) -> Result<bool, OrbitError>;
+}
+
+impl SupervisedRuns for JobRuns {
+    fn get_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
+        JobRuns::get_job_run(self, run_id)
+    }
+
+    fn read_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
+        JobRuns::read_run_state(self, run_id)
+    }
+
+    fn complete_job_run_step(
+        &self,
+        run_id: &str,
+        params: &JobRunStepParams,
+    ) -> Result<bool, OrbitError> {
+        JobRuns::complete_job_run_step(self, run_id, params)
+    }
+}
 
 /// One pipeline audit row, as its callers describe it.
 pub(crate) struct PipelineAuditRow<'a> {
@@ -37,15 +73,116 @@ pub(crate) struct PipelineAuditRow<'a> {
     pub(crate) workspace_id: Option<String>,
 }
 
+impl OrbitRuntime {
+    /// [ORB-10002] Record a terminal diagnostic step with an explicit state
+    /// (`failed` for job errors, `interrupted` for orphan reconciliation).
+    pub(crate) fn record_pipeline_diagnostic_step(
+        &self,
+        run: &JobRun,
+        started_at: DateTime<Utc>,
+        finished_at: DateTime<Utc>,
+        error_code: Option<&str>,
+        message: &str,
+        state: JobRunState,
+    ) -> Result<(), OrbitError> {
+        diagnostic_step(
+            self.stores().jobs(),
+            run,
+            started_at,
+            finished_at,
+            error_code,
+            message,
+            state,
+        )
+    }
+
+    /// Record one pipeline audit event for a job run.
+    pub(crate) fn record_pipeline_audit(
+        &self,
+        tool_name: &str,
+        target_id: Option<&str>,
+        actor: Option<&str>,
+        status: AuditEventStatus,
+        arguments: Value,
+        error_message: Option<String>,
+    ) -> Result<(), OrbitError> {
+        pipeline_audit(
+            self.stores().host_store(),
+            &self.paths().repo_root,
+            PipelineAuditRow {
+                tool_name,
+                target_id,
+                actor,
+                status,
+                arguments,
+                error_message,
+                workspace_id: None,
+            },
+        )
+    }
+
+    /// Record one pipeline audit event about this workspace as a whole,
+    /// stamped with its logical workspace id so a read can scope to it.
+    pub(crate) fn record_workspace_pipeline_audit(
+        &self,
+        row: PipelineAuditRow<'_>,
+    ) -> Result<(), OrbitError> {
+        let row = PipelineAuditRow {
+            workspace_id: Some(self.workspace_id()?),
+            ..row
+        };
+        pipeline_audit(self.stores().host_store(), &self.paths().repo_root, row)
+    }
+
+    /// Records how one drain control request ended under `event`.
+    ///
+    /// The arguments are the request id, run id, outcome and completion time,
+    /// with `detail` merged in after them. A `rejected` outcome is a failure;
+    /// every other outcome is a success.
+    pub(super) fn record_drain_control_completion(
+        &self,
+        event: &str,
+        run_id: Option<&str>,
+        request_id: &str,
+        outcome: &str,
+        detail: Value,
+        error: Option<String>,
+    ) -> Result<(), OrbitError> {
+        let mut arguments = json!({
+            "request_id": request_id,
+            "run_id": run_id,
+            "outcome": outcome,
+            "completed_at": Utc::now().to_rfc3339(),
+        });
+        if let (Some(target), Some(detail)) = (arguments.as_object_mut(), detail.as_object()) {
+            for (key, value) in detail {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        self.record_pipeline_audit(
+            event,
+            run_id,
+            None,
+            if outcome == "rejected" {
+                AuditEventStatus::Failure
+            } else {
+                AuditEventStatus::Success
+            },
+            arguments,
+            error,
+        )
+    }
+}
+
 pub(crate) fn pipeline_audit(
-    audit_events: &dyn AuditEventStoreBackend,
+    store: &Store,
     working_directory: &Path,
     row: PipelineAuditRow<'_>,
 ) -> Result<(), OrbitError> {
     let arguments_json = serde_json::to_string(&row.arguments)
         .map_err(|error| OrbitError::Store(format!("serialize pipeline audit args: {error}")))?;
     let execution_id = audit_execution_id("exec");
-    audit_events.insert_audit_event_record(&AuditEventInsertParams {
+    let params = AuditEventInsertParams {
         execution_id,
         command: "tool".to_string(),
         subcommand: Some("run".to_string()),
@@ -82,7 +219,8 @@ pub(crate) fn pipeline_audit(
         job_run_id: row.target_id.map(ToOwned::to_owned),
         activity_id: None,
         step_index: None,
-    })
+    };
+    store.write(|tx| tx.audit_event().insert(&params))
 }
 
 /// [ORB-10002] Record a terminal diagnostic step with an explicit state
@@ -92,7 +230,7 @@ pub(crate) fn pipeline_audit(
 /// a later supervisor observation cannot overwrite the cause the worker
 /// itself reported.
 pub(crate) fn diagnostic_step(
-    runs: &dyn JobRunStoreBackend,
+    runs: &dyn SupervisedRuns,
     run: &JobRun,
     started_at: DateTime<Utc>,
     finished_at: DateTime<Utc>,
@@ -134,7 +272,7 @@ pub(crate) fn diagnostic_step(
     )
 )]
 pub(crate) fn watchdog_diagnostic_step(
-    runs: &dyn JobRunStoreBackend,
+    runs: &dyn SupervisedRuns,
     run: &JobRun,
     started_at: DateTime<Utc>,
     finished_at: DateTime<Utc>,
@@ -157,7 +295,7 @@ pub(crate) fn watchdog_diagnostic_step(
 }
 
 fn write_diagnostic_step(
-    runs: &dyn JobRunStoreBackend,
+    runs: &dyn SupervisedRuns,
     current: &JobRun,
     started_at: DateTime<Utc>,
     finished_at: DateTime<Utc>,
@@ -194,66 +332,4 @@ fn write_diagnostic_step(
     };
     let _ = runs.complete_job_run_step(&current.run_id, &params)?;
     Ok(())
-}
-
-impl OrbitRuntime {
-    /// [ORB-10002] Record a terminal diagnostic step with an explicit state
-    /// (`failed` for job errors, `interrupted` for orphan reconciliation).
-    pub(crate) fn record_pipeline_diagnostic_step(
-        &self,
-        run: &JobRun,
-        started_at: DateTime<Utc>,
-        finished_at: DateTime<Utc>,
-        error_code: Option<&str>,
-        message: &str,
-        state: JobRunState,
-    ) -> Result<(), OrbitError> {
-        diagnostic_step(
-            self.stores().jobs(),
-            run,
-            started_at,
-            finished_at,
-            error_code,
-            message,
-            state,
-        )
-    }
-
-    /// Record one pipeline audit event for a job run.
-    pub(crate) fn record_pipeline_audit(
-        &self,
-        tool_name: &str,
-        target_id: Option<&str>,
-        actor: Option<&str>,
-        status: AuditEventStatus,
-        arguments: Value,
-        error_message: Option<String>,
-    ) -> Result<(), OrbitError> {
-        pipeline_audit(
-            self.stores().audit_events(),
-            &self.paths().repo_root,
-            PipelineAuditRow {
-                tool_name,
-                target_id,
-                actor,
-                status,
-                arguments,
-                error_message,
-                workspace_id: None,
-            },
-        )
-    }
-
-    /// Record one pipeline audit event about this workspace as a whole,
-    /// stamped with its logical workspace id so a read can scope to it.
-    pub(crate) fn record_workspace_pipeline_audit(
-        &self,
-        row: PipelineAuditRow<'_>,
-    ) -> Result<(), OrbitError> {
-        let row = PipelineAuditRow {
-            workspace_id: Some(self.workspace_id()?),
-            ..row
-        };
-        pipeline_audit(self.stores().audit_events(), &self.paths().repo_root, row)
-    }
 }

@@ -21,23 +21,15 @@ use super::answering::decision_comment;
 /// is the run that published the handoff.
 const HANDOFF_DECISION_MERGE_STEP: &str = "decision.handoff_land";
 
-fn handoff_answer_refused(reason: impl std::fmt::Display) -> OrbitError {
-    OrbitError::decision_refused(
-        DecisionRefusalCode::AnswerNotApplicable,
-        format!(
-            "the handoff cannot land ({reason}); nothing was applied and the request stays open"
-        ),
-    )
-}
-
 impl OrbitRuntime {
     /// Derive the answer without changing old stored requests. Eligibility is
     /// rechecked under the task lock when the human applies it.
-    pub(in crate::application::task) fn add_handoff_landing_answers(
+    pub(in crate::application::task) fn add_handoff_landing_answers_with(
         &self,
         task: &Task,
         requests: &mut [DecisionRequest],
         manifest: Option<&[ArtifactManifestFileV2]>,
+        observational: bool,
     ) -> Result<(), OrbitError> {
         for request in requests {
             if request.gate != DecisionGate::BlockTriage {
@@ -78,11 +70,20 @@ impl OrbitRuntime {
                 let Some(receipt) = self.handoff_receipt(task)? else {
                     continue;
                 };
-                if !self.handoff_landing_review_ready(
-                    task,
-                    Some(receipt.head_sha.as_str()),
-                    manifest,
-                )? {
+                let review_ready = if observational {
+                    crate::app::port::TaskReview(self).observe_handoff_landing_review_ready(
+                        task,
+                        Some(receipt.head_sha.as_str()),
+                        manifest,
+                    )?
+                } else {
+                    crate::app::port::TaskReview(self).handoff_landing_review_ready(
+                        task,
+                        Some(receipt.head_sha.as_str()),
+                        manifest,
+                    )?
+                };
+                if !review_ready {
                     continue;
                 }
             }
@@ -117,8 +118,7 @@ impl OrbitRuntime {
         answered: TaskHistoryEntry,
         corpus: Option<TaskHistoryEntry>,
     ) -> Result<(), OrbitError> {
-        if self.actor().kind != crate::runtime::context::ActorKind::Human
-            || self.worker_invocation().is_some()
+        if self.actor().kind != crate::runtime::context::ActorKind::Human || self.role().is_worker()
         {
             return Err(OrbitError::decision_refused(
                 DecisionRefusalCode::CallerNotAllowed,
@@ -162,7 +162,11 @@ impl OrbitRuntime {
         }) {
             return Err(handoff_answer_refused("the candidate was discarded"));
         }
-        if !self.handoff_landing_review_ready(&task, Some(&receipt.head_sha), None)? {
+        if !crate::app::port::TaskReview(self).handoff_landing_review_ready(
+            &task,
+            Some(&receipt.head_sha),
+            None,
+        )? {
             return Err(handoff_answer_refused(
                 "required pre-landing review has not settled for this candidate; requeue it",
             ));
@@ -171,7 +175,7 @@ impl OrbitRuntime {
             .pull_request
             .parse::<u64>()
             .map_err(|_| handoff_answer_refused("the receipt has no valid pull request number"))?;
-        let repo = &self.context.paths().repo_root;
+        let repo = &self.paths().repo_root;
         let forge = self.task_pr_forge();
         let pull = forge
             .handoff_landing_pull_request(repo, number)
@@ -210,6 +214,7 @@ impl OrbitRuntime {
         self.failure_handoff_preservation(&task)
             .map_err(handoff_answer_refused)?;
         let hold = orbit_engine::candidate_completion_hold(
+            self.env(),
             self.completion_hold_rules(),
             &task,
             repo,
@@ -218,6 +223,7 @@ impl OrbitRuntime {
             &receipt.run_id,
         )?;
         let message = orbit_engine::compose_squash_merge_message(
+            self.env(),
             repo,
             std::slice::from_ref(&task),
             self.pr_config(),
@@ -259,6 +265,8 @@ impl OrbitRuntime {
                 to_status: None,
                 operation_id: Some(request.id.clone()),
                 decision: Some(TaskDecision::CompletionHeld(hold)),
+                surface: None,
+                caller: None,
             });
         }
         let note = format!(
@@ -285,15 +293,15 @@ impl OrbitRuntime {
             &task.id,
             TaskRecordUpdateParams {
                 actor: actor.clone(),
-                status: Some(TaskStatus::Done),
-                status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.into()),
-                status_note: Some(note.clone()),
                 execution_summary: task
                     .execution_summary
                     .trim()
                     .is_empty()
                     .then(|| format!("Delivered by {actor}: {note}.")),
+                status: Some(TaskStatus::Done),
                 external_refs: Some(refs.clone()),
+                status_event: Some(EXTERNAL_MERGE_SETTLED_EVENT.into()),
+                status_note: Some(note.clone()),
                 append_history: history.clone(),
                 append_comments: vec![TaskComment {
                     at: resolution.answered_at,
@@ -309,4 +317,13 @@ impl OrbitRuntime {
         self.close_task_prs_after_transition(task.status, &updated, Some(&note));
         Ok(())
     }
+}
+
+fn handoff_answer_refused(reason: impl std::fmt::Display) -> OrbitError {
+    OrbitError::decision_refused(
+        DecisionRefusalCode::AnswerNotApplicable,
+        format!(
+            "the handoff cannot land ({reason}); nothing was applied and the request stays open"
+        ),
+    )
 }

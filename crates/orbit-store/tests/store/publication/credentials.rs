@@ -13,7 +13,7 @@ use orbit_common::{process, test_env};
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
-use orbit_store::workflow::task::{
+use orbit_store::migrate::task::{
     AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationPublishRequest,
     PublicationPublishStatus, ScannerFailureBehavior, publish_task_snapshot,
 };
@@ -21,6 +21,17 @@ use orbit_store::workflow::task::{
 const TEST: &str = "credentials::publication_askpass_authenticates_without_admitting_global_config";
 const SECRET: &str = "fixture-password-never-log";
 
+struct TraceWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for TraceWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 #[test]
 fn publication_askpass_authenticates_without_admitting_global_config() {
     if std::env::var("ORBIT_CREDENTIAL_CHILD").as_deref() != Ok(TEST) {
@@ -193,7 +204,14 @@ exec "$ORBIT_REAL_GIT" "$@"
         deny_patterns: Vec::new(),
         scanner_failure_behavior: ScannerFailureBehavior::Reject,
     };
-    let publish = || publish_task_snapshot(&registry, request.clone(), &policy);
+    let publish = || {
+        publish_task_snapshot(
+            &orbit_common::Env::capture(),
+            &registry,
+            request.clone(),
+            &policy,
+        )
+    };
     let before = publish().expect_err("global-helper-only publication must fail");
     assert!(before.to_string().contains("failed"));
     assert!(
@@ -215,11 +233,18 @@ esac
     let published = publish().expect("explicit askpass must authenticate unattended");
     assert_eq!(published.status, PublicationPublishStatus::Initialized);
     let mut acknowledged = request.clone();
-    acknowledged.last_success = Some(orbit_store::workflow::task::PublicationLastSuccess {
+    acknowledged.last_success = Some(orbit_store::migrate::task::PublicationLastSuccess {
         generation: published.generation,
         commit: published.commit_id,
     });
-    let publish = || publish_task_snapshot(&registry, acknowledged.clone(), &policy);
+    let publish = || {
+        publish_task_snapshot(
+            &orbit_common::Env::capture(),
+            &registry,
+            acknowledged.clone(),
+            &policy,
+        )
+    };
     orbit_store::compose::workspace_task_backends(registry.clone(), "ws_credentials".into())
         .task
         .create_task(crate::support::create_params(
@@ -270,17 +295,6 @@ esac
         "trace2",
     ] {
         assert!(!root.join(path).exists(), "publication must isolate {path}");
-    }
-}
-
-struct TraceWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-impl std::io::Write for TraceWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 

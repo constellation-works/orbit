@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::Utc;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{OrbitRuntime, TaskComplexity, TaskStatus};
-use orbit_engine::RuntimeHost;
+use orbit_core::runtime::OrbitRuntime;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
+use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{DrainAdmissionForecast, JobRunState, PipelineState};
 use serde_json::{Value, json};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
@@ -81,7 +82,7 @@ fn add(
                 .iter()
                 .map(|file| (*file).to_string())
                 .collect(),
-            task_type: Some(orbit_core::TaskType::Chore),
+            task_type: Some(orbit_types::task::TaskType::Chore),
             status: Some(status),
             ..Default::default()
         })
@@ -90,8 +91,11 @@ fn add(
         .to_string()
 }
 
-fn readiness(runtime: &OrbitRuntime, task_ids: &[String]) -> Result<Value, orbit_core::OrbitError> {
-    runtime.workspace_auto_readiness(task_ids, None, 50, &[])
+fn readiness(
+    runtime: &OrbitRuntime,
+    task_ids: &[String],
+) -> Result<Value, orbit_common::OrbitError> {
+    orbit_core::unit::workspace_auto::workspace_auto_readiness(runtime, task_ids, None, 50, &[])
 }
 
 fn entry<'a>(readiness: &'a Value, task: &str) -> &'a Value {
@@ -121,13 +125,13 @@ fn fleet_readiness_batches_backlog_commit_lock_acquisitions() {
             &["file:README.md"],
         );
     }
-    let facts = runtime.fleet_readiness_facts();
-    runtime.workspace_fleet_readiness(&facts).unwrap();
+    let facts = orbit_core::unit::workspace_auto::fleet_readiness_facts(&runtime);
+    orbit_core::unit::workspace_auto::workspace_fleet_readiness(&runtime, &facts).unwrap();
     let acquisitions = Arc::new(AtomicU64::new(0));
     let subscriber =
         tracing_subscriber::registry().with(ReadinessCommitAcquisitions(Arc::clone(&acquisitions)));
     let payload = tracing::subscriber::with_default(subscriber, || {
-        runtime.workspace_fleet_readiness(&facts).unwrap()
+        orbit_core::unit::workspace_auto::workspace_fleet_readiness(&runtime, &facts).unwrap()
     });
     assert_eq!(payload["tasks"].as_array().unwrap().len(), 8);
     let taken = acquisitions.load(Ordering::Relaxed);
@@ -253,7 +257,7 @@ fn readiness_reads_open_work_and_the_closed_tasks_its_rules_reach() {
     assert_eq!(withheld["eligible"], false, "{report}");
     assert_eq!(withheld["reason"], "inherited_only_epic_root", "{report}");
 
-    let backlog = runtime
+    let backlog = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),
@@ -340,7 +344,7 @@ fn restored_closed_child_retains_inherited_epic_footprint() {
         "inherited_only_epic_root",
         "{report}"
     );
-    let backlog = runtime
+    let backlog = orbit_core::test_support::EngineHost::new(&runtime)
         .run_deterministic(
             "list_backlog_tasks",
             &json!({}),

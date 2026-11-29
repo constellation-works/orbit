@@ -4,9 +4,13 @@
 //! With the credential in the drain's environment, the window is unchanged.
 //!
 //! macOS only: the requirement is the host's, and only macOS requires it.
+#![cfg(target_os = "macos")]
 
+use orbit_common::OrbitError;
+use orbit_core::app::run::{CompletionPolicy, ShipMode};
 use orbit_core::application::job::{JobRunListParams, SubmissionKind};
-use orbit_core::{CompletionPolicy, OrbitError, OrbitRuntime, ShipMode, WorkspacePullRequest};
+use orbit_core::runtime::OrbitRuntime;
+use orbit_core::unit::distributed::WorkspacePullRequest;
 use orbit_types::workflow::JobRunTrigger;
 use serde_json::{Value, json};
 
@@ -21,7 +25,7 @@ const REMEDY_MARK: &str = "setup-token";
 
 fn submit(runtime: &OrbitRuntime, allowed: &[String]) -> Result<(), OrbitError> {
     runtime
-        .submit_workspace_auto_run(orbit_core::AutoDrainRequest {
+        .submit_workspace_auto_run(orbit_core::application::job::AutoDrainRequest {
             for_seconds: Some(600),
             max_active_leaf_runs: Some(1),
             completion: CompletionPolicy::Review,
@@ -148,7 +152,8 @@ fn a_claude_provider_alias_is_excluded_and_refused_like_its_canonical_provider()
     assert!(refusal.contains(REMEDY_MARK), "{refusal}");
 
     let allowed = ["writer".to_string()];
-    let refusal = match runtime.submit_workspace_pull_run(
+    let refusal = match orbit_core::unit::distributed::submit_workspace_pull_run(
+        &runtime,
         WorkspacePullRequest {
             selector: "owner-machine/ws_claude_credential",
             for_seconds: Some(60),
@@ -233,7 +238,8 @@ fn a_pull_drain_without_a_worker_credential_refuses_a_claude_only_window_before_
     for writer in ["writer", "writer@high"] {
         let allowed = [writer.to_string()];
 
-        let refusal = match runtime.submit_workspace_pull_run(
+        let refusal = match orbit_core::unit::distributed::submit_workspace_pull_run(
+            &runtime,
             WorkspacePullRequest {
                 selector: "owner-machine/ws_claude_credential",
                 for_seconds: Some(60),

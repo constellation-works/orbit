@@ -18,12 +18,12 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use orbit_core::OrbitRuntime;
+use orbit_core::runtime::JobRuns;
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::{
     WorkerReapPhase, install_substitute_pipeline_worker, install_worker_reap_hook,
     pipeline_worker_observer_completed,
 };
-use orbit_store::contracts::JobRunStoreBackend;
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::json;
 use tempfile::TempDir;
@@ -36,7 +36,7 @@ const DEADLINE: Duration = Duration::from_secs(30);
 struct Fixture {
     root: TempDir,
     runtime: OrbitRuntime,
-    jobs: Arc<dyn JobRunStoreBackend>,
+    jobs: Arc<JobRuns>,
 }
 
 impl Fixture {
@@ -55,7 +55,7 @@ impl Fixture {
         )
         .unwrap();
         let runtime = runtime_at(root.path());
-        let jobs = orbit_store::compose::workspace_job_run_store(
+        let jobs = orbit_core::runtime::JobRuns::shared(
             runtime.sqlite_store().unwrap(),
             runtime.workspace_id().unwrap(),
         );
@@ -330,13 +330,18 @@ fn a_terminated_run_names_who_sent_the_signal() {
         "the run names the SIGTERM's sender: {diagnostic}"
     );
 
-    let exit = fixture
-        .runtime
-        .list_audit_events(None, Some("pipeline.worker.exited".into()), None, None, 20)
-        .unwrap()
-        .into_iter()
-        .find(|row| row.target_id.as_deref() == Some(run_id.as_str()))
-        .expect("the supervisor recorded the worker's exit");
+    let exit = orbit_core::app::audit::list_audit_events(
+        &fixture.runtime,
+        None,
+        Some("pipeline.worker.exited".into()),
+        None,
+        None,
+        20,
+    )
+    .unwrap()
+    .into_iter()
+    .find(|row| row.target_id.as_deref() == Some(run_id.as_str()))
+    .expect("the supervisor recorded the worker's exit");
     let exit: serde_json::Value =
         serde_json::from_str(exit.arguments_json.as_deref().unwrap()).unwrap();
     assert_eq!(exit["worker_pid"], pid, "{exit}");
@@ -492,7 +497,10 @@ fn reconciliation_recovers_a_reaped_status_when_the_exit_audit_is_missing() {
             .runtime
             .sqlite_store()
             .unwrap()
-            .prune_audit_events(&(Utc::now() + chrono::Duration::seconds(1)))
+            .write(|tx| {
+                tx.audit_event()
+                    .prune(&(Utc::now() + chrono::Duration::seconds(1)))
+            })
             .unwrap()
             > 0
     );

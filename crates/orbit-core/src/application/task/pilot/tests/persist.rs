@@ -6,7 +6,7 @@ use std::sync::{Arc, Barrier, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use orbit_engine::RuntimeHost;
+use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
@@ -14,6 +14,7 @@ use tempfile::TempDir;
 
 use super::super::persist::lock_hook::{self, Point};
 use crate::OrbitRuntime;
+use crate::application::contracts::EngineHostPort;
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 use crate::application::test_support::runtime_with_workspace_config;
 
@@ -97,6 +98,7 @@ fn prepare(workspace: &Workspace, task_id: &str) -> Value {
     let path = workspace.repo.canonicalize().expect("canonicalize repo");
     workspace
         .runtime
+        .engine_host()
         .run_deterministic(
             "prepare_task_pilot",
             &json!({}),
@@ -138,6 +140,7 @@ fn apply_naming_blockers(
     });
     let (revision, tree) = proof(prepared);
     runtime
+        .engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
             &json!({}),
@@ -277,8 +280,8 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
             description: "Seeded description".to_string(),
             acceptance_criteria: vec!["Seeded is done.".to_string()],
             plan: "Seeded plan".to_string(),
-            status: Some(TaskStatus::Backlog),
             context_files: vec!["file:SEED.md".to_string()],
+            status: Some(TaskStatus::Backlog),
             ..Default::default()
         })
         .expect("add seeded task");
@@ -291,7 +294,7 @@ fn seeded_scope_is_retained_when_pilot_widens_selectors() {
     let task_entry = prepared["tasks"][0].clone();
     let (revision, tree) = proof(&prepared);
     let output = workspace
-        .runtime
+        .runtime.engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
             &json!({}),
@@ -343,6 +346,7 @@ fn apply_finding_invalid(runtime: &OrbitRuntime, prepared: &Value) -> Value {
     let task = &prepared["tasks"][0];
     let (revision, tree) = proof(prepared);
     runtime
+        .engine_host()
         .run_deterministic(
             "apply_task_pilot_results",
             &json!({}),
@@ -402,11 +406,11 @@ fn a_finding_changed_after_the_pilot_write_is_not_rejected() {
                 title: "README is parsed twice".into(),
                 description: "The review claims README.md is parsed twice.".into(),
                 acceptance_criteria: vec!["README.md is parsed once.".into()],
-                plan: "Inspect the cited source.".into(),
-                status: Some(TaskStatus::Proposed),
-                task_type: Some(orbit_types::task::TaskType::Bug),
                 tags: vec!["code-review".into()],
+                plan: "Inspect the cited source.".into(),
                 context_files: vec!["file:README.md".into()],
+                task_type: Some(orbit_types::task::TaskType::Bug),
+                status: Some(TaskStatus::Proposed),
                 ..Default::default()
             })
             .expect("add finding");

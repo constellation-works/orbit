@@ -3,6 +3,8 @@
 
 //! Audit behavior through the real CLI, with disposable machine/workspace state.
 
+mod native_reads;
+
 use std::fs;
 use std::path::PathBuf;
 
@@ -15,8 +17,6 @@ use tempfile::{TempDir, tempdir};
 #[cfg(unix)]
 use crate::child_guard;
 
-mod native_reads;
-
 struct Fixture {
     _temp: TempDir,
     home: PathBuf,
@@ -27,11 +27,14 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = tempdir().unwrap();
+        let home = temp.path().join("home");
+        let repo = temp.path().join("repo");
+        let root = temp.path().join("state");
         let fixture = Self {
-            home: temp.path().join("home"),
-            repo: temp.path().join("repo"),
-            root: temp.path().join("state"),
             _temp: temp,
+            home,
+            repo,
+            root,
         };
         fs::create_dir_all(&fixture.home).unwrap();
         fs::create_dir_all(&fixture.repo).unwrap();

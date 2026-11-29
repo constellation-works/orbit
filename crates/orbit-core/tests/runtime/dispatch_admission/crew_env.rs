@@ -1,4 +1,5 @@
 use super::*;
+use orbit_engine::HostEnvironment;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 
 const SOURCE: &str = "FIXTURE_CREW_READINESS_UNSET_SOURCE";
@@ -102,20 +103,20 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let run = runtime.show_job_run_observed(&drain).unwrap();
     let shown = orbit_core::application::job::job_run_to_json(&run, Some(&state));
     assert_eq!(shown["crew_pool_warnings"], readiness["crew_pool_warnings"]);
-    let frictions = orbit_store::friction_store::FrictionStore::open(
+    let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
         runtime.data_root().join("frictions"),
     )
     .unwrap();
     let filed = frictions
-        .list(&orbit_store::contracts::FrictionListFilter::default())
+        .list(&orbit_store::contract::FrictionListFilter::default())
         .unwrap();
     assert_eq!(filed.len(), 1, "one sustained incident");
     classify(&runtime, &drain);
     assert_eq!(
         frictions
-            .list(&orbit_store::contracts::FrictionListFilter::default())
+            .list(&orbit_store::contract::FrictionListFilter::default())
             .unwrap()
             .len(),
         1,
@@ -123,9 +124,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     );
     // The launching environment is refreshed deterministically through the
     // same defaults seam clock ticks use; no process-global env mutation.
-    runtime
-        .context
-        .apply_child_env_defaults(&[(SOURCE.into(), "fixture-secret-never-print".into())]);
+    runtime.apply_child_env_defaults(&[(SOURCE.into(), "fixture-secret-never-print".into())]);
     classify(&runtime, &drain);
     let state = runtime.read_run_state(&drain).unwrap().unwrap();
     assert!(
@@ -350,9 +349,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let readiness = default_readiness(&runtime);
     let entry = readiness_task(&readiness, &task.id.to_string());
     assert_eq!(entry["reason"], "crew_not_allowed", "{entry}");
-    runtime
-        .context
-        .apply_child_env_defaults(&[(SOURCE.into(), "observer-secret-never-print".into())]);
+    runtime.apply_child_env_defaults(&[(SOURCE.into(), "observer-secret-never-print".into())]);
     let mut state = runtime.read_run_state(&drain).unwrap().unwrap();
     state
         .crew_env_unset
@@ -396,7 +393,7 @@ impl orbit_tools::DrainOwnerTransport for CredentialOwnerProbe {
     fn call(&self, _selector: &str, name: &str, input: Value) -> Result<Value, OrbitError> {
         assert_eq!(name, "orbit.drain.probe");
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.owner.run_tool_with_context(
+        orbit_core::test_support::EngineHost::new(&self.owner).run_tool_with_context(
             name,
             input,
             ToolContext {
@@ -462,8 +459,9 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             .with_drain_owner_transport(probe.clone());
         let submit = |runtime: &OrbitRuntime, names: &[String], pull: bool| {
             if pull {
-                runtime.submit_workspace_pull_run(
-                    orbit_core::WorkspacePullRequest {
+                orbit_core::unit::distributed::submit_workspace_pull_run(
+                    runtime,
+                    orbit_core::unit::distributed::WorkspacePullRequest {
                         selector: "credential-owner/ws_review_option",
                         for_seconds: Some(60),
                         allowed_crews: names,
@@ -472,7 +470,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
                     JobRunTrigger::cli(),
                 )
             } else {
-                runtime.submit_workspace_auto_run(orbit_core::AutoDrainRequest {
+                runtime.submit_workspace_auto_run(orbit_core::application::job::AutoDrainRequest {
                     for_seconds: Some(60),
                     max_active_leaf_runs: Some(1),
                     completion: CompletionPolicy::Review,
@@ -509,7 +507,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         for available in [false, true] {
             if available {
                 for runtime in [&mut owner, &mut follower] {
-                    runtime.context.apply_child_env_defaults(&[(
+                    runtime.apply_child_env_defaults(&[(
                         SOURCE.into(),
                         "submission-secret-never-print".into(),
                     )]);
@@ -650,14 +648,14 @@ model = "fixture-beta"
         2,
         "the run still reports both sustained quota exclusions"
     );
-    let frictions = orbit_store::friction_store::FrictionStore::open(
+    let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
         runtime.data_root().join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
-        .list(&orbit_store::contracts::FrictionListFilter::default())
+        .list(&orbit_store::contract::FrictionListFilter::default())
         .unwrap()
         .into_iter()
         .map(|row| row.record.body)
@@ -746,14 +744,14 @@ model = "fixture-beta"
         2,
         "the run still reports both intentional restrictions"
     );
-    let frictions = orbit_store::friction_store::FrictionStore::open(
+    let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
         runtime.data_root().join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
-        .list(&orbit_store::contracts::FrictionListFilter::default())
+        .list(&orbit_store::contract::FrictionListFilter::default())
         .unwrap()
         .into_iter()
         .map(|row| row.record.body)
@@ -828,14 +826,14 @@ env = ["OPENAI_API_KEY={SOURCE}"]
             && warning.contains("outside this drain's allowed window")),
         "[ORB-25555] the intentional restriction stays visible beside the failure: {warnings:?}"
     );
-    let frictions = orbit_store::friction_store::FrictionStore::open(
+    let frictions = orbit_core::runtime::stored::friction::WorkspaceFrictions::open(
         runtime.sqlite_store().unwrap(),
         runtime.workspace_id().unwrap(),
         runtime.data_root().join("frictions"),
     )
     .unwrap();
     let filed: Vec<String> = frictions
-        .list(&orbit_store::contracts::FrictionListFilter::default())
+        .list(&orbit_store::contract::FrictionListFilter::default())
         .unwrap()
         .into_iter()
         .map(|row| row.record.body)

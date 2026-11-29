@@ -11,15 +11,14 @@ pub(super) fn admit_task_for_workflow(
     task_id: &str,
     workflow: &str,
 ) -> Result<Task, OrbitError> {
-    if let Some(binding) = runtime.worker_invocation() {
-        if task_id != binding.task_id {
+    if let Some(claimed) = runtime.role().claimed_task() {
+        if task_id != claimed {
             return Err(OrbitError::PolicyDenied(format!(
-                "worker task binding mismatch: this leaf is bound to '{}', {workflow} \
-                 requested '{task_id}'",
-                binding.task_id
+                "worker task binding mismatch: this leaf is bound to '{claimed}', {workflow} \
+                 requested '{task_id}'"
             )));
         }
-        let task: Task = runtime.read_owner(task_id, "task")?;
+        let task: Task = runtime.get_task(task_id)?;
         if task.status != TaskStatus::InProgress {
             return Err(OrbitError::PolicyDenied(format!(
                 "claimed task '{task_id}' is '{}' on the owner; only an admitted \
@@ -37,7 +36,7 @@ pub(super) fn update_task_from_activity(
     task_id: &str,
     update: TaskActivityUpdate,
 ) -> Result<Task, OrbitError> {
-    if runtime.worker_invocation().is_some() {
+    if let Some(owner) = runtime.run().claim_owner() {
         if update.status == TaskStatus::Done {
             let task = runtime.get_task(task_id)?;
             crate::application::task::ensure_post_deploy_criteria_met(runtime, &task)?;
@@ -48,12 +47,12 @@ pub(super) fn update_task_from_activity(
                 update.calling_run_id.as_deref(),
             )?;
         }
-        runtime.route_worker_host_tool("orbit.task.update", serde_json::json!({
+        owner.host_call("orbit.task.update", serde_json::json!({
             "id": task_id,
-            "_worker_update": orbit_store::contracts::ClaimWorkerUpdate {
+            "_worker_update": orbit_store::contract::ClaimWorkerUpdate {
                 status: Some(update.status), expected_status: Some(update.expected_status),
                 status_note: update.note,
-                evidence: orbit_store::contracts::ClaimEvidence {review_settlement: None, summary: update.execution_summary, comment: update.comment, artifacts: vec![], provider_unavailable: None, baseline_red: None, final_recovery: None, failure: None, evidence_hold: None, held_pull_request: None, forge_hold: None, claimed_review: None, crew: None, crew_model: None, leaf_run: None},
+                evidence: orbit_store::contract::ClaimEvidence {review_settlement: None, summary: update.execution_summary, comment: update.comment, artifacts: vec![], provider_unavailable: None, baseline_red: None, final_recovery: None, failure: None, evidence_hold: None, held_pull_request: None, forge_hold: None, claimed_review: None, crew: None, crew_model: None, leaf_run: None},
                 ..Default::default()
             }
         }))?;
@@ -108,8 +107,8 @@ pub(super) fn record_claim_handoff(
     runtime.stores().jobs().mutate_local_pull(
         &leaf.admission.destination,
         &leaf.admission.request.request_id,
-        &orbit_store::contracts::LocalPullMutation::Settle(Box::new(
-            orbit_store::contracts::ClaimMutation::AcceptHandoff(handoff.clone()),
+        &orbit_store::contract::LocalPullMutation::Settle(Box::new(
+            orbit_store::contract::ClaimMutation::AcceptHandoff(handoff.clone()),
         )),
     )?;
     Ok(())
@@ -118,7 +117,7 @@ pub(super) fn record_claim_handoff(
 pub(super) fn kept_claim_candidate(
     runtime: &OrbitRuntime,
     task_id: &str,
-) -> Result<Option<orbit_store::contracts::KeptClaimCandidate>, OrbitError> {
+) -> Result<Option<orbit_store::contract::KeptClaimCandidate>, OrbitError> {
     // Without an identity this host is no machine a candidate lives on,
     // so only a durable one is offered.
     runtime.stores().tasks().kept_claim_candidate(
@@ -137,7 +136,7 @@ pub(super) fn widen_task_context_files(
 ) -> Result<Vec<String>, OrbitError> {
     // A claimed leaf cannot write the owner's task; the owner widens the
     // declaration when it accepts the handoff.
-    if runtime.worker_invocation().is_some() {
+    if runtime.stored().task().held_by_owner() {
         return Ok(Vec::new());
     }
     runtime.widen_context_files_for_paths(task_id, run_id, step, activity, paths)
@@ -175,7 +174,7 @@ pub(super) fn mark_job_run_running(
 pub(super) fn complete_job_run_step(
     runtime: &OrbitRuntime,
     run_id: &str,
-    params: &orbit_store::contracts::JobRunStepParams,
+    params: &orbit_store::contract::JobRunStepParams,
 ) -> Result<bool, OrbitError> {
     runtime
         .stores()
@@ -195,7 +194,7 @@ pub(super) fn finalize_job_run(
         state,
         finished_at,
         duration_ms,
-        orbit_store::contracts::TaskReservationReleaseReason::RunTerminal,
+        orbit_store::contract::TaskReservationReleaseReason::RunTerminal,
     )
 }
 
@@ -232,6 +231,6 @@ pub(super) fn record_direct_landing(
     runtime: &OrbitRuntime,
     request: &orbit_types::workflow::automation::DirectLandingRequest,
 ) -> Result<(), OrbitError> {
-    runtime.record_direct_landing_diff_stats(request);
+    crate::app::codebase::record_direct_landing_diff_stats(runtime, request);
     Ok(())
 }

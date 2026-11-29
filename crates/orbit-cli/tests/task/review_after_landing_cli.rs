@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use chrono::Utc;
-use orbit_core::application::automation::{consumer_key, evaluate_auto_task};
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::{
     BatchAttempt, BatchState, CoverageBatch, Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK,
 };
@@ -19,6 +19,23 @@ use crate::isolated_cli_fixture::Fixture;
 
 const CONSUMER: &str = "delivery-code-review";
 const REVIEW_CREW: &str = "sonnet";
+
+struct DoctorOutput {
+    rows: Value,
+    review_row: Value,
+    success: bool,
+    exit_code: Option<i32>,
+    stderr: String,
+}
+
+impl DoctorOutput {
+    fn diagnostics(&self) -> String {
+        format!(
+            "doctor JSON/check statuses: {}; exit code: {:?}; stderr: {}",
+            self.rows, self.exit_code, self.stderr
+        )
+    }
+}
 
 /// Runtime writes, as well as CLI writes, belong in an isolated child. Returns
 /// true inside that child; the parent asserts the child passed.
@@ -82,14 +99,15 @@ fn in_isolated_child_with_provider_paths(test: &str) -> bool {
     false
 }
 
-pub(super) fn open_runtime(fixture: &Fixture) -> orbit_core::OrbitRuntime {
+pub(super) fn open_runtime(fixture: &Fixture) -> orbit_core::runtime::OrbitRuntime {
     use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
-    use orbit_core::ActorIdentity;
+    use orbit_core::runtime::context::ActorIdentity;
 
     let roots = RegisteredRuntimeFactory::resolve_roots_for_cwd(&fixture.repo, Some(&fixture.root))
         .unwrap();
     assert!(roots.global_root.starts_with(fixture._temp.path()));
-    RegisteredRuntimeFactory::open_resolved_roots(roots)
+    orbit_cmd::test_support::open_resolved_roots(roots)
+        .map(orbit_core::composition::Opening::into_runtime)
         .unwrap()
         .with_actor(ActorIdentity::human("fixture"))
 }
@@ -170,7 +188,7 @@ fn append_global_config(fixture: &Fixture, toml: &str) {
 /// evaluate the consumer until it settles; the review task it minted, if any.
 pub(super) fn land_and_evaluate(
     fixture: &Fixture,
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     content: &str,
 ) -> Option<String> {
     land_tasks_and_evaluate(fixture, runtime, content, &[])
@@ -180,35 +198,40 @@ pub(super) fn land_and_evaluate(
 /// unattributed one when there are none.
 pub(super) fn land_tasks_and_evaluate(
     fixture: &Fixture,
-    runtime: &orbit_core::OrbitRuntime,
+    runtime: &orbit_core::runtime::OrbitRuntime,
     content: &str,
     task_ids: &[String],
 ) -> Option<String> {
-    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
+    let definition = orbit_core::app::auto_task::auto_task_show(runtime, CONSUMER)
+        .unwrap()
+        .unwrap();
     evaluate_auto_task(runtime, &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.automation_store().unwrap();
+    let store = runtime.sqlite_store().unwrap();
     let before = store
-        .automation_state(&consumer)
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
         .unwrap()
         .map(|state| (state.repository.clone(), state.observed.clone()));
     let landed = commit(fixture, content);
     if let Some((repository, before)) = &before {
         store
-            .automation_record_delivery_intent(&Delivery {
-                key: format!("direct:{repository}:fixture-delivery:{}", landed.commit),
-                repository: repository.clone(),
-                branch: "fixture-delivery".into(),
-                before: before.clone(),
-                after: landed.clone(),
-                commits: vec![landed.commit.clone()],
-                task_ids: task_ids.to_vec(),
-                unattributed: task_ids
-                    .is_empty()
-                    .then(|| UNATTRIBUTED_NO_LANDING_TASK.into()),
-                evidence_reference: format!("run:fixture-run:{}", landed.commit),
-                evidence_digest: "fixture-digest".into(),
-                landed_at: Utc::now(),
+            .write(|tx| {
+                tx.automation().insert_delivery_intent(&Delivery {
+                    key: format!("direct:{repository}:fixture-delivery:{}", landed.commit),
+                    repository: repository.clone(),
+                    branch: "fixture-delivery".into(),
+                    before: before.clone(),
+                    after: landed.clone(),
+                    commits: vec![landed.commit.clone()],
+                    task_ids: task_ids.to_vec(),
+                    unattributed: task_ids
+                        .is_empty()
+                        .then(|| UNATTRIBUTED_NO_LANDING_TASK.into()),
+                    evidence_reference: format!("run:fixture-run:{}", landed.commit),
+                    evidence_digest: "fixture-digest".into(),
+                    landed_at: Utc::now(),
+                })
             })
             .unwrap();
     }
@@ -290,23 +313,6 @@ pub(super) fn commit(fixture: &Fixture, content: &str) -> SourceRevision {
     SourceRevision {
         commit: git(fixture, &["rev-parse", "HEAD"]),
         tree: git(fixture, &["rev-parse", "HEAD^{tree}"]),
-    }
-}
-
-struct DoctorOutput {
-    rows: Value,
-    review_row: Value,
-    success: bool,
-    exit_code: Option<i32>,
-    stderr: String,
-}
-
-impl DoctorOutput {
-    fn diagnostics(&self) -> String {
-        format!(
-            "doctor JSON/check statuses: {}; exit code: {:?}; stderr: {}",
-            self.rows, self.exit_code, self.stderr
-        )
     }
 }
 
@@ -568,11 +574,17 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
 
     // An admitted review task that closed without coverage wedges it.
     let runtime = open_runtime(&fixture);
-    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
+    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        .unwrap()
+        .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.automation_store().unwrap();
-    let baselined = store.automation_state(&consumer).unwrap().unwrap();
+    let store = runtime.sqlite_store().unwrap();
+    let baselined = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
     let landed = commit(&fixture, "landed\n");
     let action_id = fixture.json(&[
         "task",
@@ -622,7 +634,11 @@ fn doctor_fails_while_the_after_landing_consumer_cannot_review_landed_work() {
     });
     assert!(
         store
-            .automation_commit(&baselined, &admitted, None)
+            .write(
+                |tx| orbit_core::test_support::automation_checkpoint::commit_state(
+                    tx, &baselined, &admitted, None
+                )
+            )
             .unwrap()
     );
     assert_eq!(doctor_row(&fixture).0["status"], "ok", "an open action");
@@ -681,11 +697,17 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     retarget(&fixture, &trigger());
     toggle(&fixture, "on");
     let runtime = open_runtime(&fixture);
-    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
+    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        .unwrap()
+        .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     let consumer = consumer_key(&runtime, "auto-task", CONSUMER).unwrap();
-    let store = runtime.automation_store().unwrap();
-    let baselined = store.automation_state(&consumer).unwrap().unwrap();
+    let store = runtime.sqlite_store().unwrap();
+    let baselined = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
 
     let mut retuned = trigger();
     retuned["max_wait_minutes"] = json!(30);
@@ -699,15 +721,24 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     let runtime = open_runtime(&fixture);
     let minted = land_and_evaluate(&fixture, &runtime, "landed after retuning\n");
     assert!(minted.is_some(), "the retuned consumer keeps admitting");
-    let adopted = store.automation_state(&consumer).unwrap().unwrap();
+    let adopted = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().state(&consumer))
+        .unwrap()
+        .unwrap();
     assert_ne!(adopted.epoch, baselined.epoch);
     assert_eq!(adopted.trigger.as_ref().unwrap().max_wait_minutes, 30);
     assert_eq!(adopted.baseline, baselined.baseline);
     assert_eq!(adopted.covered, baselined.covered);
 
-    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
+    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        .unwrap()
+        .unwrap();
     evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
-    let recoveries = store.automation_recoveries(&consumer, 10).unwrap();
+    let recoveries = store
+        .read()
+        .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
+        .unwrap();
     assert_eq!(recoveries.len(), 1, "{recoveries:?}");
     assert_eq!(recoveries[0].by, "system:automation");
     assert!(recoveries[0].adopted_settings);
@@ -770,11 +801,20 @@ fn a_settings_only_edit_is_adopted_without_an_operator() {
     retarget(&fixture, &moved);
     assert_doctor_fails(&fixture, "not adopted automatically: branch_changed");
     let runtime = open_runtime(&fixture);
-    let definition = runtime.auto_task_show(CONSUMER).unwrap().unwrap();
+    let definition = orbit_core::app::auto_task::auto_task_show(&runtime, CONSUMER)
+        .unwrap()
+        .unwrap();
     let held = evaluate_auto_task(&runtime, &definition, false, Utc::now()).unwrap();
     assert_eq!(held.reason, "definition_changed");
     assert!(held.refusals.contains(&"branch_changed".to_string()));
-    assert_eq!(store.automation_recoveries(&consumer, 10).unwrap().len(), 1);
+    assert_eq!(
+        store
+            .read()
+            .and_then(|snapshot| snapshot.automation().recoveries(&consumer, 10))
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 /// [ORB-14168] A local-only workspace with `review.timing = before_pr` is not a
@@ -1216,8 +1256,8 @@ fn historical_timing_spellings_keep_task_commands_and_config_writes_usable() {
 /// spelling and write a file the previous release can still read.
 #[test]
 fn doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability() {
-    use orbit_cmd::DoctorCommands;
-    use orbit_core::OrbitRuntime;
+    use orbit_core::app::doctor::DoctorCommands;
+    use orbit_core::runtime::OrbitRuntime;
     const TEST: &str = "review_after_landing_cli::doctor_timing_alias_rewrite_preserves_policy_and_legacy_readability";
     if !in_isolated_child(TEST) {
         return;

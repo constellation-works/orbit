@@ -75,10 +75,23 @@ are not filters. Optional `workspace` is an explicit fail-closed filter
 argument. The `workspace` projection returns the owning registry identity
 `{id, name}` (or `null` when unregistered); `workspace_path` is not a projection field.
 
-For `orbit.task.show`, `orbit.task.add` and `orbit.task.update`, MCP accepts
-`fields` as an array of field names, or `field` as a single-field alias.
-The CLI also accepts a repeated flag or a comma-separated string.
-`fields` takes precedence when both are supplied. The projection catalogue is:
+For ordinary `orbit.task.show`, ordinary `orbit.task.add`, ordinary
+`orbit.task.update`, and `orbit.task.reject`, the tool input accepts `fields` as
+an array of task-record field names, or `field` as a single-field alias; `fields`
+takes precedence when both are supplied. Two CLI routes reach these tools, and
+they differ in what they can project:
+
+- The direct task verbs: `orbit task show`, `orbit task add` and `orbit task update`.
+  Only `orbit task show` takes `--fields`, as a repeated flag or a comma-separated
+  string. `orbit task add` and `orbit task update` take no projection flag, so
+  their output cannot be projected through the direct verb. `reject` is not a CLI verb.
+- The CLI tool runner, `orbit tool run <tool> --input '<json>'`, passes the JSON
+  to the tool as its input, so `fields` and `field` work there for the ordinary
+  task tools. Its own `--fields` flag keeps only the named top-level keys of the
+  output after the call; naming `comments` or `history` also asks the tool to
+  include them on a task write.
+
+The ordinary task-record projection catalogue is:
 
 ```text
 id, workspace, parent_id, title, description, acceptance_criteria,
@@ -89,11 +102,16 @@ created_by, created_by_model, planned_by, implemented_by, status, terminal, prio
 complexity, type, pr_status, external_refs, relations,
 source_task_id, job_run_id, job_run_machine, crew, resolved_crew,
 crew_model, crew_unresolved, os_requirement, placement_wait, experiments,
-readiness, pilot_warnings, open_decisions, final_recovery, completion_hold,
+readiness, pilot_warnings, pilot_notes, open_decisions, final_recovery, completion_hold,
 orchestrator, orchestrator_model, orchestrator_model_source, origin,
 rule_fingerprint,
 created_at, updated_at, comments, history, artifacts
 ```
+
+`pilot_notes` lists the notes from the task's latest applied assessment. Each
+entry has the shape `{label, text, instruction_sha256, operation_id, at}`. It is
+`[]` when the latest assessment has no notes, or `null` when the task has no
+assessment.
 
 `final_recovery` is the task's last final-recovery decision (`run_id`,
 `decision`, `outcome`, `fault`, `fault_evidence`, `fault_judged_by`, `at`),
@@ -136,10 +154,51 @@ field returns its bare JSON value (`--fields status` returns `"proposed"`,
 above) and several fields return an object keyed by field name, whether the
 task was read locally or from another host.
 
-Write responses without a projection omit the append-heavy `comments` and
-`history`; request those fields explicitly when needed. Write projections
-use the same field catalogue and the same shapes above: a `fields` array
-keys even one field by name, and the `field` alias returns its bare value.
+Ordinary write responses (`orbit.task.add`, `orbit.task.update` without
+`request_id`, and `orbit.task.reject`) without a projection omit the
+append-heavy `comments` and `history`; request those fields explicitly when
+needed. Ordinary write projections use the task-record field catalogue and the
+same shapes above: a `fields` array keys even one field by name, and the `field`
+alias returns its bare value.
+
+To get a projected ordinary write result in one invocation, run the write
+through `orbit tool run` and put the projection in its input. The write returns
+the keyed object, with no readback:
+
+```sh
+orbit tool run orbit.task.update --input '{"id":"<task-id>","plan":"<plan>","fields":["id","plan"]}'
+```
+
+Or send the write's input unchanged and add the runner's `--fields` filter. The
+filter returns the keyed object, and naming `comments` or `history` requests them
+from the tool in the same call:
+
+```sh
+orbit tool run orbit.task.update --input '{"id":"<task-id>","plan":"<plan>"}' --fields id,plan,comments
+```
+
+`orbit task add` and `orbit task update` take no `--fields` flag, so a direct
+write returns the unprojected record. After a direct write, read the fields back
+with `orbit task show --fields`; the tool runner route above needs no readback.
+
+Guarded writes (`request_id` on `orbit.task.add` or `orbit.task.update`) follow
+mode-specific projection rules:
+
+- Guarded creation, guarded edit, and guarded comment reject `fields` and `field`.
+- Guarded review (`orbit.task.update` with `request_id`, `expected_revision`,
+  `verdict`, and optional `complete`) accepts `fields` or `field` over the
+  guarded review response catalogue:
+
+```text
+snapshot, replayed, conflict, mutation_applied, refusal, accepted, task_id,
+refresh_error, workspace
+```
+
+- Guarded review projections use the same `fields` (keyed object) and `field`
+  (bare value) shapes on applied or replayed results. A revision conflict
+  (`conflict`), pre-mutation refusal (`mutation_applied: false`), or accepted
+  write whose refresh failed (`accepted: true`) returns the complete outcome
+  receipt regardless of `fields` or `field`.
 
 A write response may also carry optional `warnings` metadata. It is not a task
 field: `warnings` is absent when empty, is attached to every object response
@@ -170,10 +229,14 @@ It is never rewritten, and it is
 OS tags intersected with the stored crew executor `host_os`, its source, and
 unresolved/conflict states.
 
-For show only, `field: "delivery"` selects delivery evidence instead of task
-fields. It cannot be combined with other fields. Optional `run_id` chooses
-the delivery run; without it, the newest task-delivery run submitted with
-this task is used. `run_id` requires the delivery selection.
+For show only, request delivery evidence with `field: "delivery"` as the
+only field; do not combine it with other fields. Optional `run_id` is allowed
+only with this selection and chooses the delivery run. Without it, the newest
+task-delivery run submitted with this task is used on the ordinary read route.
+A claimed worker reading its claimed task instead gets the delivery for its
+bound leaf run (the recovering leaf during final recovery). It may omit
+`run_id` or name that leaf; any other explicit run is refused. `run_id`
+requires the delivery selection.
 
 Delivery reports what the run committed and landed for the task: typed status,
 base/head and landed commit SHAs, PR number, timestamps and provenance only,
@@ -186,6 +249,29 @@ A paginated claimed read of `orbit.task.show` (any of `limit`,
 `model`, `limit` and the three offsets, and cannot be combined with `fields`,
 `field` or `run_id`. Drop the projection to page the full task, or drop
 pagination for a projection.
+
+For `orbit.task.show` with `snapshot: true`, `workspace` is required and
+`run_id`, `view`, `comments_offset`, `history_offset`, and `artifacts_offset`
+are rejected. `snapshot: true` accepts `fields` or `field` over the snapshot
+response catalogue rather than the task-record catalogue:
+
+```text
+schema_version, observed_at, revision, task, actions, comments, history,
+artifacts, comments_total, history_total, artifacts_total, reviewed_head,
+reviewed_head_reason, truncated_fields, content_truncated, review,
+review_reason, workspace
+```
+
+- `fields` returns an object keyed by the selected snapshot field(s), and
+  `field` returns that single field's bare value (carried as `{"value": ...}`
+  or `{"items": [...]}` on the MCP wire for non-objects).
+- Supplying `limit` with `snapshot: true` is accepted and ignored, adding
+  `"note": "limit was ignored for snapshot: true"` (wrapping a non-object
+  `field` projection as `{"value": ..., "note": ...}`).
+
+For `orbit.task.show` with `view: "bounded"`, `workspace` is required and
+`limit`, `comments_offset`, `history_offset`, and `artifacts_offset` are
+accepted; `fields`, `field`, `run_id`, and `snapshot` are rejected.
 
 ## Task lifecycle and listing
 
@@ -220,6 +306,20 @@ proposed tasks. `--path` keeps tasks whose `context_files` selectors
 apply to the path (`file:`, `dir:`, `symbol:` and bare paths, with
 bidirectional containment: a directory matches every selector under it).
 `--all` is a deprecated no-op, accepted and ignored.
+
+`orbit.task.eligible` (`orbit task eligible`) lists `backlog` and `proposed`
+tasks that can be picked up without colliding with work in flight, as
+`{tasks, total, truncated[, conflicting]}`. A task is eligible when its
+context-file lock surface overlaps no `in-progress` or `review` task's surface,
+decided by the same lock code automatic dispatch uses; no other gate applies
+(dependencies, complexity, groups, crew and overlap between candidates are not
+checked). Read-only.
+
+`orbit.task.lint` (`orbit task lint`) checks one task (or sweeps active tasks or
+those in `--status` when `id` is omitted) for stale paths, vague acceptance
+criteria and stale repository names; `--restore-pruned` (`restore_pruned`)
+re-declares `context_files` selectors recorded in task history by an earlier
+prune (without it nothing is written).
 
 ## Human CLI task update
 

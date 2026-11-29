@@ -26,6 +26,7 @@ import { AGENT_ROLES, adoptAgentsSpan, agentsSpan } from './agents.js';
 import { countViewsHashSuffix } from './metrics-running.js';
 import { initBackgroundNotifications, setDashboardTitle, startDashboardPolling } from './polling.js';
 import { topicOf } from './config-topics.js';
+import { closeRailOverlay, isRailIconMode, isRailOverlayOpen, isScopeInHeader, onRailModeChange, syncRailTabAttributes } from './rail-toggle.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,7 +38,7 @@ function markWorkspaceSelectorScope(fleetWide) {
     select.classList.toggle("scope-ignored", fleetWide);
     select.title = fleetWide
       ? "Reliability is Fleet-wide; workspace does not apply"
-      : "Workspace";
+      : select.selectedOptions[0]?.textContent || "Workspace";
   }
   const note = $("workspace-scope-note");
   if (note) {
@@ -103,6 +104,14 @@ function railRoute(ctx, tab) {
   if (tab === "diagnostics") return healthHash(ctx).slice(1);
   if (tab === "analytics") return analyticsSubtabRoute(ctx, ctx.getAnalyticsSubtab());
   if (tab === "jobs") return `jobs/${ctx.getJobsSubtab()}`;
+  if (tab === "plugins") {
+    const page = ctx.getPluginPage?.();
+    if (page?.namespace && page?.page) {
+      const base = `plugins/${encodeURIComponent(page.namespace)}/${encodeURIComponent(page.page)}`;
+      return page.query ? `${base}?${page.query}` : base;
+    }
+    return "plugins";
+  }
   if (tab === "tasks") return ctx.buildTasksFilterHash().slice(1);
   return tab;
 }
@@ -178,7 +187,7 @@ function syncViewTabs(id, view, shown) {
     btn.setAttribute("aria-current", on ? "page" : "false");
   }
 }
-const KNOWLEDGE_SUBTABS = ["frictions"];
+const KNOWLEDGE_SUBTABS = ["frictions", "decisions"];
 // ORB-12724: `effective` is the layered view; the two `*-file` views are the
 // `--scope` equivalents, and `keys` is the settable-key reference.
 // Retired Hosts routes are normalized to Observe Fleet below.
@@ -192,7 +201,7 @@ function parseHashRoute(raw) {
   const queryStr = queryIdx >= 0 ? trimmed.slice(queryIdx + 1) : "";
   const segments = path.split("/").filter(Boolean);
   const query = new URLSearchParams(queryStr);
-  return { segments, query };
+  return { segments, query, queryStr };
 }
 
 let _routerCtx = null;
@@ -389,6 +398,15 @@ function setJobsSubtabImpl(ctx, name) {
 function setKnowledgeSubtabImpl(ctx, name) {
   if (!KNOWLEDGE_SUBTABS.includes(name)) name = "frictions";
   ctx.setKnowledgeSubtab(name);
+  for (const btn of document.querySelectorAll("#knowledge-subtabs .subtab")) {
+    const active = btn.dataset.subtab === name;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-current", active ? "page" : "false");
+  }
+  for (const sub of KNOWLEDGE_SUBTABS) {
+    const main = $(`knowledge-${sub}-main`);
+    if (main) main.hidden = name !== sub;
+  }
 }
 
 function setConfigSubtabImpl(ctx, name) {
@@ -398,6 +416,15 @@ function setConfigSubtabImpl(ctx, name) {
   for (const btn of document.querySelectorAll("#config-subtabs .subtab")) {
     btn.classList.toggle("active", btn.dataset.subtab === name);
   }
+}
+
+function setPluginsViewImpl(ctx, pageRoute) {
+  const installed = $("plugins-installed-main");
+  const pageMain = $("plugins-page-main");
+  if (installed) installed.hidden = Boolean(pageRoute);
+  if (pageMain) pageMain.hidden = !pageRoute;
+  ctx.setPluginPageRoute?.(pageRoute);
+  ctx.syncPluginTabs?.(pageRoute);
 }
 
 // Reveal an entry by scrolling only the rail's own scroll containers, never
@@ -441,9 +468,6 @@ function scrollElementIntoRailView(element) {
 function revealActiveRailSelection() {
   const tab = document.querySelector(".rail .tab.active");
   if (!tab) return;
-  // Counts and web fonts can change this width after the route was selected.
-  // Recompute the space beside the destination before revealing its view.
-  $("tabs").style.setProperty("--active-tab-width", `${tab.offsetWidth}px`);
   const rail = tab.closest(".rail");
   const foot = rail.querySelector(".rail-foot");
   rail.style.setProperty("--rail-foot-height", `${foot?.offsetHeight || 0}px`);
@@ -451,26 +475,49 @@ function revealActiveRailSelection() {
   const subtab = document.querySelector(".rail-subtabs:not(.dimmed) .subtab.active");
   scrollElementIntoRailView(subtab);
   // On desktop the selected leaf takes precedence: revealing its parent can
-  // scroll it back behind the foot. Phones keep both nested strips in view.
-  if (!subtab || window.matchMedia("(max-width: 760px)").matches) {
-    scrollElementIntoRailView(tab);
-  }
-  for (const strip of document.querySelectorAll(".rail-subtabs:not(.dimmed)")) snapRailSubtabStrip(strip);
+  // scroll it back behind the foot.
+  if (!subtab) scrollElementIntoRailView(tab);
   syncRailScrollCues();
 }
 
-// Desktop: when the open destination's views do not all fit the room the
-// rail leaves them, size the list to a whole number of rows (never fewer
-// than two) and rest it on a row boundary that keeps the active view in
-// sight, so the list's edges never cut a label. A list that fits, and the
-// phone strips, are left alone.
+// Desktop: the open destination's views show whole, with no inner scrolling,
+// whenever the rail can make room. When the largest destination's views would
+// not all fit the room the rail leaves them, the rail tightens its own spacing
+// (`rail-compact`: shorter rows, no group headings, a two-column host block).
+// The decision follows the largest list, not the open one, so the rail keeps
+// one size as the operator moves between destinations. Only when even the
+// compact rail is too short does the open list shrink to a whole number of
+// rows (never fewer than two), resting on a row boundary that keeps the active
+// view in sight so its edges never cut a label, and the destination column
+// scrolls past that. A list that fits is left alone.
 const RAIL_SUBTAB_MIN_ROWS = 2;
+function railSubtabsClipped(strip) {
+  return strip.scrollHeight > strip.clientHeight + 1;
+}
+// Whether `strip`, shown open in place of the current one, would show whole.
+function railSubtabsFitWhenOpen(strip) {
+  const open = document.querySelector(".rail-subtabs:not(.dimmed)");
+  if (open === strip) return !railSubtabsClipped(strip);
+  open?.classList.add("dimmed");
+  strip.classList.remove("dimmed");
+  const fits = !railSubtabsClipped(strip);
+  strip.classList.add("dimmed");
+  open?.classList.remove("dimmed");
+  return fits;
+}
 function fitRailSubtabRegion() {
+  const rail = document.querySelector(".rail");
+  if (!rail || isRailIconMode()) return;
+  rail.classList.remove("rail-compact");
   for (const strip of document.querySelectorAll(".rail-subtabs")) strip.style.maxHeight = "";
-  if (window.matchMedia("(max-width: 760px)").matches) return;
+  const largest = [...document.querySelectorAll(".rail-subtabs")]
+    .reduce((best, strip) => (!best || strip.children.length > best.children.length ? strip : best), null);
+  if (largest && largest.children.length > RAIL_SUBTAB_MIN_ROWS && !railSubtabsFitWhenOpen(largest)) {
+    rail.classList.add("rail-compact");
+  }
   const strip = document.querySelector(".rail-subtabs:not(.dimmed)");
   const views = strip ? [...strip.querySelectorAll(".subtab")] : [];
-  if (views.length <= RAIL_SUBTAB_MIN_ROWS || strip.scrollHeight <= strip.clientHeight + 1) return;
+  if (views.length <= RAIL_SUBTAB_MIN_ROWS || !railSubtabsClipped(strip)) return;
   const rowHeight = views[0].offsetHeight;
   const gap = parseFloat(getComputedStyle(strip).rowGap) || 0;
   const step = rowHeight + gap;
@@ -484,84 +531,19 @@ function fitRailSubtabRegion() {
   strip.scrollTop = first * step;
 }
 
-// ORB-20479: on phones the destination and its views share one scrolling row.
-// Each scrolled strip fades only toward hidden content, so an edge-resting
-// label reads as overflow instead of a rendering glitch.
+// Fade the edges of the desktop view list while it hides more entries.
 function syncRailScrollCues() {
-  const phone = window.matchMedia("(max-width: 760px)").matches;
-  for (const strip of document.querySelectorAll(".rail .tabs, .rail .rail-subtabs")) {
-    if (phone) {
-      const canScroll = strip.scrollWidth > strip.clientWidth + 1;
-      strip.classList.toggle("has-overflow-start", canScroll && strip.scrollLeft > 1);
-      strip.classList.toggle("has-overflow-end", canScroll && strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1);
-    } else if (strip.classList.contains("rail-subtabs")) {
-      // Desktop: the open destination's views scroll vertically on their own.
-      const canScroll = strip.scrollHeight > strip.clientHeight + 1;
-      strip.classList.toggle("has-overflow-start", canScroll && strip.scrollTop > 1);
-      strip.classList.toggle("has-overflow-end", canScroll && strip.scrollTop + strip.clientHeight < strip.scrollHeight - 1);
-    } else {
-      strip.classList.remove("has-overflow-start", "has-overflow-end");
-    }
+  for (const strip of document.querySelectorAll(".rail .rail-subtabs")) {
+    const canScroll = strip.scrollHeight > strip.clientHeight + 1;
+    strip.classList.toggle("has-overflow-start", canScroll && strip.scrollTop > 1);
+    strip.classList.toggle("has-overflow-end", canScroll && strip.scrollTop + strip.clientHeight < strip.scrollHeight - 1);
   }
-}
-
-// ORB-20479: after revealing the active view, hide any label the strip's left
-// edge cuts mid-word: scroll just past entries the edge already covers, so the
-// first visible label starts cleanly while the active view stays in sight. The
-// left fade then says the earlier views exist.
-function snapRailSubtabStrip(strip, focusedSubtab = null) {
-  if (!window.matchMedia("(max-width: 760px)").matches) return;
-  for (let guard = 0; guard < 16; guard += 1) {
-    if (strip.scrollWidth <= strip.clientWidth + 1) break;
-    const view = railStripVisibleSpan(strip);
-    const first = [...strip.querySelectorAll(".subtab")]
-      .find((btn) => btn.getBoundingClientRect().right > view.left + 0.5);
-    if (!first) break;
-    const rect = first.getBoundingClientRect();
-    if (rect.left >= view.left - 0.5) break;
-    // At the strip's end there is nowhere further to scroll: the fade cue
-    // carries the hidden views instead of a partial label pretending to fit.
-    const before = strip.scrollLeft;
-    if (first === focusedSubtab || (!focusedSubtab && first.classList.contains("active"))) {
-      strip.scrollLeft = Math.max(0, strip.scrollLeft + (rect.left - view.left));
-    } else {
-      const gap = parseFloat(getComputedStyle(strip).columnGap) || 0;
-      strip.scrollLeft += rect.right - view.left + gap;
-    }
-    if (strip.scrollLeft === before) break;
-  }
-  // ORB-20524: if the strip cannot scroll far enough, the outer row must
-  // still show the whole focused view.
-  if (focusedSubtab) {
-    const view = railStripVisibleSpan(strip);
-    const rect = focusedSubtab.getBoundingClientRect();
-    if (rect.left < view.left - 0.5 || rect.right > view.right + 0.5) {
-      scrollElementIntoRailView(focusedSubtab);
-    }
-  }
-}
-
-// ORB-20524: the strip's own box can extend past the phone's scrolled `#tabs`
-// row, so measure only the span every scrolling ancestor actually shows.
-function railStripVisibleSpan(strip) {
-  const box = strip.getBoundingClientRect();
-  let left = box.left;
-  let right = box.right;
-  for (let node = strip.parentElement; node && node !== document.body; node = node.parentElement) {
-    if (node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== "visible") {
-      const clip = node.getBoundingClientRect();
-      left = Math.max(left, clip.left);
-      right = Math.min(right, clip.right);
-    }
-    if (node.id === "tabs") break;
-  }
-  return { left, right };
 }
 
 function setActiveTabImpl(ctx, raw, opts = {}) {
   const previousTab = document.querySelector(".tab.active");
   const previousSubtab = document.querySelector(".rail-subtabs:not(.dimmed) .subtab.active");
-  const { segments, query } = parseHashRoute(raw);
+  const { segments, query, queryStr } = parseHashRoute(raw);
   let head = segments[0] || "tasks";
   let legacyRoute = false;
   let dockView = query.get("dock") || query.get("dockMode") || query.get("panel");
@@ -689,6 +671,7 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     top = "tasks";
   }
   if (top !== "fleet") ctx.resetFleetView?.();
+  if (top !== "plugins") ctx.leavePluginPageView?.();
   ctx.setTab(top);
   // ORB-10972: the topbar breadcrumb names the active destination, since the
   // rail no longer sits above the content where the tab strip used to.
@@ -715,15 +698,20 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
   if (operationsSubtabs) operationsSubtabs.classList.toggle("dimmed", top !== "operations");
   const configSubtabs = $("config-subtabs");
   if (configSubtabs) configSubtabs.classList.toggle("dimmed", top !== "config");
+  const pluginsRailSubtabs = $("plugins-rail-subtabs");
+  if (pluginsRailSubtabs) {
+    pluginsRailSubtabs.classList.toggle("dimmed", top !== "plugins" || !pluginsRailSubtabs.querySelector(".subtab"));
+  }
   if (top !== "analytics") {
     document.body.classList.remove("reliability-active");
     markWorkspaceSelectorScope(false);
   }
-  for (const tab of document.querySelectorAll(".tab")) {
+  for (const tab of document.querySelectorAll(".tab[data-tab]")) {
     const on = tab.dataset.tab === railKey;
     tab.classList.toggle("active", on);
     tab.setAttribute("aria-current", on ? "page" : "false");
   }
+  syncPhoneMoreSelection();
   for (const pane of document.querySelectorAll(".tab-pane")) {
     pane.classList.toggle("active", pane.dataset.tab === top);
   }
@@ -737,7 +725,6 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     indicator.style.display = "";
     indicator.style.width = `${activeTabEl.offsetWidth}px`;
     indicator.style.left = `${activeTabEl.offsetLeft}px`;
-    document.querySelector(".tabs").style.setProperty("--active-tab-width", `${activeTabEl.offsetWidth}px`);
   } else {
     indicator.style.display = "none";
   }
@@ -836,8 +823,20 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
       }
       ctx.setFrictionSelection(id);
     }
+    // `#knowledge/decisions[/<request id>]` names the closed decision request
+    // the list and detail show, the same way.
+    if (sub === "decisions" && segments[2] && ctx.setDecisionSelection) {
+      let id = null;
+      try {
+        id = decodeURIComponent(segments[2]);
+      } catch {
+        id = null;
+      }
+      ctx.setDecisionSelection(id);
+    }
     setKnowledgeSubtabImpl(ctx, sub);
     hash = sub === "frictions" && ctx.frictionRoute ? `#${ctx.frictionRoute()}`
+      : sub === "decisions" && ctx.decisionRoute ? `#${ctx.decisionRoute()}`
       : `#knowledge/${sub}`;
   } else if (top === "operations") {
     const sub = OPERATIONS_SUBTABS.includes(segments[1]) ? segments[1] : ctx.getOperationsSubtab();
@@ -898,13 +897,36 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
         }
       }
     }
+  } else if (top === "plugins") {
+    let pageRoute = null;
+    if (segments.length >= 3) {
+      try {
+        const namespace = decodeURIComponent(segments[1]);
+        const page = decodeURIComponent(segments[2]);
+        if (namespace && page) {
+          pageRoute = { namespace, page, query: queryStr };
+        } else {
+          legacyRoute = true;
+        }
+      } catch {
+        return setActiveTabImpl(ctx, "plugins", { ...opts, repairRoute: true });
+      }
+    } else if (segments.length === 2) {
+      legacyRoute = true;
+    }
+    setPluginsViewImpl(ctx, pageRoute);
+    hash = pageRoute
+      ? `#plugins/${encodeURIComponent(pageRoute.namespace)}/${encodeURIComponent(pageRoute.page)}${pageRoute.query ? `?${pageRoute.query}` : ""}`
+      : "#plugins";
   } else {
     hash = `#${top}`;
   }
   ctx.setResidentDetailId?.(top === "tasks" && residentRoute ? residentId : null);
+  syncDockNavigation();
+  fitTopbarFn();
   syncSkipLinkTarget();
   // Reveal the current destination on initial deep links and history changes,
-  // as well as clicks. Phone subtabs scroll within the space beside their tab.
+  // as well as clicks.
   // A repeated hash normalization must not undo intervening keyboard scrolling.
   const activeSubtab = document.querySelector(".rail-subtabs:not(.dimmed) .subtab.active");
   if (activeTabEl !== previousTab || activeSubtab !== previousSubtab) {
@@ -962,52 +984,266 @@ function navigateToRunImpl(ctx, runId, workspaceId = null) {
 // can move it when the dock rewrites the hash without the router.
 let routedHref = null;
 
-// Touch scrolls the rail's row natively; a mouse drags it. A press that barely
-// moves stays a click, and a real drag swallows the click it ends on, so
-// scrolling never changes the route.
-function enableRailDragScroll(row) {
-  const threshold = 4;
-  row.addEventListener("pointerdown", (down) => {
-    if (down.pointerType !== "mouse" || down.button !== 0) return;
-    const inner = down.target.closest(".rail-subtabs");
-    const strip = inner && inner.scrollWidth > inner.clientWidth + 1 ? inner : row;
-    if (strip.scrollWidth <= strip.clientWidth + 1) return;
-    let startLeft = null;
-    const move = (event) => {
-      const moved = event.clientX - down.clientX;
-      if (startLeft === null) {
-        if (Math.abs(moved) < threshold) return;
-        // Read here, not on press: pressing a part-hidden entry focuses it,
-        // and that focus can already have scrolled the row.
-        startLeft = strip.scrollLeft;
-        row.classList.add("is-drag-scrolling");
-      }
-      strip.scrollLeft = startLeft - moved;
-    };
-    const end = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      if (startLeft === null) return;
-      row.classList.remove("is-drag-scrolling");
-      const swallow = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      };
-      row.addEventListener("click", swallow, { capture: true, once: true });
-      // A release off the row fires no click, so don't eat the next real one.
-      setTimeout(() => row.removeEventListener("click", swallow, { capture: true }), 0);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
+// At 1315px and below the dock's Drain route has its own nav entry (icon rail
+// or phone bottom bar). The other dock views belong to Tasks.
+export function syncDockNavigation() {
+  const drain = $("rail-drain");
+  const tasks = document.querySelector(".tab[data-tab='tasks']");
+  if (!drain || !tasks) return;
+  const onTasks = tasks.classList.contains("active");
+  const drainVisible = drain.closest(".phone-nav") || window.matchMedia("(max-width: 1315px)").matches;
+  const onDrain = onTasks && Boolean(drainVisible) &&
+    $("tasks-main").classList.contains("dock-route") && $("side-dock").dataset.mode === "drain";
+  tasks.setAttribute("aria-current", onTasks && !onDrain ? "page" : "false");
+  drain.setAttribute("aria-current", onDrain ? "page" : "false");
+}
+
+function syncPhoneMoreSelection() {
+  const active = $("phone-more-entries")?.querySelector(".tab.active");
+  $("phone-more-open")?.setAttribute("aria-current", active ? "page" : "false");
+}
+
+// Header fit (STD-07 R39): above 760px, shrink top-bar members strictly in
+// spec order, each only where the row measured from its full content stops
+// fitting: Notify's label -> provider usage -> New task icon -> brand mark ->
+// search icon.
+const TOPBAR_FIT_CLASSES = [
+  "topbar-fit-notify",
+  "topbar-fit-usage",
+  "topbar-fit-create",
+  "topbar-fit-brand",
+  "topbar-fit-search",
+];
+let fitTopbarFn = () => {};
+
+function initTopbarFit() {
+  const topbar = document.querySelector(".topbar");
+  if (!topbar) return;
+  const phone = window.matchMedia("(max-width: 760px)");
+  const searchWrap = $("task-search-wrap");
+  const searchOpenBtn = $("phone-search-open");
+  let queued = false;
+
+  function fitTopbar() {
+    if (phone.matches) {
+      for (const cls of TOPBAR_FIT_CLASSES) topbar.classList.remove(cls);
+      return;
+    }
+    if (!topbar.clientWidth) return;
+    topbar.classList.add("topbar-measuring");
+    for (const cls of TOPBAR_FIT_CLASSES) topbar.classList.remove(cls);
+    let step = 0;
+    while (step < TOPBAR_FIT_CLASSES.length && topbar.scrollWidth > topbar.clientWidth + 0.5) {
+      topbar.classList.add(TOPBAR_FIT_CLASSES[step]);
+      step += 1;
+    }
+    topbar.classList.remove("topbar-measuring");
+    // If search expanded back to an inline input while the overlay was open,
+    // clear the overlay state cleanly.
+    if (!topbar.classList.contains("topbar-fit-search") && searchWrap?.classList.contains("search-open")) {
+      searchWrap.classList.remove("search-open");
+      searchOpenBtn?.setAttribute("aria-expanded", "false");
+    }
+  }
+
+  const queueFit = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      fitTopbar();
+    });
+  };
+
+  fitTopbarFn = fitTopbar;
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(queueFit).observe(topbar);
+  }
+  const watch = new MutationObserver(queueFit);
+  for (const id of ["phone-scope", "host-resource-group", "notify-btn"]) {
+    const node = $(id);
+    if (node) watch.observe(node, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden", "class"] });
+  }
+  document.fonts?.ready.then(queueFit);
+  phone.addEventListener("change", queueFit);
+  fitTopbar();
+}
+
+let openViewsPopoverFn = () => false;
+let closeViewsPopoverFn = () => {};
+
+// The phone, icon-rail popover and header-scope placements all reuse the rail
+// nodes via comment markers, so routing, counts, live state and the native
+// scope pickers keep one owner at every width.
+function initPhoneNavigation() {
+  const phone = window.matchMedia("(max-width: 760px)");
+  const topbar = document.querySelector(".topbar");
+  const rail = $("navigation-rail");
+  const scope = $("phone-scope");
+  const bar = $("phone-nav");
+  const sheet = $("phone-more");
+  const entries = $("phone-more-entries");
+  const more = $("phone-more-open");
+  const popover = $("rail-views-popover");
+  const popoverTitle = $("rail-views-popover-title");
+  const popoverBody = $("rail-views-popover-body");
+  const primary = ["tasks", "jobs", "diagnostics"];
+  const destinations = [...document.querySelectorAll(".rail .rail-group > .tab")];
+
+  const healthHeading = el("h3", { class: "phone-health-heading", text: "Health" });
+  const scopePlacements = [$("rail-host"), $("rail-workspace")].map((node) => {
+    const marker = document.createComment("Rail scope position");
+    node.before(marker);
+    return { node, marker };
   });
+  const subtabByTab = new Map();
+  const navPlacements = destinations.flatMap((entry) => {
+    const inBar = primary.includes(entry.dataset.tab) || entry.id === "rail-drain";
+    const views = entry.nextElementSibling;
+    const placement = [[entry, inBar ? bar : entries]];
+    if (views?.classList.contains("rail-subtabs")) {
+      placement.push([views, entries]);
+    }
+    return placement;
+  }).map(([node, target]) => {
+    const marker = document.createComment("Rail position");
+    node.before(marker);
+    if (node.classList.contains("rail-subtabs")) {
+      const owner = destinations.find((d) => d.nextElementSibling === marker || d.nextElementSibling === node);
+      if (owner?.dataset.tab) subtabByTab.set(owner.dataset.tab, { tab: owner, subtabs: node, marker });
+    }
+    return { node, target, marker };
+  });
+
+  let activePopover = null;
+
+  function positionViewsPopover(anchor) {
+    if (!popover || popover.hidden || !anchor) return;
+    const railRect = rail.getBoundingClientRect();
+    const anchorRect = anchor.getBoundingClientRect();
+    const topbarRect = topbar?.getBoundingClientRect();
+    const minTop = (topbarRect ? topbarRect.bottom : 0) + 4;
+    const popHeight = popover.offsetHeight;
+    const maxTop = Math.max(minTop, window.innerHeight - popHeight - 8);
+    const top = Math.max(minTop, Math.min(anchorRect.top, maxTop));
+    popover.style.left = `${Math.round(railRect.right + 4)}px`;
+    popover.style.top = `${Math.round(top)}px`;
+  }
+
+  function closeRailViewsPopover({ restoreFocus = false } = {}) {
+    if (!activePopover) return;
+    const { tab, subtabs, marker } = activePopover;
+    activePopover = null;
+    if (!phone.matches) marker.after(subtabs);
+    if (popover) popover.hidden = true;
+    if (isRailIconMode()) tab.setAttribute("aria-expanded", "false");
+    if (restoreFocus && tab.getClientRects().length) tab.focus();
+  }
+
+  function openRailViewsPopover(tab, { focusFirst = false } = {}) {
+    const entry = subtabByTab.get(tab?.dataset?.tab);
+    if (!entry || !popover || !popoverBody || !isRailIconMode() || !entry.subtabs.querySelector(".subtab")) return false;
+    if (activePopover && activePopover.tab === tab) {
+      closeRailViewsPopover();
+      return true;
+    }
+    closeRailViewsPopover();
+    activePopover = entry;
+    if (popoverTitle) popoverTitle.textContent = RAIL_LABELS[tab.dataset.tab] || tab.dataset.tab;
+    popoverBody.replaceChildren(entry.subtabs);
+    popover.hidden = false;
+    tab.setAttribute("aria-expanded", "true");
+    positionViewsPopover(tab);
+    if (focusFirst) {
+      const active = !entry.subtabs.classList.contains("dimmed")
+        ? entry.subtabs.querySelector(".subtab.active")
+        : null;
+      (active || entry.subtabs.querySelector(".subtab"))?.focus();
+    }
+    return true;
+  }
+
+  openViewsPopoverFn = openRailViewsPopover;
+  closeViewsPopoverFn = closeRailViewsPopover;
+
+  popover?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeRailViewsPopover({ restoreFocus: true });
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const buttons = [...popover.querySelectorAll(".subtab")];
+    if (!buttons.length) return;
+    event.preventDefault();
+    const index = buttons.indexOf(document.activeElement);
+    const next = event.key === "Home" ? 0
+      : event.key === "End" ? buttons.length - 1
+      : index < 0 ? 0
+      : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+    buttons[next].focus();
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !activePopover) return;
+    event.preventDefault();
+    closeRailViewsPopover({ restoreFocus: true });
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    if (!activePopover) return;
+    if (popover?.contains(event.target) || activePopover.tab.contains(event.target)) return;
+    closeRailViewsPopover();
+  });
+
+  window.addEventListener("resize", () => {
+    if (activePopover) positionViewsPopover(activePopover.tab);
+  });
+
+  // Keep the views with their destination, including Health in the sheet,
+  // and keep scope pickers in the header whenever the rail shows no labels.
+  function placeNavigation() {
+    closeRailViewsPopover();
+    if (!phone.matches && sheet.open) sheet.close();
+    const focused = document.activeElement;
+    const scopeInHeader = isScopeInHeader();
+    topbar?.classList.toggle("has-scope", scopeInHeader);
+    for (const { node, marker } of scopePlacements) {
+      if (scopeInHeader) scope.append(node);
+      else marker.after(node);
+    }
+    for (const { node, target, marker } of navPlacements) {
+      if (phone.matches) {
+        if (target === bar) more.before(node);
+        else target.append(node);
+      } else marker.after(node);
+      if (phone.matches && node.id === "diag-subtabs") node.before(healthHeading);
+    }
+    syncPhoneMoreSelection();
+    syncDockNavigation();
+    fitTopbarFn();
+    revealActiveRailSelection();
+    if (focused && focused !== document.body && focused.getClientRects().length) focused.focus();
+  }
+
+  more.addEventListener("click", () => {
+    sheet.showModal();
+    more.setAttribute("aria-expanded", "true");
+  });
+  $("phone-more-close").addEventListener("click", () => sheet.close());
+  sheet.addEventListener("close", () => more.setAttribute("aria-expanded", "false"));
+  sheet.addEventListener("click", (event) => {
+    if (event.target.closest(".tab[data-tab], .subtab") || event.target === sheet) sheet.close();
+  });
+  initTopbarFit();
+  placeNavigation();
+  phone.addEventListener("change", placeNavigation);
+  onRailModeChange(placeNavigation);
 }
 
 function initTabsImpl(ctx) {
-  // A late count on any preceding entry shifts the selection, even when the
-  // destination itself keeps its width. Observe entries as well as the row so
-  // those updates and font/viewport changes repair both nested scroll strips.
+  // Observe rail entries so late counts and viewport changes keep the selection in view.
   // Keyboard exploration takes precedence over the selection after a resize.
   const railLayout = new ResizeObserver(() => {
     revealActiveRailSelection();
@@ -1025,9 +1261,7 @@ function initTabsImpl(ctx) {
     event.preventDefault();
     main.focus();
   });
-  // Native focus scrolling can leave half a button outside the phone's
-  // overflow row when its centre is already visible. Reveal the whole entry
-  // on keyboard focus, without changing the route or moving focus elsewhere.
+  // Keep the header focus ring visible without scrolling the page.
   document.querySelector(".topbar")?.addEventListener("focusin", (event) => {
     if (event.target.matches("button:focus-visible, a:focus-visible")) {
       event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -1036,22 +1270,23 @@ function initTabsImpl(ctx) {
   $("tabs")?.addEventListener("focusin", (event) => {
     if (event.target.matches('.tab, .subtab')) {
       scrollElementIntoRailView(event.target);
-      // ORB-20479: keyboard scrolling can rest a sub-view strip mid-label;
-      // snap the edge back to an item start and refresh the overflow fades.
-      // ORB-20524: a pointer press focuses before its click lands; snapping
-      // then would move the button away, so the route's reveal snaps instead.
-      const strip = event.target.closest(".rail-subtabs");
-      if (strip && event.target.matches(":focus-visible")) snapRailSubtabStrip(strip, event.target);
       syncRailScrollCues();
     }
   });
   // ORB-20479: keep the overflow fades truthful while the user scrolls.
-  for (const strip of document.querySelectorAll(".rail .tabs, .rail .rail-subtabs")) {
-    strip.addEventListener("scroll", () => syncRailScrollCues(), { passive: true });
+  for (const strip of document.querySelectorAll(".rail .rail-subtabs")) {
+    strip.addEventListener("scroll", syncRailScrollCues, { passive: true });
   }
-  if ($("tabs")) enableRailDragScroll($("tabs"));
+  initPhoneNavigation();
   for (const tab of document.querySelectorAll(".tab[data-tab]")) {
     tab.addEventListener("click", (event) => {
+      if (isRailIconMode() && openViewsPopoverFn(tab, { focusFirst: event.detail === 0 })) {
+        return;
+      }
+      closeViewsPopoverFn();
+      const hasSubtabs = ["diagnostics", "analytics", "operations", "config"].includes(tab.dataset.tab)
+        || (tab.dataset.tab === "plugins" && Boolean($("plugins-rail-subtabs")?.querySelector(".subtab")));
+      if (isRailOverlayOpen() && !hasSubtabs) closeRailOverlay();
       if (tab.dataset.tab === "jobs" && event.target?.closest?.("#rail-count-jobs")) {
         selectRunningRunFilter();
         setActiveTabImpl(ctx, "jobs/history");
@@ -1078,8 +1313,14 @@ function initTabsImpl(ctx) {
       setActiveTabImpl(ctx, railRoute(ctx, tab.dataset.tab), { refresh: false });
     });
   }
+  $("rail-drain")?.addEventListener("click", () => {
+    closeViewsPopoverFn();
+    if (isRailOverlayOpen()) closeRailOverlay();
+  });
   for (const btn of document.querySelectorAll("#diag-subtabs .subtab")) {
     btn.addEventListener("click", () => {
+      closeViewsPopoverFn();
+      if (isRailOverlayOpen()) closeRailOverlay();
       const route = btn.dataset.subtab === "incidents" ? incidentsRoute(ctx) : `diagnostics/${btn.dataset.subtab}`;
       setActiveTabImpl(ctx, route, { refresh: false });
     });
@@ -1090,9 +1331,11 @@ function initTabsImpl(ctx) {
     );
   }
   for (const btn of document.querySelectorAll("#analytics-subtabs .subtab")) {
-    btn.addEventListener("click", () =>
-      setActiveTabImpl(ctx, analyticsSubtabRoute(ctx, btn.dataset.subtab), { refresh: false }),
-    );
+    btn.addEventListener("click", () => {
+      closeViewsPopoverFn();
+      if (isRailOverlayOpen()) closeRailOverlay();
+      setActiveTabImpl(ctx, analyticsSubtabRoute(ctx, btn.dataset.subtab), { refresh: false });
+    });
   }
   // A Forecast or experiment tab switch is a view change too: it rewrites the
   // hash in place.
@@ -1124,16 +1367,35 @@ function initTabsImpl(ctx) {
       setActiveTabImpl(ctx, `jobs/${btn.dataset.subtab}`, { refresh: false }),
     );
   }
+  for (const btn of document.querySelectorAll("#knowledge-subtabs .subtab")) {
+    btn.addEventListener("click", () => setActiveTabImpl(ctx, `knowledge/${btn.dataset.subtab}`));
+  }
   for (const btn of document.querySelectorAll("#operations-subtabs .subtab")) {
-    btn.addEventListener("click", () =>
-      setActiveTabImpl(ctx, `operations/${btn.dataset.subtab}`, { refresh: false }),
-    );
+    btn.addEventListener("click", () => {
+      closeViewsPopoverFn();
+      if (isRailOverlayOpen()) closeRailOverlay();
+      setActiveTabImpl(ctx, `operations/${btn.dataset.subtab}`, { refresh: false });
+    });
   }
   for (const btn of document.querySelectorAll("#config-subtabs .subtab")) {
     btn.addEventListener("click", () => {
+      closeViewsPopoverFn();
+      if (isRailOverlayOpen()) closeRailOverlay();
       setActiveTabImpl(ctx, `config/${btn.dataset.subtab}`, { refresh: false });
     });
   }
+  $("plugins-subtabs")?.addEventListener("click", (event) => {
+    const btn = event.target?.closest?.(".subtab");
+    if (!btn || !btn.dataset.route) return;
+    setActiveTabImpl(ctx, btn.dataset.route, { refresh: false });
+  });
+  $("plugins-rail-subtabs")?.addEventListener("click", (event) => {
+    const btn = event.target?.closest?.(".subtab");
+    if (!btn || !btn.dataset.route) return;
+    closeViewsPopoverFn();
+    if (isRailOverlayOpen()) closeRailOverlay();
+    setActiveTabImpl(ctx, btn.dataset.route, { refresh: false });
+  });
   // Back and Forward fire popstate, then hashchange when the fragment differs.
   // An entry made by pushState (a task link that changes workspace) fires no
   // hashchange, so popstate routes too; the address that was just routed is not
@@ -1195,4 +1457,16 @@ export function scopeRouteHash() {
 export function setRunDetailSubtab(name) {
   const ctx = getCtx();
   setRunDetailSubtabImpl(ctx, name);
+}
+
+/// Sync the Plugins rail view list after enabled plugin pages load or clear.
+export function syncPluginsRailState() {
+  const ctx = _routerCtx;
+  const rail = $("plugins-rail-subtabs");
+  const onPlugins = ctx ? ctx.getTab() === "plugins" : false;
+  if (rail) {
+    rail.classList.toggle("dimmed", !onPlugins || !rail.querySelector(".subtab"));
+  }
+  syncRailTabAttributes();
+  if (onPlugins) revealActiveRailSelection();
 }

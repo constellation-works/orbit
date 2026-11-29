@@ -8,11 +8,12 @@ spec:
     Select task-pilot candidates in the active workspace and partition them
     into bounded groups. With explicit task_ids it audits proposed/backlog
     workspace tasks, including tasks with non-empty context_files. Any other
-    current status refuses the whole explicit selection before assessment or
-    task reservation, naming the unsupported tasks and allowed states. Tasks
+    current status is skipped before assessment or task reservation as a
+    `status_not_eligible` exclusion naming the task's `status`; tasks
     held by active pilots are skipped as `already_preparing` exclusions with
-    `prepared_by_run_ids`; free tasks are prepared, and an all-held selection
-    succeeds without agent work. The final selection is reserved for this run
+    `prepared_by_run_ids`; free eligible tasks are prepared, and a selection
+    whose named tasks are all excluded succeeds without agent work. The final
+    selection is reserved for this run
     in the commit boundary, so two runs preparing one task at once cannot both
     keep it. A claimed task whose material changed since its claim is set
     aside as superseded while its siblings are prepared. Without
@@ -44,6 +45,10 @@ spec:
     partition's `comment_hygiene_batches`. Missing, unreadable or malformed
     required ledger or footprint evidence emits `status: "hold"` with empty
     selectors and empty ranked candidates rather than provisional picks.
+    When a task's declared `context_files` and specification explicitly
+    establish existing targets as required edits, deletions, updates or
+    regenerations, preparation records them under `required_existing_selectors`
+    on the task snapshot and partition alongside any creation grants.
   input_schema_json:
     type: object
     properties:

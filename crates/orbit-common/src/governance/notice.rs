@@ -7,32 +7,16 @@
 //! poster class (operator, orchestrator or agent) is derived from the
 //! caller's session in core, never from input, which is why post and close
 //! refuse unknown fields.
+
+use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
+use serde_json::{Value, json};
+
 use crate::governance::operation::{
     CliArgKind, CliConstraint, CliHelp, Effect, EnumValue, NounSpec, OperationInput, OperationSpec,
     ParamSpec, ParamType, ToolOnlyRegistration, UnknownFields, both, cli_only, free_text, mcp_only,
     operation_registry, required,
 };
 use crate::{NoticeRefusalCode, OrbitError};
-use orbit_types::tool::{McpIdRouteDeclaration, McpToolScope};
-use serde_json::{Value, json};
-
-operation_registry! {
-    noun: NOTICE;
-    /// The fleet-notice verbs.
-    pub enum NoticeVerb;
-    /// Notice operations in surface order.
-    pub const NOTICE_OPERATIONS;
-    {
-        /// Post a notice, or update or corroborate the open one holding its key.
-        Post => POST,
-        /// Close a notice.
-        Close => CLOSE,
-        /// List notices by effective state.
-        List => LIST,
-        /// Show one notice in any state.
-        Show => SHOW,
-    }
-}
 
 /// The fleet-notice noun's shared declaration.
 pub const NOTICE: NounSpec<NoticeVerb> = NounSpec {
@@ -102,7 +86,7 @@ const POST_PARAMS: &[ParamSpec] = &[
     both(
         "scope",
         ParamType::Enum(SCOPES),
-        "workspace (default) or global.",
+        "Scope (default: workspace).",
         CliArgKind::flag("scope"),
         "workspace (default) or global",
     ),
@@ -224,7 +208,7 @@ const CLOSE: OperationSpec<NoticeVerb> = OperationSpec {
     verb: NoticeVerb::Close,
     cli_path: &["close"],
     tool_name: "orbit.notice.close",
-    tool_description: "Close a fleet notice by id or dedupe_key with a reason. The operator may close any notice; an orchestrator may close its own crew's notices and any orchestrator- or agent-authored notice; a managed agent, a resident cycle included, may close only its own task's notices. Closing a notice that is already closed or expired returns it unchanged with already_inactive: true.",
+    tool_description: "Close a fleet notice by id or dedupe_key with a reason. Permissions and inactive-notice behavior: the orbit skill's tool-surface-notices.md reference, section `Fleet notices`.",
     cli_about: "Close a fleet notice",
     cli_help: CliHelp {
         long_about: None,
@@ -250,7 +234,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
     both(
         "status",
         ParamType::Enum(STATUSES),
-        "open (default), closed, expired, or all.",
+        "Filter by status (default: open).",
         CliArgKind::flag("status"),
         "open (default), closed, expired or all",
     ),
@@ -264,7 +248,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
     both(
         "scope",
         ParamType::Enum(SCOPES),
-        "workspace or global.",
+        "Filter by scope.",
         CliArgKind::flag("scope"),
         "Only workspace or only global notices",
     ),
@@ -285,7 +269,7 @@ const LIST_PARAMS: &[ParamSpec] = &[
     both(
         "author_class",
         ParamType::Enum(AUTHOR_CLASSES),
-        "operator, orchestrator, or agent.",
+        "Filter by author class.",
         CliArgKind::flag("author-class"),
         "Only notices posted by operator, orchestrator or agent",
     ),
@@ -309,33 +293,6 @@ const LIST_PARAMS: &[ParamSpec] = &[
 pub const NOTICE_LIST_DEFAULT_LIMIT: usize = 50;
 /// The largest `limit` a notice list call accepts; the smallest is 1.
 pub const NOTICE_LIST_MAX_LIMIT: usize = 200;
-
-/// The explicit `limit` of a parsed `orbit.notice.list` call, `None` when the
-/// call gives none. A limit outside 1..=[`NOTICE_LIST_MAX_LIMIT`] is refused
-/// as a notice `invalid_field` refusal, on every route.
-pub fn notice_list_limit(input: &OperationInput) -> Result<Option<usize>, OrbitError> {
-    let Some(limit) = input.optional_count("limit")? else {
-        return Ok(None);
-    };
-    if !(1..=NOTICE_LIST_MAX_LIMIT).contains(&limit) {
-        return Err(OrbitError::notice_refused(
-            NoticeRefusalCode::InvalidField,
-            format!("`limit` must be between 1 and {NOTICE_LIST_MAX_LIMIT}"),
-        ));
-    }
-    Ok(Some(limit))
-}
-
-/// The explicit `limit` of a raw `orbit.notice.list` call, parsed and
-/// refused exactly as [`notice_list_limit`] does after the list operation
-/// parses its input. Only `limit` is read: the call's other fields are left
-/// to the read that receives them.
-pub fn notice_list_limit_in_call(call: &Value) -> Result<Option<usize>, OrbitError> {
-    match call.get("limit") {
-        None => Ok(None),
-        Some(limit) => notice_list_limit(&LIST.parse_input(json!({ "limit": limit }))?),
-    }
-}
 
 const LIST: OperationSpec<NoticeVerb> = OperationSpec {
     verb: NoticeVerb::List,
@@ -378,3 +335,48 @@ const SHOW: OperationSpec<NoticeVerb> = OperationSpec {
         "a notice id is workspace-local and carries no host prefix",
     ),
 };
+
+operation_registry! {
+    noun: NOTICE;
+    /// The fleet-notice verbs.
+    pub enum NoticeVerb;
+    /// Notice operations in surface order.
+    pub const NOTICE_OPERATIONS;
+    {
+        /// Post a notice, or update or corroborate the open one holding its key.
+        Post => POST,
+        /// Close a notice.
+        Close => CLOSE,
+        /// List notices by effective state.
+        List => LIST,
+        /// Show one notice in any state.
+        Show => SHOW,
+    }
+}
+
+/// The explicit `limit` of a parsed `orbit.notice.list` call, `None` when the
+/// call gives none. A limit outside 1..=[`NOTICE_LIST_MAX_LIMIT`] is refused
+/// as a notice `invalid_field` refusal, on every route.
+pub fn notice_list_limit(input: &OperationInput) -> Result<Option<usize>, OrbitError> {
+    let Some(limit) = input.optional_count("limit")? else {
+        return Ok(None);
+    };
+    if !(1..=NOTICE_LIST_MAX_LIMIT).contains(&limit) {
+        return Err(OrbitError::notice_refused(
+            NoticeRefusalCode::InvalidField,
+            format!("`limit` must be between 1 and {NOTICE_LIST_MAX_LIMIT}"),
+        ));
+    }
+    Ok(Some(limit))
+}
+
+/// The explicit `limit` of a raw `orbit.notice.list` call, parsed and
+/// refused exactly as [`notice_list_limit`] does after the list operation
+/// parses its input. Only `limit` is read: the call's other fields are left
+/// to the read that receives them.
+pub fn notice_list_limit_in_call(call: &Value) -> Result<Option<usize>, OrbitError> {
+    match call.get("limit") {
+        None => Ok(None),
+        Some(limit) => notice_list_limit(&LIST.parse_input(json!({ "limit": limit }))?),
+    }
+}

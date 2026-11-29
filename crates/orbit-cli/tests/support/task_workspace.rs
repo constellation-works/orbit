@@ -11,7 +11,8 @@ use std::process::Output;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_core::application::task::TaskAddParams;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
+use orbit_core::test_support::fixture_engine::RunLifecycle;
+use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
 use orbit_types::task::{TaskComplexity, TaskHistoryEntry, TaskStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -342,9 +343,12 @@ fn seed_if_requested() -> bool {
         roots.global_root,
         home
     );
-    let runtime = orbit_cmd::registry_runtime::RegisteredRuntimeFactory::open_resolved_roots(roots)
+    let runtime = orbit_cmd::test_support::open_resolved_roots(roots)
+        .map(orbit_core::composition::Opening::into_runtime)
         .unwrap()
-        .with_actor(orbit_core::ActorIdentity::human("fixture"));
+        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+            "fixture",
+        ));
     let seeded: Vec<Value> = tasks
         .into_iter()
         .map(|task| {
@@ -361,8 +365,8 @@ fn seed_if_requested() -> bool {
                 })
                 .expect("seed task through runtime");
             if !history.is_empty() {
-                RuntimeHost::apply_task_automation_update(
-                    &runtime,
+                RunLifecycle::apply_task_automation_update(
+                    &orbit_core::test_support::EngineHost::new(&runtime),
                     &created.id,
                     TaskAutomationUpdate {
                         append_history: history,

@@ -1,24 +1,27 @@
 //! Operator pilot admission and post-deploy records.
 
-use super::DASHBOARD_ACTOR;
-use super::lifecycle::recovery_refusal;
-use super::request::{PilotAdmissionBody, PostDeployBody};
-use crate::api::helpers;
-use crate::api::routines::{authorization_denied, authorized_caller};
-use crate::api::{OptionalJson, bad_request, validate_id};
-use crate::state::{DashboardState, Ws};
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Response};
 use orbit_common::governance::authorization::{
     DASHBOARD_TASK_PILOT_ADMISSION, DASHBOARD_TASK_POST_DEPLOY,
 };
-use orbit_core::OrbitRuntime;
-use orbit_core::application::task::{PostDeployOperatorRecord, PostDeployRecordRefusal};
+use orbit_core::Core;
+use orbit_core::app::task::{DashboardAction, Outcome};
+use orbit_core::app::task::{PostDeployOperatorRecord, PostDeployRecordRefusal};
 use orbit_types::task::{PilotAdmissionOperatorRecord, PilotAdmissionRecordRefusal};
 use orbit_types::workflow::PostDeployOutcome;
 use serde_json::json;
 use std::sync::Arc;
+
+use super::DASHBOARD_ACTOR;
+use super::lifecycle::recovery_refusal;
+use super::request::{PilotAdmissionBody, PostDeployBody};
+use super::writes::{WebTaskMutationMeta, run_audited_web_task_mutation};
+use crate::api::helpers;
+use crate::api::routines::{authorization_denied, authorized_caller};
+use crate::api::{OptionalJson, bad_request, validate_id};
+use crate::state::{DashboardState, WsCore};
 
 fn evidence_required(code: &'static str, message: &'static str) -> Response {
     (
@@ -34,7 +37,8 @@ fn evidence_required(code: &'static str, message: &'static str) -> Response {
 /// resolves exactly as the CLI comment does.
 pub(in crate::api) async fn pilot_admission_task_action(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    headers: HeaderMap,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<PilotAdmissionBody>,
 ) -> Response {
@@ -70,8 +74,25 @@ pub(in crate::api) async fn pilot_admission_task_action(
         }
     };
     let verdict = record.verdict_label();
+    let mut meta = WebTaskMutationMeta::new(
+        &state,
+        &headers,
+        "pilot_admission",
+        Some(id.clone()),
+        json!({ "verdict": verdict }),
+    );
+    meta.role = Some(DASHBOARD_ACTOR.to_string());
     let result = helpers::blocking_join("task pilot admission", move || {
-        runtime.record_pilot_admission_as_human(&id, &record, DASHBOARD_ACTOR.to_string())
+        run_audited_web_task_mutation(
+            &core,
+            meta,
+            DashboardAction::PilotAdmission {
+                id,
+                record,
+                actor: DASHBOARD_ACTOR,
+            },
+        )
+        .and_then(Outcome::into_task)
     })
     .await;
     match result {
@@ -90,7 +111,8 @@ pub(in crate::api) async fn pilot_admission_task_action(
 /// normalizes the record and checks the owed criterion.
 async fn record_post_deploy_met(
     state: DashboardState,
-    runtime: Arc<OrbitRuntime>,
+    headers: HeaderMap,
+    core: Arc<Core>,
     id: String,
     criterion: Option<usize>,
     evidence: Option<String>,
@@ -122,8 +144,25 @@ async fn record_post_deploy_met(
         }
     };
     let criterion = record.criterion();
+    let mut meta = WebTaskMutationMeta::new(
+        &state,
+        &headers,
+        "post_deploy",
+        Some(id.clone()),
+        json!({ "criterion": criterion }),
+    );
+    meta.role = Some(DASHBOARD_ACTOR.to_string());
     let result = helpers::blocking_join("task post-deploy record", move || {
-        runtime.record_post_deploy_as_human(&id, &record, DASHBOARD_ACTOR.to_string())
+        run_audited_web_task_mutation(
+            &core,
+            meta,
+            DashboardAction::PostDeploy {
+                id,
+                record,
+                actor: DASHBOARD_ACTOR,
+            },
+        )
+        .and_then(Outcome::into_task)
     })
     .await;
     match result {
@@ -143,7 +182,8 @@ async fn record_post_deploy_met(
 /// record with evidence, in the body.
 pub(in crate::api) async fn post_deploy_task_action(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    headers: HeaderMap,
+    WsCore(core): WsCore,
     Path(id): Path<String>,
     OptionalJson(body): OptionalJson<PostDeployBody>,
 ) -> Response {
@@ -153,7 +193,8 @@ pub(in crate::api) async fn post_deploy_task_action(
     };
     record_post_deploy_met(
         state,
-        runtime,
+        headers,
+        core,
         id,
         body.criterion,
         body.evidence.or(body.reason),
@@ -165,7 +206,8 @@ pub(in crate::api) async fn post_deploy_task_action(
 /// the path.
 pub(in crate::api) async fn post_deploy_met_task_action(
     State(state): State<DashboardState>,
-    Ws(runtime): Ws,
+    headers: HeaderMap,
+    WsCore(core): WsCore,
     Path((id, criterion)): Path<(String, String)>,
     OptionalJson(body): OptionalJson<PostDeployBody>,
 ) -> Response {
@@ -177,7 +219,8 @@ pub(in crate::api) async fn post_deploy_met_task_action(
     // before a malformed index is refused.
     record_post_deploy_met(
         state,
-        runtime,
+        headers,
+        core,
         id,
         criterion.parse().ok(),
         body.evidence.or(body.reason),

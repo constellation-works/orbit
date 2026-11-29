@@ -1,22 +1,23 @@
 //! Bounded desktop projections. Reads never reconcile or dispatch a run.
-use std::str::FromStr;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::{
     optional_csv_or_string_list_alias, optional_string, required_string,
 };
-use orbit_store::contracts::{JobRunQuery, TaskListFilter};
+use orbit_store::contract::{JobRunQuery, TaskListFilter};
 use orbit_types::task::{TaskEnvelopeV2, TaskPriority, TaskRelationType, TaskStatus};
 use orbit_types::tool::ToolSessionContext;
-use orbit_types::workflow::{JobRun, JobRunState};
+use orbit_types::workflow::JobRun;
 use serde_json::{Value, json};
+use std::str::FromStr;
 
 use crate::OrbitRuntime;
+use crate::app::run::{RunListFilter, RunListProfile};
 use crate::application::job::{
     JobRunProjectionEvidence, JobRunProjectionProfile, RunStepSource,
-    add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer, project_job_run,
-    run_display_steps, run_execution_progress_to_json,
+    add_bounded_display_steps_to_json, bound_bounded_agent_invocation_answer, job_run_query,
+    project_job_run, run_display_steps, run_execution_progress_to_json,
 };
 use crate::runtime::audit::run_logs::{
     BOUNDED_EXCERPT_MAX_BYTES, RunCliInvocationProfile, bounded_redacted_text,
@@ -176,6 +177,9 @@ fn task(
         runtime.desktop_task_snapshot_page(&id, comments, history, artifacts, limit, session)?;
     let mut value = serde_json::to_value(snapshot)
         .map_err(super::super::json::serialize_error("desktop task"))?;
+    if let Some(url) = runtime.task_permalink_url(&id) {
+        value["url"] = serde_json::Value::String(url);
+    }
     for (field, offset) in [
         ("comments", comments),
         ("history", history),
@@ -194,13 +198,19 @@ fn task(
 fn runs(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, OrbitError> {
     let offset = number(input, "offset", 0)?;
     prefix_bound(offset, MAX_RUN_PREFIX, "offset")?;
+    let states = optional_string(input, "status")?
+        .map(|token| RunListProfile::Workflow.parse_state(&token))
+        .transpose()
+        .map_err(|refusal| invalid(refusal.to_string()))?
+        .into_iter()
+        .collect();
     let query = JobRunQuery {
-        state: optional_string(input, "status")?
-            .map(|s| JobRunState::from_str(&s).map_err(invalid))
-            .transpose()?,
-        limit: Some(offset.saturating_add(limit).min(MAX_RUN_PREFIX)),
         include_steps: false,
-        ..JobRunQuery::default()
+        ..job_run_query(RunListProfile::Workflow.params(RunListFilter {
+            states,
+            limit: Some(offset.saturating_add(limit).min(MAX_RUN_PREFIX)),
+            ..RunListFilter::default()
+        }))
     };
     let total = runtime.stores().jobs().count_job_runs_filtered(&query)? as usize;
     let items = runtime
@@ -209,7 +219,7 @@ fn runs(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Or
         .list_job_runs_filtered(&query)?
         .iter()
         .skip(offset)
-        .map(run_summary)
+        .map(|run| run_summary(run, None))
         .collect::<Vec<_>>();
     Ok(
         json!({"pagination": pagination(offset, limit, items.len(), total, MAX_RUN_PREFIX),
@@ -217,11 +227,14 @@ fn runs(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Or
     )
 }
 
-fn run_summary(run: &JobRun) -> Value {
+fn run_summary(run: &JobRun, url: Option<&str>) -> Value {
     project_job_run(
         run,
         JobRunProjectionProfile::BoundedSummary,
-        JobRunProjectionEvidence::default(),
+        JobRunProjectionEvidence {
+            url,
+            ..JobRunProjectionEvidence::default()
+        },
     )
 }
 
@@ -230,7 +243,8 @@ fn run(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Orb
     let offset = number(input, "log_offset", 0)?;
     prefix_bound(offset, MAX_LOG_PREFIX, "log_offset")?;
     let run = runtime.show_job_run_observed(&id)?;
-    let mut value = run_summary(&run);
+    let url = runtime.run_permalink_url(&run);
+    let mut value = run_summary(&run, url.as_deref());
     let state = runtime.read_run_state(&id).ok().flatten();
     // Progress and the log page come from one bounded audit read; its total
     // is a store count, so a long history pages honestly.

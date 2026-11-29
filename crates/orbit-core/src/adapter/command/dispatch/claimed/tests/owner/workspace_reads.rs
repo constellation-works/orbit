@@ -8,8 +8,6 @@
 //! Same-task review reads must also reach the broker's running-reviewer
 //! check: the implementer shares the reviewer's worker binding (ORB-19359).
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_engine::PluginBrokerHandle;
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
@@ -18,10 +16,13 @@ use orbit_types::workflow::{
     REVIEW_REPORT_HISTORY_ARTIFACT,
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
 
-use super::super::super::owner::{ClaimedOwnerRoute, bridge_through};
 use super::super::review::{FOLLOWER, Fixture, GET, PUT};
 use super::broker::{SHOW, TaskOwner, refused};
+use crate::adapter::command::dispatch::claimed::owner::{
+    ClaimedOwnerCall, ClaimedOwnerRoute, bridge_through,
+};
 use crate::adapter::command::dispatch::execute::ToolEntryPoint;
 
 /// The claimed task and a related task in the same workspace, each with a
@@ -339,13 +340,15 @@ fn a_claimed_worker_on_its_owners_machine_gets_the_same_workspace_reads_and_refu
         bridge_through(
             None,
             &fixture.global_root,
-            Some(&local),
-            Some(FOLLOWER),
-            name,
-            input,
-            &fixture.worktree,
-            &fixture.worktree,
-            ToolEntryPoint::Cli,
+            ClaimedOwnerCall {
+                binding: Some(&local),
+                process_machine_id: Some(FOLLOWER),
+                name,
+                input,
+                cwd: &fixture.worktree,
+                workspace_root: &fixture.worktree,
+                entry_point: ToolEntryPoint::Cli,
+            },
         )
     };
     // The local owner route, which a call the bridge leaves alone takes.

@@ -14,31 +14,42 @@
 //! [`LANDING_CHECKS_OBSERVED_EVENT`] to the task's history. Logged transient
 //! failures use completion's durable, bounded rerun path before observation.
 //! It never merges, updates the branch, starts a repair or changes status.
-//! A task that left review, or a pull request that merged or closed, ends
-//! the watch without an entry.
+//! A status read lost to a transient provider failure (after the read's own
+//! bounded retries) keeps the watch polling until its deadline; if the outage,
+//! a status read, or a CI retry/deferred-read poll wait reaches deadline expiry
+//! while the task stays in review, it records a held `pending` observation
+//! naming no head or check. Any permanent read failure still fails at once. A
+//! task that left review, or a pull request that merged or closed, ends the
+//! watch without an entry.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use orbit_common::OrbitError;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::{
     HistoricalLandingChecksObservation, LANDING_CHECKS_OBSERVED_EVENT,
     LandingChecksObservationState as ObservedState, RecordedLandingChecksObservation,
 };
 use serde_json::{Value, json};
 
-use crate::context::{RuntimeHost, TaskAutomationUpdate};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 use super::super::super::ci::bounded_u64;
 use super::super::super::input::input_string_field;
-use super::super::checks::{classify_watched_failures, failed_checks};
 use super::super::completion_deadline::now_ms;
 use super::super::git;
 use super::super::pr::{
     CheckState, PrMergeState, PullRequestStatus, classify_pr_state, read_pr_status_before,
 };
 use super::super::remote_probe::fixed_wait;
+use super::run::transport_failure;
+use crate::executor::automation::vcs::checks::{
+    BaseComparison, classify_watched_failures, failed_checks,
+};
 
 const DEFAULT_MAX_WAIT_SECONDS: u64 = 3600;
 const MAX_WAIT_SECONDS: u64 = 6 * 60 * 60;
@@ -48,8 +59,20 @@ const MAX_POLL_INTERVAL_SECONDS: u64 = 10 * 60;
 
 /// Who the history entry names.
 const WATCH_ACTOR: &str = "owner-landing";
+const TRANSIENT_OUTAGE_HOLD: &str =
+    "the provider kept failing transiently, so the checks were not observed";
+const DEADLINE_EXPIRED_HOLD: &str =
+    "the watch's deadline expired before the pull request's status was observed";
 
-pub(in crate::executor::automation) fn pr_checks_watch<H: RuntimeHost + ?Sized>(
+enum NextPoll {
+    Continue,
+    Expired,
+    TaskLeftReview(Value),
+}
+
+pub(in crate::executor::automation) fn pr_checks_watch<
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
@@ -66,7 +89,7 @@ pub(in crate::executor::automation) fn pr_checks_watch<H: RuntimeHost + ?Sized>(
         .ok_or_else(|| invalid("pr_number must name a pull request"))?;
     let workspace = match input_string_field(input, "workspace_path") {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from(host.repo_root()?),
+        None => PathBuf::from(host.run_settings().repo_root()?),
     };
     let max_wait_seconds = bounded_u64(
         input,
@@ -82,12 +105,70 @@ pub(in crate::executor::automation) fn pr_checks_watch<H: RuntimeHost + ?Sized>(
     )?
     .max(MIN_POLL_INTERVAL_SECONDS);
     let deadline_ms = now_ms()?.saturating_add(max_wait_seconds.saturating_mul(1000).max(60_000));
+    let mut saw_transient_failure = false;
 
     loop {
         if !in_review(host, &task_id)? {
             return Ok(ended(&task_id, &pr_number, "task_left_review"));
         }
-        let status = read_pr_status_before(host, &workspace, &pr_number, deadline_ms)?;
+        let status = match read_pr_status_before(host, &workspace, &pr_number, deadline_ms) {
+            Ok(status) => status,
+            // An unknown observation: nothing is classified and nothing is
+            // acted on until a read answers.
+            Err(error) if transport_failure(&error) => {
+                saw_transient_failure = true;
+                tracing::warn!(
+                    pr_number,
+                    "the pull request status read failed transiently; the watch keeps polling"
+                );
+                if max_wait_seconds == 0 {
+                    if !in_review(host, &task_id)? {
+                        return Ok(ended(&task_id, &pr_number, "task_left_review"));
+                    }
+                    return finish(
+                        host,
+                        &task_id,
+                        &pr_number,
+                        &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
+                    );
+                }
+                match wait_for_next_poll(
+                    host,
+                    &task_id,
+                    &pr_number,
+                    deadline_ms,
+                    poll_interval_seconds,
+                )? {
+                    NextPoll::Continue => continue,
+                    NextPoll::TaskLeftReview(ended) => return Ok(ended),
+                    NextPoll::Expired => {
+                        return finish(
+                            host,
+                            &task_id,
+                            &pr_number,
+                            &unreadable(&pr_number, TRANSIENT_OUTAGE_HOLD),
+                        );
+                    }
+                }
+            }
+            Err(error) if deadline_expired(&error) => {
+                if !in_review(host, &task_id)? {
+                    return Ok(ended(&task_id, &pr_number, "task_left_review"));
+                }
+                let hold_reason = if saw_transient_failure {
+                    TRANSIENT_OUTAGE_HOLD
+                } else {
+                    DEADLINE_EXPIRED_HOLD
+                };
+                return finish(
+                    host,
+                    &task_id,
+                    &pr_number,
+                    &unreadable(&pr_number, hold_reason),
+                );
+            }
+            Err(error) => return Err(error),
+        };
         let expired = max_wait_seconds == 0 || now_ms()? >= deadline_ms;
         let observed = match classify_pr_state(&status) {
             PrMergeState::Merged => return Ok(ended(&task_id, &pr_number, "merged")),
@@ -105,23 +186,35 @@ pub(in crate::executor::automation) fn pr_checks_watch<H: RuntimeHost + ?Sized>(
                 observation(&status, &pr_number, ObservedState::Passed, None)
             }
             PrMergeState::Pending if !expired => {
-                fixed_wait(Duration::from_secs(poll_interval_seconds));
-                continue;
+                match wait_for_next_poll(
+                    host,
+                    &task_id,
+                    &pr_number,
+                    deadline_ms,
+                    poll_interval_seconds,
+                )? {
+                    NextPoll::Continue => continue,
+                    NextPoll::TaskLeftReview(ended) => return Ok(ended),
+                    NextPoll::Expired => pending_observation(&status, &pr_number, max_wait_seconds),
+                }
             }
-            PrMergeState::Pending => observation(
-                &status,
-                &pr_number,
-                ObservedState::Pending,
-                Some(format!(
-                    "the checks had not settled after {max_wait_seconds}s"
-                )),
-            ),
+            PrMergeState::Pending => pending_observation(&status, &pr_number, max_wait_seconds),
             PrMergeState::Blocked(block) => {
                 let failed = failed_checks(&status);
                 let running = checks_running(&status);
-                if running && !expired {
-                    fixed_wait(Duration::from_secs(poll_interval_seconds));
-                    continue;
+                let mut now_expired = expired;
+                if running && !now_expired {
+                    match wait_for_next_poll(
+                        host,
+                        &task_id,
+                        &pr_number,
+                        deadline_ms,
+                        poll_interval_seconds,
+                    )? {
+                        NextPoll::Continue => continue,
+                        NextPoll::TaskLeftReview(ended) => return Ok(ended),
+                        NextPoll::Expired => now_expired = true,
+                    }
                 }
                 if failed.is_empty() {
                     observation(
@@ -133,7 +226,7 @@ pub(in crate::executor::automation) fn pr_checks_watch<H: RuntimeHost + ?Sized>(
                 } else {
                     let mut retry_input = input.clone();
                     retry_input["workspace_path"] = json!(workspace);
-                    let hold = if expired {
+                    let hold = if now_expired {
                         None
                     } else {
                         match super::super::pr::recover_review_ci(
@@ -145,8 +238,24 @@ pub(in crate::executor::automation) fn pr_checks_watch<H: RuntimeHost + ?Sized>(
                             deadline_ms,
                         )? {
                             super::super::pr::ReviewCiRetryStep::PollAgain => {
-                                fixed_wait(Duration::from_secs(poll_interval_seconds));
-                                continue;
+                                match wait_for_next_poll(
+                                    host,
+                                    &task_id,
+                                    &pr_number,
+                                    deadline_ms,
+                                    poll_interval_seconds,
+                                )? {
+                                    NextPoll::Continue => continue,
+                                    NextPoll::TaskLeftReview(ended) => return Ok(ended),
+                                    NextPoll::Expired => {
+                                        return finish(
+                                            host,
+                                            &task_id,
+                                            &pr_number,
+                                            &unreadable(&pr_number, DEADLINE_EXPIRED_HOLD),
+                                        );
+                                    }
+                                }
                             }
                             super::super::pr::ReviewCiRetryStep::Hold(reason) => Some(reason),
                             super::super::pr::ReviewCiRetryStep::Observe => None,
@@ -168,15 +277,92 @@ pub(in crate::executor::automation) fn pr_checks_watch<H: RuntimeHost + ?Sized>(
                 }
             }
         };
-        record(host, &task_id, &observed)?;
-        let observed = serde_json::to_value(&observed).map_err(encode_failed)?;
-        return Ok(json!({
-            "task_id": task_id,
-            "pr_number": pr_number,
-            "recorded": true,
-            "observation": observed,
-        }));
+        return finish(host, &task_id, &pr_number, &observed);
     }
+}
+
+fn deadline_expired(error: &OrbitError) -> bool {
+    matches!(
+        error,
+        OrbitError::DeliveryRefused {
+            refusal: DeliveryRefusal::CompletionBudgetExpired,
+            ..
+        }
+    )
+}
+
+/// Wait up to one poll interval or the remaining watch budget, whichever ends
+/// first. If the wait reaches the deadline after the task has left review,
+/// return `TaskLeftReview` so no stale observation is recorded.
+fn wait_for_next_poll<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_id: &str,
+    pr_number: &str,
+    deadline_ms: u64,
+    poll_interval_seconds: u64,
+) -> Result<NextPoll, OrbitError> {
+    let remaining_ms = deadline_ms.saturating_sub(now_ms()?);
+    if remaining_ms > 0 {
+        fixed_wait(Duration::from_millis(
+            remaining_ms.min(poll_interval_seconds.saturating_mul(1000)),
+        ));
+    }
+    if now_ms()? >= deadline_ms {
+        if !in_review(host, task_id)? {
+            return Ok(NextPoll::TaskLeftReview(ended(
+                task_id,
+                pr_number,
+                "task_left_review",
+            )));
+        }
+        return Ok(NextPoll::Expired);
+    }
+    Ok(NextPoll::Continue)
+}
+
+fn pending_observation(
+    status: &PullRequestStatus,
+    pr_number: &str,
+    max_wait_seconds: u64,
+) -> RecordedLandingChecksObservation {
+    observation(
+        status,
+        pr_number,
+        ObservedState::Pending,
+        Some(format!(
+            "the checks had not settled after {max_wait_seconds}s"
+        )),
+    )
+}
+
+/// Record `observed` and report it as the watch's outcome.
+fn finish<H: RunLifecycle + ?Sized>(
+    host: &H,
+    task_id: &str,
+    pr_number: &str,
+    observed: &RecordedLandingChecksObservation,
+) -> Result<Value, OrbitError> {
+    record(host, task_id, observed)?;
+    let observed = serde_json::to_value(observed).map_err(encode_failed)?;
+    Ok(json!({
+        "task_id": task_id,
+        "pr_number": pr_number,
+        "recorded": true,
+        "observation": observed,
+    }))
+}
+
+/// The held `pending` observation of a pull request whose status was not
+/// answered before the watch's deadline. It names no head and no check: none
+/// was observed.
+fn unreadable(pr_number: &str, hold_reason: &str) -> RecordedLandingChecksObservation {
+    RecordedLandingChecksObservation::settled(
+        ObservedState::Pending,
+        pr_number,
+        None,
+        Some("the pull request's status could not be read before the watch ended".to_string()),
+    )
+    .held(hold_reason)
 }
 
 /// The one task watched: `task_id`, or a `task_ids` list of exactly one, as
@@ -202,7 +388,7 @@ fn ended(task_id: &str, pr_number: &str, reason: &str) -> Value {
     json!({"task_id": task_id, "pr_number": pr_number, "recorded": false, "ended": reason})
 }
 
-fn in_review<H: RuntimeHost + ?Sized>(host: &H, task_id: &str) -> Result<bool, OrbitError> {
+fn in_review<H: RunLifecycle + ?Sized>(host: &H, task_id: &str) -> Result<bool, OrbitError> {
     Ok(host.get_task(task_id)?.status == TaskStatus::Review)
 }
 
@@ -227,7 +413,7 @@ fn observation(
 /// The `failed` observation: the failed checks by name, and the landing's
 /// classification of them against the pull request's fork point and the
 /// base branch's current tip.
-fn failed_observation<H: RuntimeHost + ?Sized>(
+fn failed_observation<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     input: &Value,
     workspace: &Path,
@@ -245,7 +431,7 @@ fn failed_observation<H: RuntimeHost + ?Sized>(
         .collect::<Vec<_>>();
     let classified = match (
         status.head_sha.as_deref(),
-        fork_point(input, workspace, status),
+        fork_point(&host.process_env(), input, workspace, status),
     ) {
         (None, _) => (
             "inconclusive",
@@ -257,14 +443,18 @@ fn failed_observation<H: RuntimeHost + ?Sized>(
         ),
         (Some(head), Ok((base, base_branch, tip))) => {
             let watched = classify_watched_failures(
-                host,
-                workspace,
-                head,
-                &base,
-                &base_branch,
-                Some(&tip),
+                BaseComparison {
+                    host,
+                    workspace,
+                    head,
+                    base: &base,
+                    base_branch: &base_branch,
+                    moved_tip: Some(tip.as_str()).filter(|tip| *tip != base),
+                    deadline_ms: Some(deadline_ms),
+                    base_jobs: None,
+                    tip_jobs: None,
+                },
                 failed,
-                Some(deadline_ms),
             );
             (watched.class, watched.detail)
         }
@@ -281,6 +471,7 @@ fn failed_observation<H: RuntimeHost + ?Sized>(
 /// The pull request's fork point from its base branch, that branch's name,
 /// and the branch's current tip in the owner checkout.
 fn fork_point(
+    process_env: &orbit_common::Env,
     input: &Value,
     workspace: &Path,
     status: &PullRequestStatus,
@@ -294,14 +485,15 @@ fn fork_point(
         .head_sha
         .as_deref()
         .ok_or_else(|| "the pull request reported no head".to_string())?;
-    let (fork, branch, tip) = git::resolve_pr_base(workspace, input, &base_name, Some(head))?;
+    let (fork, branch, tip) =
+        git::resolve_pr_base(process_env, workspace, input, &base_name, Some(head))?;
     Ok((fork.unwrap_or_default(), branch, tip))
 }
 
 /// Append the observation once: an entry with the same replay key (the
 /// identical note of a resumed or repeated watch of the same head) is not
 /// written again.
-fn record<H: RuntimeHost + ?Sized>(
+fn record<H: RunLifecycle + ?Sized>(
     host: &H,
     task_id: &str,
     observed: &RecordedLandingChecksObservation,

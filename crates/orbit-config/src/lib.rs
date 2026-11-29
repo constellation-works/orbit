@@ -1,8 +1,3 @@
-#![deny(clippy::print_stderr, clippy::print_stdout)]
-// Unit tests use unwrap/expect for fixture setup; production call sites remain linted.
-#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
-#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
-
 //! Orbit's `config.toml` owner: schema admission, layered resolution, source
 //! provenance, resolved views, comment-preserving mutation, validation,
 //! atomic persistence, and default-config seeding.
@@ -53,13 +48,13 @@
 //!   It sits above the domain admission modules (`aliases`, `crew`,
 //!   `operation`, `provider_limit`, `seeding`) whose admitters its key
 //!   table calls; none of them names it.
-//! - `config_document` — pure TOML path access, the typed dotted-path read
-//!   shared below admission, and the one constructor for
-//!   `invalid runtime config '<path>'` errors.
-//! - `config_io` — no-follow `config.toml` reads and path admission, below
-//!   loading, diagnostics and the store.
-//! - `config_toml` — the shared read-and-parse of one admitted file into a
-//!   TOML document, above `config_io` and below policy admission.
+//! - `document` — the admitted config document leaves. `document::paths` is
+//!   pure TOML path access, the typed dotted-path read shared below admission,
+//!   and the one constructor for `invalid runtime config '<path>'` errors.
+//!   `document::io` is no-follow `config.toml` reads and path admission, below
+//!   loading, diagnostics and the store. `document::parse` is the shared
+//!   read-and-parse of one admitted file into a TOML document, above
+//!   `document::io` and below policy admission.
 //! - `layering` — document reading, per-key merge, replace-only rules, and
 //!   source provenance.
 //! - `lock_modes` — the ordered `workflow.lock_modes` footprint lock-mode
@@ -82,6 +77,7 @@
 //!   `resolved/config.rs` with crew admission, compatibility checks and environment
 //!   projection in sibling named modules.
 //! - `persistence` — artifact path resolution from the two roots.
+//! - `pilot_note` — `[workflow.pilot_notes.<label>]` per-task pilot-note mappings.
 //! - `plugin_enablement` — the workspace `[plugin_enablement]` toggles.
 //! - `tag_instructions` — trusted tag instructions and activity corpus mappings.
 //! - `experiment_keys` — typed workflow keys admitted for task-local experiments.
@@ -92,13 +88,16 @@
 //!   read it.
 //! - `seed` — rendering and writing a fresh default `config.toml`.
 
-mod aliases;
+#![deny(clippy::print_stderr, clippy::print_stdout)]
+// Unit tests use unwrap/expect for fixture setup; production call sites remain linted.
+#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
+mod alias;
 mod completion_hold;
-mod config_document;
-mod config_io;
-mod config_toml;
 mod crew;
 mod crew_defaults;
+mod document;
 mod experiment_keys;
 mod human_crew_seed;
 mod layering;
@@ -106,6 +105,9 @@ mod lock_modes;
 mod memory_limit;
 mod operation;
 mod persistence;
+
+mod pilot_note;
+
 mod plugin_enablement;
 mod plugins;
 mod provider_limit;
@@ -121,23 +123,21 @@ mod store;
 mod tag_instructions;
 mod unknown;
 
-pub use unknown::{UnknownConfigKey, unknown_config_keys_at, unknown_config_keys_present};
-
-use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_types as crew_task_types};
-
+use orbit_common::OrbitError;
 use std::path::{Path, PathBuf};
 
-use orbit_common::OrbitError;
+use crew::{auto_effort as crew_auto_effort, pools as crew_pools, task_type as crew_task_type};
+use document::{io as config_io, parse as config_toml, paths as config_document};
 
-pub use aliases::deprecated_key_rewrites;
-pub use config_document::invalid_runtime_config;
+pub use alias::deprecated_key_rewrites;
 pub use crew_auto_effort::{AUTO_EFFORT_BANDS_KEY, AutoEffortBand, AutoEffortPolicy};
 pub use crew_pools::{
     ComplexityCrewPools, CrewPoolEntry, PurposeCrewPools, TYPE_COMPLEXITY_CREWS_KEY,
     TypeComplexityCrewPools, canonical_crew_pool, canonical_crew_pool_entries,
     type_complexity_crews_key,
 };
-pub use crew_task_types::{OTHER_TYPE, TASK_TYPES_KEY, TaskTypeDefinition, classify_task_type};
+pub use crew_task_type::{OTHER_TYPE, TASK_TYPES_KEY, TaskTypeDefinition, classify_task_type};
+pub use document::invalid_runtime_config;
 pub use experiment_keys::ExperimentConfigKey;
 pub use human_crew_seed::{
     AgentCrewNames, HumanCrewSeedOutcome, human_crew_seed_collides, normalize_human_crew_name,
@@ -154,6 +154,7 @@ pub use operation::{
     ReviewCrewPool, ReviewTimingSetting,
 };
 pub use persistence::PersistenceConfig;
+pub use pilot_note::PilotNoteSettings;
 pub use plugin_enablement::{
     MisplacedGlobalPluginEnablement, global_plugin_enablement_fix,
     load_workspace_plugin_enablement, misplaced_global_plugin_enablement, plugin_enablement_key,
@@ -172,9 +173,10 @@ pub use registry::{
     AUTO_CONCURRENCY_HEAD_STUCK_PASSES, AUTO_CONCURRENCY_HORIZON_CAP_MINUTES,
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, CONFIG_KEY_REGISTRY,
     ConfigAllowedValues, ConfigKeyDescriptor, ConfigKeyTier, ConfigSection, ConfigSnapshot,
-    ExperimentSettings, MachineSettings, MidRunSteeringSettings, ResourceThrottleSettings,
-    StandingDrainSettings, WorkerContainmentSettings, admit_config_key, admit_settable_config_key,
-    config_key_options, describe as describe_config_key, immutable_key_note, is_global_only_key,
+    ExperimentSettings, MachineSettings, MachineWebSettings, MidRunSteeringSettings,
+    ResourceThrottleSettings, StandingDrainSettings, WorkerContainmentSettings, admit_config_key,
+    admit_settable_config_key, config_key_options, describe as describe_config_key,
+    immutable_key_note, is_global_only_key,
 };
 pub use regression_layers::RegressionLayerDefinition;
 pub use resolved::{
@@ -194,6 +196,7 @@ pub use seeding::{
 };
 pub use store::{ConfigScope, ConfigStore, WorkspaceInitMode};
 pub use tag_instructions::{TagInstructionSetting, TagInstructionSettings};
+pub use unknown::{UnknownConfigKey, unknown_config_keys_at, unknown_config_keys_present};
 
 /// Read the `[machine]` table from the global `config.toml` at `global_root`.
 ///
@@ -209,14 +212,29 @@ pub fn load_machine_settings(global_root: &Path) -> Result<MachineSettings, Orbi
     }
 }
 
+/// Read `[machine.web]` from the global `config.toml` at `global_root`, for
+/// `orbit web serve`. Narrow like [`load_machine_settings`]: an unrelated
+/// problem elsewhere in the file must not stop the dashboard. A missing file
+/// has no trusted hosts.
+pub fn load_machine_web_settings(global_root: &Path) -> Result<MachineWebSettings, OrbitError> {
+    let path = global_root.join("config.toml");
+    match config_toml::read_config_toml(&path)? {
+        Some(document) => MachineWebSettings::admit(&document, &path),
+        None => Ok(MachineWebSettings::default()),
+    }
+}
+
 /// Validate the effective (workspace-over-global) `config.toml` without
 /// exposing the internal [`ResolvedConfig`] shape. Used by the workspace
 /// doctor in `orbit-cmd` [ORB-10016].
 /// Store-database path resolved from the layered config. Used by the
 /// runtime-less `orbit migrate --dry-run` inspection in `orbit-cmd`
 /// [ORB-10016].
-pub fn resolved_audit_db_path(roots: &ConfigRoots) -> Result<PathBuf, OrbitError> {
-    Ok(ResolvedConfig::load(roots)?.persistence.audit_db)
+pub fn resolved_audit_db_path(
+    env: &orbit_common::Env,
+    roots: &ConfigRoots,
+) -> Result<PathBuf, OrbitError> {
+    Ok(ResolvedConfig::load(env, roots)?.persistence.audit_db)
 }
 
 #[cfg(test)]

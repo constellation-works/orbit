@@ -1,26 +1,135 @@
 //! Shared codebase analytics task, history, audit and request fixtures.
 
-use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Utc};
+use orbit_common::OrbitError;
 use orbit_core::application::task::TaskAddParams;
-use orbit_core::{
-    AuditEventInsertParams, AuditEventStatus, JobRun, JobRunState, OrbitError, TaskStatus,
-};
-use orbit_engine::RuntimeHost;
+use orbit_core::test_support::fixture_engine::Dispatch;
+use orbit_core::test_support::fixture_store::AuditEventInsertParams;
+use orbit_types::task::TaskStatus;
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, DefectSeverity,
     RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
     TASK_ARTIFACT_SCHEMA_VERSION, TASK_COMMENTS_FILE_NAME, TASK_EVENTS_FILE_NAME, TaskCommentRowV2,
     TaskDecision, TaskEventRowV2, TaskRelation, TaskRelationType,
 };
+use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
 use super::super::support::{Fixture, Server, json_ok};
-
 use super::WS;
+
+/// Failure evidence used by the blocked-cause HTTP scenario.
+pub(super) const WORK_FAILURES: &[&str] = &[
+    "assertion failed in sandbox_profile_regression",
+    "error[E0425]: cannot find value in module sandbox",
+    "assertion failed in bwrap_launch_regression",
+    "compiler error in bubblewrap::profile",
+    "assertion failed in seatbelt_policy_test",
+    "assertion failed in authentication_regression",
+    "compiler error in oauth::authenticate",
+    "assertion failed in unauthorized_request",
+    "assertion failed in unauthorized",
+    "compiler error in authentication_error",
+    "assertion failed in enospc_recovery",
+    "compiler error in provider_limit_regression",
+    "assertion failed in invalid_token_parser",
+    "compiler error in authentication_failed_regression",
+];
+
+/// Failure evidence used by the blocked-cause HTTP scenario.
+pub(super) const INFRA_FAILURES: &[(&str, &str, &str)] = &[
+    (
+        "sandbox",
+        "execution_failed",
+        "bwrap: No permissions to create new namespace",
+    ),
+    (
+        "sandbox",
+        "execution_failed",
+        "cli subprocess exited with code 71 sandbox-exec could not apply Orbit's macOS sandbox profile (`sandbox_apply: Operation not permitted`), so the CLI never started",
+    ),
+    (
+        "sandbox",
+        "execution_failed",
+        "sandbox-exec cannot apply a profile",
+    ),
+    (
+        "sandbox",
+        "execution_failed",
+        "Orbit linux-bwrap policy denied the attempted write: read-only mount",
+    ),
+    (
+        "sandbox",
+        "provider_unavailable",
+        "Orbit's macOS sandbox hid the stored credential and the login is not necessarily expired",
+    ),
+    ("auth", "provider_unavailable", "OAuth token expired"),
+    (
+        "auth",
+        "provider_unavailable",
+        "No authentication information found",
+    ),
+    (
+        "auth",
+        "provider_unavailable",
+        "Authentication required. Please run agent login first",
+    ),
+    ("auth", "execution_failed", "HTTP 401 Unauthorized"),
+    (
+        "auth",
+        "provider_unavailable",
+        "codex provider authentication failure (HTTP 403): credentials rejected",
+    ),
+    ("auth", "provider_unavailable", "invalid API key"),
+    (
+        "auth",
+        "execution_failed",
+        "[provider_unavailable] provider=codex Unauthorized",
+    ),
+    ("auth", "provider_unavailable", "authentication_error"),
+    (
+        "disk",
+        "execution_failed",
+        "write failed: No space left on device (ENOSPC)",
+    ),
+    ("disk", "execution_failed", "disk quota exceeded"),
+    ("disk", "execution_failed", "disk full"),
+    (
+        "provider_limit",
+        "provider_limit",
+        "account usage exhausted",
+    ),
+    ("provider_limit", "provider_capacity", "no capacity"),
+    (
+        "provider_limit",
+        "execution_failed",
+        "[provider_limit] provider=codex usage exhausted",
+    ),
+    (
+        "provider_unavailable",
+        "provider_unavailable",
+        "CLI unusable",
+    ),
+    (
+        "provider_unavailable",
+        "provider_refusal",
+        "content refused",
+    ),
+];
+
+pub(in super::super) struct TaskEventFixture<'a> {
+    pub(in super::super) task_id: &'a str,
+    pub(in super::super) at: DateTime<Utc>,
+    pub(in super::super) by: &'a str,
+    pub(in super::super) event: &'a str,
+    pub(in super::super) note: Option<String>,
+    pub(in super::super) to_status: Option<TaskStatus>,
+    pub(in super::super) decision: Option<TaskDecision>,
+}
 
 pub(in super::super) fn add(
     fixture: &Fixture,
@@ -72,22 +181,20 @@ pub(super) fn related(server: &Server, query: &str) -> Value {
     json_ok(codebase_get(server, "related", query))
 }
 
-pub(super) fn denied_events(fixture: &Fixture) -> Vec<orbit_core::AuditEvent> {
-    fixture
-        .runtime
-        .list_audit_events(
-            None,
-            Some("orbit.task.locks.reserve".into()),
-            Some(AuditEventStatus::Denied),
-            None,
-            100,
-        )
-        .unwrap()
+pub(super) fn denied_events(fixture: &Fixture) -> Vec<orbit_types::telemetry::AuditEvent> {
+    orbit_core::app::audit::list_audit_events(
+        &fixture.runtime,
+        None,
+        Some("orbit.task.locks.reserve".into()),
+        Some(AuditEventStatus::Denied),
+        None,
+        100,
+    )
+    .unwrap()
 }
 
 pub(super) fn request_lock(fixture: &Fixture, task: &str) -> Value {
-    fixture
-        .runtime
+    orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "reserve_locks",
             &json!({}),
@@ -159,22 +266,30 @@ pub(super) fn append_decided_event(
     decision: Option<TaskDecision>,
 ) {
     append_row(
-        fixture, task_id, at, "system", event, note, to_status, decision,
+        fixture,
+        TaskEventFixture {
+            task_id,
+            at,
+            by: "system",
+            event,
+            note,
+            to_status,
+            decision,
+        },
     );
 }
 
 /// [`append_decided_event`] by the actor `by`.
-#[allow(clippy::too_many_arguments)]
-pub(in super::super) fn append_row(
-    fixture: &Fixture,
-    task_id: &str,
-    at: DateTime<Utc>,
-    by: &str,
-    event: &str,
-    note: Option<String>,
-    to_status: Option<TaskStatus>,
-    decision: Option<TaskDecision>,
-) {
+pub(in super::super) fn append_row(fixture: &Fixture, event: TaskEventFixture<'_>) {
+    let TaskEventFixture {
+        task_id,
+        at,
+        by,
+        event,
+        note,
+        to_status,
+        decision,
+    } = event;
     let dir = bundle_dir(fixture.path("").as_path(), task_id).expect("fixture task bundle");
     let path = dir.join(TASK_EVENTS_FILE_NAME);
     let rows = fs::read_to_string(&path).unwrap().lines().count();
@@ -189,6 +304,8 @@ pub(in super::super) fn append_row(
         to_status,
         operation_id: None,
         decision,
+        surface: None,
+        caller: None,
     };
     let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
     writeln!(file, "{}", serde_json::to_string(&row).unwrap()).unwrap();
@@ -218,13 +335,15 @@ pub(super) fn transition_by_and_return(
     let now = Utc::now();
     append_row(
         fixture,
-        task_id,
-        now,
-        by,
-        event,
-        note,
-        Some(to_status),
-        None,
+        TaskEventFixture {
+            task_id,
+            at: now,
+            by,
+            event,
+            note,
+            to_status: Some(to_status),
+            decision: None,
+        },
     );
     append_event(
         fixture,
@@ -390,9 +509,9 @@ pub(super) fn lock_denial_in_workspace(
         "conflicts": [{"file": format!("file:{file}"), "held_by": "task", "held_by_id": "HF-999"}],
         "owner_run_id": run,
     });
-    fixture
-        .runtime
-        .record_audit_event(&AuditEventInsertParams {
+    orbit_core::app::audit::record_audit_event(
+        &fixture.runtime,
+        &AuditEventInsertParams {
             execution_id: format!("lock-denial-{index}"),
             command: "task.locks.reserve.denied".into(),
             subcommand: None,
@@ -425,8 +544,9 @@ pub(super) fn lock_denial_in_workspace(
             job_run_id: run.map(str::to_string),
             activity_id: None,
             step_index: None,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
 }
 
 pub(super) fn row<'a>(section: &'a Value, path: &str) -> Option<&'a Value> {
@@ -577,7 +697,7 @@ pub(in super::super) fn pilot_run(
         .runtime
         .sqlite_store()
         .unwrap()
-        .upsert_job_run_for_workspace(&workspace_id, &run, None)
+        .write(|tx| tx.job_run().put(&workspace_id, &run, None))
         .unwrap();
     let mut state =
         orbit_types::workflow::PipelineState::new(run_id.into(), run.job_id.clone(), json!({}));
@@ -606,17 +726,19 @@ pub(in super::super) fn seed_pilot_run(
     pilot_run(fixture, run_id, crew, model, started, finished);
     fixture
         .runtime
-        .insert_invocation_trace_record(&orbit_core::InvocationInsertParams {
-            agent_execution_id: None,
-            job_run_id: run_id.into(),
-            account: None,
-            activity_id: "pilot".into(),
-            agent: "fixture".into(),
-            provider: None,
-            model: Some(model.into()),
-            task_ids: Vec::new(),
-            trace: Default::default(),
-        })
+        .insert_invocation_trace_record(
+            &orbit_core::test_support::fixture_store::InvocationInsertParams {
+                agent_execution_id: None,
+                job_run_id: run_id.into(),
+                account: None,
+                activity_id: "pilot".into(),
+                agent: "fixture".into(),
+                provider: None,
+                model: Some(model.into()),
+                task_ids: Vec::new(),
+                trace: Default::default(),
+            },
+        )
         .unwrap();
 }
 
@@ -725,102 +847,3 @@ pub(super) fn without_open_wait_durations(mut section: Value) -> Value {
     }
     section
 }
-
-/// Failure evidence used by the blocked-cause HTTP scenario.
-pub(super) const WORK_FAILURES: &[&str] = &[
-    "assertion failed in sandbox_profile_regression",
-    "error[E0425]: cannot find value in module sandbox",
-    "assertion failed in bwrap_launch_regression",
-    "compiler error in bubblewrap::profile",
-    "assertion failed in seatbelt_policy_test",
-    "assertion failed in authentication_regression",
-    "compiler error in oauth::authenticate",
-    "assertion failed in unauthorized_request",
-    "assertion failed in unauthorized",
-    "compiler error in authentication_error",
-    "assertion failed in enospc_recovery",
-    "compiler error in provider_limit_regression",
-    "assertion failed in invalid_token_parser",
-    "compiler error in authentication_failed_regression",
-];
-
-/// Failure evidence used by the blocked-cause HTTP scenario.
-pub(super) const INFRA_FAILURES: &[(&str, &str, &str)] = &[
-    (
-        "sandbox",
-        "execution_failed",
-        "bwrap: No permissions to create new namespace",
-    ),
-    (
-        "sandbox",
-        "execution_failed",
-        "cli subprocess exited with code 71 sandbox-exec could not apply Orbit's macOS sandbox profile (`sandbox_apply: Operation not permitted`), so the CLI never started",
-    ),
-    (
-        "sandbox",
-        "execution_failed",
-        "sandbox-exec cannot apply a profile",
-    ),
-    (
-        "sandbox",
-        "execution_failed",
-        "Orbit linux-bwrap policy denied the attempted write: read-only mount",
-    ),
-    (
-        "sandbox",
-        "provider_unavailable",
-        "Orbit's macOS sandbox hid the stored credential and the login is not necessarily expired",
-    ),
-    ("auth", "provider_unavailable", "OAuth token expired"),
-    (
-        "auth",
-        "provider_unavailable",
-        "No authentication information found",
-    ),
-    (
-        "auth",
-        "provider_unavailable",
-        "Authentication required. Please run agent login first",
-    ),
-    ("auth", "execution_failed", "HTTP 401 Unauthorized"),
-    (
-        "auth",
-        "provider_unavailable",
-        "codex provider authentication failure (HTTP 403): credentials rejected",
-    ),
-    ("auth", "provider_unavailable", "invalid API key"),
-    (
-        "auth",
-        "execution_failed",
-        "[provider_unavailable] provider=codex Unauthorized",
-    ),
-    ("auth", "provider_unavailable", "authentication_error"),
-    (
-        "disk",
-        "execution_failed",
-        "write failed: No space left on device (ENOSPC)",
-    ),
-    ("disk", "execution_failed", "disk quota exceeded"),
-    ("disk", "execution_failed", "disk full"),
-    (
-        "provider_limit",
-        "provider_limit",
-        "account usage exhausted",
-    ),
-    ("provider_limit", "provider_capacity", "no capacity"),
-    (
-        "provider_limit",
-        "execution_failed",
-        "[provider_limit] provider=codex usage exhausted",
-    ),
-    (
-        "provider_unavailable",
-        "provider_unavailable",
-        "CLI unusable",
-    ),
-    (
-        "provider_unavailable",
-        "provider_refusal",
-        "content refused",
-    ),
-];

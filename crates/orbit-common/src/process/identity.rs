@@ -19,6 +19,16 @@
 //! written in* and readers refuse to judge liveness across a namespace
 //! boundary.
 
+#[cfg(unix)]
+use std::io;
+#[cfg(all(unix, not(target_os = "linux")))]
+use std::process::Command;
+#[cfg(all(unix, not(target_os = "linux")))]
+use std::time::Duration;
+
+#[cfg(all(unix, not(target_os = "linux")))]
+use super::bounded::{BoundedRunError, run_bounded_capped_typed};
+
 /// Prefix on versioned identity tokens. Persisted tokens that start with this
 /// prefix were written by the stable strategy and must match exactly.
 ///
@@ -36,6 +46,151 @@ const PID_NAMESPACE_FIELD: &str = "pidns=";
 /// Namespace value written when the host cannot report one (non-Linux, or an
 /// unreadable `/proc/self/ns/pid`). Reads back as "namespace unknown".
 const UNKNOWN_PID_NAMESPACE: &str = "-";
+
+/// A `ps -o lstart=` for one pid answers in milliseconds; a `ps` that does not
+/// is unreadable identity, which callers already treat as unavailable.
+#[cfg(all(unix, not(target_os = "linux")))]
+const PS_TIMEOUT: Duration = Duration::from_secs(5);
+/// One `lstart` line is under 40 bytes.
+#[cfg(all(unix, not(target_os = "linux")))]
+const PS_OUTPUT_LIMIT: usize = 4096;
+
+/// Where the observer stands relative to the PID namespace a token was
+/// written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PidNamespaceScope {
+    /// Observer and writer share a PID namespace: PIDs mean the same thing on
+    /// both sides, so liveness probes are authoritative.
+    Same,
+    /// Observer is in a different PID namespace than the writer, or on a host
+    /// without PID namespaces reading a token that records one. The recorded
+    /// PID names a different process here, or none at all; no probe run from
+    /// this side can say anything about the recorded process.
+    Foreign,
+    /// One side did not record a namespace (v1/legacy token, no token, or a
+    /// Linux host that cannot report one). Probes are treated as
+    /// authoritative, as they were before [ORB-10594].
+    Unknown,
+}
+
+/// Outcome of a single process-start identity probe.
+///
+/// Readers must distinguish a *probe failure* (`Unavailable`) from a
+/// *process-not-found* result (`NoProcess`): the former indicates we cannot
+/// tell whether the PID is alive (unreadable kernel data, spawn error, etc.)
+/// and must not be enough to terminalize a still-running worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    /// The probe succeeded and produced a non-empty versioned token.
+    Token(String),
+    /// The process record was absent (`ps` exited non-zero or returned an
+    /// empty token on hosts using that fallback).
+    NoProcess,
+    /// Kernel data could not be read or parsed, or the fallback command
+    /// failed to spawn. Identity cannot be probed; defer to other liveness
+    /// signals.
+    Unavailable,
+}
+
+/// Liveness of a PID recorded earlier in a run, judged against the identity
+/// token captured when the PID was recorded [ORB-10496].
+///
+/// The distinction that matters to an operator is `Alive` vs `Exited`: a
+/// long-running agent subprocess and a dead one otherwise look identical from
+/// outside the process tree. `Unknown` means the host cannot answer (non-Unix),
+/// and must never be read as "dead".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessLiveness {
+    /// The PID exists and is not a zombie. A recorded identity token either
+    /// matches or could not be checked. This conservative observation is not
+    /// proof of identity and must not authorize signalling the process.
+    Alive,
+    /// The PID is gone, is an unreaped zombie, or is now held by a different
+    /// process (recorded identity token no longer matches).
+    Exited,
+    /// Liveness cannot be probed on this platform.
+    Unknown,
+}
+
+impl ProcessLiveness {
+    /// Stable wire token for JSON/table surfaces.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProcessLiveness::Alive => "alive",
+            ProcessLiveness::Exited => "exited",
+            ProcessLiveness::Unknown => "unknown",
+        }
+    }
+}
+
+/// Kernel-level activity state for a PID or process group.
+///
+/// `Unknown` is deliberately distinct from `Exited`: callers which make a
+/// safety decision must preserve the possibility that work is still running.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KernelLiveness {
+    /// The kernel evidence confirms the target is still present.
+    Alive,
+    /// The kernel evidence confirms the target is gone.
+    Exited,
+    /// The probe could not establish presence or exit. Preserve the possibility that the target is
+    /// alive.
+    Unknown,
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SignalPresence {
+    Present,
+    Missing,
+    Unknown,
+}
+
+/// The `/proc/<pid>/stat` fields a process-tree walk needs.
+///
+/// Single owner for `/proc/<pid>/stat` field offsets: every Linux caller
+/// parses through [`parse_linux_process_stat`] so a miscounted field cannot
+/// be wrong in one copy only.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinuxProcessStat {
+    /// Run state: `R`, `S`, `D`, `T` (stopped by a signal), `t` (stopped
+    /// under a tracer), `Z`, ...
+    pub state: char,
+    /// Parent process ID from Linux stat field 4.
+    pub parent_pid: u32,
+    /// Process group ID from Linux stat field 5.
+    pub process_group: libc::pid_t,
+    /// Start time in clock ticks after boot. With the pid it names one
+    /// process: a reused pid starts later.
+    pub start_ticks: u64,
+    /// Own user CPU time in clock ticks (`utime`, field 14).
+    pub utime_ticks: u64,
+    /// Own system CPU time in clock ticks (`stime`, field 15).
+    pub stime_ticks: u64,
+    /// Waited-for children's user CPU time in clock ticks (`cutime`, field 16).
+    pub cutime_ticks: u64,
+    /// Waited-for children's system CPU time in clock ticks (`cstime`, field 17).
+    pub cstime_ticks: u64,
+}
+
+/// Fields returned by the macOS BSD process information query.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy)]
+pub struct DarwinBsdInfo {
+    /// Whether the process is a zombie.
+    pub is_zombie: bool,
+    /// Parent process ID.
+    pub ppid: u32,
+    /// Process group ID.
+    pub pgid: u32,
+    /// Effective user ID.
+    pub uid: u32,
+    /// Start time in seconds.
+    pub start_tvsec: u64,
+    /// Start time's microsecond component.
+    pub start_tvusec: u64,
+}
 
 /// True for a token written by either versioned strategy.
 pub fn is_stable_token(token: &str) -> bool {
@@ -88,24 +243,6 @@ pub fn stable_tokens_match(persisted: &str, probed: &str) -> bool {
     }
 }
 
-/// Where the observer stands relative to the PID namespace a token was
-/// written in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PidNamespaceScope {
-    /// Observer and writer share a PID namespace: PIDs mean the same thing on
-    /// both sides, so liveness probes are authoritative.
-    Same,
-    /// Observer is in a different PID namespace than the writer, or on a host
-    /// without PID namespaces reading a token that records one. The recorded
-    /// PID names a different process here, or none at all; no probe run from
-    /// this side can say anything about the recorded process.
-    Foreign,
-    /// One side did not record a namespace (v1/legacy token, no token, or a
-    /// Linux host that cannot report one). Probes are treated as
-    /// authoritative, as they were before [ORB-10594].
-    Unknown,
-}
-
 /// The observer's own PID namespace, as the inode number Linux reports for
 /// `/proc/self/ns/pid` (`pid:[4026531836]` → `4026531836`).
 ///
@@ -155,52 +292,19 @@ pub fn pid_namespace_scope(persisted: Option<&str>) -> PidNamespaceScope {
     }
 }
 
-/// Outcome of a single process-start identity probe.
-///
-/// Readers must distinguish a *probe failure* (`Unavailable`) from a
-/// *process-not-found* result (`NoProcess`): the former indicates we cannot
-/// tell whether the PID is alive (unreadable kernel data, spawn error, etc.)
-/// and must not be enough to terminalize a still-running worker.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ProbeOutcome {
-    /// The probe succeeded and produced a non-empty versioned token.
-    Token(String),
-    /// The process record was absent (`ps` exited non-zero or returned an
-    /// empty token on hosts using that fallback).
-    NoProcess,
-    /// Kernel data could not be read or parsed, or the fallback command
-    /// failed to spawn. Identity cannot be probed; defer to other liveness
-    /// signals.
-    Unavailable,
-}
-
-#[cfg(unix)]
-use std::io;
-#[cfg(all(unix, not(target_os = "linux")))]
-use std::process::Command;
-#[cfg(all(unix, not(target_os = "linux")))]
-use std::time::Duration;
-
-#[cfg(all(unix, not(target_os = "linux")))]
-use super::bounded::{BoundedRunError, run_bounded_capped_typed};
-
-/// A `ps -o lstart=` for one pid answers in milliseconds; a `ps` that does not
-/// is unreadable identity, which callers already treat as unavailable.
-#[cfg(all(unix, not(target_os = "linux")))]
-const PS_TIMEOUT: Duration = Duration::from_secs(5);
-/// One `lstart` line is under 40 bytes.
-#[cfg(all(unix, not(target_os = "linux")))]
-const PS_OUTPUT_LIMIT: usize = 4096;
-
 #[cfg(all(unix, not(target_os = "linux")))]
 fn lstart_raw(pid: u32) -> Result<Option<String>, io::Error> {
+    use crate::env_vars;
+
     #[cfg(target_os = "macos")]
     if let Some(lstart) = darwin_lstart_utc(pid) {
         return Ok(Some(lstart));
     }
     let mut cmd = Command::new("ps");
     cmd.args(["-o", "lstart=", "-p", &pid.to_string()]);
-    cmd.env("TZ", "UTC").env("LC_ALL", "C").env("LANG", "C");
+    cmd.env(env_vars::TZ, "UTC")
+        .env(env_vars::LC_ALL, "C")
+        .env(env_vars::LANG, "C");
     let output = run_bounded_capped_typed(&mut cmd, PS_TIMEOUT, PS_OUTPUT_LIMIT).map_err(
         |error| match error {
             BoundedRunError::Spawn(error) => error,
@@ -263,7 +367,7 @@ fn linux_lstart_utc(pid: u32) -> io::Result<Option<String>> {
 #[cfg(target_os = "macos")]
 pub(crate) fn darwin_lstart_utc(pid: u32) -> Option<String> {
     let key = crate::process::ancestry::process_start_key(pid)?;
-    let seconds = i64::try_from(key.starttime >> 20).ok()?;
+    let seconds = i64::try_from(darwin_start_seconds(key.starttime)).ok()?;
     Some(format_lstart_utc(seconds))
 }
 
@@ -320,6 +424,7 @@ pub fn probe_process_start_identity(pid: u32) -> ProbeOutcome {
     }
 }
 
+/// Report that this platform cannot provide a versioned process-start identity.
 #[cfg(not(unix))]
 pub fn probe_process_start_identity(_pid: u32) -> ProbeOutcome {
     ProbeOutcome::Unavailable
@@ -333,37 +438,6 @@ pub fn process_start_identity_token(pid: u32) -> Option<String> {
     match probe_process_start_identity(pid) {
         ProbeOutcome::Token(s) => Some(s),
         ProbeOutcome::NoProcess | ProbeOutcome::Unavailable => None,
-    }
-}
-
-/// Liveness of a PID recorded earlier in a run, judged against the identity
-/// token captured when the PID was recorded [ORB-10496].
-///
-/// The distinction that matters to an operator is `Alive` vs `Exited`: a
-/// long-running agent subprocess and a dead one otherwise look identical from
-/// outside the process tree. `Unknown` means the host cannot answer (non-Unix),
-/// and must never be read as "dead".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProcessLiveness {
-    /// The PID exists and is not a zombie. A recorded identity token either
-    /// matches or could not be checked. This conservative observation is not
-    /// proof of identity and must not authorize signalling the process.
-    Alive,
-    /// The PID is gone, is an unreaped zombie, or is now held by a different
-    /// process (recorded identity token no longer matches).
-    Exited,
-    /// Liveness cannot be probed on this platform.
-    Unknown,
-}
-
-impl ProcessLiveness {
-    /// Stable wire token for JSON/table surfaces.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ProcessLiveness::Alive => "alive",
-            ProcessLiveness::Exited => "exited",
-            ProcessLiveness::Unknown => "unknown",
-        }
     }
 }
 
@@ -407,28 +481,10 @@ pub fn probe_process_liveness(pid: u32, pid_start_time: Option<&str>) -> Process
     }
 }
 
+/// Return unknown liveness because this platform cannot verify a PID's start identity.
 #[cfg(not(unix))]
 pub fn probe_process_liveness(_pid: u32, _pid_start_time: Option<&str>) -> ProcessLiveness {
     ProcessLiveness::Unknown
-}
-
-/// Kernel-level activity state for a PID or process group.
-///
-/// `Unknown` is deliberately distinct from `Exited`: callers which make a
-/// safety decision must preserve the possibility that work is still running.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KernelLiveness {
-    Alive,
-    Exited,
-    Unknown,
-}
-
-#[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SignalPresence {
-    Present,
-    Missing,
-    Unknown,
 }
 
 #[cfg(unix)]
@@ -466,6 +522,7 @@ pub fn process_is_alive(pid: u32) -> bool {
     !matches!(signal_presence(pid as libc::pid_t), SignalPresence::Missing)
 }
 
+/// This platform lacks the PID-presence probe and always returns `false`.
 #[cfg(not(unix))]
 pub fn process_is_alive(_pid: u32) -> bool {
     false
@@ -478,32 +535,6 @@ pub fn process_is_alive(_pid: u32) -> bool {
 #[cfg(target_os = "linux")]
 pub fn linux_process_state(pid: u32) -> Option<(char, libc::pid_t)> {
     linux_process_stat(pid).map(|stat| (stat.state, stat.process_group))
-}
-
-/// The `/proc/<pid>/stat` fields a process-tree walk needs.
-///
-/// Single owner for `/proc/<pid>/stat` field offsets: every Linux caller
-/// parses through [`parse_linux_process_stat`] so a miscounted field cannot
-/// be wrong in one copy only.
-#[cfg(target_os = "linux")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LinuxProcessStat {
-    /// Run state: `R`, `S`, `D`, `T` (stopped by a signal), `t` (stopped
-    /// under a tracer), `Z`, ...
-    pub state: char,
-    pub parent_pid: u32,
-    pub process_group: libc::pid_t,
-    /// Start time in clock ticks after boot. With the pid it names one
-    /// process: a reused pid starts later.
-    pub start_ticks: u64,
-    /// Own user CPU time in clock ticks (`utime`, field 14).
-    pub utime_ticks: u64,
-    /// Own system CPU time in clock ticks (`stime`, field 15).
-    pub stime_ticks: u64,
-    /// Waited-for children's user CPU time in clock ticks (`cutime`, field 16).
-    pub cutime_ticks: u64,
-    /// Waited-for children's system CPU time in clock ticks (`cstime`, field 17).
-    pub cstime_ticks: u64,
 }
 
 /// Parse `/proc/<pid>/stat`. `None` when the process is gone or its record
@@ -533,11 +564,11 @@ pub fn parse_linux_process_stat(stat: &str) -> Option<LinuxProcessStat> {
         state: fields.first()?.chars().next()?,
         parent_pid: fields.get(1)?.parse().ok()?,
         process_group: fields.get(2)?.parse().ok()?,
+        start_ticks: fields.get(19)?.parse().ok()?,
         utime_ticks: fields.get(11)?.parse().ok()?,
         stime_ticks: fields.get(12)?.parse().ok()?,
         cutime_ticks: fields.get(13)?.parse().ok()?,
         cstime_ticks: fields.get(14)?.parse().ok()?,
-        start_ticks: fields.get(19)?.parse().ok()?,
     })
 }
 
@@ -567,37 +598,64 @@ pub fn probe_process_stopped(pid: u32, pid_start_time: Option<&str>) -> bool {
     }
 }
 
-/// Native Darwin process state and process-group id.
+/// Query BSD process information, optionally including zombie records.
 ///
-/// `proc_pidinfo(PROC_PIDTBSDINFO)` is a syscall-backed libproc query, so the
-/// 50 ms cancellation poll never spawns `ps`. A failed query is inconclusive;
-/// callers retain `kill(..., 0)` as a conservative existence/permission probe.
+/// Returns `None` when the process is gone and an error when it cannot be read.
 #[cfg(target_os = "macos")]
-fn darwin_process_state(pid: u32) -> Option<(bool, libc::pid_t)> {
+pub fn darwin_bsd_info(pid: u32, include_zombies: bool) -> std::io::Result<Option<DarwinBsdInfo>> {
     use std::mem::{MaybeUninit, size_of};
-
+    let pid = libc::pid_t::try_from(pid)
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let expected = i32::try_from(size_of::<libc::proc_bsdinfo>())
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::uninit();
-    let expected = i32::try_from(size_of::<libc::proc_bsdinfo>()).ok()?;
-    // Safety: `info` points to `expected` writable bytes and is initialized
-    // only when libproc reports that it filled the complete structure. The
-    // non-zero argument asks XNU's proc_info path to include zombie records;
-    // without it, proc_pidinfo returns no record once the process is zombified.
+    // Safety: errno is thread-local, and info has expected writable bytes.
+    // Read the structure only after libproc reports writing it completely.
     let written = unsafe {
+        *libc::__error() = 0;
         libc::proc_pidinfo(
-            pid as libc::pid_t,
+            pid,
             libc::PROC_PIDTBSDINFO,
-            1,
+            u64::from(include_zombies),
             info.as_mut_ptr().cast(),
             expected,
         )
     };
     if written != expected {
-        return None;
+        let error = std::io::Error::last_os_error();
+        return match error.raw_os_error() {
+            Some(libc::ESRCH | libc::ENOENT) => Ok(None),
+            _ => Err(error),
+        };
     }
-    // Safety: the full structure was written above.
+    // Safety: libproc reported a complete structure.
     let info = unsafe { info.assume_init() };
-    let process_group = libc::pid_t::try_from(info.pbi_pgid).ok()?;
-    Some((info.pbi_status == libc::SZOMB, process_group))
+    Ok(Some(DarwinBsdInfo {
+        is_zombie: info.pbi_status == libc::SZOMB,
+        ppid: info.pbi_ppid,
+        pgid: info.pbi_pgid,
+        uid: info.pbi_uid,
+        start_tvsec: info.pbi_start_tvsec,
+        start_tvusec: info.pbi_start_tvusec,
+    }))
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn darwin_start_time(info: &DarwinBsdInfo) -> u64 {
+    (info.start_tvsec << 20) | info.start_tvusec.min((1 << 20) - 1)
+}
+
+#[cfg(target_os = "macos")]
+fn darwin_start_seconds(starttime: u64) -> u64 {
+    starttime >> 20
+}
+
+/// Native Darwin process state and process-group id. A failed query is
+/// inconclusive; callers retain `kill(..., 0)` as a conservative probe.
+#[cfg(target_os = "macos")]
+fn darwin_process_state(pid: u32) -> Option<(bool, libc::pid_t)> {
+    let info = darwin_bsd_info(pid, true).ok()??;
+    Some((info.is_zombie, libc::pid_t::try_from(info.pgid).ok()?))
 }
 
 /// Probe whether a process group contains at least one process that can still
@@ -727,45 +785,85 @@ pub(super) fn linux_process_group_liveness_with(
     }
 }
 
-/// Darwin libproc group scan. The buffer is retried when libproc fills it,
-/// avoiding a truncated scan being mistaken for a zombie-only group.
+/// Enumerate the PIDs in Darwin process group `pgid` via libproc, retrying with
+/// doubled buffers (up to 3 attempts) if the group grows between probe and fill
+/// so a truncated snapshot is never mistaken for the complete group.
 #[cfg(target_os = "macos")]
-fn darwin_process_group_liveness(pgid: libc::pid_t) -> Option<KernelLiveness> {
+pub(super) fn darwin_list_pgrp_pids(pgid: libc::pid_t) -> std::io::Result<Vec<libc::pid_t>> {
     use std::ffi::c_void;
-    use std::mem::size_of;
+    use std::io;
 
-    // Safety: a null/zero probe asks the wrapper for the required PID count.
-    // Unlike `proc_listpids`, `proc_listpgrppids` divides the kernel's byte
-    // count by `sizeof(int)` before returning.
-    let required = unsafe { libc::proc_listpgrppids(pgid, std::ptr::null_mut(), 0) };
-    if required <= 0 {
-        return match signal_presence(-pgid) {
-            SignalPresence::Missing => Some(KernelLiveness::Exited),
-            SignalPresence::Present | SignalPresence::Unknown => None,
+    fn query(pgid: libc::pid_t, buffer: Option<&mut [libc::pid_t]>) -> io::Result<usize> {
+        let (ptr, buffer_size) = match buffer {
+            Some(pids) if !pids.is_empty() => (
+                pids.as_mut_ptr().cast::<c_void>(),
+                i32::try_from(std::mem::size_of_val(pids)).map_err(io::Error::other)?,
+            ),
+            _ => (std::ptr::null_mut(), 0),
         };
+        // SAFETY: `ptr` is either null with `buffer_size == 0` (size probe) or
+        // writable for `buffer_size` bytes; `__error` is thread-local and
+        // cleared so `0` (empty group) is distinct from errors. Unlike
+        // `proc_listpids`, `proc_listpgrppids` divides the kernel's byte count
+        // by `sizeof(int)` before returning.
+        let (count, errno) = unsafe {
+            *libc::__error() = 0;
+            let count = libc::proc_listpgrppids(pgid, ptr, buffer_size);
+            (count, *libc::__error())
+        };
+        if count < 0 {
+            return Err(if errno != 0 {
+                io::Error::from_raw_os_error(errno)
+            } else {
+                io::Error::other("process group snapshot failed")
+            });
+        }
+        if count == 0 {
+            return if errno == 0 {
+                Ok(0)
+            } else {
+                Err(io::Error::from_raw_os_error(errno))
+            };
+        }
+        usize::try_from(count).map_err(io::Error::other)
     }
 
-    let pid_size = size_of::<libc::pid_t>();
-    let mut slots = usize::try_from(required).ok()?.saturating_mul(2).max(16);
+    let required = query(pgid, None)?;
+    if required == 0 {
+        return Ok(Vec::new());
+    }
+
+    let mut slots = required.saturating_mul(2).max(16);
     for _ in 0..3 {
         let mut pids = vec![0 as libc::pid_t; slots];
-        let buffer_size = i32::try_from(pids.len().saturating_mul(pid_size)).ok()?;
-        // Safety: `pids` is writable for exactly `buffer_size` bytes.
-        let written_count = unsafe {
-            libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast::<c_void>(), buffer_size)
-        };
-        if written_count < 0 {
-            return None;
+        let written_count = query(pgid, Some(&mut pids))?;
+        if written_count == 0 {
+            return Ok(Vec::new());
         }
-        let written_count = usize::try_from(written_count).ok()?;
-        if written_count == pids.len() {
+        if written_count >= pids.len() {
             slots = slots.saturating_mul(2);
             continue;
         }
         pids.truncate(written_count);
-        return Some(darwin_group_liveness_from_pids(pgid, &pids));
+        return Ok(pids);
     }
-    None
+    Err(io::Error::other("process group snapshot overflow"))
+}
+
+/// Darwin libproc group scan. Empty, failed, or overflowing snapshots fall back
+/// to the conservative `signal_presence(-pgid)` check.
+#[cfg(target_os = "macos")]
+fn darwin_process_group_liveness(pgid: libc::pid_t) -> Option<KernelLiveness> {
+    let pids = match darwin_list_pgrp_pids(pgid) {
+        Ok(pids) if !pids.is_empty() => pids,
+        _ => {
+            return match signal_presence(-pgid) {
+                SignalPresence::Missing => Some(KernelLiveness::Exited),
+                SignalPresence::Present | SignalPresence::Unknown => None,
+            };
+        }
+    };
+    Some(darwin_group_liveness_from_pids(pgid, &pids))
 }
 
 #[cfg(target_os = "macos")]

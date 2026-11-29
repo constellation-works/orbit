@@ -4,6 +4,7 @@
 /* ORB-10972: the app is a top bar across the window over two columns: a
    fixed nav rail and a content column that owns its own scrolling. */
 .shell {
+  position: relative;
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
@@ -16,45 +17,166 @@
 .shell > .rail { grid-area: rail; }
 .shell > .main-col { grid-area: main; }
 
-/* Navigation rail collapse (rail-toggle.js): an icon button at the top of
-   the rail, right-aligned on the same row as the Host label. The toggle stays
-   first in the DOM (and focus order); a negative bottom margin of its own
-   height lets the Host row, which is that tall, share its row, and the
-   stacking order keeps the button clickable above the label.
-   Contents slide before the grid column changes once; reduced motion skips
-   the slide. The column leaves a 45px strip containing only the toggle. */
+/* Navigation rail collapse & medium icon rail (rail-toggle.js):
+   - Wide (>=1316px) expanded: 200px labelled rail; the toggle sits top-right
+     on the same row as the Host label (negative bottom margin only while the
+     rail owns .rail-host).
+   - Wide collapsed & Medium (761..1315px) default: 56px icon rail with 40px
+     icon buttons, group hairlines, attention dots, Drain live tint, and views
+     in #rail-views-popover; scope pickers move to the header.
+   - Medium expanded (.rail-overlay-open): labelled 200px rail overlays the
+     content without moving the grid column (STD-07 R5). */
 .rail-toggle {
   position: relative;
   z-index: 1;
   align-self: flex-end;
   flex: 0 0 auto;
-  margin-bottom: -28px;
 }
+.rail:has(> .rail-host) > .rail-toggle { margin-bottom: -28px; }
 .rail-toggle > svg { transform: scaleX(-1); }
 .rail .rail-toggle:focus-visible { outline-offset: -2px; }
 @media (min-width: 761px) {
   /* The Host label's row is as tall as the toggle it shares the row with. */
   .rail-host .rail-scope-label { display: flex; align-items: center; min-height: 28px; }
-  .rail > :not(.rail-toggle) { transition: transform 180ms ease, opacity 180ms ease; }
-  .shell:is(.rail-leaving, .rail-entering) .rail > :not(.rail-toggle) {
-    transform: translateX(-32px);
-    opacity: 0;
-    pointer-events: none;
+  .shell.rail-icon-mode { grid-template-columns: 56px minmax(0, 1fr); }
+  .shell.rail-icon-mode > .rail {
+    padding: var(--space-8);
+    align-items: center;
   }
-  .shell.rail-collapsed { grid-template-columns: 45px minmax(0, 1fr); }
-  .shell.rail-collapsed > .rail { padding: var(--space-8); }
-  .shell.rail-collapsed .rail > :not(.rail-toggle) { display: none; }
-  .shell.rail-collapsed .rail-toggle {
+  .shell.rail-icon-mode .rail-toggle {
     align-self: center;
+    width: 40px;
+    height: 36px;
     margin: 0;
   }
+  .shell.rail-icon-mode .rail > .rail-foot { display: none; }
+  .shell.rail-icon-mode .rail .tabs {
+    align-items: center;
+    width: 100%;
+    margin-top: var(--space-6);
+    margin-bottom: 0;
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--hair);
+    gap: var(--space-2);
+  }
+  .shell.rail-icon-mode .rail-group-label { display: none; }
+  .shell.rail-icon-mode .rail-group + .rail-group > .rail-group-label {
+    display: block;
+    flex: 0 0 auto;
+    width: 24px;
+    height: 1px;
+    margin: var(--space-6) 0;
+    padding: 0;
+    background: var(--hair);
+    color: transparent;
+    overflow: hidden;
+    user-select: none;
+    pointer-events: none;
+  }
+  .shell.rail-icon-mode .rail .tab:not([hidden]),
+  .shell.rail-icon-mode .rail .tab:not([hidden]):has(> .rail-count + .rail-count:not([hidden])) {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    gap: 0;
+  }
+  .shell.rail-icon-mode .rail .tab[hidden] { display: none; }
+  .shell.rail-icon-mode .rail .tab > :is(.rail-label, .rail-count) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .shell.rail-icon-mode .rail .tab:has(> .rail-count.alert:not([hidden]):not(:empty))::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 7px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--state-failed);
+    pointer-events: none;
+  }
+  .shell.rail-icon-mode .rail .rail-drain:has(.rail-drain-state:not([hidden])) .rail-ico { color: var(--state-running); }
+  .shell.rail-icon-mode .rail .rail-drain:has(.rail-drain-state:is([data-drain-state="winding_down"], .held)) .rail-ico { color: var(--warn-fg); }
+  .shell.rail-icon-mode .rail .rail-drain:has(.rail-drain-state[data-drain-state="pulling"]) .rail-ico { color: var(--accent); }
+  .shell.rail-icon-mode .rail .rail-subtabs { display: none; }
 }
-@media (max-width: 760px) {
-  .rail-toggle,
-  .rail .rail-toggle { display: none; }
+@media (min-width: 761px) and (max-width: 1315px) {
+  /* Medium keeps the 56px rail track even while the labelled overlay is open,
+     so expanding navigation never moves the content column (STD-07 R5). */
+  .shell { grid-template-columns: 56px minmax(0, 1fr); }
+  .shell.rail-overlay-open > .rail {
+    position: absolute;
+    top: var(--topbar-height);
+    bottom: 0;
+    left: 0;
+    width: 200px;
+    z-index: 50;
+    box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 55%, transparent);
+  }
 }
-@media (prefers-reduced-motion: reduce) {
-  .rail > :not(.rail-toggle) { transition: none; }
+
+/* Views popover opened beside a destination icon in the 56px icon rail. */
+.shell > .rail-views-popover { grid-area: 1 / 1; }
+.rail-views-popover {
+  position: fixed;
+  z-index: 55;
+  min-width: 172px;
+  max-width: calc(100vw - 72px);
+  max-height: calc(100vh - var(--topbar-height) - 16px);
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-6);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 55%, transparent);
+  overflow-y: auto;
+}
+.rail-views-popover[hidden] { display: none; }
+.rail-views-popover-head {
+  padding: var(--space-4) var(--space-8) var(--space-6);
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--hair);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-mute);
+}
+.rail-views-popover .rail-subtabs,
+.rail-views-popover .rail-subtabs.dimmed {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  max-height: none;
+  overflow: visible;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.rail-views-popover .rail-subtabs.dimmed .subtab.active {
+  background: transparent;
+  color: var(--fg-dim);
+  font-weight: 500;
+}
+.rail-views-popover .rail-subtabs .subtab {
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--space-8);
 }
 
 .skip-link {
@@ -68,6 +190,7 @@
   border-radius: var(--radius-sm);
   background: var(--bg-elev);
   color: var(--fg);
+  font-size: var(--text-md);
   font-weight: 600;
   text-decoration: none;
 }
@@ -98,7 +221,7 @@
    and #diag-subtabs. In the rail the active entry is marked by its own
    background, so the sliding underline is suppressed here rather than
    removed from the router. */
-.rail .tab-indicator { display: none !important; }
+:is(.rail, .phone-more) .tab-indicator { display: none !important; }
 
 .rail-group { display: flex; flex-direction: column; gap: 1px; }
 
@@ -111,7 +234,7 @@
   padding: 0 var(--space-10) var(--space-4);
 }
 
-.rail .tab {
+:is(.rail, .phone-nav, .phone-more) .tab {
   display: flex;
   align-items: center;
   gap: var(--space-10);
@@ -129,23 +252,24 @@
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.rail .tab[hidden] { display: none; }
+:is(.rail, .phone-nav, .phone-more) .tab[hidden] { display: none; }
 
-.rail .tab:hover { color: var(--fg); background: var(--bg-hover); }
+:is(.rail, .phone-nav, .phone-more) .tab:hover { color: var(--fg); background: var(--bg-hover); }
 
-.rail .tab.active {
+:is(.rail, .phone-nav, .phone-more) .tab.active {
   background: var(--bg-selected);
   color: var(--fg-strong);
   font-weight: 500;
 }
-.rail .tab.active .rail-ico { color: var(--accent); }
+:is(.rail, .phone-nav, .phone-more) .tab.active .rail-ico { color: var(--accent); }
 
-.rail .rail-drain { text-decoration: none; }
+:is(.rail, .phone-nav, .phone-more) .rail-drain { text-decoration: none; }
 /* Above the Tasks dock breakpoint (`TASKS_ONE_COLUMN_QUERY` in log-tail.js),
    the dock sits beside the list and holds Drain, so the rail item is withdrawn.
    It stays in the DOM, and its reading still paints while hidden. */
 @media (min-width: 1316px) {
-  .rail .rail-drain { display: none; }
+  .rail .rail-drain,
+  .shell.rail-icon-mode .rail .tab.rail-drain { display: none; }
 }
 /* The live reading: a dot and words, tinted by state. */
 .rail-drain-state { display: inline-flex; align-items: center; gap: var(--space-6); font-weight: 500; color: var(--state-running); }
@@ -203,7 +327,7 @@
 
 /* Two counts cannot share the fixed desktop rail width with a readable
    label. Keep the volume beside the label and the attention pill below it.
-   The horizontal mobile rail has intrinsic-width buttons and needs no wrap. */
+   The phone bar places the counts beside the label and icon. */
 @media (min-width: 761px) {
   /* Short windows: the rail itself does not scroll; selectors and foot stay
      put. When destination content exceeds the available height, the destination
@@ -253,8 +377,7 @@
   /* Views keep their 30px line and scroll out of the region; they never
      squash to fit it. */
   .rail-subtabs .subtab { flex: 0 0 auto; }
-  /* The fade cue the phone strips use, turned vertical: an edge fades
-     only while it hides more views (classes set by syncRailScrollCues). */
+  /* An edge fades only while it hides more views (syncRailScrollCues). */
   .rail-subtabs.has-overflow-end {
     -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent 100%);
     mask-image: linear-gradient(to bottom, #000 calc(100% - 10px), transparent 100%);
@@ -281,6 +404,37 @@
   .shell > .rail .rail-group + .rail-group > .rail-group-label { margin-top: var(--space-6); }
   .shell > .rail .rail-group-label { padding-bottom: var(--space-2); }
   .shell > .rail .rail-foot { gap: var(--space-4); padding-top: var(--space-4); padding-bottom: var(--space-4); }
+}
+/* Compact rail. fitRailSubtabRegion (router.js) adds `rail-compact` only when
+   the open destination's views would not otherwise all show: shorter
+   destination and view rows without group headings, tighter pickers, a
+   clock row without padding and a host block in two columns. Window heights where everything already fits
+   keep the full-size rail above. */
+@media (min-width: 761px) {
+  .rail.rail-compact .tab { height: 26px; }
+  /* The group headings go; a wider gap still sets the groups apart. */
+  .rail.rail-compact .rail-group-label { display: none; }
+  .rail.rail-compact .rail-group + .rail-group > .rail-group-label + .tab { margin-top: var(--space-12); }
+  .rail.rail-compact .rail-subtabs .subtab { height: 26px; }
+  .rail.rail-compact .rail-subtabs:not(.dimmed) { min-height: 53px; }
+  .rail.rail-compact .rail-host .workspace-select,
+  .rail.rail-compact .rail-workspace .workspace-select { height: 30px; }
+  .rail.rail-compact .rail-foot .clock-zone-btn { padding-block: var(--space-2); }
+  /* Two columns: three cannot hold `mem 100%` beside `disk 100%` in the
+     153px card of the 200px rail, so each reading gets half the card's width
+     and its value stays inside that half. */
+  .rail.rail-compact .host-block {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4) var(--space-10);
+  }
+  .rail.rail-compact .host-block-head { grid-column: 1 / -1; }
+  .rail.rail-compact .host-block .host-resource,
+  .rail.rail-compact .host-block .host-resource[data-resource] {
+    grid-template-columns: auto auto;
+    gap: var(--space-4);
+  }
+  .rail.rail-compact .host-block .host-resource-bar { display: none; }
 }
 @media (min-width: 761px) {
   .rail .tab:has(> .rail-count + .rail-count:not([hidden])) {
@@ -355,6 +509,7 @@
    rail: host above, workspace below. */
 .rail-host, .rail-workspace { display: flex; flex-direction: column; gap: var(--space-6); }
 .rail-host:not(:empty) { margin-bottom: var(--space-6); }
+.rail-workspace:is(:empty, .single-workspace) { display: none; }
 .rail-host .workspace-select,
 .rail-workspace .workspace-select {
   max-width: 100%;
@@ -565,6 +720,9 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
 .usage-observed { margin-left: auto; color: var(--fg-mute); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .usage-section { margin: 0 0 var(--space-12); }
 .usage-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8); }
+/* The explainer bubble lives inside the uppercase section heading, so it
+   resets the heading's casing and tracking back to body text. */
+.usage-pressure-hint > .info-hint-text { text-transform: none; letter-spacing: normal; }
 .usage-section-title { margin: 0 0 var(--space-6); font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-mute); }
 .usage-pressure-value { font-family: var(--font-mono); font-size: var(--text-lg); font-weight: 600; color: var(--fg-strong); }
 .usage-note { margin: var(--space-4) 0 0; color: var(--fg-dim); font-size: var(--text-sm); line-height: 1.45; }
@@ -621,25 +779,113 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   .host-resource[data-resource="memory"], .host-resource[data-resource="disk"], .host-resource[data-resource="io"] { min-width: 5.25rem; }
 }
 
-/* Below 1240px the bar tightens its spacing, so the widest destination, the
-   three chips and the Tasks controls still share one row. */
+/* Below 1240px (or whenever scope pickers live in the header) the bar uses
+   compact horizontal spacing while staying strictly on one row (STD-07 R39). */
 @media (max-width: 1240px) {
   .topbar { padding: 0 var(--space-14); gap: var(--space-10); }
 }
-/* Below 1025px the bar drops the host warning and provider usage. */
-@media (max-width: 1024px) {
-  .topbar .host-resource-group { display: none; }
-}
-/* Below 1024px the bar may wrap if its controls don't fit. */
-@media (max-width: 1023px) {
-  .topbar {
-    height: auto;
-    flex-wrap: wrap;
-    row-gap: var(--space-6);
-    padding: var(--space-8) var(--space-12);
+@media (min-width: 761px) {
+  .topbar { flex-wrap: nowrap; }
+  .topbar.has-scope { padding: 0 var(--space-14); gap: var(--space-10); }
+  .topbar.has-scope .phone-scope {
+    display: flex;
+    align-items: center;
+    flex: 0 1 auto;
+    min-width: 0;
+    gap: var(--space-8);
   }
-  .topbar-spacer { order: 0; }
-  .topbar .rail-brand, .topbar .refresh-btn { order: 0; }
+  .topbar.has-scope .phone-scope :is(.rail-host, .rail-workspace) {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin: 0;
+  }
+  .topbar.has-scope .phone-scope .rail-workspace.single-workspace { display: flex; }
+  .topbar.has-scope .phone-scope .rail-scope-label { display: none; }
+  .topbar.has-scope .phone-scope .host-picker-control {
+    display: flex;
+    align-items: center;
+    gap: var(--space-6);
+    min-width: 0;
+  }
+  .topbar.has-scope .phone-scope .host-picker-control > .badge { flex: none; }
+  .topbar.has-scope .phone-scope .workspace-select,
+  .topbar.has-scope .phone-scope .host-picker-control .host-select {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 100%;
+    min-width: 0;
+    height: 30px;
+    padding: 0 var(--space-8);
+    text-overflow: ellipsis;
+  }
+  .topbar.has-scope .phone-scope .workspace-scope-note.is-inactive { display: none; }
+  .topbar.has-scope .phone-scope .workspace-scope-note:not(.is-inactive) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .topbar.has-scope :is(#task-create-open, #notify-btn, .phone-search-open) { height: 34px; }
+  /* Synchronous content-width measurement (router.js::fitTopbar): prevent
+     flex compression so each progressive fit step triggers where the real
+     full-size content stops fitting (STD-07 R39, R42). */
+  .topbar.topbar-measuring > *,
+  .topbar.topbar-measuring .phone-scope,
+  .topbar.topbar-measuring .phone-scope > *,
+  .topbar.topbar-measuring .host-picker-control,
+  .topbar.topbar-measuring .host-picker-control .host-select,
+  .topbar.topbar-measuring .topbar-task-actions { flex-shrink: 0; }
+  .topbar.topbar-measuring .topbar-spacer { display: none; }
+  .topbar.topbar-measuring .task-search-wrap { flex: 0 0 260px; width: 260px; }
+  .topbar.topbar-measuring.topbar-fit-search .task-search-wrap.search-open { display: none; }
+
+  /* Step 1: Notify loses its label. */
+  .topbar.topbar-fit-notify #notify-btn { width: 34px; padding: 0; justify-content: center; }
+  .topbar.topbar-fit-notify #notify-btn .refresh-label { display: none; }
+  /* Step 2: Provider usage goes (elevated/critical host warning stays). */
+  .topbar.topbar-fit-usage #provider-usage-chips { display: none; }
+  .topbar.topbar-fit-usage .host-resource-group:not(:has(#host-warn:not([hidden]))) { display: none; }
+  /* Step 3: New task becomes its plus icon. */
+  .topbar.topbar-fit-create #task-create-open { width: 34px; height: 34px; padding: 0; justify-content: center; }
+  .topbar.topbar-fit-create #task-create-open > span { display: none; }
+  .topbar.topbar-fit-create #task-create-open svg { width: 16px; height: 16px; }
+  /* Step 4: Brand becomes its mark. */
+  .topbar.topbar-fit-brand .rail-brand { width: 24px; padding: 0; overflow: hidden; }
+  .topbar.topbar-fit-brand .rail-brand svg { flex: none; }
+  /* Step 5: Search becomes an icon button that opens over the header row. */
+  .topbar.topbar-fit-search .phone-search-open {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+  }
+  .topbar.topbar-fit-search .phone-search-open svg { width: 16px; height: 16px; }
+  .topbar.topbar-fit-search .task-search-wrap:not(.search-open) { display: none; }
+  .topbar.topbar-fit-search:has(.task-search-wrap.search-open) > :not(.topbar-task-actions),
+  .topbar.topbar-fit-search:has(.task-search-wrap.search-open) :is(#task-create-open, .phone-search-open) {
+    visibility: hidden;
+  }
+  .topbar.topbar-fit-search .task-search-wrap.search-open {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    max-width: none;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-8);
+    padding: 0 var(--space-14);
+    background: var(--bg-chrome);
+    z-index: 2;
+  }
+  .topbar.topbar-fit-search .task-search-wrap.search-open .phone-search-close { display: inline-flex; flex: none; height: 34px; }
+  .topbar.topbar-fit-search .task-search-wrap.search-open #task-search { grid-area: 1 / 1; height: 34px; min-width: 0; }
+  .topbar.topbar-fit-search .task-search-wrap.search-open .task-search-icon { left: 25px; top: 20px; }
+  .topbar.topbar-fit-search .task-search-wrap.search-open #task-search-clear { grid-area: 1 / 1; position: static; justify-self: end; z-index: 1; }
 }
 
 .refresh-btn {
@@ -672,167 +918,254 @@ button.provider-usage:focus-visible { outline: 2px solid var(--accent); outline-
   opacity: 0.55;
 }
 
-/* The notifications opt-in reads as on while pressed; the phone layout's
-   inline-flex must not reveal it where the browser has no notifications. */
+/* The notifications opt-in reads as on while pressed. */
 .notify-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-hover); }
 .topbar .notify-btn[hidden] { display: none; }
 
-/* On phones the brand and Notify stay on the first row, Notify at the
-   trailing edge, the same place it occupies on every other view. Search takes
-   the next row, with New task while Tasks is open, so every control fits at
-   375px without the bar scrolling sideways. Scope pickers and navigation
-   keep their own rows below. */
+.phone-scope, .phone-nav, .phone-more,
+.topbar .phone-search-open, .topbar .phone-search-close, .rail-count-compact { display: none; }
+
 @media (max-width: 760px) {
+  :root { --phone-nav-height: calc(56px + env(safe-area-inset-bottom)); }
+  body { height: 100dvh; }
   .shell {
-    position: relative;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
-    grid-template-areas: "top" "rail" "main";
+    grid-template-rows: 48px minmax(0, 1fr) var(--phone-nav-height);
+    grid-template-areas: "top" "main" "bottom";
   }
-  .rail {
-    display: grid;
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    grid-template-rows: auto auto;
-    border-right: none;
-    border-bottom: 1px solid var(--hair);
-    overflow: hidden;
-    padding: var(--space-4) var(--space-8);
-    align-items: center;
-    gap: var(--space-2) var(--space-6);
-  }
-  .rail-brand svg { width: 64px; height: auto; }
-  .rail-host { grid-column: 1; grid-row: 1; min-width: 0; margin-bottom: 0; align-self: start; }
-  .rail-host .rail-scope-label { display: none; }
-  /* Phones keep the select and the Serving badge on one row. The host column
-     is wider than the workspace column so a host name fits beside the badge. */
-  .rail-host { flex-direction: row; align-items: center; gap: var(--space-4); }
-  .rail-host .host-picker-control { order: 1; flex: 1 1 0; min-width: 0; }
-  .rail-workspace { grid-column: 2; grid-row: 1; min-width: 0; align-self: start; }
-  .rail-host .workspace-select,
-  .rail-workspace .workspace-select { height: 30px; width: 100%; max-width: 100%; }
-  /* The host block, refresh line and UTC/Local control are desktop readings. */
-  .rail-foot { display: none; }
-  .rail .tabs {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    min-width: 0;
-    margin: 0;
-    padding: var(--space-2);
-    gap: var(--space-2);
-    scrollbar-width: none;
-  }
-  .rail .tabs::-webkit-scrollbar,
-  .rail .rail-subtabs::-webkit-scrollbar { display: none; }
-  .rail .tabs { cursor: grab; }
-  .rail .tabs.is-drag-scrolling,
-  .rail .tabs.is-drag-scrolling * { cursor: grabbing; user-select: none; }
-  .rail-group { display: contents; }
-  .rail-group-label { display: none; }
-  .rail .tab {
-    width: auto;
-    flex: 0 0 auto;
-    white-space: nowrap;
-    height: 44px;
-  }
-  .rail-label { flex: 0 1 auto; }
-  .rail .rail-subtabs {
-    flex: 0 0 auto;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    /* Keep the destination and any selected view visible together, including
-       views near the end of a long section such as Settings. */
-    max-width: calc(100vw - 28px - var(--active-tab-width, 140px));
-    overflow-x: auto;
-    margin: 0;
-    padding: 0 var(--space-4);
-    gap: var(--space-2);
-    scrollbar-width: none;
-  }
-  .rail-subtabs .subtab {
-    padding: 0 var(--space-10);
-    white-space: nowrap;
-    flex: 0 0 auto;
-  }
-  /* ORB-20479: a scrolled strip fades only toward hidden content, so a label
-     resting at an edge reads as overflow instead of a rendering glitch. */
-  .rail .tabs.has-overflow-end,
-  .rail .rail-subtabs.has-overflow-end {
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
-    mask-image: linear-gradient(to right, #000 calc(100% - 16px), transparent 100%);
-  }
-  .rail .tabs.has-overflow-start,
-  .rail .rail-subtabs.has-overflow-start {
-    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16px);
-    mask-image: linear-gradient(to right, transparent 0, #000 16px);
-  }
-  .rail .tabs.has-overflow-start.has-overflow-end,
-  .rail .rail-subtabs.has-overflow-start.has-overflow-end {
-    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
-    mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 calc(100% - 16px), transparent 100%);
-  }
-  /* Free scrolling can rest mid-label; the fades above mark it as overflow,
-     while the router snaps the strip to an item start after every reveal. */
+  .shell > .rail { display: none; }
+  /* Header controls draw 34px inside a 44px touch target (STD-07 R6, R40):
+     the band is the transparent overhang above and below the drawn frame. */
   .topbar {
-    flex-wrap: wrap;
-    height: auto;
-    padding: var(--space-4) var(--space-8);
+    --phone-control: 34px;
+    --phone-band: calc((44px - var(--phone-control)) / 2);
+    height: 48px;
+    flex-wrap: nowrap;
+    padding: 0 max(var(--space-8), env(safe-area-inset-right)) 0 max(var(--space-8), env(safe-area-inset-left));
     gap: var(--space-6);
-    /* Clip a subpixel leftover instead of growing a sideways page scroll.
-       The Tasks row is sized to fit, so this does not hide a control. */
-    overflow-x: clip;
   }
-  .topbar :is(button, a):focus-visible { outline-offset: -2px; }
-  .topbar .rail-brand { order: 0; height: 34px; }
-  .topbar-spacer { display: block; order: 1; }
-  /* Notify stays on the first row. Global search, with task creation on
-     Tasks, takes its own row on every destination. */
-  .topbar .refresh-btn { order: 2; }
-  .topbar .topbar-task-actions {
-    order: 3;
-    flex: 1 1 100%;
-    min-width: 0;
-    max-width: 100%;
-    min-height: 44px;
-  }
-  .topbar .topbar-task-actions .task-search-wrap {
-    flex: 1 1 auto;
+  .topbar .topbar-spacer, .topbar .notify-btn, .topbar .host-resource-group { display: none; }
+  .topbar .rail-brand { width: 24px; padding: 0; overflow: hidden; }
+  .rail-brand svg { flex: none; }
+  .phone-scope { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; gap: var(--space-6); }
+  .phone-scope :is(.rail-host, .rail-workspace) { flex: 0 1 auto; min-width: 0; margin: 0; }
+  .phone-scope .rail-workspace.single-workspace { display: flex; }
+  .phone-scope .rail-scope-label, .phone-scope .host-picker-control > .badge { display: none; }
+  /* A select cannot take a pseudo-element, so its 44px box is the touch target
+     and its top and bottom band is transparent; the frame is an inset shadow
+     on the 34px inner edge. The text is the scale's 16px (--text-lg): Chrome
+     draws the option list at the select's size, and iOS Safari zooms a focused
+     field below 16px (STD-07 R8). */
+  .phone-scope .workspace-select,
+  .phone-scope .host-picker-control .host-select {
+    box-sizing: border-box;
     width: auto;
-    min-width: 0;
+    max-width: 100%;
+    height: 44px;
+    font-size: var(--text-lg);
+    border-width: var(--phone-band) 0;
+    border-color: transparent;
+    border-radius: var(--radius-2xs) / calc(var(--radius-2xs) + var(--phone-band));
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--border);
+    text-overflow: ellipsis;
   }
-  .topbar .topbar-task-actions #task-search { min-width: 0; }
-  /* A scope note takes room only while it says something. */
-  .rail-workspace .workspace-scope-note.is-inactive { display: none; }
+  .phone-scope .host-picker-control .host-select { flex: 0 1 auto; }
+  .phone-scope .workspace-select:hover,
+  .phone-scope .workspace-select:focus { border-color: transparent; box-shadow: inset 0 0 0 1px var(--accent); }
+  .phone-scope .workspace-select:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  .phone-scope .workspace-select.scope-ignored:not(:focus-visible) {
+    box-shadow: none;
+    outline: 1px dashed var(--border);
+    outline-offset: calc(-1 * var(--phone-band));
+  }
+  .phone-scope .workspace-scope-note.is-inactive { display: none; }
+  .phone-scope .workspace-scope-note:not(.is-inactive) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .topbar .topbar-task-actions { flex: none; gap: var(--space-6); }
+  .topbar .phone-search-open { display: inline-flex; }
+  .topbar :is(.phone-search-open, #task-create-open) svg { width: 18px; height: 18px; }
+  .topbar :is(.phone-search-open, #task-create-open) {
+    align-items: center;
+    justify-content: center;
+    width: var(--phone-control);
+    height: var(--phone-control);
+    padding: 0;
+  }
+  /* Buttons keep their box. ::before grows the touch target to 44px tall over
+     the space around them, which adds no visible space (STD-07 R40). */
+  .topbar :is(.phone-search-open, #task-create-open, .phone-search-close, #task-search-clear) { position: relative; }
+  .topbar :is(.phone-search-open, #task-create-open, .phone-search-close, #task-search-clear)::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--phone-band)) -3px;
+  }
+  .topbar #task-create-open > span { display: none; }
+  .topbar :is(button, a):focus-visible { outline-offset: -2px; }
+
+  .topbar .task-search-wrap { display: none; }
+  .topbar:has(.task-search-wrap.search-open) :is(.rail-brand, .phone-scope, #task-create-open, .phone-search-open) {
+    visibility: hidden;
+  }
+  .topbar .task-search-wrap.search-open {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-6);
+    padding: 0 max(var(--space-8), env(safe-area-inset-right)) 0 max(var(--space-8), env(safe-area-inset-left));
+    background: var(--bg-chrome);
+  }
+  .topbar .phone-search-close { display: inline-flex; flex: none; height: var(--phone-control); }
+  /* The field is the same 34px frame in a 44px box, like the closed-row
+     controls; a failed search keeps its colour on the frame. */
+  .topbar .task-search-wrap #task-search {
+    grid-area: 1 / 1;
+    box-sizing: border-box;
+    height: 44px;
+    min-width: 0;
+    font-size: var(--text-lg);
+    border-width: var(--phone-band) 0;
+    border-color: transparent;
+    border-radius: var(--radius) / calc(var(--radius) + var(--phone-band));
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--border-strong);
+  }
+  /* A bare outline would inset on the sides too, where the field has no band,
+     so keyboard focus and a failed search draw a 2px inset frame instead. */
+  .topbar .task-search-wrap #task-search:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  .topbar .task-search-wrap.error #task-search { box-shadow: inset 0 0 0 2px var(--state-failed); }
+  .topbar .task-search-icon { left: max(19px, calc(env(safe-area-inset-left) + 11px)); top: 15px; }
+  .topbar #task-search-clear {
+    grid-area: 1 / 1;
+    position: relative;
+    top: auto;
+    right: auto;
+    justify-self: end;
+    z-index: 1;
+    min-height: var(--phone-control);
+  }
+  .topbar .global-search-popover {
+    top: calc(100% + var(--space-4));
+    left: max(var(--space-8), env(safe-area-inset-left));
+  }
+
+  .phone-nav {
+    grid-area: bottom;
+    position: fixed;
+    z-index: 25;
+    inset: auto 0 0;
+    height: var(--phone-nav-height);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    border-top: 1px solid var(--hair);
+    background: var(--bg-chrome);
+  }
+  .phone-nav .tab {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, auto);
+    grid-template-areas: "icon icon" "name count";
+    place-content: center;
+    place-items: center;
+    gap: var(--space-2) var(--space-4);
+    height: 100%;
+    min-height: 44px;
+    min-width: 0;
+    padding: 0 var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .phone-nav .tab > .rail-ico { grid-area: icon; }
+  .phone-nav .rail-label { grid-area: name; max-width: 100%; }
+  .phone-nav .rail-count { grid-area: count; margin: 0; font-size: var(--text-xs); }
+  .phone-nav .rail-count:empty { display: none; }
+  .phone-nav .rail-count-full { position: absolute; clip-path: inset(50%); }
+  .phone-nav .rail-count-compact { display: inline; }
+  .phone-nav .rail-count.alert {
+    position: absolute;
+    inset: var(--space-4) var(--space-4) auto auto;
+    line-height: 14px;
+    padding: 0 var(--space-4);
+  }
+  .phone-nav #rail-count-routine-failures { inset-inline: var(--space-4) auto; }
+  .phone-nav .rail-drain-state { color: var(--state-running); gap: 0; max-width: 100%; overflow: hidden; display: block; text-overflow: ellipsis; }
+  .phone-nav .rail-drain-state[hidden], .phone-nav .drain-dot { display: none; }
+  .phone-nav .rail-drain-state[data-drain-state="winding_down"], .phone-nav .rail-drain-state.held { color: var(--warn-fg); }
+  .phone-nav .rail-drain-state[data-drain-state="pulling"] { color: var(--accent); }
+  .phone-nav .rail-drain:has(.rail-drain-state:not([hidden])) .rail-ico { color: var(--state-running); }
+  .phone-nav .rail-drain:has(.rail-drain-state:is([data-drain-state="winding_down"], .held)) .rail-ico { color: var(--warn-fg); }
+  .phone-nav .rail-drain:has(.rail-drain-state[data-drain-state="pulling"]) .rail-ico { color: var(--accent); }
+  .phone-nav .tab:focus-visible, .phone-more :focus-visible { outline-offset: -2px; }
+  .shell:has(.tab-pane.active > main.dock-route):has(#side-dock[data-mode="drain"]) .phone-nav .tab[data-tab="tasks"] {
+    background: transparent;
+    color: var(--fg-soft);
+    font-weight: 400;
+  }
+  .shell:has(.tab-pane.active > main.dock-route):has(#side-dock[data-mode="drain"]) .phone-nav .tab[data-tab="tasks"] .rail-ico { color: var(--fg-dim); }
+  .shell:has(.tab-pane.active > main.dock-route):has(#side-dock[data-mode="drain"]) .phone-nav .rail-drain,
+  body:has(.phone-more .tab.active) #phone-more-open {
+    background: var(--bg-selected);
+    color: var(--fg-strong);
+    font-weight: 500;
+  }
+
+  .phone-more[open] {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    inset: auto 0 var(--phone-nav-height);
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - var(--phone-nav-height) - 48px);
+    margin: 0;
+    padding: 0;
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    overflow: hidden;
+  }
+  .phone-more > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--space-12);
+    border-bottom: 1px solid var(--hair);
+  }
+  .phone-more > header h2, .phone-health-heading { margin: 0; font-size: var(--text-md); font-weight: 600; }
+  .phone-more > header .esc-close { height: 44px; }
+  #phone-more-entries { overflow: auto; padding: var(--space-4) var(--space-8) var(--space-8); overscroll-behavior: contain; }
+  .phone-more .tab { min-height: 44px; }
+  .phone-health-heading { display: flex; align-items: center; min-height: 44px; padding-inline: var(--space-10); }
+  .phone-more .rail-subtabs {
+    display: flex;
+    flex-flow: row wrap;
+    padding: 0 var(--space-10);
+    gap: var(--space-4);
+    border-bottom: 0;
+  }
+  .phone-more .rail-subtabs .subtab {
+    flex: none;
+    width: auto;
+    height: 44px;
+    padding-inline: var(--space-8);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .phone-more .rail-subtabs.dimmed .subtab.active { background: transparent; color: var(--fg-soft); font-weight: 400; }
+
   /* Tighter readings keep all three in view at 375px. */
   .host-resource { gap: var(--space-6); padding: 0 var(--space-4); }
   .host-resource-bar { width: 20px; }
   .host-resource[data-resource="cpu"] { min-width: 9.75rem; }
   .host-resource[data-resource="memory"], .host-resource[data-resource="disk"], .host-resource[data-resource="io"] { min-width: 6.5rem; }
-  .topbar .refresh-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    box-sizing: border-box;
-    height: 44px;
-    width: 44px;
-    padding: 0;
-  }
-  /* Keep the action name available to assistive tech. */
-  .refresh-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .rail .tabs .tab:focus-visible,
-  .rail .tabs .subtab:focus-visible { outline-offset: -2px; }
-  .subtab { white-space: nowrap; }
 }
 
 /* ORB-00030 multi-workspace: header selector + per-task workspace badge */
@@ -908,7 +1241,8 @@ main {
    sibling carries `hidden`; this rule only gives that state its native
    rendered and interaction semantics. */
 .tab-pane[data-tab="operations"] > main[hidden],
-.tab-pane[data-tab="jobs"] > main[hidden] { display: none !important; }
+.tab-pane[data-tab="jobs"] > main[hidden],
+.tab-pane[data-tab="knowledge"] > main[hidden] { display: none !important; }
 
 /* ORB-10972: the content column scrolls, not the document. The task
    pane's main fills the column so the dock beside it can be full height. */
@@ -1186,7 +1520,7 @@ a.exec-origin.remote-run-link { color: var(--accent); }
 .host-warn[hidden] { display: none; }
 .host-detail {
   position: fixed;
-  z-index: 30;
+  z-index: 60;
   box-sizing: border-box;
   width: 400px;
   max-width: calc(100vw - 16px);

@@ -45,6 +45,10 @@ const MACOS_RUNTIME_LITERALS: &[&str] = &[
 pub(super) const DEV_WRITE_ALLOW: &str =
     "(allow file-write-data (literal \"/dev/null\") (literal \"/dev/tty\"))\n";
 
+#[cfg(target_os = "macos")]
+const FETCH_UNSUPPORTED: &str = "macOS runs no network `fetch` phase for a plugin build, because a fetch descendant could \
+     outlive the phase with its network";
+
 /// The start of a deny-default profile: what any process needs to start
 /// and run, and no file content or network.
 pub(super) fn deny_default_preamble() -> String {
@@ -95,7 +99,7 @@ pub(super) fn runtime_read_filters() -> Vec<String> {
 
 /// The SBPL profile for an offline phase. `spec.network` is not rendered:
 /// `command` refuses a networked phase before compiling.
-pub fn compile_macos_build_profile(spec: &BuildSandboxSpec<'_>) -> String {
+pub fn compile_macos_build_profile(env: &orbit_common::Env, spec: &BuildSandboxSpec<'_>) -> String {
     let mut profile = deny_default_preamble();
     let mut readable = runtime_read_filters();
     readable.extend(spec.readable.iter().map(|path| subpath(path)));
@@ -108,7 +112,7 @@ pub fn compile_macos_build_profile(spec: &BuildSandboxSpec<'_>) -> String {
     profile.push_str(DEV_WRITE_ALLOW);
 
     // Last-match-wins: the credential denies sit after every allow.
-    push_credential_denies(&mut profile, spec.home);
+    push_credential_denies(env, &mut profile, spec.home);
 
     profile.push_str("(deny network*)\n");
     profile
@@ -116,8 +120,12 @@ pub fn compile_macos_build_profile(spec: &BuildSandboxSpec<'_>) -> String {
 
 /// The credential denies, read and write. They must follow every allow:
 /// SBPL's last match wins.
-pub(super) fn push_credential_denies(profile: &mut String, home: Option<&std::ffi::OsStr>) {
-    for (path, file) in super::credential_denies(home) {
+pub(super) fn push_credential_denies(
+    env: &orbit_common::Env,
+    profile: &mut String,
+    home: Option<&std::ffi::OsStr>,
+) {
+    for (path, file) in super::credential_denies(env, home) {
         let filter = if file {
             format!("(literal \"{}\")", sbpl_escape(&physical(&path)))
         } else {
@@ -156,15 +164,12 @@ pub(super) fn probe(fetch: bool) -> Result<super::BuildSandboxProbe, String> {
     })
 }
 
-#[cfg(target_os = "macos")]
-const FETCH_UNSUPPORTED: &str = "macOS runs no network `fetch` phase for a plugin build, because a fetch descendant could \
-     outlive the phase with its network";
-
 /// The `sandbox-exec` command for one offline phase. The profile is passed
 /// inline: a file in the shared temp root could be rewritten by another
 /// confined process before `sandbox-exec` reads it.
 #[cfg(target_os = "macos")]
 pub(super) fn command(
+    env: &orbit_common::Env,
     request: &super::BuildPhaseRequest<'_>,
 ) -> Result<std::process::Command, orbit_common::OrbitError> {
     use orbit_common::OrbitError;
@@ -179,7 +184,7 @@ pub(super) fn command(
     let mut command = std::process::Command::new(sandbox_exec);
     command
         .arg("-p")
-        .arg(compile_macos_build_profile(&request.sandbox))
+        .arg(compile_macos_build_profile(env, &request.sandbox))
         .args(request.argv)
         .current_dir(request.cwd);
     Ok(command)

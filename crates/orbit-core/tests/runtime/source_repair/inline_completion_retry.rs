@@ -2,6 +2,7 @@
 use super::inline_publication::{refused_without_effects, rework, supported_incident};
 use super::published_owner::save_run;
 use super::*;
+use orbit_engine::RunLifecycle;
 use orbit_types::workflow::JobRun;
 
 pub(super) fn audit_started(f: &Fixture, run: &JobRun, step: &str) {
@@ -23,7 +24,7 @@ pub(super) fn audit_started(f: &Fixture, run: &JobRun, step: &str) {
         kind,
     };
     f.runtime
-        .insert_v2_audit_event(&orbit_core::V2AuditEventInsertParams {
+        .insert_v2_audit_event(&orbit_core::test_support::V2AuditEventInsertParams {
             workspace_id: f.runtime.workspace_id().unwrap(),
             event_id: event.envelope.event_id.clone(),
             source: "v2_envelope".into(),
@@ -192,7 +193,7 @@ fn supported_retry_refuses_source_audits_and_mutation_history() {
         if case == "source audit" {
             audit_started(&f, &retry, "implement");
         } else {
-            f.runtime
+            orbit_core::test_support::EngineHost::new(&f.runtime)
                 .apply_task_automation_update(
                     &f.task,
                     TaskAutomationUpdate {
@@ -206,6 +207,8 @@ fn supported_retry_refuses_source_audits_and_mutation_history() {
                             to_status: None,
                             operation_id: None,
                             decision: None,
+                            surface: None,
+                            caller: None,
                         }],
                         ..Default::default()
                     },

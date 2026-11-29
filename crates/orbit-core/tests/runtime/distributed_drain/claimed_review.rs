@@ -9,8 +9,9 @@
 //! review evidence against its own copies.
 
 use super::*;
+use orbit_engine::Dispatch;
 
-use orbit_store::contracts::{HandoffReviewObservation, ReviewInvocationRecord};
+use orbit_store::contract::{HandoffReviewObservation, ReviewInvocationRecord};
 use orbit_types::task::TaskStatus;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::handoff::HandoffReviewEvidence;
@@ -192,8 +193,7 @@ impl ReviewedLeaf {
     }
 
     pub(super) fn admit_review(&mut self) -> Value {
-        let admission = self
-            .bound
+        let admission = orbit_core::test_support::EngineHost::new(&self.bound)
             .run_deterministic(
                 "review_gate_admit",
                 &json!({}),
@@ -330,11 +330,14 @@ impl ReviewedLeaf {
             known_red: vec![],
             light_delivery,
         };
-        self.pair
-            .wire
-            .owner
-            .accept_task_handoff(&worker, "handoff", handoff, observation)
-            .map(|_| ())
+        orbit_core::app::review::accept_task_handoff(
+            &self.pair.wire.owner,
+            &worker,
+            "handoff",
+            handoff,
+            observation,
+        )
+        .map(|_| ())
     }
 
     /// A reviewer on a host that cannot run `command` reports everything
@@ -428,7 +431,7 @@ impl ReviewedLeaf {
     }
 
     pub(super) fn settle(&self) -> Result<Value, String> {
-        self.bound
+        orbit_core::test_support::EngineHost::new(&self.bound)
             .run_deterministic(
                 "review_gate_settle",
                 &json!({}),
@@ -474,18 +477,21 @@ impl ReviewedLeaf {
     /// follower's review ledger records it.
     fn reviewer_running(&self, attempt_id: &str, lineage_key: &str) {
         self.bound
-            .review_store()
+            .sqlite_store()
             .unwrap()
-            .review_record_invocation(
-                &self.pair.follower.workspace_id().unwrap(),
-                &ReviewInvocationRecord {
-                    lineage_key,
-                    attempt_id,
-                    run_id: &self.leaf,
-                    event: ReviewerInvocationEvent::Started,
-                    now: Utc::now(),
-                },
-            )
+            .write(|tx| {
+                orbit_core::test_support::review_ledger::record_invocation(
+                    tx,
+                    &self.pair.follower.workspace_id().unwrap(),
+                    &ReviewInvocationRecord {
+                        lineage_key,
+                        attempt_id,
+                        run_id: &self.leaf,
+                        event: ReviewerInvocationEvent::Started,
+                        now: Utc::now(),
+                    },
+                )
+            })
             .unwrap();
     }
 
@@ -497,7 +503,7 @@ impl ReviewedLeaf {
         let owner = &self.pair.wire.owner;
         let (claim_id, _) = self.claim();
         let console = |owner: &OrbitRuntime| {
-            owner.distributed_claim_console().unwrap()["claims"]
+            orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -557,9 +563,14 @@ impl ReviewedLeaf {
             .map(|artifact| (artifact.path, artifact.content))
             .collect();
         let certificate = owner
-            .review_store()
+            .sqlite_store()
             .unwrap()
-            .review_certificate(&owner.workspace_id().unwrap(), attempt_id)
+            .read()
+            .and_then(|snapshot| {
+                snapshot
+                    .review()
+                    .certificate(&owner.workspace_id().unwrap(), attempt_id)
+            })
             .unwrap()
             .is_some();
         (artifacts, certificate)
@@ -685,12 +696,15 @@ fn a_claimed_leaf_reviews_before_pr_and_the_owner_accepts_its_evidence() {
     );
     let ledger = leaf
         .bound
-        .review_store()
+        .sqlite_store()
         .unwrap()
-        .review_ledger(
-            &leaf.pair.follower.workspace_id().unwrap(),
-            admitted["lineage_key"].as_str().unwrap(),
-        )
+        .read()
+        .and_then(|snapshot| {
+            snapshot.review().ledger(
+                &leaf.pair.follower.workspace_id().unwrap(),
+                admitted["lineage_key"].as_str().unwrap(),
+            )
+        })
         .unwrap()
         .expect("the attempt ledger is on the follower");
     assert_eq!(ledger.attempts.len(), 1);
@@ -712,9 +726,12 @@ fn a_claimed_leaf_reviews_before_pr_and_the_owner_accepts_its_evidence() {
     assert_eq!(leaf.pair.owner_status(&leaf.task), "review");
     assert!(
         owner
-            .review_store()
+            .sqlite_store()
             .unwrap()
-            .review_certificate(&owner.workspace_id().unwrap(), &attempt_id)
+            .read()
+            .and_then(|snapshot| snapshot
+                .review()
+                .certificate(&owner.workspace_id().unwrap(), &attempt_id))
             .unwrap()
             .is_some(),
         "the owner records the follower's certificate"
@@ -819,8 +836,11 @@ fn a_rejected_claimed_review_blocks_the_task_on_the_owner() {
         "failed"
     );
     // [ORB-21840] A rejected candidate is no designed wait: it still counts.
-    let listed =
-        serde_json::to_value(leaf.pair.wire.owner.leaf_settlements(None, false).unwrap()).unwrap();
+    let listed = serde_json::to_value(
+        orbit_core::unit::distributed::leaf_settlements(&leaf.pair.wire.owner, None, false)
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(listed[0]["review_decision_pending"], false, "{listed}");
     assert_eq!(listed[0]["accounting"]["outcome"], "failure", "{listed}");
     assert_eq!(
@@ -902,7 +922,9 @@ fn a_claimed_landing_review_refusal_records_its_pending_decision() {
             claim["settlement"]["review_decision_pending"], true,
             "{claim}"
         );
-        let records = leaf.pair.wire.owner.leaf_settlements(None, false).unwrap();
+        let records =
+            orbit_core::unit::distributed::leaf_settlements(&leaf.pair.wire.owner, None, false)
+                .unwrap();
         let json = serde_json::to_value(&records).unwrap();
         assert_eq!(json[0]["kind"], "fail", "{json}");
         assert_eq!(json[0]["failure_class"], "candidate", "{json}");
@@ -1024,7 +1046,10 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
         .unwrap();
     assert_eq!(latest.event, "review_awaiting_evidence");
     // [ORB-21840] The named evidence hold keeps its own accounting outcome.
-    let listed = serde_json::to_value(owner.leaf_settlements(None, false).unwrap()).unwrap();
+    let listed = serde_json::to_value(
+        orbit_core::unit::distributed::leaf_settlements(owner, None, false).unwrap(),
+    )
+    .unwrap();
     assert_eq!(
         listed[0]["accounting"],
         json!({"outcome": "evidence_hold", "counts_as_failure": false, "reason": "evidence_hold"}),
@@ -1056,9 +1081,8 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     .unwrap();
     let released = root.join("released");
     crate::worker_fixture::install(&released, "created");
-    let tick = owner
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let tick =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(owner, Utc::now()).unwrap();
     let probe = orbit_exec::probe_bwrap();
     if !probe.available {
         orbit_exec::report_bwrap_deferral(
@@ -1195,33 +1219,29 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     };
     let revoke: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();
-        leaf.pair
-            .wire
-            .owner
-            .recover_claim_as_operator(
-                &claim_id,
-                "running",
-                TaskStatus::Backlog,
-                "operator",
-                "The operator took the claim back.",
-                ("operator-recover", "recover"),
-            )
-            .expect("the operator revokes the claim");
+        orbit_core::app::review::recover_claim_as_operator(
+            &leaf.pair.wire.owner,
+            &claim_id,
+            "running",
+            TaskStatus::Backlog,
+            "operator",
+            "The operator took the claim back.",
+            ("operator-recover", "recover"),
+        )
+        .expect("the operator revokes the claim");
     };
     let recover_expired: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();
-        leaf.pair
-            .wire
-            .owner
-            .recover_claim_as_operator(
-                &claim_id,
-                "running",
-                TaskStatus::Backlog,
-                "operator",
-                "The claim outlived its reservation.",
-                ("operator-recover", "recover"),
-            )
-            .expect("the operator recovers the expired claim");
+        orbit_core::app::review::recover_claim_as_operator(
+            &leaf.pair.wire.owner,
+            &claim_id,
+            "running",
+            TaskStatus::Backlog,
+            "operator",
+            "The claim outlived its reservation.",
+            ("operator-recover", "recover"),
+        )
+        .expect("the operator recovers the expired claim");
     };
     for (case, settle) in [
         ("released", release),
@@ -1305,9 +1325,14 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
         assert!(!before.1, "{case}: no certificate");
         let ledger = leaf
             .bound
-            .review_store()
+            .sqlite_store()
             .unwrap()
-            .review_ledger(&leaf.pair.follower.workspace_id().unwrap(), &lineage_key)
+            .read()
+            .and_then(|snapshot| {
+                snapshot
+                    .review()
+                    .ledger(&leaf.pair.follower.workspace_id().unwrap(), &lineage_key)
+            })
             .unwrap()
             .unwrap();
         assert!(
@@ -1370,7 +1395,8 @@ fn a_recovered_claim_replays_the_same_recovery_request() {
                    reason: &str,
                    request_id: &str|
      -> Result<Value, OrbitError> {
-        owner.recover_claim_as_operator(
+        orbit_core::app::review::recover_claim_as_operator(
+            owner,
             &claim_id,
             expected_phase,
             status,

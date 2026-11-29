@@ -7,7 +7,7 @@
 //! delivery tail (F2026-07-121 / F2026-07-122):
 //!
 //! 1. **Blocked tasks.** A terminal run failure or interruption blocks every
-//!    coupled task (`runtime::task::block_on_run_failure`; `workflow_run_failed`
+//!    coupled task (`job::run::block_on_run_failure`; `workflow_run_failed`
 //!    or `workflow_run_interrupted`). The run's own failure handoff can block
 //!    the task first (`pr_failure_handoff`, `pr_conflict_blocked`,
 //!    `validation_environment_blocked`, `review_gate_escalation`), and
@@ -54,3 +54,4 @@ pub(super) use binding::task_ids_from_input;
 pub(crate) use completion_repair::OUT_OF_RUN_AUTO_FIX_KEY;
 pub(crate) use plan::ResumePlan;
 pub(crate) use source_repair::PublishedResume;
+pub use submit::{ResumeSubmissionProfile, ResumeSubmissionReceipt};

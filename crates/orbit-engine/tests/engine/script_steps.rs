@@ -8,6 +8,7 @@
 //! and any declared output schema must accept it. Every attempt leaves one
 //! `script.execution` audit entry.
 
+use orbit_engine::test_support::impl_test_host;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -27,6 +28,8 @@ use orbit_types::workflow::activity_job::{
     script_refusal,
 };
 use serde_json::{Value, json};
+
+const FAST_RETRY: &str = r#"{"max_attempts": 2, "initial_backoff_ms": 1, "backoff_cap_ms": 1}"#;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -84,6 +87,67 @@ impl Fixture {
     }
 }
 
+/// A host that answers every attempt with the same scripted run.
+struct ScriptedRunHost {
+    end: ScriptStepEnd,
+    stdout: &'static str,
+    log: &'static str,
+    requests: Mutex<Vec<ScriptStepRequest>>,
+}
+
+impl ScriptedRunHost {
+    fn new(end: ScriptStepEnd, stdout: &'static str, log: &'static str) -> Self {
+        Self {
+            end,
+            stdout,
+            log,
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn attempts(&self) -> usize {
+        self.requests.lock().unwrap().len()
+    }
+}
+
+impl_test_host! {
+    impl Dispatch for ScriptedRunHost {
+        fn run_script_step(&self, request: &ScriptStepRequest) -> ScriptStepRun {
+            self.requests.lock().unwrap().push(request.clone());
+            ScriptStepRun::Ran(Box::new(ScriptStepRan {
+                end: self.end,
+                stdout: self.stdout.as_bytes().to_vec(),
+                stdout_over_cap: false,
+                output_schema: Value::Null,
+                log: self.log.as_bytes().to_vec(),
+                record: ScriptExecutionRecord {
+                    script: request.script.clone(),
+                    digest: "d".repeat(64),
+                    grant_id: Some("grant-1".to_string()),
+                    argv: vec!["/usr/bin/bash".to_string()],
+                    duration_ms: Some(7),
+                    ..ScriptExecutionRecord::default()
+                },
+                outputs: orbit_engine::ScriptStepOutputs::None,
+            }))
+        }
+    }
+}
+
+impl_test_host! { impl HostEnvironment for ScriptedRunHost {} }
+
+impl_test_host! { impl RuntimeHostRunSettings for ScriptedRunHost {} }
+
+impl_test_host! { impl RunLifecycle for ScriptedRunHost {} }
+
+impl_test_host! { impl Recovery for ScriptedRunHost {} }
+
+impl_test_host! { impl ReviewGate for ScriptedRunHost {} }
+
+impl_test_host! {
+    impl RuntimeHostProcessEnvironment for ScriptedRunHost {}
+}
+
 fn script_job() -> orbit_types::workflow::JobV2 {
     let asset = json!({
         "schemaVersion": 2,
@@ -129,7 +193,7 @@ fn release_readiness_example_loads_and_rejects_nested_input_names() {
     );
     let manifest = fixture.scripts_dir().join("release-readiness.yaml");
     fs::copy(
-        root.join("examples/release-readiness/scripts/release-readiness.yaml"),
+        root.join("docs/development/examples/release-readiness/scripts/release-readiness.yaml"),
         &manifest,
     )
     .unwrap();
@@ -300,7 +364,7 @@ fn audited_writer(
     fs::create_dir_all(&blob_dir).unwrap();
     let store = Arc::new(orbit_store::Store::open_in_memory().expect("open sqlite sink"));
     let envelope = Arc::new(V2SqliteSink::for_audit_root(
-        Arc::clone(&store) as Arc<dyn orbit_store::contracts::V2AuditStoreBackend>,
+        (*store).clone(),
         "ws_scripts",
         run_id,
         audit_root.path(),
@@ -315,7 +379,10 @@ fn audited_writer(
 /// Every `script.execution` payload, oldest first.
 fn script_executions(store: &orbit_store::Store) -> Vec<Value> {
     let mut rows = store
-        .list_v2_audit_events(&V2AuditEventFilter {
+        .read()
+        .expect("open store snapshot")
+        .v2_audit()
+        .list(&V2AuditEventFilter {
             workspace_id: "ws_scripts".to_string(),
             event_type: Some(V2_EVENT_TYPE_SCRIPT_EXECUTION.to_string()),
             oldest_first: true,
@@ -345,53 +412,6 @@ fn resolved_script_job(fixture: &Fixture, retry: Option<Value>) -> orbit_types::
     job
 }
 
-/// A host that answers every attempt with the same scripted run.
-struct ScriptedRunHost {
-    end: ScriptStepEnd,
-    stdout: &'static str,
-    log: &'static str,
-    requests: Mutex<Vec<ScriptStepRequest>>,
-}
-
-impl ScriptedRunHost {
-    fn new(end: ScriptStepEnd, stdout: &'static str, log: &'static str) -> Self {
-        Self {
-            end,
-            stdout,
-            log,
-            requests: Mutex::new(Vec::new()),
-        }
-    }
-
-    fn attempts(&self) -> usize {
-        self.requests.lock().unwrap().len()
-    }
-}
-
-impl orbit_engine::test_support::NullRuntimeHost for ScriptedRunHost {
-    fn run_script_step(&self, request: &ScriptStepRequest) -> ScriptStepRun {
-        self.requests.lock().unwrap().push(request.clone());
-        ScriptStepRun::Ran(Box::new(ScriptStepRan {
-            end: self.end,
-            stdout: self.stdout.as_bytes().to_vec(),
-            stdout_over_cap: false,
-            output_schema: Value::Null,
-            log: self.log.as_bytes().to_vec(),
-            record: ScriptExecutionRecord {
-                script: request.script.clone(),
-                digest: "d".repeat(64),
-                grant_id: Some("grant-1".to_string()),
-                argv: vec!["/usr/bin/bash".to_string()],
-                duration_ms: Some(7),
-                ..ScriptExecutionRecord::default()
-            },
-            outputs: orbit_engine::ScriptStepOutputs::None,
-        }))
-    }
-}
-
-const FAST_RETRY: &str = r#"{"max_attempts": 2, "initial_backoff_ms": 1, "backoff_cap_ms": 1}"#;
-
 #[test]
 fn a_host_without_the_script_profile_refuses_before_spawn_and_records_the_refusal() {
     let fixture = Fixture::new();
@@ -400,7 +420,22 @@ fn a_host_without_the_script_profile_refuses_before_spawn_and_records_the_refusa
 
     #[derive(Default)]
     struct NullHost;
-    impl orbit_engine::test_support::NullRuntimeHost for NullHost {}
+
+    impl_test_host! { impl Dispatch for NullHost {} }
+
+    impl_test_host! { impl HostEnvironment for NullHost {} }
+
+    impl_test_host! { impl RuntimeHostRunSettings for NullHost {} }
+
+    impl_test_host! { impl RunLifecycle for NullHost {} }
+
+    impl_test_host! { impl Recovery for NullHost {} }
+
+    impl_test_host! { impl ReviewGate for NullHost {} }
+
+    impl_test_host! {
+        impl RuntimeHostProcessEnvironment for NullHost {}
+    }
 
     let (audit, store, _audit_root) = audited_writer("jrun-script-refused");
     let error = execute_job_with_resume(

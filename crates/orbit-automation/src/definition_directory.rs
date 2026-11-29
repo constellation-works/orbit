@@ -1,3 +1,5 @@
+//! Safe resolution of routine and auto-task definition directories under a workspace root; imports `std` only.
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -6,6 +8,11 @@ use std::path::{Path, PathBuf};
 pub(crate) enum DefinitionDirectoryError {
     Missing,
     Invalid(String),
+}
+
+pub(crate) enum DefinitionEntryError {
+    Read(io::Error),
+    Inspect(PathBuf, io::Error),
 }
 
 pub(crate) fn canonical_definition_root(root: &Path) -> Result<PathBuf, DefinitionDirectoryError> {
@@ -56,11 +63,6 @@ pub(crate) fn resolve_definition_child(
         return Err(invalid());
     }
     Ok(canonical)
-}
-
-pub(crate) enum DefinitionEntryError {
-    Read(io::Error),
-    Inspect(PathBuf, io::Error),
 }
 
 pub(crate) fn list_definition_yaml(

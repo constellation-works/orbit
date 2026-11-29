@@ -1,34 +1,195 @@
 ---
 title: "Human decision channel — Design"
 owner: claude
-last_updated: 2026-11-07
-last_validated: 2026-11-07
+created_date: 2026-10-24
+updated_date: 2026-11-28
+last_validated: 2026-11-28
 status: Draft
 feature: human-decision-channel
 doc_role: design
 type: design
-summary: "Design: decision-request record, delegated-human authority, email reply authentication, stale guard, triggers and digest for deciding held Orbit work by email; plugin-raised requests with an apply callback"
-tags: [human-decision-channel, plugins, routines, blocked-recovery, task-pilot]
-paths: ["crates/orbit-core/**", "crates/orbit-types/**", "crates/orbit-common/**", "crates/orbit-tools/**"]
-related_features: [plugins, automation-triggers, routines, state-compatibility, decision-assistance]
+summary: "Design: decision-request record, delegated-human authority, email reply authentication, stale guard, triggers and digest for deciding held Orbit work by email; generic plugin-raised requests with an apply callback for distributions and Orbit-plane plugins"
+tags: [human-decision-channel, plugins, distributions, routines, blocked-recovery, task-pilot]
+paths: ["crates/orbit-core/**", "crates/orbit-types/**", "crates/orbit-common/**", "crates/orbit-tools/**", "crates/orbit-web/src/api/decisions.rs"]
+related_features: [plugins, distributions, operator-attention, automation-triggers, routines, state-compatibility, fleet-notices, resident-orchestrator, condition-triggers]
 related_artifacts: [ORB-17979, ORB-21089, ORB-22824]
 ---
 
 # Human decision channel — Design
 
-[ORB-17979] authored this design. This doc specifies the mechanisms behind [1_scope.md](./1_scope.md): the
+[ORB-17979] authored this design. This doc specifies the mechanisms behind [1_overview.md](./1_overview.md): the
 decision-request record, the delegated-human channel that lets a transport submit a
 human's answer without becoming the human, reply authentication, the stale guard,
 the reply grammar, triggers, the digest, noise control, and compatibility. §10
 lists the ordered implementation slices, all done. §11 records the request
 fields, model-answer provenance and veto path for precedent-answered decisions,
-with their own slices (the first two implemented). §12 ([ORB-22824], designed, not
-implemented) adds plugin-raised requests whose effect is the plugin's own apply tool,
-with its own concerns, slices and compatibility notes. Code anchors were re-checked at `b32997c50`
-(2026-11-01); symbols are the anchor, and line numbers that no longer sit on the
-symbol were dropped. §9 (Concerns &
+with their own slices (the first two implemented). §12 ([ORB-22824]) specifies
+plugin-raised requests whose effect is the plugin's own apply tool: request raising,
+operator allowlisting and two-phase apply are implemented; request notifications,
+`decision-mail` rendering and first downstream adoption remain in §12.11. §12 code
+anchors were re-checked at `1d5d716ead` (2026-11-28); symbols are the anchor, and line
+numbers that no longer sit on the symbol were dropped. §13 ([ORB-29992]) sends
+standing `warn` notices through the channel: the `NoticeStanding` trigger and
+`notice_after` are built ([ORB-29998]), as is the digest listing ([ORB-29999]); the
+resident wording is built ([ORB-30000]); the transport is not. §9 (Concerns &
 Honest Limitations) precedes §10 only because the slice list must close the doc;
 CONVENTIONS.md §3 otherwise puts Concerns last.
+
+## Shape
+
+### Decision requests (core)
+
+Core gains one record, `DecisionRequest`: the task, the gate kind
+(`block_triage`, `pilot_admission`, `proposed_approval`, `review_approval`), the
+allowed answers as stable ids taken from the source of truth that raised the hold
+(decision option ids, `PilotAdmissionVerdict` spellings, `approve`/`reject`), a
+stale-guard binding (block episode key, pilot `operation_id`, or task revision), an
+expiry, and a state (`open`, `answered`, `superseded`, `expired`). Requests are
+stored beside the task's own history rather than in a new store, listed through new
+read tools, and rendered by the dashboard so the email is never the only place a
+hold is visible. §2 specifies fields, states, storage,
+and listing.
+
+### Delegated-human channel (core)
+
+The operator registers a named channel once (`email → daniel`). A channel may answer
+an *open* request with one of its *allowed* answers and nothing else: no arbitrary
+task edits, no status changes outside what the answer itself means, no `--force`.
+The apply step runs in core and writes through the existing human path, so the
+recorded writer is the human (`is_automation_actor` stays false) while the history
+entry and audit row carry the channel provenance (`via email`, request id, token
+fingerprint). The plugin never writes the task; it submits a *decision submission*
+to one governed core tool, and core either applies it as the human or refuses it.
+§3 shows the fit with `CallerProvenance`
+(`crates/orbit-common/src/governance/authorization/caller.rs`) and
+`GOVERNED_OPERATIONS` (`crates/orbit-common/src/governance/authorization/catalog/operation.rs`).
+
+### Email transport (plugin)
+
+A plugin (working name `decision-mail`) sends over SMTP and polls a dedicated
+mailbox over IMAP from a cron routine; credentials and the token-signing key are
+plugin secrets. Each outbound mail carries a per-request, single-use, expiring HMAC
+token bound to the request id; a reply counts only from an allowlisted sender with
+DKIM/SPF `pass` in `Authentication-Results` and a live token. The reply grammar is
+deliberately tiny (`1`, `approve`, `reject 2,5`, plus free text kept as the note).
+§4–§6 specify authentication, the stale guard with its
+refusal table, and the grammar.
+
+### Triggers and digest
+
+A new state-trigger kind fires when a triage records a human decision, so the mail
+goes out once per block episode instead of whenever a poll next notices a marker;
+pilot holds ride the same kind. A cron routine sends the proposed-task digest and
+reminds about still-open requests. §7 gives the choice
+and its reasons, and §8 the noise controls (once per episode, batching, quiet hours,
+confirmation mail, transport-down behaviour).
+
+### Configuration
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[decision_channel] enabled` | `false` | Master opt-in, per workspace; nothing is raised or sent while off |
+| `[decision_channel] channel` | unset | Registered channel name → human identity mapping (operator-set, host config) |
+| `[decision_channel] request_ttl_hours` | `72` | Request (and token) expiry |
+| `[decision_channel] digest` | `daily` | Digest cadence for proposed tasks and open-request reminders |
+| `[decision_channel] quiet_hours` | unset | Local-time window in which non-urgent mail waits |
+| `[plugins.decision-mail] …` | — | SMTP/IMAP endpoints, mailbox, sender allowlist (plugin config schema; secrets via `orbit plugin secret set`) |
+
+### Surfaces
+
+- **CLI/MCP (core):** `orbit decision list|show`, `orbit decision answer` (the local
+  equivalent of replying), `orbit decision channel register|revoke`; tools
+  `orbit.decision` action `list`, `orbit.decision` action `show`, and the governed
+  `orbit.decision.submit` the plugin calls. `orbit.task.show` gains the task's open
+  requests.
+- **Dashboard:** an open-requests list with the same answer buttons the email offers,
+  so email is an accelerator, never the only path.
+- **Email:** one message per decision request (or one digest), a confirmation after
+  apply, and a refusal reply naming why a decision was not applied.
+
+## Concerns and honest limitations
+
+- **Email authentication is probabilistic at the edges.** DKIM/SPF plus a token is a
+  strong combination, but a compromised operator mailbox is a compromised channel;
+  the design bounds the blast radius (closed answers, single-use tokens, expiry,
+  stale guard) rather than eliminating it. Revoking the channel registration is the
+  kill switch and must be one command.
+- **Latency is poll-bound.** IMAP polling on a cron routine means decisions apply on
+  the poll interval, not instantly. That is acceptable for holds measured in hours
+  and is the price of no listener.
+- **The `evaluated` pilot verdict does not fit a bare reply.** It needs attached
+  evidence; v1 either excludes it from email or treats the reply body as the
+  evidence note (§6 decides: body-as-note, artifact
+  reference excluded).
+- **A new persisted record is a compatibility surface.** The request store rides the
+  task history to avoid a new database schema, but the new `StateTriggerKind`
+  variant is persisted member state and must follow the enum's
+  retain-don't-remove rule ([state-compatibility](../state-compatibility/)).
+- **Plugin callback provenance is only partly traced.** At the surveyed revision the
+  callback session carries no human writer label, which is what forces the
+  core-side apply step; if implementation finds an existing labelled path, slice 2
+  shrinks but the governed submit tool stays.
+
+## Phasing
+
+Phases mirror the slice list in §10. Each phase below
+is done; the channel stays default-off.
+
+1. **Decision requests in core — done** ([ORB-18175], [ORB-18176]). Record, raising
+   from block triage and pilot holds, CLI/MCP/dashboard listing and local answering.
+2. **Delegated-human channel — done** ([ORB-18177]). Registration, the governed
+   submission tool, and the core apply step with provenance — exercisable from the
+   CLI with a test channel.
+3. **Trigger and digest plumbing — done** ([ORB-18178], core digest [ORB-18305]).
+   The `DecisionRequested` state-trigger kind and the digest query.
+4. **Email plugin — done** ([ORB-18304]). SMTP out, IMAP poll in, token
+   authentication, reply grammar, confirmation and refusal mail, in the
+   `orbit-decision-mail` plugin.
+5. **Approvals by email — done** ([ORB-18305], [ORB-18307]). Proposed-task digest
+   answers (pilot-gated) and review approve join the allowed scope; the plugin
+   sends the digest and accepts batched replies.
+
+Slice 7 hardening is done in core ([ORB-18308]) and in the plugin ([ORB-18309]).
+Later extensions of the same record, also done: final-recovery `decide`
+([ORB-20629]) and agent-raised questions on human-crew tasks ([ORB-20736]).
+
+Retired: model-answered decisions ([ORB-21089]) were removed with decision assistance in
+[ORB-22808] (which removed the model service, model answers and `orbit decision assist`). Requests keep the per-answer risk tier and stored category that work
+added; nothing records `answered_by: model` or consults a model before notifying any more,
+and model answers already in task history still read. §11
+holds the channel changes; the archived
+[consumer spec](../_archived/decision-assistance/specs/precedent-decisions.md) holds the
+rest.
+
+Designed, not yet implemented (slices to be filed after review): plugin-raised decision
+requests (initially sketched in [ORB-22824], re-anchored on [distributions](../distributions/1_overview.md)
+and Orbit-plane plugins). Any distribution or Orbit-plane plugin raises a closed question on
+a workspace task (or per-plugin holder task) and names an operator-allowlisted apply tool
+from its own manifest; the request flows automatically through `orbit attention`, the
+dashboard, CLI and `decision-mail`; a human answers and core runs that tool once with the
+answer, never through precedent, and only on the host that owns the task. §12 holds the
+contract, slices and compatibility notes; [4_decisions.md](./4_decisions.md) records the
+standing rules.
+
+Resident orchestrators use this channel as their human path
+([resident-orchestrator](../resident-orchestrator/2_design.md#3-authority)). A new
+`resident_authority` gate carries a manager-relayed authority grant, quoted verbatim, and the
+grant applies only when the human answers it. Resident escalations compose the existing
+agent-raised requests on human-crew tasks. Slice [ORB-21242] is done.
+
+## Open questions
+
+1. **Token placement: subject, body, or reply-to address?** A `Reply-To` of
+   `orbit+<token>@` survives most clients untouched but needs plus-addressing on the
+   mailbox; a first-line body token is visible and quotable. [2_design.md](./2_design.md)
+   §4 recommends reply-to with a body fallback; the plugin slice confirms against the
+   real mailbox provider.
+2. **One mailbox for every workspace on dk-server-2, or one per workspace?** One
+   mailbox with the workspace named in the token payload is simpler to operate; the
+   request id already disambiguates. Per-workspace mailboxes isolate a leak.
+3. **Should a digest `approve` batch dozens of proposed tasks at once?** The grammar
+   allows `approve 1,3,7`; whether an unqualified `approve` means "all listed" is a
+   foot-gun the digest slice must decide explicitly (design says: never).
 
 ## 1. Settled decisions, kept
 
@@ -43,12 +204,12 @@ the mechanisms below are built inside them.
    webhook; the Orbit server stays loopback-only. Inbound work happens in a cron
    routine the plugin seeds (`job:` → deterministic `plugin.tool_call`), the same
    execution shape every plugin routine already uses
-   ([plugins](../plugins/1_scope.md) §1).
+   ([plugins](../plugins/2_design.md) §1).
 3. **Closed decision scope.** Blocked `propose`/`report` choices, pilot-hold
    verdicts, proposed approve/reject (digest), review approve. A proposed approval
    from a decision request is screened by the task-pilot preparation and
    admission checks before promotion
-   (`crates/orbit-core/src/application/task/decision/answering.rs::ensure_proposal_admissible`):
+   (`crates/orbit-core/src/application/task/decision/answering/options.rs::ensure_proposal_admissible`):
    while a pilot admission hold or an untagged `verified_no_diff` finding
    stands, or the task has no prepared footprint or complexity (empty
    `context_files` or an unassessed complexity; a task tagged `no-diff-expected`
@@ -248,10 +409,29 @@ token fingerprint.
   binding. Both read-only, agent-callable — an agent may *see* that a human is
   being asked; it may not answer.
 - `orbit.task.show` gains `open_decisions[]` (id, gate, answer ids, expiry) so any
-  surface already showing the task shows the hold.
+  surface already showing the task shows the hold. Its compact entries include the
+  binding, and dashboard summary rows carry open requests as well. The dashboard
+  presents a current revision-bound decision in place of task approval; its approval
+  endpoint refuses until that decision is answered. Other status changes retain
+  their normal supersession behavior.
 - Dashboard: the task view renders the request with one button per answer; a
   workspace-level open-requests list aggregates them. Answering there is the
   existing human path and supersedes the email token.
+- Built ([ORB-30028]): the bounded read contract of
+  [specs/decision-history.md §2](./specs/decision-history.md#2-the-read-contract).
+  `list` takes repeatable `state` and `gate`, `q`, `projection` (`full` or `summary`),
+  `limit` and `offset` on the CLI, the MCP tool and `GET /api/decisions`; a listing that
+  includes a closed state is newest first and pages at 50 by default, reporting `total`
+  and `truncated`. The closed projection carries each request's summary row and
+  searchable text. An unscoped listing (no `task_id`) serves a task from that projection,
+  without reading its bundle, only while the bundle's stamp and projection context hold, every
+  request on it is closed and none is a `plugin_request`. A task-scoped read, a claimed worker
+  (whose task records the drain owner holds, with no local stamp), and a task with an open or
+  `plugin_request` record read the bundle each time; a corrupt bundle never yields a
+  projection.
+  `GET /api/decisions/{id}` serves the `show` form read-only. Built ([ORB-30029]): the
+  dashboard's Knowledge › Decisions view on top of it, read-only. Built ([ORB-30030]):
+  `orbit.search` kind `decision`, a read-only scan of those projections.
 
 Workspace decision listings and digests omit corrupt task bundles and return
 per-task `warnings` when the results are partial. The CLI displays those warnings;
@@ -291,7 +471,7 @@ persisted writer label: `operator_resolution` drops a resolution whose writer
 `is_automation_actor` (`crates/orbit-types/src/identity/actor.rs:308` — `system`,
 `task-pilot`, machine ids, agent families). A plugin backend's callbacks are
 confined to `permissions.orbit_tools` ∩ grant
-([plugins](../plugins/1_scope.md) §4) and, at the surveyed revision, the callback
+([plugins](../plugins/2_design.md) §4) and, at the surveyed revision, the callback
 session (`crates/orbit-tools/src/plugin/callback/session.rs`) asserts no human
 writer label — a plugin calling `orbit.task.update` writes as automation and its
 "decision" is correctly ignored. The design therefore does **not** teach the plugin
@@ -322,9 +502,13 @@ carries its channel's token key (§4). The directory is therefore a host secret
 like the plugin secret store: every plugin child is denied reading it, whatever it
 was granted (`orbit_tools` grants read access to the global root), and every
 sandboxed agent launch masks it for reads and writes, created before launch so a
-later registration stays hidden ([plugins](../plugins/1_scope.md) §4.3,
+later registration stays hidden ([plugins](../plugins/2_design.md) §4.3,
 [policy sandbox](../policy-sandbox/2_design.md)). Core refuses a hidden store as
-not visible rather than reading it as "no channel registered". Every channel
+not visible rather than reading it as "no channel registered". On Unix an
+existing store is also validated before any key is parsed: a linked or non-directory
+store directory, a linked or non-regular state file, a foreign owner, or a mode open to
+group or world is refused (`STD-05@1 §R9`) with a reason that names the path and the
+fault, never contents; an absent store still reads as empty. Every channel
 read and write, the digest and submission included, runs where the store is
 visible: the operator CLI, or the host process that spawned the calling backend.
 A backend reaches its `orbit.decision.digest` and `orbit.decision.submit`
@@ -341,7 +525,7 @@ unchanged; a confined child itself still cannot read the store.
 ### 3.3 The submission tool and the apply step
 
 One new governed operation, `orbit.decision.submit`, joins `GOVERNED_OPERATIONS`
-(`crates/orbit-common/src/governance/authorization/catalog/operations.rs`) with a narrow
+(`crates/orbit-common/src/governance/authorization/catalog/operation.rs`) with a narrow
 row: callable by the registered plugin's callback session and by the operator CLI
 (for testing a channel), never by an agent session. Authorization alone grants
 nothing decision-shaped; the tool then checks, in order:
@@ -386,7 +570,7 @@ credential, in layers; every layer must pass.
    channel registration and held as a plugin secret
    (`orbit plugin secret set decision-mail channel_key`, delivered per call in
    `context.secrets`, never in argv, env, logs, or the manifest —
-   [plugins](../plugins/1_scope.md) §3) *and* mirrored to core's channel store at
+   [plugins](../plugins/2_design.md) §3) *and* mirrored to core's channel store at
    registration, because core verifies (§3.3 step 4) and must not take the
    plugin's word for it. The bound plugin's only copy is `context.secrets`; the
    store is denied to every plugin child and masked from agents (§3.2), so the
@@ -513,10 +697,12 @@ word      := approve | reject | approve-anyway | clear | evaluated | done | dism
 ## 7. Triggers and the digest routine
 
 **Decision: add a new state-trigger kind.** `StateTriggerKind`
-(`crates/orbit-types/src/workflow/automation/members.rs:16`) gains
-`DecisionRequested`: a task with an `open` decision request that has not yet been
-notified. A plugin-seeded state routine on this kind runs the mail job; the member
-settles when the request leaves `open` or the notification marker is written.
+(`crates/orbit-types/src/workflow/automation/members.rs`) gains
+`DecisionRequested`. Each open decision request is one member. A plugin-seeded
+state routine on this kind runs the mail job. That member settles when its own
+request leaves `open`, or when the notification for that request's fingerprint
+is assessed. A second open request on the same task is a second member (§7.1).
+It is not folded into the first, and the digest does not stand in for it.
 
 Why not poll the existing markers (`pilot_warning_triaged`, and the retired
 `blocked_task_triaged`)?
@@ -537,6 +723,90 @@ is the compatible direction (new definitions name it; old member state never
 contains it), but it is forever: the variant, its observation query (§2.4's open
 list), and its settlement rule become core maintenance. That is the right trade —
 the alternative smears the same logic across every transport plugin.
+
+### 7.1 Request-level notification identity
+
+The member key is the request id, not the task id. The fingerprint is that same
+request id. `task_ids` carries the one task the request sits on, and the
+evidence keeps `task_id`, `request_id`, `gate` and `binding`. The observation
+fold stores pending, assessed and failed members by that key (`absorb` in
+`crates/orbit-automation/src/members/observe.rs`). Two open requests therefore
+stay two entries. The fold stays one entry per key. A shared task key is what
+overwrites the earlier pending entry in one pass, and what lets an already
+assessed sibling remove the other pending entry on a later pass, because
+`pending.remove` names that shared key.
+
+**Both stay pending.** One pass over two open requests on one task emits two
+members. Each remains pending under its own key until that request settles or
+is assessed. A batch may carry both. Assessment, release and retry stay per
+member: `decision_outcome` already walks `attempt.members()`.
+
+**Settlement does not mask a sibling.** A request that leaves `open`
+(answered, superseded, expired or withdrawn) releases its own member. The
+release is not an assessment, so a later reopen of that same request id can
+notify once. An attempt that is still running stays in flight. When it stops,
+`decision_outcome` classifies each member on its own: a request that has left
+`open` is released, and a request that is still open is assessed only when the
+run completed. A sibling is not released or assessed because the other member
+was. A later observation of an assessed open request does not enter pending
+and does not start another attempt. The assessed-fingerprint match removes
+only that key. It does not remove a sibling's pending entry, and it does not
+notify the sibling again.
+
+**Reopen.** `orbit decision reverse`, and a veto that re-opens the same request
+id, find no assessment left from the closed episode, so that request notifies
+once. A sibling already assessed at its own fingerprint is not notified again.
+A sibling still pending stays pending. A re-raise that returns the same open
+request (`deduplicated: true`, same revision) is the same key and the same
+fingerprint. If it was already assessed it stays assessed. If it was pending it
+stays that pending member.
+
+**Supersession.** A new revision, a withdrawal, a manifest change or a task
+close makes that request leave `open`, so only its member is released. The
+replacement request has a new id, becomes pending once and notifies once.
+Other open subjects on the same task keep their pending or assessed state.
+Closing the task releases every open request on it because each left `open`,
+not because one sibling cleared the others. Retiring a generic approval
+releases only that approval's member (§12.3).
+
+**The digest is not the immediate route.** `orbit.decision.digest` still
+returns raised approvals and requests inside the 24-hour expiry window. A
+second live subject, including both subjects on a `someday` holder, is
+observable as soon as it is open, through its own `DecisionRequested` member.
+The digest may remind about one of them later. It never creates the other's
+notification.
+
+**Which tasks are observed.** The kind continues to observe every open request
+on a task in `blocked`, `backlog`, `proposed` or `review`. It also observes a
+`someday` holder tagged `plugin-request:<ns>`, and any other open task that
+has an open `plugin_request` (a task-form subject on `in-progress`, for
+example). Non-plugin requests outside those four statuses stay unobserved.
+With the channel disabled the kind emits nothing and retains no member.
+
+**Retirement across pages.** `observable` for this kind reports a key only
+when the channel is enabled and that request id still reads `open`, resolved
+through the request-owner index (§2.3) and a live recheck. A task id is not a
+decision-member key, so it is not observable. Absence from one observation
+page does not settle a request the host still reports as open.
+
+**Migrating state from a task key.** Persisted member state may still
+hold a pending or assessed record under the task id, which is what the trigger
+emitted before this rule. The observed-key set also keeps every `task_ids`
+entry, so that leftover is not dropped merely because the new members name the
+task. Before the fold, a decision-specific preparation on the member host
+rewrites those records according to their state. `absorb` itself does not
+change. If a legacy pending member's fingerprint equals an open request id on
+that task, preparation rekeys it to that request id using the newly observed
+member's current task, evidence and fingerprint, while preserving the legacy
+member's `first_seen` and unchanged-fingerprint `changed_at`. It remains
+pending and eligible for notification; migration does not count as a send or
+assessment, and the normal debounce clock decides when it can fire. If a legacy
+assessment's `resulting_fingerprint` equals an open request id, preparation
+rekeys that assessment to the request id and preserves its assessment, so the
+request does not notify again. Both matching cases remove the task-id record.
+Every other open request on the task is a new member and notifies once. A
+task-id record whose pending fingerprint or assessed resulting fingerprint
+matches no open request is removed and suppresses nothing.
 
 **Raising.** Requests are raised by the mechanisms that create the hold, in the
 same write: final recovery's `decide`/`escalate` decisions (formerly `record_block_triage`); pilot
@@ -562,7 +832,10 @@ without an open `review_approval` request — it raises one open request,
 idempotently per (task, gate, binding), with answers `approve`/`reject` and
 `raised_by: digest`; then it returns those requests beside every still-open
 request expiring within **24 hours** (the digest window), split into
-`requests` (the digest), `raised` (what this call raised) and `expiring`. A
+`requests` (the digest), `raised` (what this call raised) and `expiring`.
+`expiring` leaves out a legacy `model_answer_review` request and any
+`proposed_approval` or `review_approval` request on a task with an open
+`plugin_request`; the digest skips such a task for approval requests too. A
 second call raises nothing new and returns the same request ids. The approval
 binding's revision is the task's spec digest — its description and acceptance
 criteria hashed — not `updated_at`: appending the raise itself moves
@@ -576,14 +849,24 @@ through its callback session or by the operator, never by an agent session
 (`caller_not_allowed`); a plugin the channel is not bound to, and an
 unregistered or revoked channel, are refused (`channel_not_registered`,
 `channel_revoked`) and nothing is raised. With `[decision_channel]` disabled
-the digest raises nothing, writes nothing and returns no requests. Rendering,
-batching, quiet hours and multi-answer parsing stay the plugin's (§6, §8).
+the digest raises nothing, writes nothing and returns no requests. The optional
+`notices` list follows the standing-notice selection in §13.2: readable,
+effective-open `warn` notices from non-operators, excluding resident
+status-line notices, ordered oldest first, with their `id`, `title`,
+`workspace`, optional `linked_task` and elapsed `age_seconds`; ties use notice
+id. The field is omitted when no notice qualifies, `notice_after` is `off`, or
+the decision channel is disabled (§13.5). Rendering, batching, quiet hours and
+multi-answer parsing stay the plugin's (§6, §8).
 
 ## 8. Noise control and transport failure
 
-- **Once per episode.** One notification per (task, gate, binding); the trigger
-  member settles on notify. A task that blocks three times gets at most one mail
-  per episode, and only the digest ever repeats a still-open request.
+- **Once per episode.** One notification per open request. For the original
+  gates that is still one open request per (task, gate, binding). A second open
+  subject on the same task is a second request and gets its own notification
+  (§7.1). The member settles on notify. A task that blocks three times gets at
+  most one mail per episode, and only the digest ever repeats a still-open
+  request. Assessing or releasing one request does not notify or clear a
+  sibling.
 - **Batching mode.** `[decision_channel] digest = immediate | daily | off`:
   `immediate` mails each request as raised; `daily` (default) holds non-blocked
   gates for the digest and sends blocked-task requests immediately (a blocked
@@ -699,6 +982,9 @@ Ordered; each slice is independently deliverable and leaves the tree shippable.
    settlement on notify/answer). Depends on: 1. Acceptance sketch: a state
    routine fires once per open request per binding, settles on answer or
    supersession, and persisted member state from before the variant still loads.
+   Concurrent open requests, including two plugin subjects on one holder, are
+   request-keyed as §7.1 specifies. That identity is §12.11 slice 4, not a
+   change to this slice.
 5. **Email transport plugin (`decision-mail`) — done** ([ORB-18304]). Owner: new plugin (SMTP send,
    IMAP poll job + cron routine, §6 rendering/parsing, §4 layers 4–5, secrets).
    Depends on: 3, 4. Acceptance sketch: end-to-end on dk-server-2 against the
@@ -847,86 +1133,93 @@ The channel-side ones are:
 
 ## 12. Plugin-raised decision requests with an apply callback
 
-[ORB-22824] designs this section; nothing in it is implemented. It lets a plugin put a
-closed question on a task through this channel and own what happens when a human
-answers. The first consumer is scribe (`constellation-works/scribe`). Its weekly
-consistency routine is the "dreaming" producer: it turns contradicting or stale
-records of Daniel's decisions, directions and preferences into `supersedes` and
-`stale` proposals, and Daniel settles each one. orbit-office is a possible later
-consumer (§12.10). Orbit code anchors were read at `a16a8e0d9` (2026-11-07), and
-scribe's design at its `agent-main` `87bf521` (scribe S6, [ORB-21795]).
+Initially drafted in [ORB-22824] and re-anchored on [distributions](../distributions/1_overview.md)
+and Orbit-plane plugins, this section specifies the generic `plugin_request` gate. Its
+raise, attention, operator-allowlist and one-time apply path are implemented (§12.11
+slices 1–3). Per-request notification identity, `decision-mail` support and a first
+downstream adopter remain (§12.11 slices 4–6). A plugin can put a closed question on a
+workspace task (or a core-managed per-plugin holder task); after a human answers, core
+runs the plugin's operator-allowlisted apply tool once.
 
 ### 12.1 What is missing today
 
-Every gate's effect is a hard-coded arm of the one apply step
-(`OrbitRuntime::apply_decision_answer`, `application/task/decision/answering.rs`): an
-option rewrite, a pilot verdict, `approve_task_guarded_deferring_effects`, a resident
-grant, a script grant. `DecisionGate` (`orbit-types/src/task/decision/request/gates.rs`)
-is a closed, persisted enum, so each new effect has so far meant a new core gate
-(`resident_authority`, `script_grant`). That does not scale to effects core must not
-understand.
+Core now has a generic `plugin_request` branch in the apply step
+(`OrbitRuntime::apply_decision_answer`, `crates/orbit-core/src/application/task/decision/answering/record.rs`).
+A plugin can raise a closed request, core records and surfaces it, and a human answer
+invokes the plugin's operator-allowlisted apply tool once. Core still does not interpret
+the domain effect.
 
-scribe shows the gap. Its proposals live in the plugin's own store
-(`~/.scribe/proposals.json`, `p-<n>`, `kind` `supersedes` or `stale`, `older` and
-`newer` entry ids), not in Orbit tasks. Approving one marks the older entry
-`superseded` (or `retired`) in a Markdown store core knows nothing about. Today
-scribe's only settling path is a `#scribe approve p-<n>` or `#scribe reject p-<n>`
-typed into a Claude Code session, parsed by its `UserPromptSubmit` hook. scribe's
-design states that none of the settling verbs is "reachable from any Orbit tool". So
-an open proposal is visible only as a count printed at session start, and it waits
-until Daniel happens to open a session. It never appears on the dashboard, in the
-digest or in an email, and Daniel cannot settle it there.
+The remaining gap is delivery around that core path: the request-identity notification
+trigger is not implemented, `decision-mail` does not yet render `plugin_request` items or
+their apply outcomes, and no distribution or Orbit-plane plugin has adopted the contract
+as an end-to-end example. Until those slices land, requests are available through
+`orbit attention`, the dashboard and CLI but do not receive per-request mail. These are
+§12.11 slices 4–6.
+
+**Plane boundary.** This gate serves Orbit-plane plugins and distributions whose objects
+live in an Orbit workspace. Interactive, live-session memory tools (such as Scribe, which
+operates inside live chat sessions on a separate plane) are deliberately *not* consumers
+of Orbit decisions or `orbit attention`.
 
 ### 12.2 Shape
 
 There is one new generic gate, `plugin_request`, and one new binding kind. The plugin
 raises; core records, routes and guards; a human answers; core runs the plugin's own
-apply tool with the answer; the plugin applies or refuses. Core never reads the
+apply tool once with the answer; the plugin applies or refuses. Core never reads the
 plugin's object and knows nothing about what the answer does.
 
 | Step | Owner | What happens |
 |---|---|---|
 | Raise | Plugin, through a callback | `orbit.decision.plugin_raise` puts a request on a task (its own, or a core-filed holder) with plugin-declared answers, an apply tool and an opaque revision (§12.3) |
-| Route | Core | Listing, `open_decisions`, dashboard, digest, `DecisionRequested` trigger and email, unchanged (§2.4, §7) |
-| Answer | Human | Dashboard, `orbit decision answer`, or a channel submission (§3.3). Never precedent or model (§12.6) |
-| Apply | Core calls the plugin | The registered apply tool runs once with the pinned input and the answer; the plugin re-checks its revision (§12.4) |
+| Route | Core, then transport | `orbit attention` (`decision_open`, or folded onto its subject task; §12.8), `orbit decision list/show`, `open_decisions` and the dashboard surface requests now. The request-identity `DecisionRequested` trigger remains slice 4; `decision-mail` rendering, including digest items, remains slice 5. The digest is not how a second open subject is first seen |
+| Answer | Human | The dashboard (operator-authorized; §12.4) and `orbit decision answer` work now. Channel and `decision-mail` support for this gate remain slice 5. Never precedent or automation (§12.6) |
+| Apply | Core calls the plugin | The operator-allowlisted apply tool runs once with the pinned input and the answer; the plugin re-checks its revision (§12.4) |
 | Record | Core | The human's answer and the apply outcome, both on the task history (§12.4) |
 
 ### 12.3 The raise contract
 
 `orbit.decision.plugin_raise` is a new governed write with the same row shape as
-`orbit.decision.submit` and `orbit.decision.digest` (`catalog/operations.rs`). For every
-capability-resolved caller it is operator only. An *identified* plugin callback
-session is admitted past the row, and the handler binds it. An agent session is
-refused `caller_not_allowed`. The plugin is the raiser of record. For scribe that is
-the `scribe.consistency-scan` backend, run by the routine's deterministic
-`plugin.tool_call` step. No agent is involved.
+`orbit.decision.submit` and `orbit.decision.digest`
+(`crates/orbit-common/src/governance/authorization/catalog/operation.rs`). For every
+capability-resolved caller it is operator only. An *identified* plugin callback session
+is admitted past the row, and the handler binds it. An agent session is refused
+`caller_not_allowed`. The plugin is the raiser of record.
 
-Input:
+Example input (task form, e.g. `orbit-research` result acceptance while its task is open in review):
 
 ```json
 {
-  "subject": "p-4",
-  "summary": "decisions-31 contradicts decisions-12: supersede decisions-12?",
+  "task_id": "ORB-29104",
+  "subject": "R-042",
+  "summary": "Accept delivered research result R-042 (hypothesis H-019 rev 2)?",
   "answers": [
-    {"id": "approve", "label": "Approve", "consequence": "Marks decisions-12 superseded by decisions-31; ask hides it by default."},
-    {"id": "reject",  "label": "Reject",  "consequence": "Closes p-4 for good; both entries stay active."}
+    {"id": "accept", "label": "Accept", "consequence": "Re-validates R-042 at the published commit and writes research-acceptance.json."},
+    {"id": "reject", "label": "Reject", "consequence": "Leaves R-042 unaccepted and records the rejection note."}
   ],
+  "recommended": "accept",
   "apply": {
-    "tool": "scribe.proposal-settle",
-    "input": {"proposal": "p-4"},
+    "tool": "research.accept-apply",
+    "input": {"task": "ORB-29104", "result": "R-042"},
     "revision": "sha256:5b1e…"
   }
 }
 ```
 
-`subject` is the plugin's stable id for its object. `task_id` is optional. With it,
-the request sits on that task, for a plugin whose object is itself an Orbit task.
-Without it, core files or reuses one `someday` holder task per plugin in the caller's
-workspace (title `Decisions raised by plugin <ns>`, tag `plugin-request:<ns>`,
-`system_created`), the same pattern as script grants' per-script holder
-(`script_grant_holder`, `application/job/scripts/grant_request.rs`). No agent dispatch
-picks it up, and every decision surface shows its requests unchanged.
+`subject` is the plugin's stable id for its object. `task_id` is optional:
+
+- **Task form (`task_id` present):** the request sits on that task, for a plugin or
+  distribution whose object is backed by an Orbit task. Raise before that task closes;
+  publication of an artifact alone does not imply the task is closed.
+- **Holder form (`task_id` omitted):** core files or reuses one `someday` holder task per
+  plugin in the caller's workspace (title `Decisions raised by plugin <ns>`, tag
+  `plugin-request:<ns>`, `system_created`), the same pattern as script grants' per-script
+  holder (`script_grant_holder`,
+  `crates/orbit-core/src/application/job/scripts/grant_request.rs`). No agent dispatch
+  picks it up, and every decision and attention surface shows its requests unchanged.
+  Each open subject on that holder is its own `DecisionRequested` member (§7.1).
+  The holder is `someday`, outside the original four observed statuses, so the
+  notification slice observes it. The digest does not list those subjects until
+  they enter the expiry window.
 
 The handler checks, in order, and writes nothing on any refusal:
 
@@ -934,15 +1227,15 @@ The handler checks, in order, and writes nothing on any refusal:
    `crates/orbit-tools/src/plugin/callback/session.rs`) owns the namespace of
    `apply.tool`. A plugin can name only its own tools.
 2. **Apply tool.** `apply.tool` is in the plugin's installed, enabled manifest. It is
-   `execution_kind: mutating` with `mcp_scope: none`, so no agent can call the effect
-   directly and bypass the decision. It is also on the host's apply-tool allowlist
-   (§12.5). The manifest digest is recorded on the request.
+   `execution_kind: mutating`, `agent_callable: false`, and `mcp_scope: none`, so no
+   agent can call the effect directly and bypass the decision. It is also on the host's
+   apply-tool allowlist (§12.5). The manifest digest is recorded on the request.
 3. **Answers.** Two to four, ids matching `[a-z][a-z0-9_]{0,31}`, one-line label and
-   consequence, the same bounds as `orbit.decision` action `raise`. `recommended` names one of
-   them or is absent. A `risk_tier` the plugin supplies is ignored (§12.6).
+   consequence, the same bounds as `orbit.decision` action `raise`. `recommended` names
+   one of them or is absent. Any `risk_tier` the plugin supplies is ignored (§12.6).
 4. **Input, subject and revision.** `apply.input` is a JSON object of at most 8 KiB
    with no top-level `decision` key, which core reserves (§12.4). `subject` and
-   `apply.revision` are each 1-128 printable characters, opaque to core.
+   `apply.revision` are each 1–128 printable characters, opaque to core.
 5. **Task and host.** The task (named or holder) is in the session's workspace, open,
    and owned by this host. The raise is a coordination write, and
    `ensure_coordination_task_write_permitted` refuses a replica checkout or a claimed
@@ -951,20 +1244,19 @@ The handler checks, in order, and writes nothing on any refusal:
    revision returns the open request (`deduplicated: true`). A re-raise with a new
    revision supersedes the old one, as a new script-grant request does. Open plugin
    requests are capped per workspace (50) and per plugin (20). Past either cap the raise
-   is refused and nothing is written, so the plugin keeps the overflow in its own
-   store.
+   is refused and nothing is written, so the plugin keeps the overflow in its own store.
 
 The record is a `DecisionRequest` with `gate: plugin_request`, `raised_by: plugin:<ns>`,
 the `summary`, `recommended` and `answers`, and one new optional field:
 
 ```rust
 pub struct PluginApply {
-    pub plugin: String,            // namespace
-    pub subject: String,           // plugin's object id
-    pub tool: String,              // <ns>.<verb>
-    pub manifest_digest: String,   // at raise
-    pub input: serde_json::Value,  // pinned, ≤ 8 KiB
-    pub revision: String,          // opaque; the plugin's stale guard
+    pub plugin: String,               // namespace
+    pub subject: String,              // plugin's object id
+    pub tool: String,                 // <ns>.<verb>
+    pub manifest_digest: String,      // at raise
+    pub input: serde_json::Value,     // pinned, ≤ 8 KiB
+    pub revision: String,             // opaque; the plugin's stale guard
     pub requested_by: Option<String>, // writer label of the caller that spawned the backend
 }
 ```
@@ -972,31 +1264,65 @@ pub struct PluginApply {
 The binding is a new `DecisionBinding::PluginObject { plugin, subject, revision,
 manifest_digest }`. The request reads `superseded` when its task closes, when a newer
 request for the same subject carries another revision, or when the installed manifest
-digest differs from the recorded one, because an upgraded plugin may give the same
-tool a different meaning. `requested_by` needs the host to stamp the spawning caller's
-writer label into the callback session record when it mints the session (slice 1). It
-is provenance only and grants nothing.
+digest differs from the recorded one, because an upgraded plugin may give the same tool a
+different meaning. `requested_by` needs the host to stamp the spawning caller's writer
+label into the callback session record when it mints the session (slice 1). It is
+provenance only and grants nothing.
 
-A plugin that settles its object outside Orbit must tell core, or the request stays
-open until it expires. scribe's `#scribe approve` is one such path. The handler
-therefore also takes `{subject, withdraw: true}`, which supersedes the open request for
-that subject with nothing applied. A plugin calls it after settling on its own path.
-It need not, because the apply tool's revision check refuses a stale answer anyway
-(§12.4).
+A plugin that settles its object outside Orbit (for example through a direct CLI verb or
+its own distribution UI) must tell core, or the request stays open until it expires. The
+handler therefore also accepts a withdrawal using the original target and subject:
+`{task_id, subject, withdraw: true}` for task form, or `{subject, withdraw: true}`
+with `task_id` omitted for holder form. Core resolves only that `(task, plugin, subject)`
+identity; it must not fall back to the holder for a task-form withdrawal or affect a
+same-subject request on another task. Withdrawal supersedes that open request with nothing
+applied. Even if withdraw is skipped or fails, the apply tool's revision check still
+refuses a stale answer (§12.4).
 
-When the raise names a task in `proposed` or `review`, `orbit.decision.digest` does not
-also raise a `proposed_approval` or `review_approval` request on that task while the
-plugin request is open. An `--approve-proposed` drain holds the task as
-`decision_pending`. One task, one question: the plugin's answers are the only ones
-offered (§12.10 gives the case this prevents).
+When a task-form raise names a task in `proposed` or `review`, it replaces that task's
+competing generic `proposed_approval` or `review_approval`. Under the same task write
+lock used by the digest and answer paths, a successful raise retires any already-open
+matching generic approval as superseded before exposing the plugin request. A later
+answer to the retired request, including an issued mail token, is refused as
+`request_superseded` with no effect. An approval already answered before the raise is
+not undone; recheck the task status and binding under the lock and refuse the raise if
+the task is no longer eligible. While any task-form plugin request remains open, no path
+raises that generic approval on the task: the digest skips it, and pilot-warning triage
+(`crates/orbit-core/src/application/task/escalation_triage_steps/recording.rs`), which
+raises a `proposed_approval` under the same lock, records its disposition comment and
+raises no approval. An `--approve-proposed` drain holds the task as `decision_pending`.
+Once none remains open, a subsequent digest may raise a fresh generic approval if the
+task is still eligible; it never revives the retired one.
+
+History folding must give `plugin_request` independent identities by `(task, plugin,
+subject)`: a later revision or withdrawal retires only that identity, not other plugin
+subjects or unrelated independent gates. Conversely, generic approval retirement is
+explicit and must not rely on the existing ordinary-request-per-task fold accidentally
+superseding every plugin request. The reverse holds too: a generic approval raised while a
+plugin request is open never supersedes that request. All open plugin subjects remain
+individually answerable, and individually notifiable under §7.1: a deduped re-raise does
+not notify again, a new revision notifies only the new request, and neither masks a
+sibling.
 
 ### 12.4 The apply step
 
-Answering a `plugin_request` uses the existing entry points and their checks unchanged.
-On the dashboard and `orbit decision answer`, `answer_decision_request_as_human` refuses
-automation and `precedent` writers. On a channel submission, the §3.3 checks and §4
-token run first. The gate's own step then runs in two phases. An out-of-process plugin
-call whose callbacks may write the same task cannot run under that task's write lock.
+Answering a `plugin_request` uses the existing entry points and their checks unchanged:
+
+- **CLI (`orbit decision answer`):** `answer_decision_request_as_human`
+  (`crates/orbit-core/src/application/task/decision/answering/record.rs`) refuses
+  automation and `precedent` writers.
+- **Dashboard (`POST /api/decisions/:id/answer`):** `answer_decision`
+  (`crates/orbit-web/src/api/decisions.rs`) must authorize `DecisionGate::PluginRequest`
+  through an operator session — matching `DecisionGate::ScriptGrant` and
+  `DecisionGate::ResidentAuthority` — because answering triggers an operator-ceiling
+  plugin tool call.
+- **Channel submission (`orbit.decision.submit`):** the §3.3 checks and §4 token checks
+  run first. The channel store lock keeps registration and token checks valid
+  until the answer is durable; it is released before post-commit effects run.
+  A subsequent revoke or rotation cannot undo an already recorded answer.
+
+The gate's own step then runs in two phases. An out-of-process plugin call whose
+callbacks may write the same task cannot run under that task's write lock.
 
 **Phase 1, under the task write lock.** Core takes a fresh read and checks state,
 binding, expiry and the allowed answer (§5). It checks that the plugin is installed and
@@ -1006,265 +1332,352 @@ allowlist with the digest the request recorded (§12.5). Then it appends
 does, plus a new `apply` block `{tool, input_sha256, revision, state: "pending"}`. The
 human's decision is now final and the token is consumed. A second answer is refused
 `request_superseded` ("already answered by …"), which is the existing answered-state
-refusal (`ensure_request_answerable`).
+refusal (`ensure_request_answerable`,
+`crates/orbit-core/src/application/task/decision/answering/admission.rs`).
 
 **Phase 2, lock released.** Core calls `apply.tool` once through the ordinary audited
 tool dispatch, the same path a deterministic `plugin.tool_call` step takes
-(`plugin_tool_call`, `adapter/engine_host/actions/dispatch.rs`). The input is the pinned
-`apply.input` with one reserved key added:
+(`plugin_tool_call`, `crates/orbit-core/src/adapter/engine_host/actions/dispatch.rs`).
+The input is the pinned `apply.input` with one reserved key added:
 
 ```json
-{"proposal": "p-4",
- "decision": {"request_id": "dr-…", "answer": "approve", "revision": "sha256:5b1e…",
-              "answered_by": "daniel", "via": "dashboard", "note": "…"}}
+{
+  "task": "ORB-29104",
+  "result": "R-042",
+  "decision": {
+    "request_id": "dr-…",
+    "answer": "accept",
+    "revision": "sha256:5b1e…",
+    "answered_by": "daniel",
+    "via": "dashboard",
+    "note": "…"
+  }
+}
 ```
 
-The plugin re-checks `decision.revision` against its live object and refuses with its
-own code when they differ. Core then appends `decision_applied {request_id, outcome,
-code, summary, finished_at}`. `outcome` is `applied` when the tool returned success,
-and `failed` otherwise, with the plugin's error code kept verbatim. Core does not
-interpret plugin codes. It stays generic, and the plugin's code says whether anything
-changed. scribe's `Store::settle` is one locked write that refuses before writing.
+The plugin re-checks `decision.revision` against its live object and refuses with its own
+code when they differ. Core then appends `decision_applied {request_id, outcome, code,
+summary, finished_at}`. `outcome` is `applied` when the tool returned success, and
+`failed` otherwise, with the plugin's error code kept verbatim. Core does not interpret
+plugin codes: it stays generic, and the plugin's code says whether anything changed.
 
 **Authority.** The human's authority is recorded once, on `decision_answered`, by core.
 The apply call runs with the authority the operator has when running the same tool from
 the CLI. The callback session the host mints for it carries the operator's ceiling
 ∩ `permissions.orbit_tools` ∩ the plugin's grant
-([plugins](../plugins/1_scope.md) §4). The plugin's own writes, whether to its store or
-through callbacks, keep their plugin provenance. They are never written under the
-human's label
+([plugins](../plugins/2_design.md) §4). The plugin's own writes, whether to its store or
+through callbacks, keep their plugin provenance. They are never written under the human's
+label
 ([4_decisions.md](./4_decisions.md#a-plugins-effect-is-never-written-under-the-humans-label)).
 The session record and every audit row of the call and its callbacks carry a new
 `decision` provenance field `{request_id, answered_by, via}`. The audit trail then
 reads: human answered through the channel, then plugin applied under that answer.
 
 **Derived apply state** (on read, like §2.2): `pending` (no `decision_applied` yet),
-`applied`, `failed`, and `unknown` when the `pending` entry is older than the backend's
-`timeout_ms` plus one minute, or the process that wrote it is gone. Nothing retries a
+`applied`, `failed`, and `unknown` when the call timed out (recorded as outcome `unknown`), when the `pending`
+entry is older than the backend's `timeout_ms` plus one minute, or when the process that
+wrote it is gone. Nothing retries a
 `failed` or `unknown` apply automatically. The operator inspects it, and the plugin may
-raise a fresh request. `orbit.decision` action `show`, `open_decisions` and the dashboard show
-the apply state beside the answer. The submit response returns it, so the transport's
-confirmation or refusal mail states what actually happened, not only that the answer
-was recorded.
+raise a fresh request. `orbit.decision` action `show`, `open_decisions` and the dashboard
+render `apply_state` (with `apply_code` and `apply_summary`) beside the answer. The
+submit response returns it, so `decision-mail`'s confirmation or refusal mail states what
+actually happened, not only that the answer was recorded.
+
+**As implemented.** No backend's own timeout is visible to core, so the `pending`
+block records the plugin call ceiling (`PLUGIN_TIMEOUT_CEILING_MS`, 300 s) as
+`timeout_ms`, plus the writer's process id as `writer_pid`. A pending apply whose writer
+process is gone reads `unknown` only on the host that wrote it. A plugin call that times
+out records a `decision_applied` with outcome `unknown`, so the answer response and every
+later read, in any process, report `unknown` at once. Exec and MCP
+backends report a timeout as a typed timeout error, so core can tell it from a failure.
+The apply call's audit row, and the rows of the callbacks it makes, store the `decision`
+provenance in a new `audit_events.decision_json` column (store migration v98). The
+answered request's JSON adds top-level `apply_state`, `apply_code` and `apply_summary`
+beside the `apply` block in its resolution. The dashboard authorizes a `plugin_request`
+answer with the same operator-only operation as a plugin page action (`plugin.page_action`).
 
 ### 12.5 Operator consent: the apply-tool allowlist
 
 A human answer is consent to one effect. It is not consent for a plugin to run tools at
-operator ceiling whenever its own request is answered. That consent is the operator's.
-It is given once per tool from the interactive CLI, and refused from agent envelopes
-and plugin callbacks, like channel registration and `assist enable`:
+operator ceiling whenever its own request is answered. That consent is the operator's. It
+is given once per tool from the interactive CLI, and refused from agent envelopes and
+plugin callbacks, like channel registration:
 
 ```
-orbit decision apply-tool allow scribe.proposal-settle
-orbit decision apply-tool revoke scribe.proposal-settle
+orbit decision apply-tool allow <ns>.<verb>
+orbit decision apply-tool revoke <ns>.<verb>
 orbit decision apply-tool list
 ```
 
 Each entry records the tool, the manifest digest at allow time and the operator, in
 `<global_root>/state/decision-channels/apply-tools.json`, beside the channel store and
-masked the same way. A plugin upgrade that changes the digest suspends the entry until
-it is allowed again, mirroring how a grant change suspends a precedent enablement.
-Revoking an entry is immediate: open requests naming that tool stay open, and answering
-them is refused `plugin_unavailable` until the tool is re-allowed or the requests
-expire. The allowlist is a host-local store, not a manifest field, so the plugin
-protocol (`host_api`) does not change.
+masked the same way. A plugin upgrade that changes the digest suspends the entry until it
+is allowed again. Revoking an entry is immediate: open requests naming that tool stay
+open, and answering them is refused `plugin_unavailable` until the tool is re-allowed or
+the requests expire. The allowlist is a host-local store, not a manifest field, so the
+plugin protocol (`host_api`) does not change.
 
-### 12.6 Auto-answer policy: never by precedent or model
+**Distribution presets.** Just as [workspace presets](../distributions/2_design.md#workspace-presets)
+refuse plugin permissions and plugin enablement, a preset MUST NOT declare or grant
+`apply-tool` allowlist entries. A distribution's installer asks the operator to run
+`orbit decision apply-tool allow <ns>.<verb>` explicitly alongside `orbit plugin enable`.
 
-A `plugin_request` is answered only by a human. This is structural, not a default the
-operator can switch on in v1:
+**As implemented ([ORB-29938], slice 2).** `allow` refuses a tool that no installed
+plugin declares in the §12.3 apply shape. At raise, a tool absent from the allowlist
+(including when `apply-tools.json` does not exist yet) is refused `caller_not_allowed`,
+per §12.9's "not allowlisted" row. An entry whose recorded digest differs from the
+installed manifest's is refused `plugin_unavailable`, the revoked-or-suspended code. A
+preset is refused when any key at any depth names `apply_tool` or `apply-tool`, in
+singular or plural.
 
-- `DecisionRequest::new` fixes every answer of a `plugin_request` at `authority` tier,
-  whatever the plugin declared, as it does for `resident_authority` and `script_grant`.
-  The model applies only `routine` and `reversible` requests
-  (`apply_model_decision_answer`, `decision/model.rs`), and its self-answer step routes
-  any other tier `excluded_tier`.
-- Curated-rule auto-answer runs only for `agent_request` (`decision/precedent.rs`).
-  `plugin_request` joins the gates the corpus never appends
-  (`decision_corpus_append`, `application/agent_corpus.rs`), so no answered plugin
-  request becomes precedent that automation could answer from.
-- `answer_decision_request_as_human` already refuses `model`, `precedent` and every
-  automation label. A channel submission writes as the registered human only after
-  §3.3 and §4.
+### 12.6 Auto-answer policy: human-only (`authority` tier)
 
-**Why.** For scribe, the request *is* agent memory. scribe records Daniel's decisions,
-directions and preferences, and every agent reads them back through `scribe.ask`. A
-settled proposal changes what those agents are told Daniel decided. scribe's own rules
-are that records change only on Daniel's explicit instruction: entries are "only
-explicitly added on the instruction of the user", with no auto-backfill (scribe
-`1_overview.md` §1, Daniel's directions of 2026-11-02). Its design also says "Agents
-cannot settle proposals: settling is a `#scribe` instruction, which only a user-typed
-turn carries". An agent, or a model trained on Daniel's past settlements, that
-approved a proposal would curate its own memory. [ORB-10736] retired native learnings
-to prevent exactly that. This design keeps scribe's rule. The apply tool must be
-`mcp_scope: none` (§12.3 step 2), only core calls it, and core calls it only after a
-human answer. Measured precedent accuracy does not change this, because a model
-predicting what Daniel would settle is the same self-approval loop with one more step.
-A future plugin whose requests are not memory and want a lower tier needs its own
-design and its own operator enablement. A plugin's declared tier is a claim by the
-raiser, the weakness the precedent spec already names for agent-declared tiers.
+A `plugin_request` is answered only by a human. This is structural, not a configurable
+default in v1
+([4_decisions.md](./4_decisions.md#plugin-raised-requests-are-human-only-by-construction)):
+
+- `DecisionRequest::new` fixes every answer of `DecisionGate::PluginRequest` at
+  `authority` tier, whatever the plugin declared, alongside `resident_authority` and
+  `script_grant`.
+- Curated-rule precedent auto-answer (`auto_answer_from_precedent`,
+  `crates/orbit-core/src/application/task/decision/precedent.rs`) runs only for
+  `agent_request`, and `consolidate_decision_precedent` never turns `plugin_request`
+  answers into precedent rules.
+- `answer_decision_request_as_human` already refuses `precedent` and every automation
+  actor. A channel submission writes as the registered human only after §3.3 and §4.
+
+**Why.** Core does not interpret what a plugin's apply tool mutates, and a plugin's
+declared risk tier is self-reported by the raiser. Allowing automation or precedent rules
+to self-answer arbitrary operator-ceiling plugin effects creates a self-approval loop
+(especially for distributions touching external systems, published artifacts, or standing
+automation). Lowering a specific future gate out of human-only requires its own design
+and explicit operator opt-in.
+
+Dream PRs that edit skills (`crates/orbit-core/assets/skills/`) or runbooks
+(`docs/runbooks/`) continue to use `review_approval`, which is already `irreversible` and
+human-only; they need no `plugin_request`.
 
 ### 12.7 Cross-host apply: the request lives where the effect lives
 
 Decision requests are task history, so they live on the host that owns the task's
-workspace. Answering is a coordination write. In a replica checkout,
-`coordination_task_write_refusal` (`orbit-runtime/src/orbit_runtime/identity.rs`)
-refuses it, and a claimed worker is refused the same way. The apply tool must run where
-the plugin and its data are.
+workspace. Answering is a coordination write, which replicas and claimed workers refuse.
+A replica refuses every answer with `host_not_owner`, for any gate and any request id,
+known or unknown, because it cannot read the authoritative request to tell them apart.
+A claimed worker first looks up the request through its owner route, and refuses with
+`host_not_owner` only when that lookup identifies a plugin request. When the lookup fails
+or finds no plugin request (an unknown id included), it refuses with the ordinary write
+refusal (`PolicyDenied`) instead. So a plugin request whose lookup fails gets
+`PolicyDenied`, not `host_not_owner`. Every other answer on a claimed worker gets
+`PolicyDenied` too. Neither refusal applies an effect. The apply tool must run where the
+plugin and its workspace data live.
 
-**Rule: a plugin request is raised only on a task its plugin can apply on the same
-host, and core never forwards an apply to another host**
+**Rule: a plugin request is raised only on a task its plugin can apply on the same host,
+and core never forwards an apply to another host**
 ([4_decisions.md](./4_decisions.md#a-decision-effect-runs-on-the-host-that-owns-its-request)).
 Enforcement:
 
 - *Raise* (§12.3 step 5): the task, named or holder, is owned by this host, and the
-  plugin is installed and enabled here for that workspace. Otherwise the raise is
-  refused `host_not_owner` or `plugin_unavailable` and nothing is written.
-- *Answer* (§12.4 phase 1): an answer arriving through a runtime that does not own the
-  task is refused `host_not_owner`. That is today's `CapabilityRefused`, given the
-  named decision code so clients can match it. A plugin that has since become
-  unavailable on the owner host refuses `plugin_unavailable`. Neither writes anything,
-  and the request stays open.
+  plugin is installed and enabled here for that workspace. Otherwise the raise is refused
+  `host_not_owner` or `plugin_unavailable` and nothing is written.
+- *Answer* (§12.4 phase 1): an answer to a plugin request arriving through a runtime that
+  does not own the task is refused `host_not_owner`. A replica refuses every answer that
+  way. A claimed worker does so only when its owner lookup identifies the request as a
+  plugin request (§12.9). A plugin that has since become unavailable on the owner host
+  refuses `plugin_unavailable`. Neither writes anything, and the request stays open.
 
-**Applied to scribe.** scribe's store is per host: one `~/.scribe` serves every
-workspace on its host, and "sessions on the Mac and on dk-server-1 write separate
-`~/.scribe` stores" (scribe `2_design.md` §3, §9). Daniel's Claude Code sessions run on
-the Mac, so the proposals that matter are in the Mac's store. ws_scribe, the workspace
-of scribe's own code, is owned by dk-server-2. The Mac's `orbit workspace list` shows
-no ws_scribe (2026-11-07), while it lists Mac-owned workspaces such as
-`ws_office-constellation` and `ws_nebula`.
+**Fit with distributions.** A distribution's workspace, installed plugins, secrets,
+`apply-tools.json` consent and optional `decision-mail` channel all live on that
+workspace's owner host. Raise, `orbit attention` (including cross-host federated reads),
+dashboard answer, email reply and apply therefore happen on one host with no cross-host
+forwarding required.
 
-So the request must be raised on the Mac, in a workspace the Mac owns, by a
-`scribe-consistency` routine enabled in that workspace on the Mac. scribe already
-enables its session-pass routine "in one workspace", so this is a choice of workspace,
-not new machinery. The scan reads the Mac's store, raises into the Mac workspace's holder
-task, and `scribe.proposal-settle` writes the same store, all on one host. Enabling
-the routine in ws_scribe on dk-server-2 would be wrong twice over: it would scan
-dk-server-2's store, not Daniel's Mac sessions, and nothing raised there could be
-applied on the Mac.
+### 12.8 `orbit attention` integration
 
-Bounded, not solved:
+`orbit attention` already derives `decision_open` from `decision_requests_from_history`
+(`crates/orbit-core/src/app/attention/source/read.rs`), so `plugin_request` gives
+distributions and Orbit-plane plugins unified operator attention without adding external
+plugin subprocess calls to `orbit attention`'s recompute loop:
 
-- **Email.** The registered email channel and `decision-mail` live on dk-server-2 (§1
-  decision 4), and a channel registration is host config. A request on the Mac is
-  answerable from the Mac's dashboard, `orbit decision answer`, and scribe's own
-  `#scribe approve` in any Mac session. It reaches email only if the Mac registers its
-  own channel with its own `decision-mail` install. Relaying submissions between hosts
-  is out of scope, because it would move the delegated-human authority across a host
-  boundary that §3.2 keeps local.
-- **Other hosts' stores.** A scribe store on dk-server-1 or dk-server-2 gets its own
-  requests only if the routine is enabled in a workspace that host owns. One store per
-  host is scribe's limit, and this design adds no sync.
-
-### 12.8 Dream PRs need only `review_approval`
-
-Dream changes to skills (`crates/orbit-core/assets/skills/`) and runbooks
-(`docs/runbooks/`) are code-reviewed repository changes. A dream-minted task opens a
-PR and reaches `review`. It then needs a human approval through the existing
-`review_approval` gate (digest raise, dashboard or CLI approve). No new kind is needed,
-and a `plugin_request` would be wrong, because no plugin owns a repository change:
-
-- `review_approval` is fixed `irreversible` tier (`DecisionRequest::new`), so the model
-  never answers it. Curated rules answer only `agent_request`. The human therefore
-  approves agent-proposed skill text by construction, the same self-approval guarantee
-  §12.6 gives scribe's records.
-- Landing is not authorized by a task approval or a PR request (the Orbit agent guide's
-  rule). Completion authority is granted per invocation by an operator, never by
-  workspace configuration (`COMPLETION_IS_NEVER_WORKSPACE_RESOLVED`,
-  `adapter/engine_host/actions/dispatch.rs`).
-
-The one gap belongs to the dreaming design, not to the channel. A drain started with
-`--approve-proposed` approves qualifying proposed tasks into `backlog`, which admits
-execution, not landing. If Daniel wants to see a dream's proposed skill edits before
-any run, the dream auto-task's template must tag minted tasks `no-auto-approve`, which
-drain promotion already honours (`task/pilot/promotion.rs`).
+- **Task form (`task_id` present):** if the task already has a subject attention item
+  (`review_waiting`, `blocked`, `pilot_hold`), `orbit attention`'s fold pass folds the
+  open `plugin_request` into that subject item (carrying `refs.decision_id`, `expires_at`
+  and the plugin's answers in `next`). If several plugin subjects are open, each must
+  remain individually visible and answerable: fold at most one into the subject item and
+  surface the others as separate `decision_open` items. When the task has no other
+  subject item, each request surfaces as `decision_open`.
+- **Holder form (`task_id` omitted):** each open request on the `someday` holder task
+  surfaces as one `decision_open` item carrying `refs.decision_id`, `detail.plugin`,
+  `detail.subject` and `detail.apply_tool`, with `next` pointing to `orbit decision
+  answer`.
+- **Severity:** a `plugin_request` surfaced as `decision_open` starts at `low`, so bulk
+  holder-task questions from one distribution do not crowd out `high`-severity `blocked`
+  or `pilot_hold` items in federated fleet reads. The fixed `authority` tier (§12.6) does
+  not raise it, because every plugin request carries that tier and it distinguishes
+  nothing. Precedence: base `low`, then the fixed age thresholds (one level at 24 and 72
+  hours), then one level when `expires_at` is within 6 hours, capped at `high`. The
+  owning rule is the `decision_open` row and the `plugin_request` precedence note in
+  [attention-item](../operator-attention/specs/attention-item.md#severity). Ordinary
+  `authority` requests of other gates stay `high` from age zero. A request folded into a
+  subject item leaves that item's severity unchanged.
+- **Read-only plugin attention kinds remain deferred:** [operator-attention 3_vision.md](../operator-attention/3_vision.md)
+  Q5 (`plugin:<ns>/<kind>`) is separate and not needed here. Any plugin condition that
+  waits on a human answer rides `plugin_request` → `decision_open` with zero per-poll
+  plugin execution cost.
 
 ### 12.9 Refusals
 
-All are `DecisionRefusalCode`s (`orbit-common/src/error/kinds.rs`) exposed as `code` on
-the CLI and MCP (§5). The new codes are `plugin_unavailable` and `host_not_owner`. An
-apply failure is an outcome, not a refusal.
+All are `DecisionRefusalCode`s (`crates/orbit-common/src/error/kinds.rs`) exposed as
+`code` on the CLI and MCP (§5). The new codes are `plugin_unavailable` and
+`host_not_owner`. An apply failure is an outcome, not a refusal.
 
 | Case | When | Code / outcome | Written | Request after |
 |---|---|---|---|---|
-| Stale revision | The plugin's object changed after raise (scribe: the proposal was settled by `#scribe`, or an entry stopped being active) | Plugin's own code (`proposal_settled`, `entry_not_active`), outcome `failed` | `decision_answered` + `decision_applied` | Answered, apply `failed`; the plugin re-raises if its object is still open |
+| Stale revision | The plugin's object changed after raise (for example, settled out-of-band via the distribution UI or CLI, or artifact digest moved) | Plugin's own code, outcome `failed` | `decision_answered` + `decision_applied` | Answered, apply `failed`; the plugin re-raises if its object is still open |
 | Stale task | Holder or named task closed, a newer revision for the subject was raised, the plugin withdrew it, or the manifest digest changed | `request_superseded` | Nothing (token rules as §5) | Superseded |
 | Plugin disabled | Plugin removed, disabled on the host or in the workspace, or apply tool revoked or suspended (§12.5) | `plugin_unavailable` | Nothing; token not consumed | Open until expiry |
-| Apply failure | The tool errors, times out, or its outcome is unknown | outcome `failed` / `unknown` | `decision_answered` + `decision_applied` (or none for `unknown`) | Answered; never retried; operator inspects |
-| Host mismatch | Raise or answer on a runtime that does not own the task, or a claimed worker | `host_not_owner` | Nothing | Unchanged |
-| Not a plugin's tool | `apply.tool` outside the caller's namespace, agent-callable, read-only, or not allowlisted | `caller_not_allowed` / `answer_not_applicable` at raise | Nothing | Not raised |
-| Agent or automation answer | Any non-human answerer, including `model` and `precedent` | `caller_not_allowed` | Nothing | Open |
+| Apply failure | The tool errors, times out, or its outcome is unknown | outcome `failed` / `unknown` | `decision_answered` + `decision_applied` (a timeout records outcome `unknown`) | Answered; never retried; operator inspects |
+| Host mismatch | Raise on a runtime that does not own the task, or a claimed worker. Answer on a replica, for any gate and any id. Answer on a claimed worker whose owner lookup identifies a plugin request | `host_not_owner` | Nothing | Unchanged |
+| Claimed-worker lookup not a plugin | Answer on a claimed worker when the owner lookup finds no plugin request: another gate, an unknown id, or a lookup that fails | `PolicyDenied` (the ordinary write refusal) | Nothing | Unchanged |
+| Not a plugin's tool | `apply.tool` outside the caller's namespace, `agent_callable: true`, read-only, `mcp_scope != none`, or not allowlisted | `caller_not_allowed` / `answer_not_applicable` at raise | Nothing | Not raised |
+| Agent or automation answer | Any non-human answerer, including `precedent` | `caller_not_allowed` | Nothing | Open |
 
-### 12.10 Contract scribe would adopt
+### 12.10 Distribution and plugin adoption contract
 
-This section names the contract only. scribe designs its own changes in its own
-repository.
+Any distribution component or Orbit-plane plugin adopting `plugin_request` follows five
+rules (all within `host_api: 1`, with no core knowledge of the plugin's schema):
 
-- **A new apply tool, `scribe.proposal-settle`.** It is `mutating`, `mcp_scope: none`
-  and not agent-callable. Its input is `{proposal: "p-<n>"}` plus the reserved
-  `decision` key. `decision.answer` is `approve` or `reject`, and it calls the same
-  locked `Store::settle` the `#scribe approve|reject` hook path calls.
-- **Revision.** scribe sets `revision` to a digest over the proposal's `id`, `kind`,
-  `older`, `newer` and `state`, plus the `status` and content digest of both entries.
-  The tool recomputes it under the store lock and refuses before writing when it
-  differs.
-- **The two settling paths race safely.** A `#scribe approve p-4` typed in a session
-  and a dashboard or email answer both end in `Store::settle`, and the first one wins.
-  The second is refused, by the revision check or by `Store::settle`'s own
-  `proposal_settled` / `entry_not_active`. After a hook-path settle, scribe calls
-  `orbit.decision.plugin_raise {subject, withdraw: true}`, best effort, so the request
-  does not linger.
-- **Provenance.** `settled_by` today is the typed turn's `cite`. For a decision answer,
-  scribe records the `decision` provenance `{request_id, answered_by, via}` in its
-  place. The audit line names the request, so `ask` can say who settled it and where.
-- **Raising.** `scribe.consistency-scan` calls `orbit.decision.plugin_raise` (holder
-  form, `subject` = proposal id) for each proposal it opens. scribe adds
-  `orbit.decision.plugin_raise` to the manifest's `permissions.orbit_tools`, and the
-  operator allows `scribe.proposal-settle` once (§12.5). The `SessionStart` count and
-  `scribe proposal list` stay. The dashboard, digest and email become further places to
-  see and settle the same proposals.
+1. **Apply tool shape.** Declare the apply tool in `plugin.yaml` as
+   `execution_kind: mutating`, `agent_callable: false`, `mcp_scope: none`. Accept the
+   pinned input plus the reserved `decision` object (`request_id`, `answer`, `revision`,
+   `answered_by`, `via`, optional `note`).
+2. **Raise permission.** Add `orbit.decision.plugin_raise` to `permissions.orbit_tools`
+   in `plugin.yaml`, and document `orbit decision apply-tool allow <ns>.<verb>` in the
+   distribution's install consent flow (§12.5).
+3. **Deterministic revision check.** Compute `revision` as a digest over the exact
+   object state the decision commits to. Recompute it under the plugin's own write lock
+   when the apply tool runs and refuse before writing if it changed.
+4. **Out-of-band settlement races safely.** When the object is settled through the
+   plugin's own CLI or UI instead of Orbit, call
+   `orbit.decision.plugin_raise` with the original target and subject (best effort):
+   `{task_id, subject, withdraw: true}` for a task-form raise, or
+   `{subject, withdraw: true}` with `task_id` omitted for a holder-form raise. This
+   retires only that request, and notification releases only that request's member
+   (§7.1). The revision check guarantees the first writer wins even if withdraw
+   is missed.
+5. **Provenance.** Record `decision.{request_id, answered_by, via}` in the plugin's own
+   audit/evidence record so the effect traces back to the Orbit decision entry.
 
-**orbit-office, later.** Office proposals are already Orbit tasks in `proposed`, accepted
-by `office.proposal-accept {id, sha256}` (`mutating`, `mcp_scope: none`). Office could
-adopt the same contract on its proposal tasks (task form, `revision` =
-`payload_sha256`). It is not designed further here. One trap applies to any consumer
-whose object is a `proposed` task. Without the digest exclusion in §12.3, the digest
-would offer a generic `proposed_approval` whose `approve` moves the task toward
-`backlog` instead of running the plugin's accept.
+**First Orbit-plane example (`orbit-research`).** A delivered research investigation
+publishes a result README tied to an Orbit task and waits for `research.accept` to persist
+`research-acceptance.json`. Today that wait is visible only in a dashboard panel
+(`awaiting-acceptance`). For this task-form example, publication occurs while the
+investigation task remains open in `review`; before it closes, `orbit-research` raises
+`plugin_request` on that task (`subject: R-<n>`, `revision`: README blob SHA + run id,
+answers `accept` / `reject`). An internal `research.accept-apply` (`mcp_scope: none`,
+`agent_callable: false`) applies an answer. Core retires any already-open generic
+`review_approval` and suppresses another while the plugin request is open (§12.3); the
+request appears in `orbit attention` (§12.8), and an answer from the dashboard, CLI or
+`decision-mail` runs the apply tool on the workspace owner host. Closing the task
+supersedes an unanswered request. If the task closes before acceptance, whether
+publication closes it or another path does, the request is superseded and the plugin
+must raise in holder form after closure, omitting `task_id`; it cannot raise on the
+closed investigation task.
 
 ### 12.11 Implementation slices
 
-Ordered. Each is shippable alone and inert until a plugin raises a request.
+Slices 1–3 are implemented: plugins can raise and surface requests, operators can
+allowlist apply tools, and a human answer runs the apply tool once. Remaining work is
+request-identity notification, `decision-mail` support and first downstream adoption
+(slices 4–6).
 
-1. **Record, binding and raise.** `orbit-types`: `DecisionGate::PluginRequest`,
-   `DecisionBinding::PluginObject`, `PluginApply`, the `authority` tier arm.
-   `orbit-common`: the governed row and the `plugin_request` spec. `orbit-tools`: the
-   spawning caller's label in the callback session record. `orbit-core`: the
-   `orbit.decision.plugin_raise` handler (§12.3 checks, holder task, bounds,
-   supersession, withdraw), the digest and drain exclusion, and listing and show of the
-   new fields. Acceptance: a fixture plugin raises one request into its holder; an
-   agent session, another plugin's namespace and an agent-callable tool are refused; a
-   re-raise dedupes or supersedes by revision; withdraw supersedes.
-2. **Apply-tool allowlist.** `orbit-core` and the CLI: the host-only store and
-   `orbit decision apply-tool allow|revoke|list`, with the sandbox mask beside the
-   channel store and digest suspension. Depends on: 1.
-3. **Two-phase apply.** `orbit-core`: the `plugin_request` arm of
-   `apply_decision_answer`, `decision_applied`, the derived apply state, the operator
-   ceiling session with `decision` provenance, the corpus exclusion, and the new
-   refusal codes. Depends on: 1, 2. Acceptance: dashboard and CLI answers run the tool
-   once with the reserved key; a plugin refusal and a timeout record `failed` and
-   `unknown`; a revoked tool refuses `plugin_unavailable` and writes nothing; the model
-   apply step refuses the gate.
-4. **Channel and mail.** `orbit.decision.submit` returns the apply outcome, and
-   `decision-mail` renders plugin requests (summary and answers only) and reports the
-   outcome in confirmation and refusal mail. Depends on: 3.
-5. **scribe adoption** (scribe repository, §12.10). `scribe.proposal-settle`, raising
-   and withdrawing from the consistency scan, decision provenance on `settled_by`, and
-   the `scribe-consistency` routine enabled in a Mac-owned workspace on the Mac
-   (§12.7). Depends on: 3. Office adoption, if wanted, follows on its own design.
+1. **Implemented — record, binding, raise and attention folding.** `orbit-types`:
+   `DecisionGate::PluginRequest`, `DecisionBinding::PluginObject`, `PluginApply`, the
+   `authority` tier arm. `orbit-common`: the governed row and `plugin_request` operation
+   spec. `orbit-tools`: stamp the spawning caller's writer label into the callback
+   session record. `orbit-core`: `orbit.decision.plugin_raise` (§12.3 checks, holder
+   task, bounds, supersession, withdraw), digest and `--approve-proposed` drain
+   exclusion, `orbit attention` folding and the `plugin_request` severity rule for
+   unfolded items (§12.8), and listing/show of the new fields. Acceptance: a
+   fixture plugin raises in both task form and holder form; an agent session, another
+   plugin's namespace, an `agent_callable: true` or `mcp_scope != none` tool are refused;
+   re-raise dedupes or supersedes by revision; withdrawal targets the original form;
+   an existing generic approval is superseded and its answer refused, while distinct
+   plugin subjects stay open and answerable; the digest and pilot-warning triage raise no
+   generic approval while one is open; digest and answer races honor the task lock; `orbit attention` folds task-form items and surfaces remaining requests and
+   holder-form items with these observable severities (fixture clock at the request's
+   `raised_at` plus the age shown; the folded subject item's severity is unchanged):
+   fresh with distant expiry `low`; age 24 hours `medium`; age 72 hours `high`; fresh with
+   `expires_at` within 6 hours `medium`; age 24 hours with expiry within 6 hours `high`; and, as the
+   contrast, a fresh `resident_authority` request with distant expiry `high`. Extend the existing decision-channel and raise
+   fixtures to cover these cases and the post-closure holder lifecycle.
+2. **Implemented — apply-tool allowlist.** `orbit-core` and `orbit-cli`: the host-local store
+   (`apply-tools.json`), `orbit decision apply-tool allow|revoke|list`, sandbox mask
+   beside the channel store, manifest-digest suspension on upgrade, and verification that
+   workspace presets reject any apply-tool consent keys (§12.5). Depends on: 1.
+3. **Implemented — two-phase apply and dashboard authorization.** `orbit-core`: the `plugin_request`
+   arm of `apply_decision_answer`, `decision_applied`, derived apply state, operator
+   ceiling callback session with `decision` provenance, precedent exclusion, and
+   `plugin_unavailable` / `host_not_owner` refusal codes. `orbit-web`: add the
+   `DecisionGate::PluginRequest` operator-session authorization arm in
+   `crates/orbit-web/src/api/decisions.rs` and render `apply_state` / `apply_code` /
+   `apply_summary` on the dashboard (§12.4). Depends on: 1, 2. Acceptance: CLI and
+   dashboard answers run the apply tool once with the reserved `decision` key; a non-
+   operator dashboard session is refused; plugin refusal and timeout record `failed` and
+   `unknown`; a revoked or digest-suspended tool refuses `plugin_unavailable` and writes
+   nothing; precedent and automation actors are refused.
+4. **Remaining — notification identity.** Owner: `orbit-core`, preparing `DecisionRequested`
+   member state before the fold. The fold in `orbit-automation` stays one entry
+   per key. Emission follows §7.1: the member key and the fingerprint are the
+   request id, `task_ids` is the single task, and evidence keeps `task_id`,
+   `request_id`, `gate` and `binding`. `observable` for this kind reports a key
+   only while the channel is enabled and that request id still reads `open`.
+   Observation covers `blocked`, `backlog`, `proposed` and `review` for every
+   open request, plus a `someday` holder tagged `plugin-request:<ns>`, plus any
+   other open task that has an open `plugin_request`. Non-plugin requests
+   outside those four statuses stay unobserved. A legacy task-id pending or
+   assessed record is migrated by state as §7.1 describes, then removed.
+   Depends on: 1.
+   Acceptance: one deterministic fixture in
+   `crates/orbit-core/tests/runtime/decision_requested.rs`, on one holder and
+   two open subjects, using the routine's debounce clock and store transitions
+   rather than a wall-clock race. After one pass both request ids are pending,
+   neither key is the holder id, and each member's `task_ids` is the holder.
+   Assessing only the first leaves it assessed at its fingerprint and leaves
+   the second pending, with no second attempt for the first. Superseding or
+   withdrawing only the second releases the second without assessing it, and
+   does not re-queue the first. A new revision of the second becomes pending
+   once under the new request id. A deduped re-raise of the still-open first
+   does not enter pending. Add deterministic upgrade fixtures seeded separately
+   with a legacy task-id pending member and a legacy task-id assessment, each
+   matching an open request id. With a fixed routine clock, the pending case
+   rekeys to pending under the request id, keeps its debounce timestamps,
+   remains eligible, and fires only when due; it is not assessed by migration.
+   The assessed case rekeys the assessment under the request id and starts no
+   duplicate attempt. Both cases remove the task-id entry. A stale task-id
+   record with no matching open request suppresses no new member. The existing
+   single-request cases still hold, with the member key equal to the request
+   id: fire once, no refire at the same fingerprint, release on answer, and
+   release on supersession both before fire and while active.
+5. **Remaining — channel and mail (`orbit-decision-mail`).** `orbit.decision.submit` returns the
+   derived apply outcome, and `orbit-decision-mail` renders `plugin_request` items
+   (summary and answers, both single and digest) and reports the actual apply outcome in
+   confirmation and refusal mail (never saying "done" on `failed` or `unknown`). Depends
+   on: 3, 4. Distinct subjects are already distinct members before mail renders them.
+6. **Remaining — first distribution / plugin adoption (downstream repo, e.g. `orbit-research`).**
+   Adopt §12.10 in an Orbit-plane plugin (`mcp_scope: none` apply tool, revision check,
+   raise/withdraw, provenance) as end-to-end proof outside core. Depends on: 3.
 
 ### 12.12 Compatibility
 
+- **Decision member keys.** `DecisionRequested` members persisted before §7.1
+  are keyed by task id. §12.11 slice 4 preserves the state when rekeying a
+  matching legacy record: pending stays pending with its debounce timestamps,
+  so an unsent request remains eligible; an assessment whose resulting
+  fingerprint matches an open request id moves to that request id and still
+  suppresses a duplicate. Both remove the task-id entry. A record matching no
+  open request suppresses nothing, and a sibling that was never that
+  fingerprint notifies once. Until a host runs that slice, two open subjects
+  on one task still collapse to one member. The slice's release note says so.
 - **Persisted enums.** `DecisionGate::PluginRequest` and
   `DecisionBinding::PluginObject` are new variants of closed, persisted serde enums, so
   they follow retain-don't-remove from their first release, like `ExecutionFailed` in
@@ -1273,12 +1686,20 @@ Ordered. Each is shippable alone and inert until a plugin raises a request.
   then invisible to that binary and cannot be answered there. That fails closed, but it
   is silent, so the release notes for slice 1 must say that mixed-version hosts do not
   list plugin requests.
+- **Persisted apply outcome.** `DecisionApplyOutcome::Unknown`, written as
+  `outcome: "unknown"` in a `decision_applied` entry, is a new variant of the closed,
+  persisted `DecisionApplyOutcome` enum. It follows retain-don't-remove: the variant is
+  kept and never removed. A binary older than it cannot parse that entry. The reader
+  takes `decision_applied` with `from_str(...).ok()`, so it skips the entry silently, and
+  the request's apply block reads `pending` until the tool's timeout and
+  `DECISION_APPLY_UNKNOWN_GRACE_SECS` have passed. Nothing else breaks.
 - **History events.** `decision_applied` and the `apply` block on `decision_answered`
   are additive. Old readers ignore an unknown event, and `DecisionResolution` gains an
   optional field (`#[serde(default)]`).
 - **`DecisionRequestState`** gains no variant. The apply state is a separate derived
   field, so existing consumers of `state` keep their four values.
-- **Holder tasks** are ordinary `someday` tasks with a new tag. No task schema changes.
+- **Holder tasks** are ordinary `someday` tasks with a new tag (`plugin-request:<ns>`).
+  No task schema changes.
 - **Refusal codes.** `plugin_unavailable` and `host_not_owner` are new codes on an
   existing contract. A client that matches codes treats an unknown one as a refusal.
 - **Surfaces.** New tool, new CLI verbs and new optional output fields only; existing
@@ -1293,33 +1714,191 @@ Ordered. Each is shippable alone and inert until a plugin raises a request.
 ### 12.13 Concerns & honest limitations
 
 - **Core trusts the plugin's report of what it did.** `applied` means the tool returned
-  success. A buggy or lying plugin could claim success without effect, or act beyond
-  its answer within its grant. The containment is the same as §9's: an
-  operator-installed, grant-bound plugin, an operator-allowed tool, pinned input, and
-  a full audit trail.
-- **Operator ceiling is broad.** The apply runs at the authority an operator CLI run
-  has, bounded only by the plugin's grant. For scribe that grant is narrow (its store,
-  two read-only Orbit callbacks and the new raise). A per-tool constraint profile,
-  reusing application-approvals' constrained scopes, is deferred until a consumer with
-  wide callbacks adopts this gate.
+  success. A buggy or lying plugin could claim success without effect, or act beyond its
+  answer within its grant. The containment is the same as §9's: an operator-installed,
+  grant-bound plugin, an operator-allowed tool, pinned input, and a full audit trail.
+- **Operator ceiling is broad.** The apply runs at the authority an operator CLI run has,
+  bounded only by the plugin's grant (`permissions.orbit_tools` ∩ grant). A per-tool
+  constraint profile, reusing application-approvals' constrained scopes, is deferred
+  until a distribution with wide callbacks needs narrower per-tool ceilings.
 - **The answer is final before the effect.** Recording the human's answer first is what
   makes a crashed apply visible (`unknown`) and not silently re-runnable. It also means
-  an answered request can carry a failed effect, which is the normal result when
-  `#scribe approve` won the race. Surfaces must show the apply state, and an email
-  confirmation must not say "done" for `failed`.
-- **Email reach is per host.** scribe requests on the Mac are not emailed until the Mac
-  has its own channel (§12.7). The in-session `#scribe approve` and the Mac dashboard
-  remain.
+  an answered request can carry a failed effect, which is the normal result when an
+  out-of-band CLI/UI settle won the race. Surfaces must show `apply_state`, and an email
+  confirmation must not say "done" for `failed` or `unknown`.
+- **Email reach is per owner host.** A request is emailed only when its workspace's owner
+  host has a registered channel and `decision-mail` install (§12.7). Federated
+  `orbit attention` and the dashboard remain available across hosts regardless.
 - **The plugin writes the question.** The summary and consequences the human reads are
-  the plugin's text. For scribe the reason is model text (Haiku, verbatim-checked
-  quotes only). The operator's allowlist is the consent that bounds which plugins may
-  ask at all.
+  supplied by the plugin. The operator's `apply-tool` allowlist is the consent that
+  bounds which plugins may ask at all.
+
+## 13. Standing notices: a message that owes no answer
+
+Status: slices 1 and 2 built ([ORB-29998], [ORB-29999]): the trigger, `notice_after`,
+and digest listing. The resident wording is built ([ORB-30000]). Transport is not built, so
+no channel sends a warn yet. The resident wording names the reads that are live today and
+marks automatic delivery as not yet live. The selection rule was approved with [ORB-29992].
+
+### 13.1 What is missing today
+
+The channel sends decision requests and the digest. A fleet notice of kind `warn` is an
+operator ask ([notice-delivery](../fleet-notices/specs/notice-delivery.md)). Today it is read
+on the dashboard, in `orbit attention`, and in the digest's `notices` list (§7, §13.2), which
+an operator reads with `orbit decision digest --channel <name>` while the channel is enabled.
+Those reads are pulls: none sends the notice, so it is read only when a person or a session
+opens one of them. On 2026-11-28 a resident posted eight `warn` notices. Four closed
+within 40 minutes, when their linked tasks finished. Four stood for 7.5 to 9.5 hours until
+an interactive session started and read attention. One of the four named an open decision
+request; three asked for an act that needed a right the resident lacked. No channel was
+registered on that host, so the decision request was not sent either.
+
+Condition triggers wait on the same piece: their `notify` action needs a message with no
+answer and a transport for it ([condition-triggers](../condition-triggers/2_design.md), use
+case C).
+
+### 13.2 Which notices
+
+The channel delivers a notice when all of these hold:
+
+- it is effective-open and its kind is `warn`;
+- its author class is not `operator`, since the channel's human is the operator and wrote
+  those;
+- it has been open for `notice_after` (default 60 minutes), counted from
+  `opened_at`. A re-post or a corroboration does not restart the count.
+
+The 60-minute `notice_after` default is elapsed wall-clock time, not a resident
+cycle. The dashboard's resident form currently prefills `heartbeat_minutes` with 60; that
+form default is separate from the `heartbeat_minutes` each saved mandate configures. The
+mandate's value makes it due for a heartbeat check after that interval. When heartbeat is
+the only due reason and the watched baseline is unchanged, the resident can record an
+unchanged checkpoint without starting a model cycle. The heartbeat is therefore not a
+maximum interval without a model cycle. `notice_after` stays independent of resident
+cadence: if it elapses between heartbeat checks, the notice can be delivered before the
+next check, without adding a resident cycle.
+
+`incident`, `maintenance` and `info` notices inform agents and ask nothing of the human, so
+they are not delivered. A resident's status line is an `info` notice and is never delivered.
+Only the owner of the notice's home workspace derives the set, as for the `notice_open`
+attention kind, and a `global` notice is one member whichever workspace reads it.
+
+The wait is what "standing" means. The effective-open read excludes a notice whose linked
+task is done when `close_on_linked_done` is true (the default for a linked task). When it is
+false, task completion alone does not close the notice, so it remains eligible by age until
+it is explicitly closed or expires. The linked-task rule is the notice store's effective
+state ([notice record](../fleet-notices/specs/notice-record.md#effective-state)).
+
+### 13.3 The trigger
+
+`StateTriggerKind` gains `NoticeStanding`. Each standing notice is one member.
+
+| | |
+|---|---|
+| Member key and fingerprint | the notice id |
+| Observation | the notice store's effective-open read, filtered as §13.2 says |
+| `task_ids` | the linked task, when the notice has one |
+| Evidence | `notice_id`, `revision`, home workspace, linked task and its status |
+| Settles | when the notice leaves open, or when its notification is assessed |
+
+The fingerprint leaves out the revision on purpose: a resident re-posts an open warn every
+cycle, and a member keyed by revision would mail the human once an hour. A notice is mailed
+once. The digest is what repeats it (§13.5).
+
+### 13.4 The message
+
+A plugin-seeded state routine on `NoticeStanding` runs the mail job, as §7's routine does for
+decision requests. Members that are ready in the same pass go in one message, at most ten,
+with a count of the rest.
+
+For each notice the message gives the title, the body as plain text cut to the 600 characters
+the agent brief uses, the author (class, crew, and the mandate's task for a resident), the
+linked task and its status, how long the notice has stood, the ids of any open decision
+requests on the linked task, and a dashboard link. It says that an agent wrote the text and
+Orbit has not verified it.
+
+- **No token.** The message can apply nothing. A choice the human must make is a decision
+  request with its own message (§6); the notice names it and does not replace it.
+- **A reply is not an answer.** The plugin files a reply to a notice message as it files
+  mail it does not understand (§8, mailbox hygiene) and sends no refusal.
+- **The plugin reads the notice with `orbit.notice.show`.** Its `orbit_tools` gain that one
+  read tool, and the upgrade asks the operator for the grant.
+
+### 13.5 Noise rules
+
+- **Once per notice.** The member settles on notify. Closing a notice sends nothing.
+- **Batching mode.** A standing notice is stopped work, like a blocked-task request (§8), so
+  `immediate` and `daily` both send it when it becomes standing. `off` sends none.
+- **Quiet hours** defer the send to the window's end. A notice that closes before the send is
+  dropped from the batch.
+- **The digest lists what still stands.** It gains a section of every open notice that §13.2
+  selects, mailed or not, with its age. With none open the section is left out.
+- **The bound is the poster's.** A mandate can hold ten open non-status notices
+  ([notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates)), so one
+  resident can put at most ten notices in front of the human between closes.
+
+### 13.6 Configuration
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[decision_channel] notice_after` | `"60m"` | Elapsed time from `opened_at` before an eligible `warn` notice produces a member; independent of resident cadence. `"off"` selects no members |
+
+With no channel registered nothing is sent, as for decision requests.
+
+### 13.7 Condition triggers' `notify`
+
+A fleet notice is already a durable message that owes no answer: it has a dedupe key, an
+expiry, a close, a dashboard view and an attention kind. `notify` therefore posts a `warn`
+notice and this route delivers it. Condition triggers need no second record and no second
+transport ([The channel's notice is the fleet notice](./4_decisions.md#the-channels-notice-is-the-fleet-notice)).
+That phase still owns two things this section does not settle: a system author for a notice
+no agent or operator posted ([notice-authority](../fleet-notices/specs/notice-authority.md)),
+and whether such a notice waits `notice_after` or is sent at once.
+
+### 13.8 Implementation slices
+
+1. **Core trigger — done** ([ORB-29998]). `NoticeStanding`, its observation over the
+   effective-open notice read, its settlement rule, and `[decision_channel] notice_after`.
+   A routine targets `job:notice_standing_pipeline`; that job is not shipped in this slice.
+2. **Digest — done** ([ORB-29999]). The digest query lists standing notices (`orbit.decision.digest`).
+3. **Transport — not built.** In `orbit-decision-mail`: the seeded routine, the notice message,
+   reply filing and the `orbit.notice.show` grant.
+4. **Resident wording — built ([ORB-30000]).** The resident cycle's prompt names the live reads of a
+   `warn` (the dashboard, `orbit attention` and the digest's `notices` list), says automatic delivery to
+   the human waits for slice 3 and then comes only after the notice has stood, and says that a choice
+   between options goes as a decision request, which
+   [notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates) already
+   requires.
+
+### 13.9 Concerns & honest limitations
+
+- **Delivery does not shorten a wait the human sleeps through.** The message is there when
+  they next read mail. What it removes is the need to open the dashboard or start a session
+  to learn that something stands.
+- **Most of what stood on 2026-11-28 needed a right, not a reader.** Three of the four
+  notices asked for an operator act. Widening what a resident may do removes more waiting
+  than this section does; the two are separate changes.
+- **The 60-minute default rests on one night.** Four of eight notices closed inside 40
+  minutes. Nobody has measured how often a notice clears between 40 and 60 minutes.
+- **Agent-written text reaches an inbox.** The message cannot apply anything, but it can
+  advise the human badly. The line that marks it unverified is the only guard.
+- **A decision request and a notice about one task are two messages.** The notice names the
+  request; nothing merges them.
+- **Email reach is per owner host,** as §12.13 says for requests. A notice whose home
+  workspace's owner has no channel is not sent.
+- **`NoticeStanding` is permanent.** `StateTriggerKind` is a closed, persisted enum (§7), so
+  the variant, its query and its settlement rule become core maintenance.
 
 ## Task References
 
-- [ORB-22824] — designs plugin-raised decision requests with an apply callback (§12).
-- [ORB-21795] — scribe S6: built the consistency routine and the `#scribe` settling verbs, the first consumer of §12.
-- [ORB-10736] — retired native learnings, so agents do not curate their own memory.
+- [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
+- [ORB-30030] — builds the `decision` kind of `orbit.search`.
+- [ORB-30021] — proposes the decision history view, its bounded listing and the `decision` search kind ([spec](./specs/decision-history.md)).
+- [ORB-30029] — builds the Knowledge › Decisions dashboard view.
+- [ORB-29998] — implements `NoticeStanding` and `[decision_channel] notice_after` (§13.2, §13.3, §13.8 slice 1).
+- [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).
+- [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.
+- [ORB-29938] — implements the apply-tool allowlist and its CLI (§12.5, slice 2).
+- [ORB-22824] — initially designed plugin-raised decision requests with an apply callback (§12).
 - [ORB-21835] — bounds decision-list scanning for the Tasks waiting count.
 - [ORB-21097] — implements category enablement, self-answer and the notification wait for precedent decisions.
 - [ORB-21092] — proposes model-answer provenance, the `model_answer_review` gate and veto.
@@ -1337,5 +1916,7 @@ Ordered. Each is shippable alone and inert until a plugin raises a request.
 - [ORB-18176] — lists and answers decision requests from CLI, MCP and the dashboard.
 - [ORB-18175] — records decision requests and raises them from holds.
 - [ORB-17979] — designed the email channel for human decisions on held Orbit work (this folder).
+- [ORB-22808] — removed decision assistance, and with it model-answered decisions, in a config-surface reduction.
+- [ORB-21242] — resident-orchestrator slice 1: implements the `resident_authority` decision gate.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

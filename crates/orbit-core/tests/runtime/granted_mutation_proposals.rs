@@ -7,9 +7,13 @@ use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, TaskAddParams,
     TaskUpdateParams,
 };
+use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{ForgePullRequest, MergedPullRequest, TaskPrForge};
-use orbit_core::{OrbitRuntime, TaskStatus};
-use orbit_engine::{RuntimeHost, TaskActivityUpdate, TaskAutomationUpdate};
+use orbit_engine::Dispatch;
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskActivityUpdate;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_types::task::TaskStatus;
 use orbit_types::task::{ExternalRef, MutationProposal, MutationReceipt, MutationReceiptState};
 use orbit_types::workflow::{REVIEW_MANIFEST_ARTIFACT, ReviewManifest, ReviewTiming};
 use serde_json::{Value, json};
@@ -265,8 +269,7 @@ fn failed_application_is_visible_case() {
 fn run_without_review_refuses_proposals_case() {
     let fixture = granted_fixture_with(ReviewTiming::None);
     put(&fixture, PROPOSAL, &describe("revised")).unwrap();
-    let error = fixture
-        .runtime
+    let error = orbit_core::test_support::EngineHost::new(&fixture.runtime)
         .run_deterministic(
             "review_gate_admit",
             &json!({}),
@@ -404,14 +407,14 @@ fn move_to_review(runtime: &OrbitRuntime, task_id: &str) {
 
 fn stop_fixture_run(fixture: &Fixture) {
     let run_id = fixture.input["job_run_id"].as_str().unwrap().to_string();
-    let _ = RuntimeHost::mark_job_run_running(
-        &fixture.runtime,
+    let _ = RunLifecycle::mark_job_run_running(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &run_id,
         chrono::Utc::now(),
         std::process::id(),
     );
-    let _ = RuntimeHost::finalize_job_run(
-        &fixture.runtime,
+    let _ = RunLifecycle::finalize_job_run(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &run_id,
         orbit_types::workflow::JobRunState::Success,
         chrono::Utc::now(),
@@ -452,7 +455,9 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
     );
     let human = runtime
         .clone()
-        .with_actor(orbit_core::ActorIdentity::human("human:operator"));
+        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+            "human:operator",
+        ));
     human
         .force_update_task_with_identity(
             &task_id,
@@ -469,8 +474,8 @@ fn approve_unapplied_proposal_blocks_and_force_completes_case() {
 
 fn automation_done_unapplied_proposal_blocks_case() {
     let (_root, runtime, task_id) = unapplied_review_task();
-    let error = RuntimeHost::apply_task_automation_update(
-        &runtime,
+    let error = RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&runtime),
         &task_id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Done),
@@ -532,7 +537,9 @@ fn final_recovery_refuses_already_done_unapplied_proposal_case() {
     let (root, runtime, task_id) = unapplied_review_task();
     let human = runtime
         .clone()
-        .with_actor(orbit_core::ActorIdentity::human("human:operator"));
+        .with_actor(orbit_core::runtime::context::ActorIdentity::human(
+            "human:operator",
+        ));
     human
         .force_update_task_with_identity(
             &task_id,
@@ -645,8 +652,8 @@ impl TaskPrForge for MergedForge {
 
 fn external_merge_runtime(fixture: &Fixture) -> OrbitRuntime {
     stop_fixture_run(fixture);
-    RuntimeHost::apply_task_automation_update(
-        &fixture.runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &fixture.task_id,
         TaskAutomationUpdate {
             external_refs: vec![ExternalRef::github_pr("7".to_string()).unwrap()],
@@ -703,8 +710,8 @@ fn applied_proposals_still_complete_case() {
 
     // automation done
     let fixture = applied_fixture();
-    RuntimeHost::apply_task_automation_update(
-        &fixture.runtime,
+    RunLifecycle::apply_task_automation_update(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &fixture.task_id,
         TaskAutomationUpdate {
             status: Some(TaskStatus::Done),
@@ -721,8 +728,8 @@ fn applied_proposals_still_complete_case() {
     let fixture = applied_fixture();
     move_to_review(&fixture.runtime, &fixture.task_id);
     let run_id = fixture.input["job_run_id"].as_str().unwrap().to_string();
-    RuntimeHost::update_task_from_activity(
-        &fixture.runtime,
+    RunLifecycle::update_task_from_activity(
+        &orbit_core::test_support::EngineHost::new(&fixture.runtime),
         &fixture.task_id,
         TaskActivityUpdate {
             status: TaskStatus::Done,

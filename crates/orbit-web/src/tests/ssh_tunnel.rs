@@ -127,6 +127,14 @@ if __name__ == "__main__":
     main()
 "#;
 
+/// Shorter than [`connect::PROBE_IO_TIMEOUT`], so a per-read socket timeout
+/// cannot end a status line this peer keeps feeding.
+const FRAGMENT: Duration = Duration::from_millis(150);
+
+const ATTACH_SLICE: Duration = Duration::from_millis(600);
+
+const READY_SLICE: Duration = Duration::from_millis(600);
+
 /// Snapshot phases and stop logged children before cleaning up a failed fixture.
 struct StubDir(tempfile::TempDir);
 
@@ -273,13 +281,6 @@ fn serve_healthz(listener: TcpListener, hits: Arc<AtomicUsize>) {
         }
     }
 }
-
-/// Shorter than [`connect::PROBE_IO_TIMEOUT`], so a per-read socket timeout
-/// cannot end a status line this peer keeps feeding.
-const FRAGMENT: Duration = Duration::from_millis(150);
-
-const ATTACH_SLICE: Duration = Duration::from_millis(600);
-const READY_SLICE: Duration = Duration::from_millis(600);
 
 #[test]
 fn paced_status_fragments_cannot_outlive_the_readiness_budget() {
@@ -463,7 +464,7 @@ fn run_establish(
     spec: TunnelSpec,
     local_port: u16,
     wait: Duration,
-) -> Result<TunnelOrigin, orbit_core::OrbitError> {
+) -> Result<TunnelOrigin, orbit_common::OrbitError> {
     let (tx, rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
         let outcome = ssh_tunnel::establish(&spec, |limit| healthz_ok(local_port, limit));
@@ -477,7 +478,7 @@ fn run_establish(
         .unwrap_or_else(|_| {
             panic!("establish hung; a probe must return within the readiness budget")
         })
-        .map_err(orbit_core::OrbitError::from)
+        .map_err(orbit_common::OrbitError::from)
 }
 
 fn child_pids(count_path: &Path) -> Vec<i32> {

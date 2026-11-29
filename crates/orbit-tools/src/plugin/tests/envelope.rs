@@ -1,13 +1,12 @@
 //! What both dispatch surfaces tell a backend about the call, and what they
 //! must never tell anything else.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_types::plugin::{PluginGrant, PluginPermissions, PluginSecretUpdateStatus};
 use serde_json::json;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 
 use super::super::backend::{
     DeliveredPluginSecret, PluginBackendSpec, PluginConfigSection, PluginSecretDelivery,
@@ -15,25 +14,6 @@ use super::super::backend::{
 };
 use super::super::envelope::{CallSecrets, apply_secret_updates, take_plugin_secret_updates};
 use super::support::{capture_logs, spec};
-
-/// A backend spec whose plugin is configured: `[plugins.demo]` over the
-/// manifest's defaults, already validated by the host.
-fn configured_spec(root: &Path) -> PluginBackendSpec {
-    let mut spec = (*spec(
-        root.join("bin/backend.sh"),
-        root,
-        PluginPermissions::default(),
-        &[PluginGrant::Fs],
-    ))
-    .clone();
-    spec.config = PluginConfigSection::new(json!({
-        "index_dir": "/srv/graph",
-        "max_nodes": 500,
-        "incremental": true,
-        "api_token": "s3cret",
-    }));
-    spec
-}
 
 /// A source holding values for more names than any one plugin declares, and
 /// recording which names it was asked for.
@@ -70,6 +50,25 @@ impl PluginSecretSource for RecordingSource {
         // the delivery must bound the result itself.
         Ok(self.values.clone())
     }
+}
+
+/// A backend spec whose plugin is configured: `[plugins.demo]` over the
+/// manifest's defaults, already validated by the host.
+fn configured_spec(root: &Path) -> PluginBackendSpec {
+    let mut spec = (*spec(
+        root.join("bin/backend.sh"),
+        root,
+        PluginPermissions::default(),
+        &[PluginGrant::Fs],
+    ))
+    .clone();
+    spec.config = PluginConfigSection::new(json!({
+        "index_dir": "/srv/graph",
+        "max_nodes": 500,
+        "incremental": true,
+        "api_token": "s3cret",
+    }));
+    spec
 }
 
 /// A spec declaring `api_token` and `refresh_token`, over a source that also

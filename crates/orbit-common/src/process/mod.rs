@@ -1,9 +1,12 @@
+//! Bounded child-process execution, process-group supervision, build-budget admission, and signal helpers; imports `error`, `fs`, `security`, and `text`.
+
 pub mod ancestry;
 pub mod bounded;
 pub mod build;
 pub mod build_budget;
 pub mod identity;
 pub mod jitter;
+/// Byte-bounded capture that records when a subprocess stream exceeded its limit.
 pub mod output_capture;
 mod owned_child;
 #[cfg(unix)]
@@ -18,7 +21,6 @@ pub use bounded::{
     BoundedRunError, CapturedOutput, run_bounded, run_bounded_capped,
     run_bounded_capped_complete_typed, run_bounded_capped_typed,
 };
-
 pub use owned_child::OwnedChild;
 
 #[cfg(test)]

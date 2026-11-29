@@ -3,7 +3,8 @@ use orbit_types::identity::OrbitId;
 use super::paths::ContextCreationAuthorization;
 use orbit_types::task::{
     CrewSource, ExternalRef, TaskArtifact, TaskComment, TaskComplexity, TaskDecision,
-    TaskHistoryEntry, TaskOrigin, TaskPriority, TaskRelation, TaskStatus, TaskType,
+    TaskHistoryEntry, TaskHoldInput, TaskHoldText, TaskOrigin, TaskPriority, TaskRelation,
+    TaskStatus, TaskType,
 };
 
 #[derive(Default, Clone)]
@@ -20,6 +21,7 @@ pub(crate) struct TaskRecordUpdateParams {
     pub(crate) dependencies: Option<Vec<String>>,
     pub(crate) relations: Option<Vec<TaskRelation>>,
     pub(crate) tags: Option<Vec<String>>,
+    pub(crate) hold: Option<TaskHoldText>,
     pub(crate) granted_tools: Option<Vec<String>>,
     pub(crate) requires_labels: Option<Vec<String>>,
     pub(crate) not_before: Option<Option<chrono::DateTime<chrono::Utc>>>,
@@ -87,6 +89,7 @@ impl TaskRecordUpdateParams {
             || self.dependencies.is_some()
             || self.relations.is_some()
             || self.tags.is_some()
+            || self.hold.is_some()
             || self.granted_tools.is_some()
             || self.requires_labels.is_some()
             || self.not_before.is_some()
@@ -129,6 +132,7 @@ pub struct TaskAddParams {
     pub dependencies: Vec<OrbitId>,
     pub relations: Vec<TaskRelation>,
     pub tags: Vec<String>,
+    pub hold: Option<TaskHoldText>,
     /// Exact canonical tools to add to the selected activity baseline.
     pub required_tools: Vec<String>,
     /// Operator-granted tools. Only the tool chokepoint's operator gate
@@ -170,9 +174,7 @@ pub struct TaskAddParams {
     /// Every other creator leaves it unset.
     pub rule_fingerprint: Option<String>,
     /// Creation intent an operator surface's selector screening established
-    /// for `context_files` ([`OrbitRuntime::add_task_screened`]).
-    ///
-    /// [`OrbitRuntime::add_task_screened`]: crate::OrbitRuntime::add_task_screened
+    /// for `context_files` (`OrbitRuntime::add_task_screened`).
     pub context_creation: ContextCreationAuthorization,
     /// Typed decision recorded on the task's `created` history event.
     pub creation_decision: Option<TaskDecision>,
@@ -188,6 +190,7 @@ impl Default for TaskAddParams {
             dependencies: Vec::new(),
             relations: Vec::new(),
             tags: Vec::new(),
+            hold: None,
             required_tools: Vec::new(),
             granted_tools: Vec::new(),
             requires_labels: Vec::new(),
@@ -224,6 +227,7 @@ pub struct TaskUpdateParams {
     pub dependencies: Option<Vec<OrbitId>>,
     pub relations: Option<Vec<TaskRelation>>,
     pub tags: Option<Vec<String>>,
+    pub hold: Option<TaskHoldInput>,
     /// Replacement operator-granted tools; an empty list clears the grant.
     /// Admitted only before the task has a live attempt.
     pub granted_tools: Option<Vec<String>>,
@@ -289,6 +293,7 @@ impl TaskUpdateParams {
             dependencies,
             relations,
             tags,
+            hold,
             granted_tools,
             requires_labels,
             not_before,
@@ -322,6 +327,7 @@ impl TaskUpdateParams {
             && dependencies.is_none()
             && relations.is_none()
             && tags.is_none()
+            && hold.is_none()
             && granted_tools.is_none()
             && requires_labels.is_none()
             && not_before.is_none()
@@ -355,26 +361,30 @@ impl From<TaskUpdateParams> for TaskRecordUpdateParams {
             dependencies: p.dependencies,
             relations: p.relations,
             tags: p.tags,
+            hold: match p.hold {
+                Some(TaskHoldInput::Set(text)) => Some(text),
+                _ => None,
+            },
             granted_tools: p.granted_tools,
             requires_labels: p.requires_labels,
             not_before: p.not_before,
             plan: p.plan,
             execution_summary: p.execution_summary,
+            context_files: p.context_files,
+            planned_by: p.planned_by,
+            implemented_by: p.implemented_by,
             status: p.status,
             priority: p.priority,
             complexity: p.complexity,
             task_type: p.task_type,
-            source_task_id: p.source_task_id,
-            planned_by: p.planned_by,
-            implemented_by: p.implemented_by,
             pr_status: p.pr_status,
+            source_task_id: p.source_task_id,
             job_run_id: p.job_run_id,
             crew: p.crew,
             orchestrator: p.orchestrator,
             origin: p.origin,
-            context_files: p.context_files,
-            context_creation: p.context_creation.authorize,
             upsert_artifacts: p.upsert_artifacts,
+            context_creation: p.context_creation.authorize,
             ..Default::default()
         }
     }

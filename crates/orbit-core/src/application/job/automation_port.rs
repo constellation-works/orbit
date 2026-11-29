@@ -5,8 +5,8 @@
 //! a drain submission warns while no task-pilot routine is owned here.
 //! `automation` owns those rules, and it also drives job runs, so a direct
 //! call from here would close a cycle. This port is the way in:
-//! `automation` implements it on [`OrbitRuntime`](crate::OrbitRuntime), so
-//! composing the runtime binds it.
+//! `app::automation` implements it on its runtime-backed `JobPort`, bound in
+//! `app::port`.
 
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRun;
@@ -14,8 +14,8 @@ use serde_json::Value;
 
 use crate::runtime::engine::crew::BundleCrews;
 
-/// Automation reads job code calls, implemented by `automation`.
-pub(in crate::application) trait JobAutomationPort {
+/// Automation reads job code calls, implemented by `app::automation`.
+pub(crate) trait JobAutomationPort {
     /// Whether `run`, starting with `input`, may name tasks whose crews
     /// differ: only the live task-pilot preparation run and task-auto's
     /// singleton dispatcher partition before task work starts.

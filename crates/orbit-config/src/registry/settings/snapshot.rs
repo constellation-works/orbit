@@ -1,6 +1,3 @@
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::Crew;
 use orbit_types::workflow::automation::members::PreparationFreshness;
@@ -10,6 +7,8 @@ use orbit_types::workflow::{
     PR_ORCHESTRATION_TRAILER, PR_SCREENSHOT_SECTION, PR_SIGNATURE, PrBodyTemplateSource,
     TemplateSurface,
 };
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::machine::{
     AUTO_CONCURRENCY_PROFILE_WINDOW, AutoConcurrencySettings, MachineSettings,
@@ -87,6 +86,19 @@ pub(crate) enum AdmissionScope {
     /// One file alone: `workflow.type_complexity_crews` may name a type the
     /// other layer's `workflow.task_types` defines.
     File,
+}
+
+/// How one admission view checks the snapshot it builds.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AdmissionOptions {
+    /// Whether the view requires a default-crew selection from this layer.
+    pub(crate) require_default_crew: bool,
+    /// Whether the view checks the host-wide auto-concurrency memory mark.
+    pub(crate) validate_auto_memory: bool,
+    /// Host-wide memory high-water mark, when the caller supplies one.
+    pub(crate) global_memory_high_percent: Option<u8>,
+    /// Which document the admission sees.
+    pub(crate) scope: AdmissionScope,
 }
 
 impl ConfigSnapshot {
@@ -305,11 +317,11 @@ impl ConfigSnapshot {
 
     /// The admitted `machine.worker_*` limits.
     pub fn worker_containment(&self) -> WorkerContainmentSettings {
-        let mode = crate::aliases::WorkerContainmentMode::parse(&self.machine_worker_containment)
-            .unwrap_or(crate::aliases::WorkerContainmentMode::Warn);
+        let mode = crate::alias::WorkerContainmentMode::parse(&self.machine_worker_containment)
+            .unwrap_or(crate::alias::WorkerContainmentMode::Warn);
         WorkerContainmentSettings {
-            enabled: mode != crate::aliases::WorkerContainmentMode::Off,
-            strict: mode == crate::aliases::WorkerContainmentMode::Strict,
+            enabled: mode != crate::alias::WorkerContainmentMode::Off,
+            strict: mode == crate::alias::WorkerContainmentMode::Strict,
             memory_high: self.machine_worker_memory_high,
             memory_max: self.machine_worker_memory_max,
             tasks_max: self.machine_worker_tasks_max,
@@ -332,72 +344,12 @@ impl Default for ConfigSnapshot {
     }
 }
 
-/// The built-in crew registry a config without `[crews]` resolves to, so the
-/// built-in snapshot admits the same defaults such a config does.
-fn default_admission_crews() -> BTreeMap<String, Crew> {
-    crate::crew_defaults::builtin_default_crews()
-}
-
 /// Whether a pool's key admits `<crew>@auto` entries, and the bands they
 /// need (`None`: a single-file view, whose bands the layered load checks).
 #[derive(Clone, Copy)]
 enum AutoEntries<'a> {
     Admitted(Option<&'a BTreeMap<String, Vec<crate::AutoEffortBand>>>),
     Refused,
-}
-
-/// Admit one `workflow.*_complexity_crews` or `workflow.purpose_crews.*` value
-/// in place, replacing it with its canonical `name[:weight]` rendering.
-fn admit_crew_pool(
-    pool: &mut Vec<String>,
-    crews: &BTreeMap<String, Crew>,
-    setting: &str,
-    auto: AutoEntries<'_>,
-) -> Result<(), OrbitError> {
-    *pool = crate::canonical_crew_pool(pool, crews, setting)?.to_setting_value();
-    match auto {
-        AutoEntries::Refused => {
-            crate::crew_auto_effort::check_auto_effort_entries(pool, setting, None)
-        }
-        AutoEntries::Admitted(Some(bands)) => {
-            crate::crew_auto_effort::check_auto_effort_entries(pool, setting, Some(bands))
-        }
-        AutoEntries::Admitted(None) => Ok(()),
-    }
-}
-
-/// Admit `workflow.purpose_crews.final_recovery`.
-///
-/// A written pool is admitted exactly like the complexity pools, so a typo
-/// fails at load. An unset key is the built-in default, which names crews a
-/// custom `[crews]` registry may not define; it keeps only the members that
-/// registry does define rather than failing every command on such a host, and
-/// a registry with none of them leaves final recovery disabled.
-fn admit_final_recovery_crews(
-    raw: Option<Vec<String>>,
-    crews: &BTreeMap<String, Crew>,
-) -> Result<Vec<String>, OrbitError> {
-    let pool = match raw {
-        Some(pool) => pool,
-        None => DEFAULT_FINAL_RECOVERY_CREWS
-            .iter()
-            .filter(|entry| {
-                let name = entry
-                    .rsplit_once(crate::crew_pools::WEIGHT_SEPARATOR)
-                    .map_or(**entry, |(name, _)| name);
-                crews.contains_key(name)
-            })
-            .map(ToString::to_string)
-            .collect(),
-    };
-    let pool = crate::canonical_crew_pool(&pool, crews, "workflow.purpose_crews.final_recovery")?
-        .to_setting_value();
-    crate::crew_auto_effort::check_auto_effort_entries(
-        &pool,
-        "workflow.purpose_crews.final_recovery",
-        None,
-    )?;
-    Ok(pool)
 }
 
 impl ConfigSnapshot {
@@ -510,4 +462,64 @@ impl ConfigSnapshot {
                 .unwrap_or(defaults.branch_name),
         }
     }
+}
+
+/// The built-in crew registry a config without `[crews]` resolves to, so the
+/// built-in snapshot admits the same defaults such a config does.
+fn default_admission_crews() -> BTreeMap<String, Crew> {
+    crate::crew_defaults::builtin_default_crews()
+}
+
+/// Admit one `workflow.*_complexity_crews` or `workflow.purpose_crews.*` value
+/// in place, replacing it with its canonical `name[:weight]` rendering.
+fn admit_crew_pool(
+    pool: &mut Vec<String>,
+    crews: &BTreeMap<String, Crew>,
+    setting: &str,
+    auto: AutoEntries<'_>,
+) -> Result<(), OrbitError> {
+    *pool = crate::canonical_crew_pool(pool, crews, setting)?.to_setting_value();
+    match auto {
+        AutoEntries::Refused => {
+            crate::crew_auto_effort::check_auto_effort_entries(pool, setting, None)
+        }
+        AutoEntries::Admitted(Some(bands)) => {
+            crate::crew_auto_effort::check_auto_effort_entries(pool, setting, Some(bands))
+        }
+        AutoEntries::Admitted(None) => Ok(()),
+    }
+}
+
+/// Admit `workflow.purpose_crews.final_recovery`.
+///
+/// A written pool is admitted exactly like the complexity pools, so a typo
+/// fails at load. An unset key is the built-in default, which names crews a
+/// custom `[crews]` registry may not define; it keeps only the members that
+/// registry does define rather than failing every command on such a host, and
+/// a registry with none of them leaves final recovery disabled.
+fn admit_final_recovery_crews(
+    raw: Option<Vec<String>>,
+    crews: &BTreeMap<String, Crew>,
+) -> Result<Vec<String>, OrbitError> {
+    let pool = match raw {
+        Some(pool) => pool,
+        None => DEFAULT_FINAL_RECOVERY_CREWS
+            .iter()
+            .filter(|entry| {
+                let name = entry
+                    .rsplit_once(crate::crew_pools::WEIGHT_SEPARATOR)
+                    .map_or(**entry, |(name, _)| name);
+                crews.contains_key(name)
+            })
+            .map(ToString::to_string)
+            .collect(),
+    };
+    let pool = crate::canonical_crew_pool(&pool, crews, "workflow.purpose_crews.final_recovery")?
+        .to_setting_value();
+    crate::crew_auto_effort::check_auto_effort_entries(
+        &pool,
+        "workflow.purpose_crews.final_recovery",
+        None,
+    )?;
+    Ok(pool)
 }

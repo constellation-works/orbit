@@ -37,3 +37,4 @@ mod log_tail;
 mod machine_readable_confirmations;
 mod output_goldens;
 mod table_rendering;
+mod timestamp;

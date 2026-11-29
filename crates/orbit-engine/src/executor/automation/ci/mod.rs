@@ -9,8 +9,9 @@
 //! This stage sits on the same engine-private automation boundary as
 //! `automation::vcs`: `NoSandbox`, a cleared environment for each `gh` child
 //! (baseline variables plus `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`,
-//! `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST`, `GH_CONFIG_DIR`, and
-//! `XDG_CONFIG_HOME`), engine-private labels, never advertised to agents, and
+//! `GITHUB_ENTERPRISE_TOKEN`, `GH_HOST`, `GH_CONFIG_DIR`,
+//! `XDG_CONFIG_HOME`, and the login keyring's `XDG_RUNTIME_DIR` and
+//! `DBUS_SESSION_BUS_ADDRESS`), engine-private labels, never advertised to agents, and
 //! outside public tool authorization and activity allowlists. No new
 //! agent-facing tool is added and no GitHub credential becomes visible from
 //! inside a sandbox. What leaves this module
@@ -45,7 +46,7 @@ use std::collections::BTreeSet;
 use orbit_common::OrbitError;
 use serde_json::Value;
 
-use crate::context::RuntimeHost;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 use super::github_host::{OUTCOME_CAPABILITY_UNAVAILABLE, query_root};
 use super::input::input_string_field;
@@ -97,15 +98,19 @@ pub(super) fn bounded_u64(
     Ok(raw.min(max))
 }
 
-pub(super) fn collect_ci_evidence<H: RuntimeHost + ?Sized>(
+/// Collect forge CI outcomes and the job evidence used to classify failures.
+pub fn collect_ci_evidence<
+    H: RunLifecycle + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+>(
     host: &H,
     input: &Value,
 ) -> Result<Value, OrbitError> {
-    let queries = query::HostCiQueries::new(&query_root(host, input)?);
+    let queries = query::HostCiQueries::new(host.process_env(), &query_root(host, input)?);
     // A sweep before the last rate limit's reset reads nothing from GitHub.
     let now = chrono::Utc::now();
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or_default();
-    let rate_limit_path = rate_limit::rate_limit_path(host.data_root());
+    let data_root = &host.run_settings().data_root;
+    let rate_limit_path = rate_limit::rate_limit_path(data_root);
     if let Some(pending) = rate_limit_path
         .as_deref()
         .and_then(|path| rate_limit::pending_rate_limit(path, now_ms))
@@ -125,7 +130,7 @@ pub(super) fn collect_ci_evidence<H: RuntimeHost + ?Sized>(
             ),
         }));
     }
-    let history_path = history::history_path(host.data_root());
+    let history_path = history::history_path(data_root);
     let mut history = history_path
         .as_deref()
         .map(history::load)
@@ -154,7 +159,7 @@ pub(super) fn collect_ci_evidence<H: RuntimeHost + ?Sized>(
 /// job runs retain their source run's identity, so retrying one scheduled sweep
 /// cannot count as several consecutive sweeps. Direct activity calls fall back
 /// to the current UTC hour, matching the shipped routine's hourly cadence.
-fn retryable_history_sweep_id<H: RuntimeHost + ?Sized>(host: &H, input: &Value) -> String {
+fn retryable_history_sweep_id<H: RunLifecycle + ?Sized>(host: &H, input: &Value) -> String {
     const MAX_RETRY_ANCESTORS: usize = 64;
 
     let fallback = || format!("hour:{}", chrono::Utc::now().format("%Y%m%d%H"));

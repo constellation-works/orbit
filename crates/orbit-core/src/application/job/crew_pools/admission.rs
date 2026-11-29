@@ -1,6 +1,6 @@
 use orbit_common::OrbitError;
 use orbit_config::ComplexityCrewPools;
-use orbit_store::contracts::JobRunQuery;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{
     CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentState, CrewSource,
     RecordedCrewAssignment, RedrawReason, Task, TaskComment, TaskComplexity, TaskDecision,
@@ -21,7 +21,9 @@ use super::draw::{
     DrawWeighting, auto_task_id, permitted_candidates, pools_from_input, weighted_candidates,
     weighted_draw,
 };
-use super::types::{COMPLEXITIES, CapturedCrewPools, POLICY_PIPELINES, POOLS_KEY, SELECTION_KEY};
+use super::types::{
+    COMPLEXITIES, CapturedCrewPools, POLICY_PIPELINES, POOLS_KEY, PoolHost, SELECTION_KEY,
+};
 use super::write_back::{AdmittedCrewSource, PendingCrewWriteBack};
 use crate::application::task::TaskRecords;
 
@@ -68,36 +70,6 @@ struct ProviderLimitWrite {
     plan: ProviderLimitReassignment,
     replacement: String,
     pools: CapturedCrewPools,
-}
-
-/// Replay recaptures automatic admission under current policy. Only a crew
-/// recorded as the caller's explicit choice survives; run-level pool overrides
-/// and allowlists remain caller input. Other jobs do not use this admission.
-pub(crate) fn strip_auto_crew_admission(job_name: &str, input: &mut Value) {
-    if !POLICY_PIPELINES.contains(&job_name) {
-        return;
-    }
-    if let Some(object) = input.as_object_mut() {
-        let explicit = object
-            .get(SELECTION_KEY)
-            .and_then(|selection| selection.get("source"))
-            .and_then(Value::as_str)
-            == Some("explicit");
-        object.remove(SELECTION_KEY);
-        object.remove(POOLS_KEY);
-        if !explicit {
-            object.remove("crew");
-        }
-    }
-}
-
-/// The local task whose crew selection and run insertion must be serialized
-/// against scope edits. Coordinator submissions with no single task take no lock.
-pub(crate) fn crew_admission_task_id<'a>(job_name: &str, input: &'a Value) -> Option<&'a str> {
-    POLICY_PIPELINES
-        .contains(&job_name)
-        .then(|| auto_task_id(input))
-        .flatten()
 }
 
 impl OrbitRuntime {
@@ -212,12 +184,14 @@ impl OrbitRuntime {
                     if let Some(capture) = parent.get("experiment_capture") {
                         input["experiment_capture"] = capture.clone();
                     } else {
-                        snapshot.install_job_experiment_capture(input)?;
+                        crate::app::port::JobExperiment(&snapshot)
+                            .install_job_experiment_capture(input)?;
                     }
-                    snapshot.install_job_experiment_memory(input)?;
+                    crate::app::port::JobExperiment(&snapshot)
+                        .install_job_experiment_memory(input)?;
                     return Ok(None);
                 }
-                snapshot.install_job_experiment_capture(input)?;
+                crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
                 snapshot.capture_auto_task_selection(input, &task_id, random)
             }
             // A top-level submission — a drain, a ship wrapper, or an ordinary
@@ -226,7 +200,7 @@ impl OrbitRuntime {
             // multi-task or discovery run leaves each leaf to draw at its own
             // admission, so siblings stay independent.
             None => {
-                snapshot.install_job_experiment_capture(input)?;
+                crate::app::port::JobExperiment(&snapshot).install_job_experiment_capture(input)?;
                 input[POOLS_KEY] = json!(snapshot.capture_auto_crew_pools(input)?);
                 let Some(task_id) = auto_task_id(input).map(ToOwned::to_owned) else {
                     return Ok(None);
@@ -299,7 +273,7 @@ impl OrbitRuntime {
         let writes = self.capture_task_crew_selection(input, &task, random)?;
         // A claimed leaf's task lives in its owner's store: the owner writes
         // its crew back when the leaf settles.
-        if self.worker_invocation().is_some() {
+        if self.stored().task().held_by_owner() {
             return Ok(Some(writes.without_crew_write()));
         }
         Ok(Some(writes))
@@ -326,7 +300,7 @@ impl OrbitRuntime {
         {
             None
         } else {
-            self.job_experiment_crew_pool(task_id)?
+            crate::app::port::JobExperiment(self).job_experiment_crew_pool(task_id)?
         };
         let allowlist = self.crew_allowlist_from_input(input)?;
         let explicit = input
@@ -339,7 +313,7 @@ impl OrbitRuntime {
             && let Some(pool) = &experiment_pool
         {
             let (members, _) = self
-                .pool_member_candidates(&pool.entries, &pool.source, None)?
+                .pool_member_candidates(&pool.entries, &pool.source, PoolHost::Executing)?
                 .ok_or_else(|| {
                     OrbitError::PolicyDenied(format!("{} has no runnable crew", pool.source))
                 })?;
@@ -405,16 +379,13 @@ impl OrbitRuntime {
             && let Some(redraw) = self.usage_pressure_redraw_view(task)?
             && let Some(automatic) = redraw.crew_source
         {
+            let note =
+                usage_pressure_redraw_note(original, &automatic, &selected.crew.name, weighting);
             usage_pressure = Some(UsagePressureRedraw {
-                note: usage_pressure_redraw_note(
-                    original,
-                    &automatic,
-                    &selected.crew.name,
-                    weighting,
-                ),
                 original: original.to_string(),
                 source: automatic,
                 replacement: selected.crew.name.clone(),
+                note,
             });
         }
         if reason == Some(RedrawReason::Allowlist)
@@ -422,20 +393,21 @@ impl OrbitRuntime {
             && original != selected.crew.name
             && let Some(automatic) = self.task_crew_source(task)?
         {
+            let note = format!(
+                "crew redrawn from {automatic} (`{original}`) to {automatic} (`{}`) at admission under the crew allowlist",
+                selected.crew.name
+            );
             usage_pressure = Some(UsagePressureRedraw {
-                note: format!(
-                    "crew redrawn from {automatic} (`{original}`) to {automatic} (`{}`) at admission under the crew allowlist",
-                    selected.crew.name
-                ),
                 original: original.to_string(),
                 source: automatic,
                 replacement: selected.crew.name.clone(),
+                note,
             });
         }
         let reassignment_write = match reassignment {
             Some(plan) if plan.original != selected.crew.name => Some(ProviderLimitWrite {
-                replacement: selected.crew.name.clone(),
                 plan,
+                replacement: selected.crew.name.clone(),
                 pools,
             }),
             _ => None,
@@ -508,7 +480,7 @@ impl OrbitRuntime {
         }
         input["crew"] = json!(selected.crew.name);
         // Crew memory follows the crew just drawn [crew memory §5.2].
-        self.install_job_experiment_memory(input)?;
+        crate::app::port::JobExperiment(self).install_job_experiment_memory(input)?;
         #[cfg(feature = "test-support")]
         super::selection_checkpoint::notify_crew_selection_checkpoint();
         Ok(AdmissionTaskWrites {
@@ -561,8 +533,8 @@ impl OrbitRuntime {
             }
         }
         Some(ProviderLimitReassignment {
-            provider: crew.assignment.provider.clone(),
             original,
+            provider: crew.assignment.provider.clone(),
             limit,
             complexity,
         })
@@ -583,7 +555,9 @@ impl OrbitRuntime {
     ) -> Result<bool, OrbitError> {
         // The replacement must be a drawable, non-gated member of the
         // task's complexity pool, not a purpose or default fallback.
-        let Some((pool, _)) = self.complexity_pool_candidates(Some(plan.complexity), pools)? else {
+        let Some((pool, _)) =
+            self.complexity_pool_candidates(Some(plan.complexity), pools, PoolHost::Executing)?
+        else {
             return Ok(false);
         };
         let pool = self
@@ -639,13 +613,6 @@ impl OrbitRuntime {
                     actor: SYSTEM_ACTOR_LABEL.to_string(),
                     crew: Some(Some(replacement.to_string())),
                     crew_source: Some(Some(CrewSource::Pool(plan.complexity))),
-                    expected_status: Some(vec![current.status]),
-                    append_comments: vec![TaskComment {
-                        at: now,
-                        by: SYSTEM_ACTOR_LABEL.to_string(),
-                        message: warning.clone(),
-                        operation_id: None,
-                    }],
                     append_history: vec![TaskHistoryEntry {
                         at: now,
                         by: SYSTEM_ACTOR_LABEL.to_string(),
@@ -671,7 +638,16 @@ impl OrbitRuntime {
                                 ),
                             ),
                         )),
+                        surface: None,
+                        caller: None,
                     }],
+                    append_comments: vec![TaskComment {
+                        at: now,
+                        by: SYSTEM_ACTOR_LABEL.to_string(),
+                        message: warning.clone(),
+                        operation_id: None,
+                    }],
+                    expected_status: Some(vec![current.status]),
                     ..Default::default()
                 },
             )?;
@@ -757,7 +733,6 @@ impl OrbitRuntime {
                         actor: SYSTEM_ACTOR_LABEL.to_string(),
                         crew: Some(Some(replacement.to_string())),
                         crew_source: Some(Some(source.clone())),
-                        expected_status: Some(vec![current.status]),
                         append_history: vec![TaskHistoryEntry {
                             at: now,
                             by: SYSTEM_ACTOR_LABEL.to_string(),
@@ -780,13 +755,46 @@ impl OrbitRuntime {
                                     ),
                                 ),
                             )),
+                            surface: None,
+                            caller: None,
                         }],
+                        expected_status: Some(vec![current.status]),
                         ..Default::default()
                     },
                 )?;
                 Ok(())
             })
     }
+}
+
+/// Replay recaptures automatic admission under current policy. Only a crew
+/// recorded as the caller's explicit choice survives; run-level pool overrides
+/// and allowlists remain caller input. Other jobs do not use this admission.
+pub(crate) fn strip_auto_crew_admission(job_name: &str, input: &mut Value) {
+    if !POLICY_PIPELINES.contains(&job_name) {
+        return;
+    }
+    if let Some(object) = input.as_object_mut() {
+        let explicit = object
+            .get(SELECTION_KEY)
+            .and_then(|selection| selection.get("source"))
+            .and_then(Value::as_str)
+            == Some("explicit");
+        object.remove(SELECTION_KEY);
+        object.remove(POOLS_KEY);
+        if !explicit {
+            object.remove("crew");
+        }
+    }
+}
+
+/// The local task whose crew selection and run insertion must be serialized
+/// against scope edits. Coordinator submissions with no single task take no lock.
+pub(crate) fn crew_admission_task_id<'a>(job_name: &str, input: &'a Value) -> Option<&'a str> {
+    POLICY_PIPELINES
+        .contains(&job_name)
+        .then(|| auto_task_id(input))
+        .flatten()
 }
 
 /// The history note for a usage-pressure re-draw [ORB-17770]: the crew it

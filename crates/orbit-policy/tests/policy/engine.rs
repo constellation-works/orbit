@@ -1,7 +1,6 @@
-use std::collections::HashMap;
-
 use orbit_policy::PolicyEngine;
 use orbit_types::policy::{FsOperation, FsProfile, PolicyDef};
+use std::collections::HashMap;
 
 fn policy(modify: &[&str], deny_modify: &[&str]) -> PolicyDef {
     PolicyDef {

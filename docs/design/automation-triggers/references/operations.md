@@ -664,7 +664,7 @@ orbit auto-task reset delivery-code-review \
   --reason "agent-main was rewritten past the observed commit"
 ```
 
-An apply writes one immutable record into the same `automation_recoveries`
+An apply writes one immutable record into the recovery history
 table — kind `reset`, carrying `by`/`at`/`reason`, the previous epoch and
 generation, the forgotten-debt inventory, the abandoned action and the new
 baseline — drops the consumer row in the same transaction, and deletes the
@@ -734,7 +734,7 @@ consumers and this workspace's live pilot runs, keeps every pin an in-flight
 attempt or a live run names, and deletes the rest at their listed commit,
 including a pin that only an accepted assessment names. It reports legacy pins
 and other owners' namespaces as retained without listing their contents
-([health-checks runbook](../../../runbooks/health-checks.md#release-leaked-automation-attempt-pins)).
+([health-checks runbook](../../../runbooks/RB-10-health-checks.md#release-leaked-automation-attempt-pins)).
 
 The source currently understands GitHub PR evidence and authorized local direct
 landings. Other/manual direct changes stay unresolved until an authoritative
@@ -866,6 +866,14 @@ predicate is material input: a non-default value is folded into the
 fingerprint, so changing it invalidates assessments accepted under the old
 one, while the default adds nothing and keeps the fingerprints accepted before
 the block existed. Explicit task-ID runs do not consult it.
+
+Scheduled task pilots also withhold approved backlog tasks tagged `no-drain`
+(`excluded_tag: no-drain`). The routine checks this at observation and again
+before admitting a pending member. A criteria edit or a context-creation grant
+cannot queue a new routine pilot on this manual-start path. Proposed tasks can
+still receive routine preparation, and an operator can request an explicit
+pilot for a `no-drain` backlog task. Live local run ownership and protecting
+execution claims still guard manual starts.
 
 `freshness` [ORB-13638] selects the material checked for drift during pilot
 preparation and apply. Eligibility selects never-assessed tasks for their first

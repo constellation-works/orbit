@@ -38,7 +38,7 @@ use orbit_common::OrbitError;
 use orbit_engine::{
     BaselineHoldStatus, DispatchError, baseline_hold_status, recorded_baseline_hold_status,
 };
-use orbit_store::contracts::JobRunQuery;
+use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{Task, TaskDecision, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     BASELINE_RED_HOLD_VERDICT_EVENT, BaselineHoldVerdict, BaselineRedHold, JobRunState,
@@ -49,6 +49,7 @@ use serde_json::{Value, json};
 use super::baseline_repair::{RepairIndex, RepairLink};
 use super::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams};
 use crate::OrbitRuntime;
+use crate::application::contracts::EngineHostPort;
 use crate::application::task::{TaskJobPort, TaskRecords};
 
 /// The job a clock tick dispatches to check holds whose base moved to a tip
@@ -90,35 +91,6 @@ pub struct BaselineHoldRefresh {
     pub skipped: Option<String>,
 }
 
-/// Why `task` is withheld for a red base, from history the caller already
-/// read. A task that is not `backlog` has none. The verdict is the clock
-/// tick's or its refresh run's, never computed here.
-pub(crate) fn standing_baseline_hold_from_history(
-    task: &Task,
-    history: &[TaskHistoryEntry],
-) -> Option<String> {
-    if task.status != TaskStatus::Backlog {
-        return None;
-    }
-    let standing = StandingHold::latest(history)?;
-    match standing.verdict {
-        Some(verdict) if verdict.lifted => None,
-        Some(verdict) => Some(verdict.reason),
-        None => Some(format!(
-            "required validation `{}` fails on `{}` at {}{}; the hold stands until the \
-             owner's clock checks a new base tip and the command passes there",
-            standing.hold.command,
-            if standing.hold.base_ref.is_empty() {
-                "the base"
-            } else {
-                standing.hold.base_ref.as_str()
-            },
-            standing.hold.base_sha,
-            standing.hold.failures_clause()
-        )),
-    }
-}
-
 impl OrbitRuntime {
     /// Why `task` is withheld from admission for a red base, or `None` when
     /// no hold stands. Reads only the task's history: the verdict is the
@@ -145,7 +117,7 @@ impl OrbitRuntime {
         let repo = &self.paths().repo_root;
         let mut refresh = self.check_baseline_holds(
             Some(deadline),
-            &|hold| recorded_baseline_hold_status(self, repo, hold),
+            &|hold| recorded_baseline_hold_status(&self.engine_host(), repo, hold),
             Some(&mut RepairIndex::default()),
         )?;
         if refresh.unchecked.is_empty() || self.baseline_hold_refresh_live()? {
@@ -178,7 +150,7 @@ impl OrbitRuntime {
         let repo = &self.paths().repo_root;
         self.check_baseline_holds(
             deadline,
-            &|hold| Some(baseline_hold_status(self, repo, hold)),
+            &|hold| Some(baseline_hold_status(&self.engine_host(), repo, hold)),
             None,
         )
     }
@@ -195,12 +167,12 @@ impl OrbitRuntime {
         mut repairs: Option<&mut RepairIndex>,
     ) -> Result<BaselineHoldRefresh, OrbitError> {
         let mut refresh = BaselineHoldRefresh::default();
-        if self.worker_invocation().is_some() {
+        if self.role().is_worker() {
             refresh.skipped =
                 Some("a claimed worker never checks baseline holds; its owner does".to_string());
             return Ok(refresh);
         }
-        if let Some(owner) = self.coordination_write_owner() {
+        if let Some(owner) = self.role().replica_owner() {
             refresh.skipped = Some(format!(
                 "this replica checkout does not own its task records; machine '{owner}' checks \
                  their baseline holds"
@@ -333,11 +305,11 @@ impl OrbitRuntime {
                 }) {
                     return Ok(());
                 }
+                let expected_status = Some(vec![TaskStatus::Backlog]);
                 self.stores().task_records().update(
                     task_id,
                     TaskRecordUpdateParams {
                         actor: "system".into(),
-                        expected_status: Some(vec![TaskStatus::Backlog]),
                         append_history: vec![TaskHistoryEntry {
                             at: Utc::now(),
                             by: "system".into(),
@@ -347,7 +319,10 @@ impl OrbitRuntime {
                             to_status: None,
                             operation_id: None,
                             decision: Some(TaskDecision::BaselineHoldVerdict(verdict.clone())),
+                            surface: None,
+                            caller: None,
                         }],
+                        expected_status,
                         ..Default::default()
                     },
                 )?;
@@ -380,6 +355,35 @@ impl StandingHold {
             .rev()
             .find_map(BaselineHoldVerdict::from_entry);
         Some(Self { hold, verdict })
+    }
+}
+
+/// Why `task` is withheld for a red base, from history the caller already
+/// read. A task that is not `backlog` has none. The verdict is the clock
+/// tick's or its refresh run's, never computed here.
+pub(crate) fn standing_baseline_hold_from_history(
+    task: &Task,
+    history: &[TaskHistoryEntry],
+) -> Option<String> {
+    if task.status != TaskStatus::Backlog {
+        return None;
+    }
+    let standing = StandingHold::latest(history)?;
+    match standing.verdict {
+        Some(verdict) if verdict.lifted => None,
+        Some(verdict) => Some(verdict.reason),
+        None => Some(format!(
+            "required validation `{}` fails on `{}` at {}{}; the hold stands until the \
+             owner's clock checks a new base tip and the command passes there",
+            standing.hold.command,
+            if standing.hold.base_ref.is_empty() {
+                "the base"
+            } else {
+                standing.hold.base_ref.as_str()
+            },
+            standing.hold.base_sha,
+            standing.hold.failures_clause()
+        )),
     }
 }
 

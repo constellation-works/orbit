@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::super::git::{git_output, git_output_paths};
 use super::super::operations;
 use super::super::pr_answers::{RequiredChecks, read_required_checks_observed};
-use crate::context::{HandoffLandingContext, RuntimeHost};
+use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Annotations an evidence text lists before it summarizes the rest.
 const MAX_LISTED: usize = 20;
@@ -42,7 +42,7 @@ pub(super) struct SourceAnnotations {
 
 /// Read and validate the failure annotations of required check `check` on
 /// `head`. `Err` names why they do not establish a source failure.
-pub(super) fn source_annotations<H: RuntimeHost + ?Sized>(
+pub(super) fn source_annotations<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     workspace: &Path,
     pr: &str,
@@ -171,8 +171,12 @@ pub(super) fn source_annotations<H: RuntimeHost + ?Sized>(
                  network failed, not the source"
             ));
         }
-        if !git_output(workspace, &["cat-file", "-t", &format!("{head}:{path}")])
-            .is_ok_and(|kind| kind.trim() == "blob")
+        if !git_output(
+            &host.process_env(),
+            workspace,
+            &["cat-file", "-t", &format!("{head}:{path}")],
+        )
+        .is_ok_and(|kind| kind.trim() == "blob")
         {
             return Err(format!(
                 "annotated path '{path}' is not a file at head {head} in this checkout"
@@ -223,7 +227,7 @@ pub(super) fn source_annotations<H: RuntimeHost + ?Sized>(
 /// protection does not require keeps its previous handling and is skipped;
 /// a required one is a candidate failure only when its source annotations
 /// all name files the candidate changed from its base.
-pub(super) fn unanswered_required<H: RuntimeHost + ?Sized>(
+pub(super) fn unanswered_required<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
     host: &H,
     context: &HandoffLandingContext,
     pr: &str,
@@ -289,6 +293,7 @@ pub(super) fn unanswered_required<H: RuntimeHost + ?Sized>(
         };
         let changed = changed.get_or_insert_with(|| {
             candidate_changed_paths(
+                &host.process_env(),
                 workspace,
                 &context.candidate.base.commit,
                 &context.candidate.candidate.commit,
@@ -338,11 +343,13 @@ pub(super) fn source_path(path: &str) -> bool {
 
 /// Exact paths changed by the candidate, including both sides of renames.
 pub(super) fn candidate_changed_paths(
+    process_env: &orbit_common::Env,
     workspace: &Path,
     base: &str,
     head: &str,
 ) -> Result<BTreeSet<String>, String> {
     git_output_paths(
+        process_env,
         workspace,
         &["diff", "--name-only", "-z", "--no-renames", base, head],
     )

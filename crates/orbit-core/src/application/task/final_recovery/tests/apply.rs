@@ -3,17 +3,20 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use crate::application::contracts::EngineHostPort;
 use crate::git_test_support::run as run_git;
+use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_engine::{RuntimeHost, TaskAutomationUpdate};
-use orbit_store::friction_store::{FrictionAddParams, FrictionStore};
+use orbit_engine::RunLifecycle;
+use orbit_engine::TaskAutomationUpdate;
+use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{ExternalRef, Task, TaskRelation, TaskRelationType, TaskStatus};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::task::tests::{enter_isolated_child, test_runtime};
+use crate::application::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest, FinalRecoveryRequeueBound,
     TaskAddParams, TaskUpdateParams,
@@ -108,6 +111,7 @@ fn terminal_replay_finishes_side_effects_after_a_post_lock_read_failure() {
             )
             .expect("record relation");
         runtime
+            .engine_host()
             .apply_task_automation_update(
                 &task.id,
                 TaskAutomationUpdate {

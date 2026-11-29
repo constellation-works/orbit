@@ -2,14 +2,34 @@
 //! resets read across the year boundary) and billing-quota classification.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::time::Duration;
-
 use chrono::{FixedOffset, TimeZone, Utc};
 use orbit_agent::{
     apply_antigravity_print_timeout, provider_quota_exceeded, provider_usage_limit,
     provider_usage_limit_details, provider_usage_snapshot, provider_usage_windows,
 };
 use orbit_types::workflow::activity_job::Provider;
+use std::time::Duration;
+
+/// Muse Code 1.4.12 allowance payload recorded on macOS at 2026-10-23T04:13Z.
+/// The fixture keeps that payload and minimal surrounding stream records.
+const MUSE_USAGE: &[u8] = include_bytes!("provider_invocation/fixtures/muse_usage.jsonl");
+
+/// Captured from Grok 1.0.67's CLI billing API on dk-server-2, 2026-10-24.
+const GROK_BILLING: &[u8] = include_bytes!("provider_invocation/fixtures/grok_billing.json");
+
+/// agy 1.4.6 on dk-server-2, 2026-10-24: native `/usage` control payload.
+const ANTIGRAVITY_USAGE: &[u8] =
+    include_bytes!("provider_invocation/fixtures/antigravity_usage.json");
+
+/// agy 1.5.13 on dk-server-2, 2026-11-20, Pro account: native `/usage` control
+/// payload whose shared "Gemini Models" group lists Gemini 4 Neon and Hydrogen.
+const ANTIGRAVITY_USAGE_1_5_13: &[u8] =
+    include_bytes!("provider_invocation/fixtures/antigravity_usage_1_5_13.json");
+
+/// Muse Code 1.4.13 allowance payload recorded on macOS at 2026-10-25.
+/// The usage frame moved from `payload_type: "status"` (1.4.12) to
+/// `payload_type: "run.usage"` with `record_type: "status"`.
+const MUSE_USAGE_1413: &[u8] = include_bytes!("provider_invocation/fixtures/muse_usage_1413.jsonl");
 
 #[test]
 fn january_reset_seen_in_late_december_holds_until_next_january() {
@@ -283,22 +303,6 @@ fn claude_credit_balance_text_is_quota_exhaustion_unless_a_usage_limit_is_named(
     );
 }
 
-/// Muse Code 1.4.12 allowance payload recorded on macOS at 2026-10-23T04:13Z.
-/// The fixture keeps that payload and minimal surrounding stream records.
-const MUSE_USAGE: &[u8] = include_bytes!("provider_invocation/fixtures/muse_usage.jsonl");
-
-/// Captured from Grok 1.0.67's CLI billing API on dk-server-2, 2026-10-24.
-const GROK_BILLING: &[u8] = include_bytes!("provider_invocation/fixtures/grok_billing.json");
-
-/// agy 1.4.6 on dk-server-2, 2026-10-24: native `/usage` control payload.
-const ANTIGRAVITY_USAGE: &[u8] =
-    include_bytes!("provider_invocation/fixtures/antigravity_usage.json");
-
-/// agy 1.5.13 on dk-server-2, 2026-11-20, Pro account: native `/usage` control
-/// payload whose shared "Gemini Models" group lists Gemini 4 Neon and Hydrogen.
-const ANTIGRAVITY_USAGE_1_5_13: &[u8] =
-    include_bytes!("provider_invocation/fixtures/antigravity_usage_1_5_13.json");
-
 #[test]
 fn antigravity_quota_command_reports_scoped_windows_without_reading_answer_text() {
     use orbit_types::telemetry::ProviderLimitSource;
@@ -571,11 +575,6 @@ fn muse_run_usage_records_account_windows_at_completion() {
         assert_eq!(reading.crew, None);
     }
 }
-
-/// Muse Code 1.4.13 allowance payload recorded on macOS at 2026-10-25.
-/// The usage frame moved from `payload_type: "status"` (1.4.12) to
-/// `payload_type: "run.usage"` with `record_type: "status"`.
-const MUSE_USAGE_1413: &[u8] = include_bytes!("provider_invocation/fixtures/muse_usage_1413.jsonl");
 
 #[test]
 fn muse_run_usage_1413_records_account_windows_at_completion() {

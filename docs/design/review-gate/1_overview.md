@@ -1,8 +1,9 @@
 ---
 title: Review Gate — Overview
 owner: codex
-last_updated: 2026-11-08
-last_validated: 2026-11-08
+created_date: 2026-09-21
+updated_date: 2026-11-27
+last_validated: 2026-11-27
 status: Implemented
 stage: shipped
 next: "Remove the legacy selective fields after 2026-12-08"
@@ -11,7 +12,7 @@ doc_role: overview
 type: design
 summary: Independent automatic review with captured timing and exact-tree coverage; shipped staged before-PR deprecation preserves existing runs and evidence; selective before-landing rules were removed.
 tags: [review-gate, review-policy, automation, delivery]
-paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/application/review/**", "crates/orbit-store/src/driver/sqlite/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs"]
+paths: ["crates/orbit-config/src/operation/**", "crates/orbit-core/src/app/review/**", "crates/orbit-store/src/repository/review/**", "crates/orbit-automation/src/review/**", "crates/orbit-engine/src/executor/automation/vcs/review_gate.rs"]
 related_features: [automation-triggers, activity-job, auditability]
 related_artifacts: [ORB-11333, ORB-11528, ORB-11545, ORB-13989, ORB-13992, ORB-14849, ORB-20087, ORB-20099, ORB-22808]
 ---
@@ -123,10 +124,10 @@ a second time.
 | Verdicts, the two-commit shape, the findings comment, and revalidation | [Design §3.1](./2_design.md#31-verdicts-the-two-commit-shape-and-revalidation-orb-13989) | [ORB-13989] |
 | Before-landing review of the open PR, and its claimed-leaf placement | [Design §3.2](./2_design.md#32-before-landing-review-of-the-open-pr-orb-14849) | [ORB-14849] |
 | Selective risk/path rules (removed; history and legacy fields) | [Design §3.3](./2_design.md#33-selective-before-landing-review-orb-20087) | [ORB-20087], [ORB-22808] (removed) |
-| Operating a blocked review | [Review gate runbook](../../runbooks/review-gate.md) | [ORB-13989] |
+| Operating a blocked review | [Review gate runbook](../../runbooks/RB-16-review-gate.md) | [ORB-13989] |
 | What a validation record establishes | [Design §4](./2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545) | [ORB-11528], [ORB-11545] |
 | After-landing scheduling and coverage consumers | [Delivery automation operations](../automation-triggers/references/operations.md) | [ORB-11331] |
-| `[operation]` key reference | [CONFIG.md](../../CONFIG.md) | [ORB-11333] |
+| `[operation]` key reference | [configuration reference](../../config/11-review.md#review-and-operation--automatic-review) | [ORB-11333] |
 
 ## Task References
 

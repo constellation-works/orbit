@@ -62,9 +62,12 @@ pub struct DecisionSubmitParams {
 }
 
 /// What one decision digest returns: the approval requests a transport
-/// presents for every proposed and review task, which of them this call
-/// raised, and every still-open request expiring within the digest
-/// window ([`orbit_types::task::DECISION_DIGEST_EXPIRY_WINDOW_HOURS`]).
+/// presents for every proposed and review task that has no open plugin
+/// request, which of them this call raised, and every still-open request
+/// expiring within the digest window
+/// ([`orbit_types::task::DECISION_DIGEST_EXPIRY_WINDOW_HOURS`]), except
+/// legacy `model_answer_review` requests and approval requests on a task
+/// with an open plugin request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecisionDigest {
     /// Every request the digest carries, oldest first: `raised`, the
@@ -72,12 +75,26 @@ pub struct DecisionDigest {
     pub requests: Vec<DecisionRequest>,
     /// Requests this call raised.
     pub raised: Vec<DecisionRequest>,
-    /// Still-open requests expiring within the digest window, besides a
+    /// Still-open requests expiring within the digest window, except a
     /// `model_answer_review` request recorded before decision assistance
-    /// was removed [ORB-22808].
+    /// was removed [ORB-22808] and approval requests on a task with an open
+    /// plugin request.
     pub expiring: Vec<DecisionRequest>,
+    /// Standing notices, regardless of whether they have been notified.
+    pub notices: Vec<DecisionDigestNotice>,
     /// Corrupt task bundles omitted from the digest.
     pub warnings: Vec<String>,
+}
+
+/// A standing notice in the decision digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DecisionDigestNotice {
+    pub id: String,
+    pub title: String,
+    pub workspace: orbit_types::record::NoticeWorkspace,
+    pub linked_task: Option<orbit_types::record::NoticeLinkedTask>,
+    /// Elapsed whole seconds since the notice was opened.
+    pub age_seconds: u64,
 }
 
 /// A registered decision channel as operator surfaces show it: everything

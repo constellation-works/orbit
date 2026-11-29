@@ -12,9 +12,16 @@
 //! changed after that pass, or never passed it, is not verified, and workers
 //! receive none of its variables.
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+/// The kit's `env.sh`, which a check sources before it launches Chromium.
+/// Only that shell gets the kit's Linux libraries and font configuration.
+pub use orbit_common::env_vars::ORBIT_BROWSER_KIT_ENV as ENV_SCRIPT_ENV;
+/// Where the kit's browsers live; Playwright reads it.
+pub use orbit_common::env_vars::PLAYWRIGHT_BROWSERS_PATH as BROWSERS_PATH_ENV;
+/// The kit's Playwright ES module, which a check imports `chromium` from.
+pub use orbit_common::env_vars::PLAYWRIGHT_MODULE as MODULE_ENV;
 
 /// The exact Playwright release this Orbit release installs, so every host on
 /// the same Orbit version runs the same browser build.
@@ -28,14 +35,6 @@ pub const PIXEL_HELPER_VERSION: &str = "7.0.0";
 
 /// The kit's location below the home directory of the user who runs workers.
 pub const KIT_HOME_RELATIVE: &str = ".local/chromium-deps";
-
-/// Where the kit's browsers live; Playwright reads it.
-pub const BROWSERS_PATH_ENV: &str = "PLAYWRIGHT_BROWSERS_PATH";
-/// The kit's Playwright ES module, which a check imports `chromium` from.
-pub const MODULE_ENV: &str = "PLAYWRIGHT_MODULE";
-/// The kit's `env.sh`, which a check sources before it launches Chromium.
-/// Only that shell gets the kit's Linux libraries and font configuration.
-pub const ENV_SCRIPT_ENV: &str = "ORBIT_BROWSER_KIT_ENV";
 
 /// Every variable the CLI runner injects for a verified kit.
 pub const WORKER_ENV_NAMES: [&str; 3] = [BROWSERS_PATH_ENV, MODULE_ENV, ENV_SCRIPT_ENV];
@@ -69,8 +68,8 @@ impl KitLayout {
     }
 
     /// The kit of the current user.
-    pub fn current_user() -> Result<Self, orbit_common::OrbitError> {
-        orbit_common::fs::path::home_dir().map(|home| Self::for_home(&home))
+    pub fn current_user(env: &orbit_common::Env) -> Result<Self, orbit_common::OrbitError> {
+        orbit_common::fs::path::home_dir(env).map(|home| Self::for_home(&home))
     }
 
     pub fn root(&self) -> &Path {
@@ -305,15 +304,6 @@ impl KitInspection {
     }
 }
 
-/// The variables a worker whose home is `home` receives from its kit.
-pub fn worker_env_for_home(home: &Path) -> Vec<(String, String)> {
-    let layout = KitLayout::for_home(home);
-    if !layout.root().is_dir() {
-        return Vec::new();
-    }
-    KitInspection::inspect(&layout).worker_env(&layout)
-}
-
 #[derive(Debug, Default)]
 struct ManifestRevisions {
     chromium: Option<String>,
@@ -337,6 +327,15 @@ impl ManifestRevisions {
             ffmpeg: revision("ffmpeg"),
         }
     }
+}
+
+/// The variables a worker whose home is `home` receives from its kit.
+pub fn worker_env_for_home(home: &Path) -> Vec<(String, String)> {
+    let layout = KitLayout::for_home(home);
+    if !layout.root().is_dir() {
+        return Vec::new();
+    }
+    KitInspection::inspect(&layout).worker_env(&layout)
 }
 
 /// Headless-shell and ffmpeg revisions in `browsers/` that the installed
@@ -374,7 +373,31 @@ fn read_json(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-/// A regular file named `name` at most `depth` directories below `dir`.
+/// A regular file accessible for execution by the worker’s effective credentials.
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        if !metadata.is_file() {
+            return false;
+        }
+        // SAFETY: path is a valid NUL-terminated string, used only for this call.
+        unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        metadata.is_file()
+    }
+}
+
+/// An executable regular file named `name` at most `depth` directories below
+/// `dir`.
 fn find_executable(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -384,7 +407,7 @@ fn find_executable(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
     entries.sort();
     if let Some(found) = entries
         .iter()
-        .find(|path| path.is_file() && path.file_name().is_some_and(|file| file == name))
+        .find(|path| path.file_name().is_some_and(|file| file == name) && is_executable_file(path))
     {
         return Some(found.clone());
     }
