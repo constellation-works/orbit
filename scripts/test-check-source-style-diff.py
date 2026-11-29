@@ -473,6 +473,58 @@ class SourceStyleRules(unittest.TestCase):
 
 
 class SourceStyleDiffGate(unittest.TestCase):
+    def test_module_doc_debt_survives_use_reordering(self):
+        root, _ = make_repo(self)
+        source = "//! Doc.\nuse std::fmt;\nuse std::io;\n"
+        commit(root, {"src/doc.rs": source}, "record module doc debt")
+        base = run_git(root, "rev-parse", "HEAD")
+        commit(root, {"src/doc.rs": "//! Doc.\nuse std::io;\nuse std::fmt;\n"}, "reorder imports")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_removed_module_doc_blank_is_new(self):
+        root, _ = make_repo(self)
+        commit(root, {"src/doc.rs": "//! Doc.\n\nuse std::fmt;\n"}, "clean boundary")
+        base = run_git(root, "rev-parse", "HEAD")
+        commit(root, {"src/doc.rs": "//! Doc.\nuse std::fmt;\n"}, "remove blank")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stderr.count("R12: no blank line after the module documentation"), 1)
+
+    def test_new_file_module_doc_debt_is_new(self):
+        root, base = make_repo(self)
+        commit(root, {"src/doc.rs": "//! Doc.\nuse std::fmt;\n"}, "add debt")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/doc.rs:2: R12: no blank line after the module documentation", result.stderr)
+
+    def test_other_r12_on_changed_line_is_new(self):
+        root, base = make_repo(self)
+        commit(root, {"src/debt.rs": DEBT.replace("fn beta", "fn delta")}, "change debt line")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/debt.rs:4: R12:", result.stderr)
+
+    def test_other_rule_on_changed_line_is_new(self):
+        root, _ = make_repo(self)
+        source = "use std::fmt;\nuse crate::alpha;\n"
+        commit(root, {"src/imports.rs": source}, "record use debt")
+        base = run_git(root, "rev-parse", "HEAD")
+        commit(root, {"src/imports.rs": source.replace("alpha", "beta")}, "change debt line")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/imports.rs:2: R27:", result.stderr)
+
+    def test_renamed_module_doc_debt_survives_use_reordering(self):
+        root, _ = make_repo(self)
+        source = "//! Doc.\nuse std::fmt;\nuse std::io;\n\n" + CLEAN
+        commit(root, {"src/doc.rs": source}, "record module doc debt")
+        base = run_git(root, "rev-parse", "HEAD")
+        run_git(root, "mv", "src/doc.rs", "src/renamed.rs")
+        commit(root, {"src/renamed.rs": source.replace("use std::fmt;\nuse std::io;", "use std::io;\nuse std::fmt;")}, "rename and reorder")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_change_beside_recorded_debt_passes(self):
         root, base = make_repo(self)
         # The new function has a blank line before it, so the recorded R12 on
