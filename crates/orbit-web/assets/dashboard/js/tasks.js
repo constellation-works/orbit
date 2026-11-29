@@ -139,9 +139,9 @@ function rowTagSignature(task) {
 // Readiness: what a proposed or backlog task still lacks before automation
 // approves or admits it. The server attaches it to those statuses only, with
 // `preparing` set while a task-pilot run holds the task.
-// `[source] Rest of the title`: the bracketed source prefixes become tag chips
-// beside the title (`[auto-task]` reads as an "auto-task" chip), so the title
-// starts with the problem it names.
+// `[source] Rest of the title`: the bracketed source prefixes become desktop
+// chips beside the title (`[auto-task]` reads as an "auto-task" chip), so the
+// title starts with the problem it names.
 function splitTitlePrefix(title) {
   const match = /^((?:\[[^\]]+\]\s*)+)(.*)$/.exec(String(title || ""));
   if (!match || !match[2]) return [[], String(title || "")];
@@ -779,19 +779,22 @@ export function renderTasks(tasks, context) {
           crewLabel ? el("span", { class: "row-crew mono", text: crewLabel }) : null,
         ]);
         const [prefixes, rest] = splitTitlePrefix(t.title);
+        const tagBadges = small ? [] : [
+          ...buildOsBadges(t),
+          ...buildPolicyTagBadges(t),
+          ...prefixes.map((label) => el("span", { class: "badge", text: label, title: `[${label}]` })),
+        ];
         const tags = [
           aggregate && t.workspace_name
             ? buildWorkspaceBadge(t)
             : null,
-          ...buildOsBadges(t),
-          ...buildPolicyTagBadges(t),
+          ...tagBadges,
           buildHumanCrewBadge(t),
           buildScheduledChip(t),
           ...taskReadiness.buildReadinessBadge(t),
           ...taskReadiness.buildPilotWarningBadge(t),
           ...taskReadiness.buildActiveTriageBadges(t),
           ...taskReadiness.buildDeliveryAttentionBadge(t),
-          ...prefixes.map((label) => el("span", { class: "badge", text: label, title: `[${label}]` })),
         ].filter(Boolean);
         // The title is the row's disclosure: the row holds the copy-id button,
         // the crew select and the quick action, so it cannot be a button itself.
