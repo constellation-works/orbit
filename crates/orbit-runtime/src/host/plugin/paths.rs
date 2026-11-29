@@ -86,24 +86,35 @@ pub fn read_pin_file(orbit_dir: &Path) -> Result<Option<PluginPinFile>, OrbitErr
 /// pin filename. The leaf is opened with no-follow semantics by the caller.
 /// `None` means the root does not exist.
 fn validated_pin_file_path(orbit_dir: &Path) -> Result<Option<PathBuf>, OrbitError> {
-    let Some(root) = crate::base::config::validated_existing_config_root(orbit_dir)? else {
+    let requested_pin_path = orbit_dir.join(orbit_types::plugin::PIN_FILE_NAME);
+    let Some(root) =
+        crate::base::config::validated_existing_config_root(orbit_dir).map_err(|error| {
+            OrbitError::Io(format!(
+                "cannot resolve plugin pin file {}: {error}",
+                requested_pin_path.display()
+            ))
+        })?
+    else {
         return Ok(None);
     };
+    let pin_path = root.join(orbit_types::plugin::PIN_FILE_NAME);
     match std::fs::metadata(&root) {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => {
             return Err(OrbitError::Io(format!(
-                "plugin pin root {} is not a directory",
-                root.display()
+                "plugin pin file {} cannot be used because plugin pin root {} is not a directory",
+                pin_path.display(),
+                root.display(),
             )));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
             return Err(OrbitError::Io(format!(
-                "cannot inspect plugin pin root {}: {error}",
-                root.display()
+                "cannot inspect plugin pin file {} at plugin pin root {}: {error}",
+                pin_path.display(),
+                root.display(),
             )));
         }
     }
-    Ok(Some(root.join(orbit_types::plugin::PIN_FILE_NAME)))
+    Ok(Some(pin_path))
 }
