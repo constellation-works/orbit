@@ -35,7 +35,7 @@ fn complete_landing(pair: &Pair) -> String {
     let settled = pair.pass(&drain);
     assert!(settled["error"].is_null(), "{settled}");
     let owner = &pair.wire.owner;
-    let claim = &owner.distributed_claim_console().unwrap()["claims"][0];
+    let claim = &orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0];
     let handoff_id = claim["handoff"]["handoff_id"].as_str().unwrap().to_string();
     let context = ClaimInvocation::trusted_operator(
         delivered.task_id.clone(),

@@ -94,7 +94,7 @@ pub fn effective_view(runtime: &OrbitRuntime) -> Result<JsonValue, OrbitError> {
         "workspace_file_exists": workspace_file_exists,
         // The runtime may have been opened before the last config write, so
         // the review switches resolve from the files this view just read.
-        "review": crate::application::review::review_switches_view(
+        "review": crate::app::review::review_switches_view(
             runtime,
             &orbit_config::ResolvedConfig::load(runtime.execution_env_policy().process_env(), &config_roots(runtime))?.operation,
             chrono::Utc::now(),

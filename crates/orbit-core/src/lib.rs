@@ -101,7 +101,7 @@ pub(crate) mod unit;
 pub mod test_support {
     /// Review ledger operations for delivery fixtures that drive a reviewer directly.
     pub mod review_ledger {
-        pub use crate::application::review::ledger::{
+        pub use crate::app::review::ledger::{
             import_claimed_ledger, open_reconciliation, record_certificate, record_invocation,
             release, reserve, review_reset, settle, update_reconciliation,
         };
@@ -120,6 +120,7 @@ pub mod test_support {
     pub use crate::app::resident::{
         with_resident_action_close_failure, with_resident_cycle_admission_checkpoint,
     };
+    pub use crate::app::review::fulfilment_test_support::with_review_evidence_completion;
     /// Freeze source budget time in an isolated test process and its CLI children.
     pub use crate::application::automation::source::SOURCE_ELAPSED_ENV;
     pub use crate::application::automation::source::test_support::with_delivery_source_clock;
@@ -143,7 +144,6 @@ pub mod test_support {
         pipeline_worker_observer_completed, pipeline_workers_spawned,
     };
     pub use crate::application::job::with_run_root_cause_write_hook;
-    pub use crate::application::review::fulfilment_test_support::with_review_evidence_completion;
     pub use crate::application::task::candidate_checkpoint::install_candidate_selection_checkpoint;
     pub use crate::application::task::{
         with_decision_answer_checkpoint, with_decision_dkim_resolver,

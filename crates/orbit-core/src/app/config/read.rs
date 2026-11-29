@@ -135,7 +135,7 @@ pub(super) fn show(core: &Core, scope: ConfigReadScope) -> Result<ConfigShowData
     if scope == ConfigReadScope::Effective {
         let effective = load_effective_config(runtime.env(), &config_roots(core))?;
         let values = effective.values().to_vec();
-        let review = crate::application::review::review_switches_view(
+        let review = crate::app::review::review_switches_view(
             runtime,
             runtime.operation_policy(),
             chrono::Utc::now(),

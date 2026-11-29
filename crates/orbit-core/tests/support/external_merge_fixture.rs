@@ -6,9 +6,9 @@
 
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_core::app::review::{DistributedClaimState, ExpectedCandidate};
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
-use orbit_core::application::review::{DistributedClaimState, ExpectedCandidate};
 use orbit_core::application::task::{
     EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlement, TaskAddParams,
 };
@@ -777,9 +777,7 @@ impl Fixture {
             )
             .expect("the owner accepts the handoff");
         assert_eq!(self.status(&task), TaskStatus::Review);
-        let handoff_id = self
-            .runtime
-            .accepted_task_handoff(&claim_id)
+        let handoff_id = orbit_core::app::review::accepted_task_handoff(&self.runtime, &claim_id)
             .unwrap()
             .handoff_id;
 
@@ -823,19 +821,19 @@ impl Fixture {
             authority,
             Authority::Revoked | Authority::RevokedWhileDispatched
         ) {
-            self.runtime
-                .revoke_handoff_as_operator(
-                    &handoff_id,
-                    &ExpectedCandidate {
-                        candidate_commit: "a".repeat(40),
-                        base_commit: "c".repeat(40),
-                    },
-                    "operator",
-                    "the release PR will be merged by hand",
-                    "operator-revoke",
-                    "revoke",
-                )
-                .expect("the operator revokes completion authority");
+            orbit_core::app::review::revoke_handoff_as_operator(
+                &self.runtime,
+                &handoff_id,
+                &ExpectedCandidate {
+                    candidate_commit: "a".repeat(40),
+                    base_commit: "c".repeat(40),
+                },
+                "operator",
+                "the release PR will be merged by hand",
+                "operator-revoke",
+                "revoke",
+            )
+            .expect("the operator revokes completion authority");
         }
         Handoff {
             task,
@@ -953,10 +951,13 @@ impl Fixture {
     }
     /// The owner console's completion authority for `task`'s handoff.
     pub(crate) fn console_authority(&self, task: &str) -> serde_json::Value {
-        let console = self
-            .runtime
-            .distributed_claim_console_filtered(Some(task), DistributedClaimState::All, true)
-            .unwrap();
+        let console = orbit_core::app::review::distributed_claim_console_filtered(
+            &self.runtime,
+            Some(task),
+            DistributedClaimState::All,
+            true,
+        )
+        .unwrap();
         console["claims"][0]["handoff"]["authority"].clone()
     }
 }

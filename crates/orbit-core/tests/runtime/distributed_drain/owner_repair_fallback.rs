@@ -93,8 +93,7 @@ fn owner_fallback(busy: bool, with_backlog: bool, distinct_logical: bool) {
         .clone()
         .with_drain_owner_transport(itself.clone());
     launchable_providers(&owner);
-    let handoff_id = owner
-        .accepted_task_handoff(&delivered.claim_id)
+    let handoff_id = orbit_core::app::review::accepted_task_handoff(&owner, &delivered.claim_id)
         .unwrap()
         .handoff_id;
     let landing = ClaimInvocation::trusted_operator(
@@ -534,10 +533,10 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
         .clone()
         .with_drain_owner_transport(Arc::new(SelfSshRoutingFailure));
     launchable_providers(&broken_owner);
-    let handoff_id = broken_owner
-        .accepted_task_handoff(&delivered.claim_id)
-        .unwrap()
-        .handoff_id;
+    let handoff_id =
+        orbit_core::app::review::accepted_task_handoff(&broken_owner, &delivered.claim_id)
+            .unwrap()
+            .handoff_id;
     let landing = ClaimInvocation::trusted_operator(
         task.clone(),
         delivered.claim_id.clone(),

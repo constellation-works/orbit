@@ -157,10 +157,9 @@ fn a_final_fulfilment_outcome_stays_closed_after_aging_out() {
     );
     age_out(&fixture, &key);
     let before = recent_runs(&fixture);
-    let tick = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let tick =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(tick.skipped.is_none(), "{tick:?}");
     assert!(
         tick.dispatched.is_empty(),
@@ -210,10 +209,11 @@ fn retryable_and_missing_outcomes_keep_their_budget_after_aging_out() {
             assert_eq!(result["retryable"], true);
         }
         age_out(&fixture, &key);
-        let tick = fixture
-            .runtime
-            .run_review_evidence_fulfilment_tick(Utc::now())
-            .unwrap();
+        let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+            &fixture.runtime,
+            Utc::now(),
+        )
+        .unwrap();
         assert!(tick.skipped.is_none(), "{tick:?}");
         assert!(
             tick.dispatched.is_empty(),

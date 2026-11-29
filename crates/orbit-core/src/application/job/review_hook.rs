@@ -4,9 +4,8 @@
 //! Every delivery submission, replay and source-repair resume installs the
 //! review admission a run carries, and resume compares the captured one with
 //! today's policy. `review` owns those rules, and it also drives job runs,
-//! so job reaches them only through this hook: `review` registers by
-//! implementing it on [`OrbitRuntime`](crate::OrbitRuntime), and composing
-//! the runtime binds it.
+//! so job reaches them only through this hook: `review` implements it on a
+//! runtime-backed adapter bound in `app::port`.
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;

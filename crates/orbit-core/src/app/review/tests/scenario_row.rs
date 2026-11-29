@@ -1,7 +1,7 @@
 use git2::Repository;
 use tempfile::TempDir;
 
-use crate::application::review::scenario_row::ScenarioRows;
+use crate::app::review::scenario_row::ScenarioRows;
 
 /// Index a `tests/<target>` directory holding `files` (name, source) through
 /// the same `scan_target` seam the review gate calls.

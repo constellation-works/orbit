@@ -163,7 +163,7 @@ pub(super) fn import_claimed_review_ledgers(rt: &OrbitRuntime, carry: Option<&Cl
     };
     for ledger in &carry.ledgers {
         if let Err(error) = store.write(|tx| {
-            crate::application::review::ledger::import_claimed_ledger(tx, &workspace_id, ledger)
+            crate::app::review::ledger::import_claimed_ledger(tx, &workspace_id, ledger)
         }) {
             tracing::warn!(
                 target: "orbit.distributed.claimed_review",

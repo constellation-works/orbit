@@ -72,7 +72,9 @@ mod tick;
 pub(crate) use fulfil::fulfil_review_evidence;
 pub(crate) use fulfil::fulfilment_artifact_paths;
 pub(crate) use refusal::FulfilmentRefusal;
+#[cfg(feature = "test-support")]
 pub use tick::EvidenceFulfilmentTick;
+pub use tick::run_review_evidence_fulfilment_tick;
 
 use orbit_types::workflow::{ReviewEvidenceFinding, ReviewEvidenceRequirement};
 use serde_json::{Map, Value};

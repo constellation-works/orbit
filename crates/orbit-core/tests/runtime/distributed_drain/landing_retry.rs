@@ -685,19 +685,19 @@ fn operator_retry_reservations_recover_before_submission_and_after_lost_attachme
             None
         );
         if crash == "revoked_before_submit" {
-            runtime
-                .revoke_handoff_as_operator(
-                    &request.handoff_id,
-                    &orbit_core::application::review::ExpectedCandidate {
-                        candidate_commit: request.expected_candidate_commit.clone(),
-                        base_commit: request.expected_base_commit.clone(),
-                    },
-                    "operator",
-                    "authority withdrawn before retry submission",
-                    "operator-revoke",
-                    "revoke-reserved",
-                )
-                .unwrap();
+            orbit_core::app::review::revoke_handoff_as_operator(
+                runtime,
+                &request.handoff_id,
+                &orbit_core::app::review::ExpectedCandidate {
+                    candidate_commit: request.expected_candidate_commit.clone(),
+                    base_commit: request.expected_base_commit.clone(),
+                },
+                "operator",
+                "authority withdrawn before retry submission",
+                "operator-revoke",
+                "revoke-reserved",
+            )
+            .unwrap();
             assert!(retry_tool(runtime, &request, McpCapability::Operator).is_err());
             assert!(
                 owner
@@ -790,19 +790,19 @@ fn revoked_changed_and_repair_pending_handoffs_refuse_operator_retry() {
         let runtime = &owner.pair.wire.owner;
         match case {
             "revoked" => {
-                runtime
-                    .revoke_handoff_as_operator(
-                        &request.handoff_id,
-                        &orbit_core::application::review::ExpectedCandidate {
-                            candidate_commit: request.expected_candidate_commit.clone(),
-                            base_commit: request.expected_base_commit.clone(),
-                        },
-                        "operator",
-                        "authority withdrawn",
-                        "operator-revoke",
-                        "revoke-before-retry",
-                    )
-                    .unwrap();
+                orbit_core::app::review::revoke_handoff_as_operator(
+                    runtime,
+                    &request.handoff_id,
+                    &orbit_core::app::review::ExpectedCandidate {
+                        candidate_commit: request.expected_candidate_commit.clone(),
+                        base_commit: request.expected_base_commit.clone(),
+                    },
+                    "operator",
+                    "authority withdrawn",
+                    "operator-revoke",
+                    "revoke-before-retry",
+                )
+                .unwrap();
             }
             "changed_candidate" => {
                 let accepted = owner.accepted(&stopped.claim_id);
@@ -891,45 +891,45 @@ fn an_operator_retry_and_revoke_bound_their_reason_and_key_in_core() {
     let error = retry_tool(runtime, &spaced_key, McpCapability::Operator).unwrap_err();
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
 
-    let exact = orbit_core::application::review::ExpectedCandidate {
+    let exact = orbit_core::app::review::ExpectedCandidate {
         candidate_commit: request.expected_candidate_commit.clone(),
         base_commit: request.expected_base_commit.clone(),
     };
-    let error = runtime
-        .revoke_handoff_as_operator(
-            &request.handoff_id,
-            &exact,
-            "operator",
-            &"r".repeat(2001),
-            "operator-revoke",
-            "revoke-bound",
-        )
-        .unwrap_err();
+    let error = orbit_core::app::review::revoke_handoff_as_operator(
+        runtime,
+        &request.handoff_id,
+        &exact,
+        "operator",
+        &"r".repeat(2001),
+        "operator-revoke",
+        "revoke-bound",
+    )
+    .unwrap_err();
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
-    let error = runtime
-        .revoke_handoff_as_operator(
-            &request.handoff_id,
-            &exact,
-            "operator",
-            "withdrawn",
-            "operator-revoke",
-            "has space",
-        )
-        .unwrap_err();
+    let error = orbit_core::app::review::revoke_handoff_as_operator(
+        runtime,
+        &request.handoff_id,
+        &exact,
+        "operator",
+        "withdrawn",
+        "operator-revoke",
+        "has space",
+    )
+    .unwrap_err();
     assert!(matches!(error, OrbitError::InvalidInput(_)), "{error}");
 
-    let padded = orbit_core::application::review::ExpectedCandidate {
+    let padded = orbit_core::app::review::ExpectedCandidate {
         candidate_commit: format!(" {} ", request.expected_candidate_commit),
         base_commit: format!(" {} ", request.expected_base_commit),
     };
-    runtime
-        .revoke_handoff_as_operator(
-            &request.handoff_id,
-            &padded,
-            "operator",
-            " withdrawn ",
-            "operator-revoke",
-            "revoke-trimmed",
-        )
-        .expect("padded candidate, base and reason are trimmed and the revoke lands");
+    orbit_core::app::review::revoke_handoff_as_operator(
+        runtime,
+        &request.handoff_id,
+        &padded,
+        "operator",
+        " withdrawn ",
+        "operator-revoke",
+        "revoke-trimmed",
+    )
+    .expect("padded candidate, base and reason are trimmed and the revoke lands");
 }

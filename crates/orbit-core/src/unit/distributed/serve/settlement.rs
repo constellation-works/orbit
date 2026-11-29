@@ -153,7 +153,8 @@ pub fn serve_claim_settle(
                 ));
             }
             observation.known_red = known_red.observations;
-            rt.accept_task_handoff_outcome(
+            crate::app::review::accept_task_handoff_outcome(
+                rt,
                 &context,
                 &handoff_mutation_id(&claim.claim_id),
                 handoff,

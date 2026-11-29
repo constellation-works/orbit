@@ -473,9 +473,14 @@ impl ReviewedHandoff {
             known_red: vec![],
             light_delivery: Vec::new(),
         };
-        owner
-            .accept_task_handoff(&worker, "handoff", handoff, observation)
-            .expect("reviewed handoff accepted");
+        orbit_core::app::review::accept_task_handoff(
+            &owner,
+            &worker,
+            "handoff",
+            handoff,
+            observation,
+        )
+        .expect("reviewed handoff accepted");
         assert_eq!(
             owner.get_task(&task_id).unwrap().status.to_string(),
             "review"

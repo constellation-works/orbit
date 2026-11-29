@@ -161,7 +161,7 @@ fn admitted_run(runtime: &OrbitRuntime, job: &str, task_ids: &[String]) -> JobRu
         "base_sync": "local",
         "allowed_crews": [],
     });
-    runtime
+    crate::app::port::JobReview(runtime)
         .install_review_admission(job, &mut input, None, false)
         .expect("capture admission");
     let run = RunLifecycle::insert_job_run(

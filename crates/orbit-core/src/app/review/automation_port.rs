@@ -17,7 +17,11 @@ use crate::application::automation::AutomationReviewPort;
 use crate::application::automation::source::Source;
 use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
 
-impl AutomationReviewPort for OrbitRuntime {
+/// Review's implementation of the automation-owned [`AutomationReviewPort`],
+/// bound in `app::port`.
+pub(crate) struct AutomationPort<'a>(pub(crate) &'a OrbitRuntime);
+
+impl AutomationReviewPort for AutomationPort<'_> {
     fn certified_review_exclusions(
         &self,
         source: &Source<'_>,
@@ -25,7 +29,7 @@ impl AutomationReviewPort for OrbitRuntime {
         page: &mut SourcePage,
         dry_run: bool,
     ) -> Result<(), AutomationError> {
-        exclusions(self, source, state, page, dry_run)
+        exclusions(self.0, source, state, page, dry_run)
     }
 
     fn review_pool_members(
@@ -33,7 +37,7 @@ impl AutomationReviewPort for OrbitRuntime {
         entries: &[String],
         key: &str,
     ) -> Result<Vec<ReviewCrewPoolMember>, OrbitError> {
-        configured_pool_members(self, entries, key)
+        configured_pool_members(self.0, entries, key)
     }
 
     fn review_pool_split_by_os(
@@ -41,7 +45,7 @@ impl AutomationReviewPort for OrbitRuntime {
         pool: Vec<ReviewCrewPoolMember>,
         tags: &[String],
     ) -> Result<(Vec<ReviewCrewPoolMember>, Vec<OsExcludedCrew>), OrbitError> {
-        self.review_pool_by_os(pool, tags)
+        super::crew::review_pool_by_os(self.0, pool, tags)
     }
 
     fn review_pool_without_refused_models(
@@ -49,14 +53,14 @@ impl AutomationReviewPort for OrbitRuntime {
         pool: Vec<ReviewCrewPoolMember>,
         now: DateTime<Utc>,
     ) -> Result<(Vec<ReviewCrewPoolMember>, Vec<ModelRefusedCrew>), OrbitError> {
-        self.review_pool_minus_refused_models(pool, now)
+        super::crew::review_pool_minus_refused_models(self.0, pool, now)
     }
 
     fn review_pool_candidates(
         &self,
         pool: &[ReviewCrewPoolMember],
     ) -> Result<Vec<CrewCandidate>, OrbitError> {
-        self.review_crew_candidates(pool)
+        super::crew::review_crew_candidates(self.0, pool)
     }
 
     fn draw_after_landing_reviewer(
@@ -65,6 +69,6 @@ impl AutomationReviewPort for OrbitRuntime {
         implementers: &BTreeSet<String>,
         random: &mut impl FnMut() -> Result<u64, OrbitError>,
     ) -> Result<CrewPoolDraw, OrbitError> {
-        self.select_review_crew(eligible, implementers, random)
+        super::crew::select_review_crew(self.0, eligible, implementers, random)
     }
 }

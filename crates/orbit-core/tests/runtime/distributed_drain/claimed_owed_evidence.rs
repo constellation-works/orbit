@@ -937,8 +937,7 @@ fn fulfil_or_attach(
         .unwrap();
         let released = root.join("released");
         crate::worker_fixture::install(&released, "created");
-        let tick = owner
-            .run_review_evidence_fulfilment_tick(Utc::now())
+        let tick = orbit_core::app::review::run_review_evidence_fulfilment_tick(owner, Utc::now())
             .unwrap();
         assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
         let executed = owner.execute_pipeline_run_worker(&tick.dispatched[0].1);

@@ -100,14 +100,14 @@ fn claimed_flaky_evidence_records_history_and_reuses_local_signature() {
     )
     .unwrap();
     for _ in 0..2 {
-        owner
-            .accept_task_handoff(
-                &context,
-                "accept-flaky",
-                delivered.clone(),
-                observation.clone(),
-            )
-            .unwrap();
+        orbit_core::app::review::accept_task_handoff(
+            owner,
+            &context,
+            "accept-flaky",
+            delivered.clone(),
+            observation.clone(),
+        )
+        .unwrap();
     }
     let history = owner.get_task_history(&delivered.task_id).unwrap();
     assert!(

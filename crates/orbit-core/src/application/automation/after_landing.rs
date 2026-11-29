@@ -266,11 +266,12 @@ fn eligible_review_pool(
     if pool.is_empty() {
         return Ok(ReviewPool::default());
     }
-    let members = runtime.review_pool_members(&pool, orbit_config::REVIEW_CREW_KEY)?;
-    let (by_os, os_excluded) =
-        runtime.review_pool_split_by_os(members, &minted_tags(runtime, definition)?)?;
-    let (eligible, model_refused) =
-        runtime.review_pool_without_refused_models(by_os, Utc::now())?;
+    let members = crate::app::port::AutomationReview(runtime)
+        .review_pool_members(&pool, orbit_config::REVIEW_CREW_KEY)?;
+    let (by_os, os_excluded) = crate::app::port::AutomationReview(runtime)
+        .review_pool_split_by_os(members, &minted_tags(runtime, definition)?)?;
+    let (eligible, model_refused) = crate::app::port::AutomationReview(runtime)
+        .review_pool_without_refused_models(by_os, Utc::now())?;
     Ok(ReviewPool {
         eligible,
         os_excluded,
@@ -351,7 +352,7 @@ pub(super) fn minted_review_crew(
         return Ok(Some(only.name.clone()));
     }
     let implementers = delivery_implementers(runtime, &attempt.batch.deliveries);
-    runtime
+    crate::app::port::AutomationReview(runtime)
         .draw_after_landing_reviewer(
             &eligible,
             &implementers,
@@ -512,7 +513,8 @@ pub(crate) fn after_landing_health(
             crew_hold = crew_os_hold(runtime, &definition, &pool)?;
             match crew_hold {
                 Some(_) => Ok(Vec::new()),
-                None => runtime.review_pool_candidates(&pool.eligible),
+                None => crate::app::port::AutomationReview(runtime)
+                    .review_pool_candidates(&pool.eligible),
             }
         });
         if let Err(error) = candidates {

@@ -58,7 +58,7 @@ pub(crate) fn assert_one_config_show_takes_the_task_commit_lock_once(
     runtime: &orbit_core::runtime::OrbitRuntime,
 ) {
     let (view, taken) = acquisitions(|| {
-        orbit_core::application::review::review_switches_view(
+        orbit_core::app::review::review_switches_view(
             runtime,
             runtime.operation_policy(),
             Utc::now(),

@@ -652,9 +652,7 @@ fn claimed_leaf_settlement_carries_its_review_ledger() {
     runtime
         .sqlite_store()
         .expect("review store")
-        .write(|tx| {
-            crate::application::review::ledger::import_claimed_ledger(tx, &workspace, &ledger)
-        })
+        .write(|tx| crate::app::review::ledger::import_claimed_ledger(tx, &workspace, &ledger))
         .expect("seed ledger");
     let now = Utc::now();
     {
@@ -739,17 +737,13 @@ fn claimed_review_import_keeps_an_operator_decision() {
     });
     let store = runtime.sqlite_store().expect("review store");
     store
-        .write(|tx| {
-            crate::application::review::ledger::import_claimed_ledger(tx, &workspace, &decided)
-        })
+        .write(|tx| crate::app::review::ledger::import_claimed_ledger(tx, &workspace, &decided))
         .expect("seed decision");
     let mut exhausted = decided.clone();
     exhausted.decisions.clear();
     exhausted.consumed_seconds = 1_800;
     let kept = store
-        .write(|tx| {
-            crate::application::review::ledger::import_claimed_ledger(tx, &workspace, &exhausted)
-        })
+        .write(|tx| crate::app::review::ledger::import_claimed_ledger(tx, &workspace, &exhausted))
         .expect("replay");
     assert_eq!(kept.decisions.len(), 1);
     assert_eq!(kept.consumed_seconds, 0);

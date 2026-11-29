@@ -83,8 +83,7 @@ fn hand_off_owing(pair: &Pair) -> (Value, TaskHandoff, String) {
 
 fn authorize_landing(pair: &Pair, delivered: &TaskHandoff) -> (String, ClaimInvocation) {
     let owner = &pair.wire.owner;
-    let handoff_id = owner
-        .accepted_task_handoff(&delivered.claim_id)
+    let handoff_id = orbit_core::app::review::accepted_task_handoff(owner, &delivered.claim_id)
         .unwrap()
         .handoff_id;
     let context = ClaimInvocation::trusted_operator(
@@ -183,7 +182,7 @@ fn a_done_recovery_is_refused_while_a_post_deploy_criterion_is_owed() {
     assert!(settled["error"].is_null(), "{settled}");
     let owner = &pair.wire.owner;
     assert_eq!(pair.owner_status(&delivered.task_id), "review");
-    let console = owner.distributed_claim_console().unwrap();
+    let console = orbit_core::app::review::distributed_claim_console(owner).unwrap();
     let targets = &console["claims"][0]["recover_targets"];
     assert_eq!(
         targets,
@@ -191,17 +190,17 @@ fn a_done_recovery_is_refused_while_a_post_deploy_criterion_is_owed() {
         "{console:#}"
     );
 
-    let refused = owner
-        .recover_claim_as_operator(
-            &delivered.claim_id,
-            "handed_off",
-            orbit_types::task::TaskStatus::Done,
-            "operator",
-            "merged by hand",
-            ("operator-recover", "recover-done"),
-        )
-        .expect_err("done while a post-deploy criterion is owed")
-        .to_string();
+    let refused = orbit_core::app::review::recover_claim_as_operator(
+        owner,
+        &delivered.claim_id,
+        "handed_off",
+        orbit_types::task::TaskStatus::Done,
+        "operator",
+        "merged by hand",
+        ("operator-recover", "recover-done"),
+    )
+    .expect_err("done while a post-deploy criterion is owed")
+    .to_string();
 
     assert!(
         refused.contains("completion requires an operator's post-deploy met record"),

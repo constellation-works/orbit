@@ -746,7 +746,7 @@ fn update(
             .ok_or_else(|| refused(format!("reconciliation {reconciliation_id} not found")))?;
         change(&mut record);
         match store.write(|tx| {
-            crate::application::review::ledger::update_reconciliation(tx, &workspace_id, &record)
+            crate::app::review::ledger::update_reconciliation(tx, &workspace_id, &record)
         }) {
             Ok(updated) => return Ok(updated),
             Err(error) => last_error = Some(error),

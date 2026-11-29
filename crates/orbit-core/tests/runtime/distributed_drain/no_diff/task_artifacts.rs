@@ -65,12 +65,9 @@ fn claimed_no_diff_transfers_report_two_logs_and_ledger() {
     task_artifact(&mut fixture, "doc-duties-ledger.json", ledger);
     let handoff = fixture.run_clean_pipeline("task_claimed_pr_pipeline");
     fixture.settle(&handoff).unwrap();
-    let accepted = fixture
-        .pair
-        .wire
-        .owner
-        .accepted_task_handoff(&handoff.claim_id)
-        .unwrap();
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(&fixture.pair.wire.owner, &handoff.claim_id)
+            .unwrap();
     engine_action(
         &fixture.pair.wire.owner,
         "handoff_land",

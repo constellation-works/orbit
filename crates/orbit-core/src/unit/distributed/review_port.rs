@@ -3,7 +3,7 @@
 use orbit_store::contract::AdmissionShipContract;
 
 use crate::OrbitRuntime;
-use crate::application::review::ReviewDistributedPort;
+use crate::app::review::ReviewDistributedPort;
 
 pub(crate) struct ReviewPort<'a>(pub(crate) &'a OrbitRuntime);
 

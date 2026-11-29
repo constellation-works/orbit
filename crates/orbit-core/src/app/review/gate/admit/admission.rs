@@ -22,7 +22,7 @@ use super::super::release::release_abandoned;
 use super::holds::CompletionRebase;
 use super::reviewer;
 use crate::OrbitRuntime;
-use crate::application::review::evidence::{
+use crate::app::review::evidence::{
     EvidenceCarry, carried_external_evidence, evidence_carry,
     satisfied_external_evidence as satisfied_external_evidence_on,
 };
@@ -116,7 +116,7 @@ pub(super) fn admit(
     )?;
     let now = Utc::now();
     let (reservation, ledger) = store.write(|tx| {
-        crate::application::review::ledger::reserve(
+        crate::app::review::ledger::reserve(
             tx,
             &context.workspace_id,
             &ReviewReserveRequest {

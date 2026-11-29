@@ -5,8 +5,7 @@
 //! changed merged head only on an accepted review reconciliation. `review`
 //! owns all of that, and it also drives task writes, so a direct call from
 //! here would close a cycle. This port is the way in: `review` implements it
-//! on [`OrbitRuntime`](crate::OrbitRuntime), so composing the runtime binds
-//! it.
+//! on a runtime-backed adapter bound in `app::port`.
 
 use orbit_common::OrbitError;
 use orbit_types::task::{ArtifactManifestFileV2, Task};

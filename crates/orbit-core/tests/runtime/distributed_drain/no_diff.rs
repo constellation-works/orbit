@@ -298,7 +298,7 @@ fn claimed_coverage_is_authenticated_by_the_owners_claim_journal_after_landing()
 /// whenever it runs, and both it and the gate count every run.
 #[test]
 fn a_claimed_no_diff_expected_skip_runs_no_validation_and_the_owner_lands_it() {
-    use orbit_core::application::review::ExpectedCandidate;
+    use orbit_core::app::review::ExpectedCandidate;
 
     if !isolated(
         module_path!(),
@@ -382,18 +382,23 @@ fn a_claimed_no_diff_expected_skip_runs_no_validation_and_the_owner_lands_it() {
         );
         let accepted = fixture.accepted(&handoff);
         if completion == "review" {
-            assert!(owner.landing_start_requests().unwrap().is_empty(), "{job}");
-            owner
-                .approve_handoff_as_operator(
-                    &accepted.handoff_id,
-                    &ExpectedCandidate {
-                        candidate_commit: fixture.base.clone(),
-                        base_commit: fixture.base.clone(),
-                    },
-                    "operator",
-                    "approve-no-diff-expected",
-                )
-                .expect("the operator approves a tagged skip without logs");
+            assert!(
+                orbit_core::app::review::landing_start_requests(owner)
+                    .unwrap()
+                    .is_empty(),
+                "{job}"
+            );
+            orbit_core::app::review::approve_handoff_as_operator(
+                owner,
+                &accepted.handoff_id,
+                &ExpectedCandidate {
+                    candidate_commit: fixture.base.clone(),
+                    base_commit: fixture.base.clone(),
+                },
+                "operator",
+                "approve-no-diff-expected",
+            )
+            .expect("the operator approves a tagged skip without logs");
         }
         let landed = fixture.land(&handoff);
         assert_eq!(landed["evidence"]["delivery"], "no_diff", "{landed}");
@@ -523,11 +528,7 @@ fn owner_refuses_a_no_diff_expected_skip_for_an_untagged_task() {
     );
     fixture.assert_status("in-progress");
     assert!(
-        fixture
-            .pair
-            .wire
-            .owner
-            .accepted_task_handoff(&handoff.claim_id)
+        orbit_core::app::review::accepted_task_handoff(&fixture.pair.wire.owner, &handoff.claim_id)
             .is_err()
     );
     fixture.assert_no_blocked();
@@ -739,11 +740,7 @@ fn no_diff_retains_owner_completion_authority() {
     fixture.settle(&handoff).unwrap();
     fixture.assert_status("review");
     assert!(
-        fixture
-            .pair
-            .wire
-            .owner
-            .landing_start_requests()
+        orbit_core::app::review::landing_start_requests(&fixture.pair.wire.owner)
             .unwrap()
             .is_empty()
     );
@@ -969,12 +966,11 @@ fn owner_refuses_changed_no_diff_evidence_base_or_missing_required_checks_withou
         }
         fixture.assert_status("in-progress");
         assert!(
-            fixture
-                .pair
-                .wire
-                .owner
-                .accepted_task_handoff(&handoff.claim_id)
-                .is_err()
+            orbit_core::app::review::accepted_task_handoff(
+                &fixture.pair.wire.owner,
+                &handoff.claim_id
+            )
+            .is_err()
         );
         fixture.assert_no_blocked();
     }
@@ -1418,7 +1414,9 @@ fn a_claimed_known_red_log_is_accepted_only_on_the_owners_own_base_run() {
             );
             fixture.assert_status("backlog");
             assert!(known_red.is_empty(), "{known_red:?}");
-            assert!(owner.accepted_task_handoff(&handoff.claim_id).is_err());
+            assert!(
+                orbit_core::app::review::accepted_task_handoff(owner, &handoff.claim_id).is_err()
+            );
         }
         fixture.assert_no_blocked();
     }
@@ -1650,9 +1648,7 @@ fn a_cross_os_known_red_report_from_off_the_owners_branch_is_refused() {
     assert_eq!(red.runs(), 0, "an off-branch report runs no owner command");
     assert_eq!(pair.owner_status(task), "in-progress");
     assert!(
-        pair.wire
-            .owner
-            .accepted_task_handoff(&delivered.claim_id)
+        orbit_core::app::review::accepted_task_handoff(&pair.wire.owner, &delivered.claim_id)
             .is_err()
     );
     assert!(
@@ -1722,9 +1718,7 @@ fn a_known_red_handoff_the_owners_base_run_contradicts_ends_the_claim() {
                 .unwrap()
                 .unwrap();
         assert!(
-            pair.wire
-                .owner
-                .accepted_task_handoff(&handoff.claim_id)
+            orbit_core::app::review::accepted_task_handoff(&pair.wire.owner, &handoff.claim_id)
                 .is_err(),
             "{case}: the leaf's log is never accepted"
         );
@@ -1923,7 +1917,7 @@ fn a_slow_known_red_base_run_converges_to_one_cut_over_settle_retries() {
         assert_eq!(red.runs(), leaf_runs + 1, "settle retries reuse the cut");
     }
     fixture.assert_status("in-progress");
-    assert!(owner.accepted_task_handoff(&handoff.claim_id).is_err());
+    assert!(orbit_core::app::review::accepted_task_handoff(&owner, &handoff.claim_id).is_err());
     assert!(
         fixture.pair.owner_task(&fixture.task)["history"]
             .as_array()
@@ -2168,12 +2162,11 @@ fn a_report_free_already_resolved_checkpoint_requires_its_replay_log() {
         );
         fixture.assert_status("in-progress");
         assert!(
-            fixture
-                .pair
-                .wire
-                .owner
-                .accepted_task_handoff(&handoff.claim_id)
-                .is_err()
+            orbit_core::app::review::accepted_task_handoff(
+                &fixture.pair.wire.owner,
+                &handoff.claim_id
+            )
+            .is_err()
         );
         fixture.assert_no_blocked();
         assert_settles_to_review(&fixture, &handoff, "passing replay");
@@ -2219,12 +2212,11 @@ fn a_report_free_already_resolved_checkpoint_keeps_owner_identity_guards() {
         );
         fixture.assert_status("in-progress");
         assert!(
-            fixture
-                .pair
-                .wire
-                .owner
-                .accepted_task_handoff(&handoff.claim_id)
-                .is_err(),
+            orbit_core::app::review::accepted_task_handoff(
+                &fixture.pair.wire.owner,
+                &handoff.claim_id
+            )
+            .is_err(),
             "{field}: invalid evidence must not be journaled as accepted"
         );
         fixture.assert_no_blocked();

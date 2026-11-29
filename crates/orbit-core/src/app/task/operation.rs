@@ -76,10 +76,9 @@ pub(super) fn dispatch(
         TaskVerb::Eligible => read(eligible(runtime, &input)),
         TaskVerb::Show => read(show(runtime, &input)),
         TaskVerb::Lint => read(lint(runtime, &input)),
-        TaskVerb::ReviewReset => reviewed(crate::application::review::reset_review(
-            runtime,
-            input.as_value(),
-        )),
+        TaskVerb::ReviewReset => {
+            reviewed(crate::app::review::reset_review(runtime, input.as_value()))
+        }
         TaskVerb::Repilot => {
             if !resident_cycle_admitted {
                 runtime.admit_operator_operation("orbit.task.repilot", caller.session_context)?;
@@ -176,13 +175,13 @@ pub(super) fn dispatch(
             Ok((response, Some(id)))
         }
         TaskVerb::BlockTriage => block_triage(runtime, caller, &input),
-        TaskVerb::ReconcileReview => reviewed(
-            crate::application::review::reconciliation::reconcile_review(
+        TaskVerb::ReconcileReview => {
+            reviewed(crate::app::review::reconciliation::reconcile_review(
                 runtime,
                 caller.session_context,
                 input.as_value(),
-            ),
-        ),
+            ))
+        }
         TaskVerb::RetryHandoff => {
             if orbit_common::governance::authorization::agent_context_declared(
                 runtime.execution_env_policy().process_env(),
@@ -242,7 +241,8 @@ pub(super) fn dispatch(
             let status = parse_task_status("status", &status_raw)?;
             let reason = input.required_string("reason")?;
             let request_key = input.required_string("request_key")?;
-            let response = runtime.recover_claim_as_operator(
+            let response = crate::app::review::recover_claim_as_operator(
+                runtime,
                 &claim_id,
                 &expected_phase,
                 status,
@@ -273,13 +273,14 @@ pub(super) fn dispatch(
                 .remote_caller_machine_id
                 .map_or_else(|| runtime.actor().resolve_write_label(None, None), Ok)?;
             let handoff_id = input.required_string("handoff_id")?;
-            let expected = crate::application::review::ExpectedCandidate {
+            let expected = crate::app::review::ExpectedCandidate {
                 candidate_commit: input.required_string("expected_candidate_commit")?,
                 base_commit: input.required_string("expected_base_commit")?,
             };
             let reason = input.required_string("reason")?;
             let request_key = input.required_string("request_key")?;
-            let response = runtime.revoke_handoff_as_operator(
+            let response = crate::app::review::revoke_handoff_as_operator(
+                runtime,
                 &handoff_id,
                 &expected,
                 &actor,

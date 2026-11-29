@@ -14,9 +14,9 @@ use orbit_types::tool::{McpTransport, ToolSessionContext};
 use orbit_types::workflow::REVIEW_CONTRACT_VERSION;
 
 use crate::OrbitRuntime;
+use crate::app::review::crew::pre_landing_review_crew_unset;
 use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
 use crate::application::job::crew_pools::random_crew_ticket;
-use crate::application::review::crew::pre_landing_review_crew_unset;
 
 /// The authorization reference an owner-policy completion carries: the config
 /// key that grants it. A claim admitted under `completion: done` pins this
@@ -180,16 +180,21 @@ pub(super) fn owner_ship_contract_for(
 /// avoid. Each probe draws afresh; [`adopt_requested_review_crew`]
 /// lets the pull that echoes it be admitted.
 fn claim_review_crew(rt: &OrbitRuntime) -> Option<String> {
-    let pool = rt.pre_landing_review_crew_pool_members().ok()?;
+    let pool = crate::app::review::pre_landing_review_crew_pool_members(rt).ok()?;
     let first = pool.first().map(|member| member.name.clone());
     if pool.len() < 2 {
         return first;
     }
     // A pool no member of which runs here still names a crew, so the
     // follower's refusal says which one it cannot run.
-    rt.review_crew_candidates(&pool)
+    crate::app::review::review_crew_candidates(rt, &pool)
         .and_then(|candidates| {
-            rt.draw_review_crew(candidates, &BTreeSet::new(), &mut random_crew_ticket)
+            crate::app::review::draw_review_crew(
+                rt,
+                candidates,
+                &BTreeSet::new(),
+                &mut random_crew_ticket,
+            )
         })
         .map(|draw| draw.crew.name)
         .ok()
@@ -215,9 +220,8 @@ pub(super) fn adopt_requested_review_crew(
     ) else {
         return;
     };
-    let drawable = rt
-        .pre_landing_review_crew_pool_members()
-        .and_then(|pool| rt.review_crew_candidates(&pool))
+    let drawable = crate::app::review::pre_landing_review_crew_pool_members(rt)
+        .and_then(|pool| crate::app::review::review_crew_candidates(rt, &pool))
         .is_ok_and(|candidates| {
             candidates
                 .iter()

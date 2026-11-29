@@ -71,7 +71,7 @@ pub(super) fn record_flaky_validation(
     task_id: &str,
     record: &orbit_types::workflow::FlakyValidation,
 ) -> Result<(), OrbitError> {
-    crate::application::review::flaky::record_frictions(runtime, task_id, record)?;
+    crate::app::review::flaky::record_frictions(runtime, task_id, record)?;
     super::EngineHost::new(runtime).apply_task_automation_update(
         task_id,
         orbit_engine::TaskAutomationUpdate {

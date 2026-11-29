@@ -9,5 +9,16 @@ mod console;
 mod console_json;
 mod repair;
 
+pub(crate) use accept::accept_task_handoff_outcome;
+pub use accept::accepted_task_handoff;
+#[cfg(feature = "test-support")]
+pub use accept::{accept_task_handoff, landing_start_requests};
 pub use candidate::ExpectedCandidate;
+#[cfg(feature = "test-support")]
+pub use console::distributed_claim_console;
 pub use console::{DistributedClaimState, HandoffConsoleRefusal};
+pub use console::{
+    approve_handoff_as_operator, distributed_claim_console_filtered, handoff_console_refusal,
+    recover_claim_as_operator, revoke_handoff_as_operator,
+};
+pub use repair::repair_missing_handoff_pr_refs;

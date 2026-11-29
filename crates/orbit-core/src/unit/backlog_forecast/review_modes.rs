@@ -112,7 +112,7 @@ impl ReviewHistory {
         Ok(Self {
             modes,
             gaps,
-            current: runtime.forecast_review_admission()?,
+            current: crate::app::port::TaskReview(runtime).forecast_review_admission()?,
         })
     }
 

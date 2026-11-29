@@ -459,7 +459,8 @@ impl OrbitRuntime {
             ));
         }
 
-        if let Some(detail) = self.upgrade_resume_review_mismatch(run) {
+        if let Some(detail) = crate::app::port::JobReview(self).upgrade_resume_review_mismatch(run)
+        {
             return Ok(Skip::new("review_admission_changed", detail));
         }
 

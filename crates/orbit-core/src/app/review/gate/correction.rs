@@ -35,7 +35,7 @@ struct OpenAttemptJudgement {
     judgement: Judgement,
     scope: Vec<String>,
     task_count: usize,
-    owners: crate::application::review::CargoOwners,
+    owners: crate::app::review::CargoOwners,
 }
 
 /// The escalation reason settlement would record for the open attempt's
@@ -82,7 +82,7 @@ pub(crate) fn review_report_evidence_hold(
         return Ok(None);
     }
     let Some(requirements) =
-        crate::application::review::evidence::canonical_requirements(&judgement.external_evidence)
+        crate::app::review::evidence::canonical_requirements(&judgement.external_evidence)
             .filter(|requirements| !requirements.is_empty())
     else {
         return Ok(None);
@@ -156,12 +156,9 @@ fn judge_open_attempt(
     let judgement = Judgement::from_report(runtime, &context, attempt)?;
     let uncommitted = uncommitted_paths(runtime.env(), &context.workspace_path)?;
     let owners = if uncommitted.is_empty() {
-        crate::application::review::CargoOwners::at(
-            &context.workspace_path,
-            &attempt.candidate.tree,
-        )
+        crate::app::review::CargoOwners::at(&context.workspace_path, &attempt.candidate.tree)
     } else {
-        crate::application::review::CargoOwners::default()
+        crate::app::review::CargoOwners::default()
     };
     let scope = validation_scope(&context, &reviewed.commits, None, &uncommitted)?;
     Ok(Some(OpenAttemptJudgement {

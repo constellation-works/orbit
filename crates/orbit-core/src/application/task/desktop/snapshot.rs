@@ -40,7 +40,8 @@ impl OrbitRuntime {
             artifacts,
             write_disabled_reason,
         } = self.stores().tasks().read_desktop_task(id)?;
-        let (review_projection, review_reason) = match self.task_review_evidence(&task, &artifacts)
+        let (review_projection, review_reason) = match crate::app::port::TaskReview(self)
+            .task_review_evidence(&task, &artifacts)
         {
             Ok(Some(value)) => {
                 let bytes = serde_json::to_string(&value)
