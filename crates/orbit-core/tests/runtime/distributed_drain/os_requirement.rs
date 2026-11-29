@@ -220,6 +220,69 @@ fn an_incompatible_assigned_crew_holds_the_candidate() {
     );
 }
 
+fn conflicting_os_tags_hold_and_suppress_the_host() {
+    let pair = Pair::with_crews(&[Some("sol"), Some("sol")]);
+    let current = HostOs::current().expect("supported test host");
+    let tag = current.tag();
+    let task_id = pair.tasks[0].clone();
+    pair.wire
+        .owner
+        .update_task_as_human(
+            &task_id,
+            orbit_core::application::task::TaskUpdateParams {
+                tags: Some(vec![tag.clone()]),
+                ..Default::default()
+            },
+            "fixture operator".into(),
+        )
+        .unwrap();
+    let os = foreign_os();
+    let (pair, drain, leaf, task) = stopped_on_pair(
+        pair,
+        json!({
+            "kind": "validation_unavailable", "evidence": EVIDENCE, "requires_os": os.as_str()
+        }),
+        true,
+    );
+    assert_eq!(task, task_id);
+    assert_eq!(pair.owner_status(&task), "blocked");
+    let shown = pair.owner_task(&task);
+    assert_eq!(shown["tags"], json!([tag]));
+    let comments = comments_of(&shown);
+    assert!(
+        comments.contains("Placement conflict") && comments.contains(os.as_str()),
+        "{comments}"
+    );
+    assert!(
+        !comments.contains("returns it to the backlog"),
+        "{comments}"
+    );
+    assert_eq!(pair.owner_claim_for_leaf(&leaf)["claim"]["phase"], "failed");
+    let window = orbit_core::unit::distributed::pull_drain_crew_window(&pair.follower, &drain)
+        .unwrap()
+        .unwrap();
+    assert!(window.host_suppressed.is_some(), "{window:?}");
+    assert!(
+        window.excluded.iter().any(|item| item.crew == "sol"),
+        "{window:?}"
+    );
+    let mut request = pair.wire.calls("orbit.task.pull")[0].clone();
+    request["request_id"] = json!("conflict-prebuilt-request");
+    let replay = pair.wire.call("", "orbit.task.pull", request).unwrap();
+    assert!(replay["receipt"]["claim"].is_null(), "{replay}");
+    assert!(
+        replay["receipt"]["crew_unavailable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["task_id"] == pair.tasks[1]
+                && item["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("host is suppressed"))),
+        "{replay}"
+    );
+}
+
 fn a_matching_or_unknown_os_blocker_still_blocks_the_task() {
     let mut named = vec!["solaris".to_string()];
     named.extend(HostOs::current().map(|os| os.as_str().to_string()));
@@ -256,5 +319,6 @@ crate::scenario_table!(
     os_requirement_scenarios,
     a_foreign_os_blocker_requeues_the_task_limited_to_that_os,
     an_incompatible_assigned_crew_holds_the_candidate,
+    conflicting_os_tags_hold_and_suppress_the_host,
     a_matching_or_unknown_os_blocker_still_blocks_the_task
 );

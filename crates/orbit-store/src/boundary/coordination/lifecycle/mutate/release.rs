@@ -51,13 +51,27 @@ impl TaskCommitBoundary {
         let os_requeue = failure
             .as_ref()
             .and_then(|failure| OsRequeue::of(failure, &decision.bundle.envelope.tags));
-        let placement_conflict = os_requeue.as_ref().and_then(|requeue| {
-            TaskOsRequirement::for_crew(
-                &requeue.tags,
-                decision.bundle.envelope.crew.as_deref(),
-                &auth.executor_host_os,
-            )
-            .err()
+        let tag_conflict = failure.as_ref().and_then(|failure| {
+            let os = failure.required_os()?;
+            let requirement = TaskOsRequirement::from_tags(&decision.bundle.envelope.tags);
+            (!requirement.invalid.is_empty()
+                || (!requirement.any_of.is_empty() && !requirement.any_of.contains(&os)))
+            .then(|| {
+                format!(
+                    "required OS {os} conflicts with existing task OS tags {:?}",
+                    decision.bundle.envelope.tags
+                )
+            })
+        });
+        let placement_conflict = tag_conflict.or_else(|| {
+            os_requeue.as_ref().and_then(|requeue| {
+                TaskOsRequirement::for_crew(
+                    &requeue.tags,
+                    decision.bundle.envelope.crew.as_deref(),
+                    &auth.executor_host_os,
+                )
+                .err()
+            })
         });
         let block = match (&os_requeue, placement_conflict) {
             (_, Some(reason)) => Some(ReleaseBlock::PlacementConflict(reason)),
@@ -165,7 +179,11 @@ impl TaskCommitBoundary {
             provider_limit: failure.provider_limit,
             owner_busy: failure.owner_busy,
             delivery_hold: failure.delivery_hold,
-            requires_os: failure.required_os(),
+            requires_os: if block.is_none() {
+                failure.required_os()
+            } else {
+                None
+            },
         });
         let settlement = ClaimSettlementRecord::of(
             ClaimSettlementKind::Release,

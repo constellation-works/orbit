@@ -343,7 +343,15 @@ impl PullDrain<'_> {
             return Ok(record.clone());
         }
         let refusal = match self.peer.settle(record) {
-            Ok(()) => return self.update(record, LocalPullMutation::Settled),
+            Ok(phase) => {
+                return self.update(
+                    record,
+                    phase.map_or(
+                        LocalPullMutation::Settled,
+                        LocalPullMutation::SettledWithPhase,
+                    ),
+                );
+            }
             Err(error) if is_owner_refusal(&error) => error,
             Err(error) => return Err(error),
         };
