@@ -7,15 +7,18 @@
 
 import {
   el, enableRovingRows, fetchJson, formatAge, formatDateTime, getWorkspaceRevision, isAggregateView,
-  makeCopyButton, makeRowDisclosure, onWorkspaceChange,
+  isPanelPoll, makeCopyButton, makeRowDisclosure, onWorkspaceChange,
   renderPanelPlaceholder, requestPanel, syncNodes, truncate,
 } from './common.js';
 
 // A render bound for the rows already fetched, as the Frictions list has.
 const PAGE_SIZE = 8;
-// The server's largest page; one read holds every row the list pages through.
+// The API's largest page. The list asks for this many and follows `offset`
+// when `truncated` says more matches remain. The on-screen pager is PAGE_SIZE.
 const LIST_LIMIT = 200;
-const SAME_TOPIC_LIMIT = 50;
+// A linked row, a same-topic read and a refresh of pages already on screen
+// stop after this many API pages and say that older rows were not read.
+const MAX_API_PAGES = 25;
 const ACCORDION_QUERY = "(max-width: 1000px)";
 
 // A question with its own options, or a right the operator granted.
@@ -52,6 +55,13 @@ const view = {
   items: [],
   total: 0,
   warnings: 0,
+  // Raw rows already requested. Duplicates from a shifted later page are not
+  // drawn, but the next read still starts after them.
+  nextOffset: 0,
+  truncated: false,
+  paging: false,
+  pageError: null,
+  listSeq: 0,
   scope: null,
   activeId: null,
   // An id the address names, until the list that may hold it has loaded.
@@ -112,7 +122,125 @@ function listPath(extra = {}) {
   if (extra.topic) params.set("topic", extra.topic);
   else if (view.q) params.set("q", view.q);
   params.set("limit", String(extra.limit || LIST_LIMIT));
+  if (extra.offset > 0) params.set("offset", String(extra.offset));
   return `/api/decisions?${params.toString()}`;
+}
+
+function moreRemain() {
+  return view.truncated === true;
+}
+
+function pageCountOf(count) {
+  return Math.max(1, Math.ceil(count / PAGE_SIZE));
+}
+
+// One API page. `extra` overrides the list filters (a same-topic read);
+// `offset` is how many matching rows that query has already returned.
+async function fetchDecisionPage(extra, offset) {
+  const payload = await fetchJson(listPath({ ...extra, offset, limit: LIST_LIMIT }));
+  const items = Array.isArray(payload && payload.items) ? payload.items : [];
+  const total = Number(payload && payload.total);
+  return {
+    items,
+    total: Number.isFinite(total) ? total : offset + items.length,
+    truncated: Boolean(payload && payload.truncated),
+    warnings: Array.isArray(payload && payload.warnings) ? payload.warnings.length : 0,
+  };
+}
+
+function takeNew(into, seen, items) {
+  let added = 0;
+  for (const item of items) {
+    if (!item || typeof item.id !== "string" || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    into.push(item);
+    added += 1;
+  }
+  return added;
+}
+
+// Read until `span` rows have been requested, `findId` is among them, or the
+// API reports no further page. `untilEnd` keeps going for a same-topic read.
+// A truncated page that returns nothing is a stuck cursor.
+async function readDecisionPages({ span = 0, findId = null, extra = {}, untilEnd = false } = {}) {
+  const items = [];
+  const seen = new Set();
+  let offset = 0;
+  let total = 0;
+  let truncated = false;
+  let warnings = 0;
+  const want = Math.max(LIST_LIMIT, span);
+  for (let page = 0; page < MAX_API_PAGES; page += 1) {
+    let read;
+    try {
+      read = await fetchDecisionPage(extra, offset);
+    } catch (error) {
+      if (items.length === 0) throw error;
+      return { items, total, truncated: true, warnings, nextOffset: offset, partial: true };
+    }
+    total = read.total;
+    warnings = read.warnings;
+    truncated = read.truncated;
+    if (truncated && read.items.length === 0) {
+      if (items.length === 0) throw new Error("The decision list page did not advance.");
+      return { items, total, truncated: true, warnings, nextOffset: offset, partial: true };
+    }
+    takeNew(items, seen, read.items);
+    offset += read.items.length;
+    if (read.items.length === 0 || !truncated) break;
+    if (untilEnd) continue;
+    const covered = offset >= want;
+    const found = Boolean(findId) && seen.has(findId);
+    if (findId ? found && covered : covered) break;
+  }
+  return { items, total, truncated, warnings, nextOffset: offset, partial: false };
+}
+
+function applyPages(read) {
+  view.items = read.items;
+  view.total = read.total;
+  view.warnings = read.warnings;
+  view.truncated = read.truncated === true;
+  view.nextOffset = read.nextOffset;
+  view.pageError = read.partial ? "The next page could not be read." : null;
+  view.paging = false;
+}
+
+// The next API page, appended. Returns how many new rows were drawn.
+// A shifted page can repeat rows already on screen; a few empty overlaps
+// are skipped so one Next still reaches an older row.
+async function loadMore() {
+  if (view.paging || !moreRemain()) return 0;
+  const seq = view.listSeq;
+  const revision = getWorkspaceRevision();
+  view.paging = true;
+  view.pageError = null;
+  paintPagination(windowOf(view.items));
+  try {
+    let added = 0;
+    for (let attempt = 0; attempt < 3 && added === 0 && moreRemain(); attempt += 1) {
+      const read = await fetchDecisionPage({}, view.nextOffset);
+      if (seq !== view.listSeq || revision !== getWorkspaceRevision()) return 0;
+      if (read.truncated && read.items.length === 0) {
+        throw new Error("The decision list page did not advance.");
+      }
+      const seen = new Set(view.items.map((item) => item.id));
+      added += takeNew(view.items, seen, read.items);
+      view.nextOffset += read.items.length;
+      view.total = read.total;
+      view.warnings = read.warnings;
+      view.truncated = read.truncated;
+      if (read.items.length === 0) break;
+    }
+    return added;
+  } catch {
+    if (seq === view.listSeq && revision === getWorkspaceRevision()) {
+      view.pageError = "The next page could not be read.";
+    }
+    return 0;
+  } finally {
+    if (seq === view.listSeq && revision === getWorkspaceRevision()) view.paging = false;
+  }
 }
 
 function kindOf(gate) {
@@ -156,19 +284,19 @@ async function readDetail(id) {
   } catch (error) {
     return { id, revision, status: error.status === 404 ? "missing" : "error", error };
   }
-  const detail = { id, revision, status: "ready", request, same: [], sameStatus: "ready" };
+  const detail = { id, revision, status: "ready", request, same: [], sameStatus: "ready", sameTruncated: false };
   if (request.topic) {
     try {
-      const payload = await fetchJson(listPath({
-        topic: request.topic,
-        states: STATE_FILTERS.closed,
-        gates: [],
-        limit: SAME_TOPIC_LIMIT,
-      }));
-      const items = Array.isArray(payload && payload.items) ? payload.items : [];
-      detail.same = items.filter((item) => item.id !== id);
+      const read = await readDecisionPages({
+        extra: { topic: request.topic, states: STATE_FILTERS.closed, gates: [] },
+        untilEnd: true,
+      });
+      detail.same = read.items.filter((item) => item.id !== id);
+      detail.sameTruncated = read.truncated === true || read.partial === true;
+      detail.sameStatus = read.partial ? "partial" : "ready";
     } catch {
       detail.sameStatus = "error";
+      detail.sameTruncated = false;
     }
   }
   return detail;
@@ -258,7 +386,7 @@ function select(id) {
 }
 
 function windowOf(items) {
-  const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const pageCount = pageCountOf(items.length);
   view.page = Math.min(Math.max(view.page, 0), pageCount - 1);
   const start = view.page * PAGE_SIZE;
   return { fetched: items.length, pageCount, start, visible: items.slice(start, start + PAGE_SIZE) };
@@ -276,10 +404,10 @@ function paintCount(portion) {
   }
   const from = portion.start + 1;
   const to = portion.start + shown;
-  count.textContent = portion.fetched > PAGE_SIZE ? `${from}–${to}/${available}` : `${shown}/${available}`;
-  count.title = portion.fetched === available
-    ? `Showing ${from}–${to} of ${available} closed decisions`
-    : `Showing ${from}–${to} of ${portion.fetched} fetched closed decisions; ${available} in total`;
+  count.textContent = portion.fetched > PAGE_SIZE || moreRemain() ? `${from}–${to}/${available}` : `${shown}/${available}`;
+  count.title = moreRemain()
+    ? `Showing ${from}–${to} of ${portion.fetched} loaded closed decisions; ${available} in total`
+    : `Showing ${from}–${to} of ${available} closed decisions`;
 }
 
 function markPageButton(button, enabled) {
@@ -293,17 +421,20 @@ function paintPagination(portion) {
   const next = $("decisions-next");
   const status = $("decisions-page-status");
   if (!nav || !previous || !next || !status) return;
-  const paged = portion.fetched > PAGE_SIZE;
+  const more = moreRemain();
+  const paged = portion.fetched > PAGE_SIZE || more || view.page > 0;
   nav.hidden = !paged;
   if (!paged) return;
   const from = portion.start + 1;
   const to = portion.start + portion.visible.length;
-  status.textContent = `${from}–${to} of ${portion.fetched}`;
-  nav.title = portion.fetched === view.total
-    ? `Decision requests ${from}–${to} of ${portion.fetched}`
-    : `Loaded ${portion.fetched} of ${view.total} decision requests`;
-  markPageButton(previous, view.page > 0);
-  markPageButton(next, view.page < portion.pageCount - 1);
+  if (view.paging) status.textContent = "Loading…";
+  else if (view.pageError) status.textContent = view.pageError;
+  else status.textContent = `${from}–${to} of ${view.total || portion.fetched}`;
+  nav.title = more
+    ? `Loaded ${portion.fetched} of ${view.total} decision requests`
+    : `Decision requests ${from}–${to} of ${portion.fetched}`;
+  markPageButton(previous, !view.paging && view.page > 0);
+  markPageButton(next, !view.paging && (view.page < portion.pageCount - 1 || more));
   const focused = document.activeElement;
   if (focused && focused.getAttribute("aria-disabled") === "true" && nav.contains(focused)) {
     const fallback = [previous, next].find((button) => button.getAttribute("aria-disabled") !== "true");
@@ -515,9 +646,21 @@ function buildSameTopic(detail) {
   const nodes = [el("h3", { class: "decision-section-title", text: "Same topic" })];
   if (detail.sameStatus === "error") {
     nodes.push(el("p", { class: "decision-empty-line", text: "Other requests with this topic could not be read." }));
-  } else if (detail.same.length === 0) {
+    return nodes;
+  }
+  if (detail.same.length === 0 && !detail.sameTruncated) {
     nodes.push(el("p", { class: "decision-empty-line", text: `No other closed request has the topic ${request.topic}.` }));
-  } else {
+    return nodes;
+  }
+  // The note leads the section. A list of a whole API page would push it
+  // below the detail's own scroll, so the operator would not see the stop.
+  if (detail.sameTruncated) {
+    const text = detail.sameStatus === "partial"
+      ? "Older requests with this topic could not be read."
+      : "Older requests with this topic are not listed.";
+    nodes.push(el("p", { class: "decision-empty-line", text }));
+  }
+  if (detail.same.length > 0) {
     nodes.push(el("ul", { class: "decision-same-topic" }, detail.same.map((row) => {
       const open = el("button", {
         class: "decision-topic-row",
@@ -621,18 +764,26 @@ export async function fetchAndRenderDecisions() {
     if (linkedDetail && linkedDetail.status === "ready") widenFiltersTo(linkedDetail.request);
   }
   const scope = `${getWorkspaceRevision()}:${view.state}:${view.kind}:${view.q}`;
+  // A tick must not replace pages the operator already loaded with the first
+  // page, and re-reading every later page on each tick is the wrong cost.
+  if (isPanelPoll() && !linked && view.scope === scope && view.nextOffset > LIST_LIMIT) return;
+  const seq = ++view.listSeq;
+  view.paging = false;
   const wanted = view.activeId;
-  await requestPanel("decisions-body", scope, () => fetchJson(listPath()), (payload) => {
+  const span = view.scope === scope ? view.nextOffset : 0;
+  const findId = linkedDetail && linkedDetail.status === "ready" && linkedDetail.request
+    && linkedDetail.request.state !== "open" ? linked : null;
+  await requestPanel("decisions-body", scope, () => readDecisionPages({ span, findId }), (payload) => {
+    if (seq !== view.listSeq) return;
     if (scope !== view.scope) {
       view.scope = scope;
       view.page = 0;
     }
-    view.items = Array.isArray(payload && payload.items) ? payload.items : [];
-    view.total = Number(payload && payload.total) || view.items.length;
-    view.warnings = Array.isArray(payload && payload.warnings) ? payload.warnings.length : 0;
+    applyPages(payload);
     settlePending(view.items);
     renderList();
   });
+  if (seq !== view.listSeq) return;
   // A request chosen by the list, or still shown from the last read, reads once
   // the list has settled; a linked one was read above.
   const id = view.activeId;
@@ -657,6 +808,11 @@ onWorkspaceChange(() => {
   view.items = [];
   view.total = 0;
   view.warnings = 0;
+  view.nextOffset = 0;
+  view.truncated = false;
+  view.paging = false;
+  view.pageError = null;
+  view.listSeq += 1;
   view.page = 0;
   view.activeId = null;
   view.pendingId = selected;
@@ -674,10 +830,21 @@ function resetSelection() {
   view.detailSeq += 1;
 }
 
-function stepPage(delta) {
-  const pageCount = Math.max(1, Math.ceil(view.items.length / PAGE_SIZE));
+async function stepPage(delta) {
+  if (view.paging) return;
   const next = view.page + delta;
-  if (next < 0 || next >= pageCount) return;
+  if (next < 0) return;
+  const seq = view.listSeq;
+  if (next >= pageCountOf(view.items.length)) {
+    if (delta < 0 || !moreRemain()) return;
+    const added = await loadMore();
+    if (seq !== view.listSeq) return;
+    if (added === 0) {
+      renderList();
+      return;
+    }
+  }
+  if (next >= pageCountOf(view.items.length)) return;
   view.page = next;
   view.activeId = null;
   view.detail = null;
