@@ -12,6 +12,7 @@ use orbit_types::{
 use serde_json::json;
 
 use super::held_ready::{DependencyReadiness, held_ready_item};
+use super::provider_limit_wait::read_provider_limit_waits;
 use super::stalled_review::read_stalled_reviews;
 use super::subject::{self, Subject};
 use super::{AttentionCandidates, AttentionSourceContext, SharedOpenTasks, item};
@@ -286,6 +287,16 @@ pub(in super::super) fn read_attention_sources(
             now,
         };
         read_stalled_reviews(&context, tasks, &mut result);
+    }
+    if filter.selected(K::ProviderLimitWait) {
+        let context = AttentionSourceContext {
+            runtime,
+            workspace,
+            host,
+            filter,
+            now,
+        };
+        read_provider_limit_waits(&context, tasks, &mut result);
     }
     let wants_decisions = filter.selected(K::DecisionOpen);
     // `held_ready` reads the dependency projection admission reads, once.

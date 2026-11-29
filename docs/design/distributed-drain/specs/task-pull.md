@@ -250,7 +250,7 @@ the receipt's `queue_depth`; `deferred` lists footprint holds (`context_lock_con
 in `blocked_by`), tasks scheduled ahead (`scheduled`, the time in `detail`) and other owner
 holds (`owner_hold`); `excluded` lists unmet dependencies
 (`dependency_not_done`, the unfinished tasks in `blocked_by`), `os:` waits (`host_os_mismatch`),
-browser-kit waits for `ui` tasks (`browser_kit_missing`), unrunnable crews (`crew_unavailable`) and work the host has no room for (`capacity_unavailable`), both lists bounded to 20 with `deferred_total` and `excluded_total` the full counts; and
+browser-kit waits for `ui` tasks (`browser_kit_missing`), unrunnable crews (`crew_unavailable`), crews over a provider usage limit (`provider_limit`, the reading and reset in `detail`) and work the host has no room for (`capacity_unavailable`), both lists bounded to 20 with `deferred_total` and `excluded_total` the full counts; and
 `waiting_by_reason` counts every kept-off task by code. `waiting_recorded_at` dates the owner's
 answer. A pass that sends no request (throttled, settlement held, breaker open, window closed,
 owner unreachable), or whose requests all claim, keeps the previous diagnostics and their date
@@ -301,7 +301,8 @@ for a pull drain as for a local one.
    unexpired (fifteen minutes, ample for its gate to reserve), so no grant lands between the
    wave and its gate's first reservation. Skip a candidate
    whose crew the request's `crews` says the executor cannot run and record it in
-   `crew_unavailable` [ORB-13941]. A malformed capability (a blank crew name) is `invalid_input`.
+   `crew_unavailable` [ORB-13941], or in `provider_limited` when the exclusion that keeps the
+   crew off the executor has source `provider_limit`. A malformed capability (a blank crew name) is `invalid_input`.
    After the crew check, skip a candidate outside the request's `admissible`, when it carries
    one, and record it in `capacity_unavailable` [ORB-15774]; a repair claim is filtered the same
    way.
@@ -501,6 +502,7 @@ with the current executor; preserve it for explicit recovery rather than rewriti
 | `ship` | Owner-resolved mode, base/landing branches, `before_pr`, `before_landing` (for this executor), completion policy, optional durable authorization reference and, when `before_pr` or `before_landing` is on, the captured `review` contract (`contract_version`, `crew`, `budget`, `required_validation_commands`, `baseline_commands` when the owner lists any; its legacy `selective_before_landing` field is never produced since selective review was removed [ORB-22808]) |
 | `deferred_conflicts[]` | Conflict exclusions with blocking tasks/reservations; `blocked_by` names the holder when known |
 | `crew_unavailable[]` | Ready candidates skipped because the executor cannot run their crew, with the reason; omitted when empty |
+| `provider_limited[]` | Ready candidates skipped because their crew is over a provider usage limit on the executor, with the reading and reset; omitted when empty. An older owner lists them under `crew_unavailable` |
 | `os_unavailable[]` | Ready candidates skipped because their `os:` tags name no OS the executor runs, with the wait; omitted when empty |
 | `browser_kit_unavailable[]` | Ready candidates tagged `ui` skipped because the request declares no verified browser kit, with the wait; omitted when empty |
 | `capacity_unavailable[]` | Ready candidates skipped because the request's `admissible` leaves them out, with the work the forecast had no room for; omitted when empty |

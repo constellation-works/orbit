@@ -63,6 +63,8 @@ pub(in super::super) fn finalize_attention_item(
         {
             S::Low
         }
+        // It lifts by itself at the reset; it rises with age like the rest.
+        AttentionKind::ProviderLimitWait => S::Low,
         _ => S::Medium,
     };
     // A stated hold never rises: `held_ready` with a record stays low.

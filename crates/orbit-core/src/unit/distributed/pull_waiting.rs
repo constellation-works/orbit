@@ -12,14 +12,21 @@ use std::collections::BTreeMap;
 use orbit_store::contract::{AdmissionDiagnostic, AdmissionReceipt};
 use orbit_types::workflow::DrainWaitingTask;
 
-/// Reason codes a pull drain records. The first, third, fourth and fifth are
-/// the codes a local drain's classifier uses for the same cause.
+/// Reason codes a pull drain records. The first, third, fourth and fifth, and
+/// [`PROVIDER_LIMIT`], are the codes a local drain's classifier uses for the
+/// same cause.
 pub(crate) const FOOTPRINT_HELD: &str = "context_lock_conflict";
 pub(crate) const DEPENDENCY_NOT_DONE: &str = "dependency_not_done";
 pub(crate) const HOST_OS_MISMATCH: &str = "host_os_mismatch";
 pub(crate) const BROWSER_KIT_MISSING: &str = "browser_kit_missing";
 pub(crate) const HOST_LABELS_MISSING: &str = "host_labels_missing";
 pub(crate) const CREW_UNAVAILABLE: &str = "crew_unavailable";
+
+/// The crew is over a provider usage limit on this host; the detail names
+/// the reading against the limit and its reset. A local drain's classifier
+/// uses the same code.
+pub(crate) const PROVIDER_LIMIT: &str = "provider_limit";
+
 pub(crate) const CAPACITY_UNAVAILABLE: &str = "capacity_unavailable";
 pub(crate) const OWNER_HOLD: &str = "owner_hold";
 /// The owner holds a `backlog` task until its `not_before`; a local drain's
@@ -65,7 +72,8 @@ impl PullWaiting {
     /// - `queued` is the owner's `queue_depth`: backlog tasks it could start.
     /// - `deferred` is the tasks the owner is holding back for a footprint, a
     ///   hold or a rule it keeps; `excluded` is the dependency, OS, browser
-    ///   kit, crew and capacity refusals, each with its reason and the tasks it waits on.
+    ///   kit, crew, provider-limit and capacity refusals, each with its
+    ///   reason and the tasks it waits on.
     pub(crate) fn of(receipt: &AdmissionReceipt) -> Self {
         let mut by_reason = BTreeMap::new();
         let mut count = |reason: &str| *by_reason.entry(reason.to_string()).or_insert(0_u64) += 1;
@@ -126,6 +134,12 @@ impl PullWaiting {
                     .crew_unavailable
                     .iter()
                     .map(|diagnostic| (diagnostic, CREW_UNAVAILABLE)),
+            )
+            .chain(
+                receipt
+                    .provider_limited
+                    .iter()
+                    .map(|diagnostic| (diagnostic, PROVIDER_LIMIT)),
             )
             .chain(
                 receipt

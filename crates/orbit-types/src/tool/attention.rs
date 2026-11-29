@@ -66,6 +66,10 @@ pub enum AttentionKind {
     /// The `held_ready` source condition: a `backlog` task that only its
     /// `no-drain` tag has kept out of every drain for two hours.
     HeldReady,
+    /// The `provider_limit_wait` source condition: a `backlog` task no live
+    /// executor takes because its crew is over a provider usage limit, once
+    /// it has waited an hour and the limit resets more than an hour later.
+    ProviderLimitWait,
 }
 impl AttentionKind {
     /// Stable wire names, including kinds implemented by later source slices.
@@ -89,6 +93,7 @@ impl AttentionKind {
         "drain_paused",
         "drain_breaker_open",
         "held_ready",
+        "provider_limit_wait",
     ];
     /// Kinds read when a call names none: the kinds this build derives.
     /// The others are accepted by name and report `degraded` until their
@@ -113,6 +118,7 @@ impl AttentionKind {
         "drain_paused",
         "drain_breaker_open",
         "held_ready",
+        "provider_limit_wait",
     ];
     /// Task conditions reported by the workspace's owner host.
     pub const TASK_LEVEL_NAMES: &'static [&'static str] = &[
@@ -123,6 +129,7 @@ impl AttentionKind {
         "review_waiting",
         "review_delivery_stalled",
         "held_ready",
+        "provider_limit_wait",
     ];
     /// Stable wire name.
     pub fn as_str(self) -> &'static str {
@@ -146,6 +153,7 @@ impl AttentionKind {
             Self::DrainPaused => "drain_paused",
             Self::DrainBreakerOpen => "drain_breaker_open",
             Self::HeldReady => "held_ready",
+            Self::ProviderLimitWait => "provider_limit_wait",
         }
     }
 }

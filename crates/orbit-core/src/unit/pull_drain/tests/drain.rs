@@ -122,6 +122,7 @@ impl PullPeer for Peer {
                 invalid_candidates: vec![],
                 deferred_conflicts: vec![],
                 crew_unavailable: vec![],
+                provider_limited: vec![],
                 os_unavailable: vec![],
                 browser_kit_unavailable: vec![],
                 labels_unavailable: vec![],

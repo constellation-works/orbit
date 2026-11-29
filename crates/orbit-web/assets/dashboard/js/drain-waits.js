@@ -129,6 +129,19 @@ export function drainWaitBadge(entry) {
     text = crew ? `crew ${crew} not allowed` : "crew not allowed";
     const refusal = crew ? `Runs as ${crew}, which this drain does not allow` : "Runs as a crew this drain does not allow";
     message ||= `${refusal}${allowed.length ? `; it allows only ${allowed.join(", ")}` : ""}.`;
+  } else if (reason === "provider_limit") {
+    // The crew is over a provider usage limit on every host that would take
+    // the task; the row names the reset, the title the reading.
+    const resets = providerLimitReset(entry.provider_limit?.resets_at);
+    text = resets ? `provider limit · resets ${resets}` : WAIT_LABELS[reason];
+    const limit = entry.provider_limit;
+    if (limit && typeof limit.crew === "string" && limit.crew) {
+      const provider = typeof limit.provider === "string" && limit.provider ? ` (${limit.provider})` : "";
+      lines.push(`Crew ${limit.crew}${provider} waits for its limit to reset${resets ? ` at ${resets}` : ""}`);
+      lines.push(limit.pool_drawn
+        ? "Wait for the reset, or clear the crew so the next pass draws again from its pool."
+        : "Wait for the reset, or set another crew.");
+    }
   } else {
     text = WAIT_LABELS[reason] || reason.replaceAll("_", " ");
     if (reason === "unmet_dependency") {
@@ -144,6 +157,16 @@ export function drainWaitBadge(entry) {
   if (!lines.length) lines.push(text);
   if (message && !lines.includes(message)) lines.push(message);
   return { text, title: lines.join("\n"), pool: drainPoolKey(entry), holders, runIds, dependencies, selectors, detail: message, reason };
+}
+
+// A provider-limit reset as `HH:MMZ`, with the month and day when it is not
+// today (UTC). Empty for a missing or unreadable time.
+function providerLimitReset(at) {
+  const reset = typeof at === "string" ? new Date(at) : null;
+  if (!reset || Number.isNaN(reset.getTime())) return "";
+  const iso = reset.toISOString();
+  const time = `${iso.slice(11, 16)}Z`;
+  return iso.slice(0, 10) === new Date().toISOString().slice(0, 10) ? time : `${iso.slice(5, 10)} ${time}`;
 }
 
 function drainCrewNames(crews) {
