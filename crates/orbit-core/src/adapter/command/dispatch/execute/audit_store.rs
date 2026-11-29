@@ -407,9 +407,9 @@ where
 }
 
 /// The `arguments_json` of a denied registered-tool call: the family action
-/// the operation is, the mode the caller sent when it is a short selector,
-/// and whether the resident-cycle liveness check passed. No other field of
-/// `input` is copied.
+/// the operation is, the mode (kept only when it is the drain `status`
+/// selector; every other mode is recorded as `null`), and whether the
+/// resident-cycle liveness check passed. No other field of `input` is copied.
 fn denied_registered_tool_arguments(
     name: &str,
     input: &Value,
