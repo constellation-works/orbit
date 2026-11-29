@@ -44,7 +44,7 @@ Before this feature, the readings only removed crews; they did not prefer one.
 
 A second fact shaped the fix. A task's pool crew was drawn **once, when the task was created**
 (`CreationCrewAssignment`, source `pool:<complexity>` or `purpose:<purpose>`, in
-[`candidate_assignment.rs`](../../../crates/orbit-core/src/application/job/crew_pools/candidate_assignment.rs)).
+[`candidate_assignment.rs`](../../../crates/orbit-core/src/unit/crew_pool/candidate_assignment.rs)).
 Admission then kept that member "while it can run", in `unheld_task_crew_candidates`, and only
 re-drew when a hold or a limit removed it. A task filed on Tuesday could run on Friday with
 Tuesday's draw. Weighting the creation draw alone would weight it with days-old readings.
@@ -103,7 +103,7 @@ The mechanisms are in [2_design.md](./2_design.md); decisions that qualify are k
 | Pressure of one window and of a crew | [2_design.md](./2_design.md#pressure-of-one-window) | [ORB-17769] |
 | Effective weight | [2_design.md](./2_design.md#effective-weight) | [ORB-17769] |
 | Where pressure applies | [2_design.md](./2_design.md#where-pressure-applies) | [ORB-17769] |
-| Creation draw | [candidate_assignment.rs](../../../crates/orbit-core/src/application/job/crew_pools/candidate_assignment.rs) | [ORB-17769] |
+| Creation draw | [candidate_assignment.rs](../../../crates/orbit-core/src/unit/crew_pool/candidate_assignment.rs) | [ORB-17769] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
 ## Task References

@@ -14,6 +14,7 @@ use orbit_core::application::job::{JobRunCancelOutcome, JobRunListParams};
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::{WorkerReapPhase, install_worker_reap_hook};
+use orbit_core::unit::crew_pool;
 use orbit_types::task::TaskComplexity;
 use orbit_types::workflow::{JobRunState, ProviderFailureClass};
 use serde_json::{Value, json};
@@ -755,7 +756,7 @@ fn backfill_leaves_an_explicit_crew_newer_than_its_latest_run() {
         (Some("opus".to_string()), Some("explicit".to_string()))
     );
 
-    let report = fx.runtime.backfill_admitted_task_crews().unwrap();
+    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
     assert!(
         report.tasks.iter().all(|change| change.task_id != task),
         "{report:?}"
@@ -824,7 +825,7 @@ fn backfill_skips_a_latest_run_cancelled_before_implementation() {
     seed_historical_scope_redraw(&fx, &task);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
 
-    let report = fx.runtime.backfill_admitted_task_crews().unwrap();
+    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
     assert!(
         report.tasks.iter().all(|change| change.task_id != task),
         "{report:?}"
@@ -882,7 +883,7 @@ fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
     seed_historical_scope_redraw(&fx, &task);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));
 
-    let report = fx.runtime.backfill_admitted_task_crews().unwrap();
+    let report = crew_pool::backfill_admitted_task_crews(&fx.runtime).unwrap();
     assert!(
         report.tasks.iter().any(|change| change.task_id == task),
         "{report:?}"
@@ -932,7 +933,7 @@ fn backfill_does_not_overwrite_an_explicit_crew_assigned_during_the_backfill() {
         }
     };
     let report = orbit_core::test_support::with_crew_backfill_checkpoint(hook, || {
-        fx.runtime.backfill_admitted_task_crews()
+        crew_pool::backfill_admitted_task_crews(&fx.runtime)
     })
     .unwrap();
     assert!(ran.get(), "the checkpoint never landed the explicit crew");

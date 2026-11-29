@@ -27,7 +27,7 @@ mechanisms that were each built for one purpose. **Tag instructions**
 `crates/orbit-core/src/application/tag_instructions.rs`) give an activity extra instructions
 read from a repository file at the run's base revision; `captured_tag_instructions` resolves
 them at the claim base into `AdmissionReceipt::tag_instructions` so a follower applies the same
-text. **Crew pool draws** (`crates/orbit-core/src/application/job/crew_pools/draw.rs`) pick a
+text. **Crew pool draws** (`crates/orbit-core/src/unit/crew_pool/draw.rs`) pick a
 crew by weighted ticket draw and record it as `crew_selection` on the run input and
 `crew_source` on the task; `seeded_crew_ticket` already makes keyed draws reproducible (review
 admission, keyed task creation). [Crew performance](../_archived/crew-performance/1_scope.md)

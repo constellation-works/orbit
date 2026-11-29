@@ -47,9 +47,9 @@ use crate::app::agent::{
     backfill_dispatch_effort,
 };
 use crate::app::codebase::{self, DiffStatsBackfill};
-use crate::application::job::TaskCrewBackfill;
 use crate::application::seeding_policy::SeedingPolicyExclusions;
 use crate::application::task::{TaskListFilter, TaskRow};
+use crate::unit::crew_pool::{self, TaskCrewBackfill};
 use crate::{Core, ShipMode};
 use preset::AppliedWorkspacePreset;
 
@@ -509,7 +509,7 @@ impl<'a> App for WorkspaceApp<'a> {
                 Outcome::DiffStatsBackfill(codebase::backfill_landed_diff_stats(runtime, limit)?)
             }
             Command::BackfillTaskCrews => {
-                Outcome::TaskCrewBackfill(runtime.backfill_admitted_task_crews()?)
+                Outcome::TaskCrewBackfill(crew_pool::backfill_admitted_task_crews(runtime)?)
             }
             Command::BackfillDispatchEffort => {
                 Outcome::DispatchEffortBackfill(backfill_dispatch_effort(runtime)?)

@@ -47,7 +47,7 @@ use orbit_types::workflow::automation::recovery::{ModelRefusedCrew, OsExcludedCr
 use crate::OrbitRuntime;
 use crate::application::contracts::CrewCandidate;
 use crate::application::contracts::CrewPoolDraw;
-use crate::application::job::crew_pools::{MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew};
+use crate::unit::crew_pool::{self, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew};
 
 /// How each review picks from a pool, as `orbit config show` and `orbit
 /// doctor` state it.
@@ -109,7 +109,7 @@ fn resolve_review_pool_member(
         Some(base) => rt
             .resolve_crew_for_task(Some(base), None)
             .map(|crew| {
-                let choice = rt.resolve_auto_effort(&crew, None);
+                let choice = crew_pool::resolve_auto_effort(rt, &crew, None);
                 rt.resolve_crew_for_task(Some(&choice.resolved), None)
                     .map(|crew| (crew, Some(choice)))
             })
@@ -150,7 +150,7 @@ pub(crate) fn review_pool_minus_refused_models(
             Vec::new(),
         ));
     }
-    let refusals = rt.workspace_muse_model_refusals(now)?;
+    let refusals = crew_pool::workspace_muse_model_refusals(rt, now)?;
     let window = Duration::hours(MUSE_MODEL_REFUSAL_WINDOW_HOURS);
     let mut kept = Vec::new();
     let mut refused = Vec::new();
@@ -184,7 +184,7 @@ pub(crate) fn draw_review_crew(
     let candidates = prefer(candidates, |candidate| {
         !implementers.contains(&candidate.crew.name)
     });
-    rt.draw_crew_pool(candidates, REVIEW_CREW_KEY, random)
+    crew_pool::draw_crew_pool(rt, candidates, REVIEW_CREW_KEY, random)
 }
 
 /// Step 0: discard parked members (weight 0), then split the positive-ticket

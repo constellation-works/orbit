@@ -9,6 +9,7 @@ use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::engine::crew::BundleCrews;
+use orbit_core::unit::crew_pool;
 use orbit_engine::RunLifecycle;
 use orbit_types::resource::ExecutorResource;
 use orbit_types::workflow::activity_job::Provider;
@@ -71,8 +72,7 @@ fn leaf(task: &str, crew: &str, source: &str, complexity: &str) -> Value {
 }
 
 fn resolved(runtime: &OrbitRuntime, input: &Value) -> Result<String, OrbitError> {
-    runtime
-        .resolve_crew_for_run_input(input, BundleCrews::Unanimous)
+    crew_pool::resolve_crew_for_run_input(runtime, input, BundleCrews::Unanimous)
         .map(|crew| crew.name)
 }
 

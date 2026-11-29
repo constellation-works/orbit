@@ -17,6 +17,7 @@ use orbit_core::application::task::{
 };
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::engine::crew::BundleCrews;
+use orbit_core::unit::crew_pool;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
 use orbit_types::task::Task;
@@ -376,9 +377,13 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
             .jobs()
             .insert_job_run(job, 1, Utc::now(), Some(input.clone()), None)
             .unwrap();
-        let resolved =
-            fx.runtime
-                .record_run_crew_for_job(&run.run_id, input, yaml, BundleCrews::Unanimous);
+        let resolved = crew_pool::record_run_crew_for_job(
+            &fx.runtime,
+            &run.run_id,
+            input,
+            yaml,
+            BundleCrews::Unanimous,
+        );
         (run.run_id, resolved)
     };
 
@@ -483,14 +488,14 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
             None,
         )
         .unwrap();
-    fx.runtime
-        .record_run_crew_for_job(
-            &mixed_run.run_id,
-            &mixed,
-            &pilot_yaml,
-            BundleCrews::DrainPartitions,
-        )
-        .expect("a partition whose first crew is human keeps the agent crew");
+    crew_pool::record_run_crew_for_job(
+        &fx.runtime,
+        &mixed_run.run_id,
+        &mixed,
+        &pilot_yaml,
+        BundleCrews::DrainPartitions,
+    )
+    .expect("a partition whose first crew is human keeps the agent crew");
     assert_eq!(
         fx.runtime
             .stores()

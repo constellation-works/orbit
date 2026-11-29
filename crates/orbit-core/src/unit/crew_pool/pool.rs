@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
-
 use orbit_config::CrewPoolEntry;
 use orbit_types::task::{HostOs, TaskComplexity, TaskOsRequirement};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub(super) const POOLS_KEY: &str = "auto_crew_pools";
+
 /// The pipelines complexity-pool routing applies to: the two workspace
 /// coordinators and the task-carrying delivery pipelines [ORB-12606].
 ///
@@ -19,7 +19,9 @@ pub(super) const POLICY_PIPELINES: [&str; 5] = [
     orbit_types::workflow::TASK_LOCAL_PIPELINE_JOB,
     orbit_types::workflow::TASK_PR_PIPELINE_JOB,
 ];
+
 pub(super) const SELECTION_KEY: &str = "crew_selection";
+
 pub(super) const COMPLEXITIES: [TaskComplexity; 4] = [
     TaskComplexity::Low,
     TaskComplexity::Medium,

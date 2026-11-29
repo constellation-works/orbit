@@ -1682,7 +1682,7 @@ fi
 
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
-for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed; do
+for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool; do
   if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
     ! inherent_calls_into "$core_src" "$moved_subject" 'adapter|bootstrap|composition' '' '' "$core_src"; then
     echo "orbit-core ${moved_subject/\//::} must reach adapters, bootstrap and composition through application-owned ports"
@@ -1809,19 +1809,21 @@ fi
 # installation and claimed-leaf capture validation reach it only through
 # `JobExperimentPort`, and the pool they read is the
 # `contracts::ExperimentCrewPool` value.
-if ! inherent_calls_into "$app_src" job app/review '' '' "$core_src" ||
-  ! inherent_calls_into "$app_src" job app/automation '' '' "$core_src" ||
-  ! super_chains_into "$app_src" job 'crate::app::automation' named-path; then
-  echo "orbit-core job must reach review and automation through its job ports"
-  fail=1
-fi
+for job_consumer in application/job unit/crew_pool; do
+  if ! inherent_calls_into "$core_src" "$job_consumer" app/review '' '' ||
+    ! inherent_calls_into "$core_src" "$job_consumer" app/automation '' '' ||
+    ! super_chains_into "$core_src" "$job_consumer" 'crate::app::automation' named-path; then
+    echo "orbit-core ${job_consumer/\//::} must reach review and automation through job ports"
+    fail=1
+  fi
+done
 
 # Lower application modules reach `app::review` only through the ports they
 # own (`TaskReviewPort`, `ReviewAdmissionHook`, `AutomationReviewPort`), which
 # `app::review` implements on adapters bound in app::port.
-for lower_module in contracts task job; do
-  if ! super_chains_into "$app_src" "$lower_module" 'crate::app::review' named-path; then
-    echo "orbit-core ${lower_module} must not name app::review; use lower-owned ports bound in app::port"
+for lower_module in application/contracts application/task application/job unit/crew_pool; do
+  if ! super_chains_into "$core_src" "$lower_module" 'crate::app::review' named-path; then
+    echo "orbit-core ${lower_module/\//::} must not name app::review; use lower-owned ports bound in app::port"
     fail=1
   fi
 done
@@ -1887,9 +1889,18 @@ fi
 
 # Only the lower-owned ports reach the moved units from application code.
 # The drain, pull settlement and admission adapters are bound in app::port.
-for lower_module in contracts task job; do
-  if ! super_chains_into "$app_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
-    echo "orbit-core ${lower_module} must reach higher units through ports the lower module owns"
+for lower_module in application/contracts application/task application/job unit/crew_pool; do
+  if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
+    echo "orbit-core ${lower_module/\//::} must reach higher units through ports the lower module owns"
+    fail=1
+  fi
+done
+
+# Crew pools sit between task and run. Task still reaches crew selection
+# through TaskJobPort, whose job adapter delegates to unit::crew_pool.
+for lower_module in application/contracts application/task; do
+  if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::crew_pool' named-path; then
+    echo "orbit-core ${lower_module/\//::} must not name unit::crew_pool; task uses TaskJobPort"
     fail=1
   fi
 done
@@ -1941,10 +1952,12 @@ done
 # reached, is a reintroduced edge. The downward edges from `app::auto_task`
 # stay legal.
 auto_task_path='crate::app::auto_task'
-if ! super_chains_into "$app_src" job "$auto_task_path" named-path; then
-  echo "orbit-core job must reach app::auto_task through its auto-task port bound in app::port"
-  fail=1
-fi
+for job_consumer in application/job unit/crew_pool; do
+  if ! super_chains_into "$core_src" "$job_consumer" "$auto_task_path" named-path; then
+    echo "orbit-core ${job_consumer/\//::} must reach app::auto_task through the job auto-task port bound in app::port"
+    fail=1
+  fi
+done
 if ! super_chains_into "$core_src" app/automation "$auto_task_path" named-path; then
   echo "orbit-core app::automation must reach app::auto_task through its auto-task port bound in app::port"
   fail=1
@@ -1963,16 +1976,12 @@ if ! super_chains_into "$core_src/app" experiment 'crate::adapter|crate::bootstr
 fi
 
 experiment_path='crate::app::experiment'
-for experiment_consumer in task job tag_instructions.rs; do
-  if ! super_chains_into "$app_src" "$experiment_consumer" "$experiment_path" named-path; then
+for experiment_consumer in application/task application/job application/tag_instructions.rs unit/crew_pool unit/distributed; do
+  if ! super_chains_into "$core_src" "$experiment_consumer" "$experiment_path" named-path; then
     echo "orbit-core ${experiment_consumer%.rs} must reach app::experiment through its experiment port bound in app::port"
     fail=1
   fi
 done
-if ! super_chains_into "$core_src" unit/distributed "$experiment_path" named-path; then
-  echo "orbit-core unit::distributed must reach app::experiment through its experiment port bound in app::port"
-  fail=1
-fi
 if ! super_chains_into "$core_src/app" agent "$experiment_path" named-path; then
   echo "orbit-core app::agent must not name app::experiment"
   fail=1
@@ -1993,7 +2002,7 @@ for review_entry in "$core_src"/app/review/*; do
   [[ -e "$review_entry" && "${review_entry##*/}" != dashboard.rs ]] || continue
   review_landing_scan+=("app/review/${review_entry##*/}")
 done
-for lower_module in application/task application/job ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
+for lower_module in application/task application/job unit/crew_pool ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::landing' named-path; then
     echo "orbit-core ${lower_module} must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
     fail=1

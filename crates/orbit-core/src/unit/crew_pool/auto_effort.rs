@@ -2,7 +2,7 @@
 //! draw that admits them ([`orbit_config::AutoEffortPolicy`]).
 //!
 //! Every conversion from a pool entry to a draw candidate goes through
-//! [`OrbitRuntime::pool_entry_candidate`], which takes the draw's
+//! [`pool_entry_candidate`], which takes the draw's
 //! [`AutoEffortSubject`]. An implementer draw passes the task's assessed
 //! complexity and declared footprint ([`task_auto_effort_subject`]); a task
 //! pilot passes its partition's filed complexity; a reviewer passes the
@@ -11,108 +11,103 @@
 //! the run, its selection record and every scorecard name `<crew>@<effort>`,
 //! never `@auto`.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::{AutoEffortChoice, AutoEffortSignal, Crew, auto_effort_base};
 use orbit_types::task::Task;
+use std::collections::BTreeSet;
 
+use super::draw::seeded_crew_ticket;
 use crate::OrbitRuntime;
 use crate::app::codebase::Anchor;
 use crate::application::contracts::{AutoEffortSubject, CrewCandidate};
 
-use super::draw::seeded_crew_ticket;
-
-impl OrbitRuntime {
-    /// The draw candidate one pool entry `name` contributes, or `None` when
-    /// it names no enabled crew. A `<crew>@auto` entry resolves against
-    /// `subject` here, before any filter or weight sees it.
-    pub(crate) fn pool_entry_candidate(
-        &self,
-        name: &str,
-        weight: u32,
-        subject: Option<&AutoEffortSubject>,
-    ) -> Result<Option<CrewCandidate>, OrbitError> {
-        let crew_settings = self.admission_crew_settings();
-        let registry = &crew_settings.crews;
-        let Some(base) = auto_effort_base(name) else {
-            if !orbit_types::identity::find_crew(name, registry).is_some_and(|crew| crew.enabled) {
-                return Ok(None);
-            }
-            return Ok(Some(CrewCandidate {
-                crew: self.resolve_crew_for_task(Some(name), None)?,
-                weight,
-                auto_effort: None,
-            }));
-        };
-        let Some(crew) = registry.get(base).filter(|crew| crew.enabled) else {
+/// The draw candidate one pool entry `name` contributes, or `None` when
+/// it names no enabled crew. A `<crew>@auto` entry resolves against
+/// `subject` here, before any filter or weight sees it.
+pub(crate) fn pool_entry_candidate(
+    rt: &OrbitRuntime,
+    name: &str,
+    weight: u32,
+    subject: Option<&AutoEffortSubject>,
+) -> Result<Option<CrewCandidate>, OrbitError> {
+    let crew_settings = rt.admission_crew_settings();
+    let registry = &crew_settings.crews;
+    let Some(base) = auto_effort_base(name) else {
+        if !orbit_types::identity::find_crew(name, registry).is_some_and(|crew| crew.enabled) {
             return Ok(None);
-        };
-        let choice = self.resolve_auto_effort(crew, subject);
-        Ok(Some(CrewCandidate {
-            crew: self.resolve_crew_for_task(Some(&choice.resolved), None)?,
+        }
+        return Ok(Some(CrewCandidate {
+            crew: rt.resolve_crew_for_task(Some(name), None)?,
             weight,
-            auto_effort: Some(choice),
-        }))
-    }
+            auto_effort: None,
+        }));
+    };
+    let Some(crew) = registry.get(base).filter(|crew| crew.enabled) else {
+        return Ok(None);
+    };
+    let choice = resolve_auto_effort(rt, crew, subject);
+    Ok(Some(CrewCandidate {
+        crew: rt.resolve_crew_for_task(Some(&choice.resolved), None)?,
+        weight,
+        auto_effort: Some(choice),
+    }))
+}
 
-    /// How `crew` (the `[crews.<name>]` entry of a `<crew>@auto` member)
-    /// resolves for `subject`.
-    pub(crate) fn resolve_auto_effort(
-        &self,
-        crew: &Crew,
-        subject: Option<&AutoEffortSubject>,
-    ) -> AutoEffortChoice {
-        let crew_settings = self.admission_crew_settings();
-        let policy = &crew_settings.auto_effort;
-        let Some(subject) = subject else {
-            return policy.resolve(crew, &AutoEffortSignal::default(), None);
+/// How `crew` (the `[crews.<name>]` entry of a `<crew>@auto` member)
+/// resolves for `subject`.
+pub(crate) fn resolve_auto_effort(
+    rt: &OrbitRuntime,
+    crew: &Crew,
+    subject: Option<&AutoEffortSubject>,
+) -> AutoEffortChoice {
+    let crew_settings = rt.admission_crew_settings();
+    let policy = &crew_settings.auto_effort;
+    let Some(subject) = subject else {
+        return policy.resolve(crew, &AutoEffortSignal::default(), None);
+    };
+    if let Some(effort) = subject.forced {
+        return policy.escalated(crew, &subject.signal, effort);
+    }
+    let ticket = subject
+        .seed
+        .clone()
+        .and_then(|seed| seeded_crew_ticket(seed)().ok());
+    #[cfg(feature = "test-support")]
+    let ticket = ticket.filter(|_| !super::auto_effort_exploration::auto_effort_exploration_off());
+    policy.resolve(crew, &subject.signal, ticket)
+}
+
+/// Re-resolve `candidates` whose `@auto` member resolved without a
+/// subject (a pool read with no task in hand) against `subject`.
+pub(crate) fn reresolve_auto_candidates(
+    rt: &OrbitRuntime,
+    candidates: Vec<CrewCandidate>,
+    subject: &AutoEffortSubject,
+) -> Result<Vec<CrewCandidate>, OrbitError> {
+    let crew_settings = rt.admission_crew_settings();
+    let registry = &crew_settings.crews;
+    let mut resolved = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let Some(base) = candidate
+            .auto_effort
+            .as_ref()
+            .and_then(|choice| auto_effort_base(&choice.requested))
+        else {
+            resolved.push(candidate);
+            continue;
         };
-        if let Some(effort) = subject.forced {
-            return policy.escalated(crew, &subject.signal, effort);
-        }
-        let ticket = subject
-            .seed
-            .clone()
-            .and_then(|seed| seeded_crew_ticket(seed)().ok());
-        #[cfg(feature = "test-support")]
-        let ticket =
-            ticket.filter(|_| !super::auto_effort_exploration::auto_effort_exploration_off());
-        policy.resolve(crew, &subject.signal, ticket)
+        let Some(crew) = registry.get(base) else {
+            resolved.push(candidate);
+            continue;
+        };
+        let choice = resolve_auto_effort(rt, crew, Some(subject));
+        resolved.push(CrewCandidate {
+            crew: rt.resolve_crew_for_task(Some(&choice.resolved), None)?,
+            weight: candidate.weight,
+            auto_effort: Some(choice),
+        });
     }
-
-    /// Re-resolve `candidates` whose `@auto` member resolved without a
-    /// subject (a pool read with no task in hand) against `subject`.
-    pub(crate) fn reresolve_auto_candidates(
-        &self,
-        candidates: Vec<CrewCandidate>,
-        subject: &AutoEffortSubject,
-    ) -> Result<Vec<CrewCandidate>, OrbitError> {
-        let crew_settings = self.admission_crew_settings();
-        let registry = &crew_settings.crews;
-        let mut resolved = Vec::with_capacity(candidates.len());
-        for candidate in candidates {
-            let Some(base) = candidate
-                .auto_effort
-                .as_ref()
-                .and_then(|choice| auto_effort_base(&choice.requested))
-            else {
-                resolved.push(candidate);
-                continue;
-            };
-            let Some(crew) = registry.get(base) else {
-                resolved.push(candidate);
-                continue;
-            };
-            let choice = self.resolve_auto_effort(crew, Some(subject));
-            resolved.push(CrewCandidate {
-                crew: self.resolve_crew_for_task(Some(&choice.resolved), None)?,
-                weight: candidate.weight,
-                auto_effort: Some(choice),
-            });
-        }
-        Ok(merge_same_crew(resolved))
-    }
+    Ok(merge_same_crew(resolved))
 }
 
 /// The subject an implementer draw for `task` resolves `@auto` against: its

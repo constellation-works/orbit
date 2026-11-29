@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::definition::ExperimentOverlay;
 use crate::OrbitRuntime;
 use crate::application::contracts::ExperimentCrewPool;
+use crate::unit::crew_pool;
 
 /// Freeze a claimed leaf's treatment once on the executing host. Its
 /// pipeline state retains both the draw and any availability deviation.
@@ -65,15 +66,17 @@ pub(crate) fn install_claimed_experiment_crew(
         hold: None,
         not_before: None,
     };
-    input["auto_crew_pools"] = serde_json::to_value(rt.auto_crew_pools_for_input(input)?)
-        .map_err(|error| OrbitError::Execution(format!("serialize crew pools: {error}")))?;
+    input["auto_crew_pools"] =
+        serde_json::to_value(crew_pool::auto_crew_pools_for_input(rt, input)?)
+            .map_err(|error| OrbitError::Execution(format!("serialize crew pools: {error}")))?;
     // The owner writes the leaf's crew back to its task when it settles.
-    let writes = rt.capture_task_crew_selection(
+    let writes = crew_pool::capture_task_crew_selection(
+        rt,
         input,
         &view,
-        &mut crate::application::job::crew_pools::random_crew_ticket,
+        &mut crew_pool::random_crew_ticket,
     )?;
-    rt.apply_admission_task_writes(writes.without_crew_write());
+    crew_pool::apply_admission_task_writes(rt, writes.without_crew_write());
     Ok(())
 }
 

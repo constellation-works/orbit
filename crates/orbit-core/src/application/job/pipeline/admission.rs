@@ -3,10 +3,11 @@ use super::*;
 use crate::app::gc;
 use crate::application::job::run::definition::run_definition_snapshot_path;
 use crate::application::job::{
-    JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, crew_pools, delivery,
+    JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery,
 };
 
 use crate::application::job::catalog::check_auto_task_job;
+use crate::unit::crew_pool;
 
 /// Durable insertion outcome before worker setup, which runs outside task locks.
 enum PipelineCrewAdmission {
@@ -195,7 +196,7 @@ impl OrbitRuntime {
             // Selection, durable insertion and crew write-back share the same
             // task lock as scope updates and pilot reassessment. The submitted
             // selection then reserves the task before setup binds job_run_id.
-            let locked_task = crew_pools::crew_admission_task_id(job_name, &input)
+            let locked_task = crew_pool::crew_admission_task_id(job_name, &input)
                 .filter(|_| !self.stored().task().held_by_owner())
                 .map(ToOwned::to_owned);
             let mut persist = || -> Result<PipelineCrewAdmission, OrbitError> {
@@ -203,16 +204,17 @@ impl OrbitRuntime {
                 // step still admits it (ORB-20158). A child of a running
                 // delivery is already inside that start.
                 if admission.is_none()
-                    && let Some(task_id) = crew_pools::crew_admission_task_id(job_name, &input)
+                    && let Some(task_id) = crew_pool::crew_admission_task_id(job_name, &input)
                 {
                     self.refuse_step_bound_start(task_id)?;
                 }
-                let mut admission_task_writes = self.install_auto_crew_admission(
+                let mut admission_task_writes = crew_pool::install_auto_crew_admission(
+                    self,
                     job_name,
                     &mut input,
                     admission.map(|admission| admission.parent_run_id.as_str()),
                     reuse_admission,
-                    &mut crew_pools::random_crew_ticket,
+                    &mut crew_pool::random_crew_ticket,
                 )?;
                 self.install_resource_class_admission(
                     job_name,
@@ -324,7 +326,7 @@ impl OrbitRuntime {
                 // may land. Refusals and key resolutions never reach this point, and
                 // a resolved automation key keeps the task its first admission left.
                 if !existing_automation_run && let Some(writes) = admission_task_writes.take() {
-                    self.apply_admission_task_writes(writes);
+                    crew_pool::apply_admission_task_writes(self, writes);
                 }
 
                 Ok(PipelineCrewAdmission::Inserted {

@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::auth_recovery::relogin_hint;
 use crate::OrbitRuntime;
 use crate::application::contracts::{ESCALATION_TRIAGE_JOB, canonical_provider};
-use crate::application::job::crew_pools::complexity_crews_key;
+use crate::unit::crew_pool::complexity_crews_key;
 
 /// How far back the drain card looks for an authentication failure or the
 /// success that clears it. Older runs are not shown.

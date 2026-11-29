@@ -14,8 +14,8 @@ use crate::OrbitRuntime;
 use crate::app::review::ReviewCandidateSizePort;
 use crate::app::review::crew::{pool_source, pre_landing_review_crew_unset};
 use crate::application::contracts::AutoEffortSubject;
-use crate::application::job::crew_pools::seeded_crew_ticket;
 use crate::runtime::engine::crew::enforce_crew_allowlist;
+use crate::unit::crew_pool::{self, seeded_crew_ticket};
 
 /// The reviewer crew must be explicitly configured, resolvable on this host,
 /// and inside the run's crew allowlist. It is never inferred from the
@@ -56,7 +56,7 @@ pub(super) fn resolve_reviewer_crew(
             .any(|candidate| candidate.auto_effort.is_some())
         {
             let subject = review_auto_effort_subject(runtime, context, base, head);
-            runtime.reresolve_auto_candidates(candidates, &subject)?
+            crew_pool::reresolve_auto_candidates(runtime, candidates, &subject)?
         } else {
             candidates
         };

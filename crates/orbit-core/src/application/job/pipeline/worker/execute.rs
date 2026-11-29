@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::application::job::{JobAutomationPort, JobExperimentPort, JobPullSettlementPort};
+use crate::unit::crew_pool;
 
 impl OrbitRuntime {
     pub fn execute_pipeline_run_worker(&self, run_id: &str) -> Result<(), OrbitError> {
@@ -204,7 +205,7 @@ impl OrbitRuntime {
                 }
             }
             let bundle = crate::app::port::JobAutomation(self).run_bundle_crews(run, &input);
-            self.record_run_crew_for_job(&run.run_id, &input, yaml_path, bundle)?;
+            crew_pool::record_run_crew_for_job(self, &run.run_id, &input, yaml_path, bundle)?;
 
             if announce_start {
                 self.record_event(OrbitEvent::JobRunStarted {
