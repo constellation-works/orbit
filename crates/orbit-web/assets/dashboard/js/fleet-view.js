@@ -86,6 +86,48 @@ export function fleetHostCards(hosts, health, openHost) {
   return section('Hosts', grid, `${hosts.length} registered. Select a host for protocol, workspace, health and registry details. I/O is Linux PSI full avg60; unavailable readings are never zero.`);
 }
 
+// Quote each value as a shell argument, including names supplied by a remote host.
+const shellArg = value => `'${String(value).replaceAll("'", "'\\''")}'`;
+
+export function fleetMembership(hosts) {
+  const rows = new Map();
+  for (const host of hosts) {
+    for (const workspace of host.workspaces || []) {
+      if (!rows.has(workspace.id)) rows.set(workspace.id, { name: workspace.name, members: new Map() });
+      rows.get(workspace.id).members.set(host.machine_id, workspace);
+    }
+  }
+  const table = el('table', { class: 'fleet-membership-table' });
+  table.append(el('thead', {}, [el('tr', {}, [el('th', { scope: 'col', text: 'Workspace' }), ...hosts.map(host => el('th', { scope: 'col' }, [host.name, host.offline ? el('div', { class: 'muted', text: 'marked offline' }) : null]))])]));
+  const body = el('tbody');
+  for (const [id, row] of [...rows].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+    const owners = hosts.filter(host => row.members.get(host.machine_id)?.role === 'owner');
+    const conflict = owners.length > 1 || [...row.members.values()].some(member => member.role === 'replica' && !row.members.has(member.owner_machine_id));
+    const owner = owners.length === 1 ? owners[0] : null;
+    const source = owner && row.members.get(owner.machine_id);
+    const cells = hosts.map(host => {
+      const member = row.members.get(host.machine_id);
+      if (member) return el('td', { text: member.role });
+      if (host.offline || (!host.local && (host.reachable !== true || host.error))) {
+        return el('td', {}, [el('span', { text: 'unknown' }), host.offline ? null : el('div', { class: 'muted', text: host.error?.message || (host.checking ? 'Checking connection' : 'Host unavailable') })]);
+      }
+      const cell = el('td', {}, [el('span', { text: 'not registered' })]);
+      if (!conflict && owner && source.base_branch && source.ship_mode) {
+        const command = `orbit workspace init --role replica --owner ${shellArg(owner.machine_id)} --base-branch ${shellArg(source.base_branch)} --ship-mode ${shellArg(source.ship_mode)}`;
+        cell.append(el('p', { text: 'Run in the checkout on this host:' }), el('code', { text: command }));
+      } else if (!conflict) {
+        cell.append(el('p', { text: 'Owner details unavailable.' }));
+      }
+      return cell;
+    });
+    body.append(el('tr', {}, [el('th', { scope: 'row' }, [row.name || id, conflict ? el('div', { class: 'fleet-membership-conflict', text: 'Conflict' }) : null]), ...cells]));
+  }
+  table.append(body);
+  const content = el('div', { class: 'card fleet-membership-scroll', tabindex: '0', role: 'region', 'aria-label': 'Workspace membership' }, [table]);
+  if (!rows.size) content.append(el('p', { text: 'No workspaces reported.' }));
+  return section('Workspace membership', content);
+}
+
 export function fleetDrainSection(hosts, health, selectScope) {
   const list = el('div', { class: 'card card-flush fleet-work-list' });
   let pending = false;

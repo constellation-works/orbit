@@ -255,6 +255,8 @@ pub struct HostWorkspace {
     pub role: &'static str,
     pub owner_machine_id: Option<String>,
     pub status: String,
+    pub base_branch: String,
+    pub ship_mode: String,
 }
 
 /// `orbit host list`.

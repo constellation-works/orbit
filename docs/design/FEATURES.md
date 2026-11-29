@@ -16,7 +16,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Claude Code Mod](./claude-code-mod/1_overview.md) | Trial peer-message links in Claude Code [ORB-28918] | claude |
 | [Condition Triggers](./condition-triggers/1_overview.md) | File phase 3: host scope and notifications | claude |
 | [Experiments](./experiments/1_overview.md) | The horizon decision-channel step remains unfiled | claude |
-| [Host onboarding](./host-onboarding/1_overview.md) | Build step 1, the membership view on Fleet [ORB-30349] | claude |
+| [Host onboarding](./host-onboarding/1_overview.md) | Build step 2, the replica readiness report [ORB-30350] | claude |
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Restore ORB-15934 after 2026-11-12 to refuse unknown fields | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |

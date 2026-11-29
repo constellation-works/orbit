@@ -17,7 +17,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Design
 
-Daniel approved this design on 2026-11-29; nothing in it is built yet. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+Daniel approved this design on 2026-11-29; the membership view is built; later steps remain. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 
@@ -39,8 +39,9 @@ The Fleet view gains a table: one row per workspace, one column per registered h
 | `owner` | This host owns the workspace |
 | `replica` | This host has a checkout registered as a replica of the owner in this row |
 | `not registered` | The host answered and has no checkout of this workspace |
-| `unknown` | The host did not answer, with its connection error |
+| `unknown` | The host did not answer, with its connection error unless marked offline |
 
+- **Marked offline.** The header says `marked offline`; its cells show reported membership or `unknown`, without an error. The probe still runs and may return membership.
 - **Source.** The rows of `GET /api/hosts`. The view is a second rendering of data the Fleet view already loads, so step 1 changes no stored state.
 - **A replica cell shows its readiness** when opened ([section 3](#3-the-replica-readiness-report)).
 - **A `not registered` cell shows the command to run on that host,** complete with the owner's id, base branch and ship mode: `orbit workspace init --role replica --owner <id> --base-branch <b> --ship-mode <m>`, to be run in the checkout. The host's workspace row gains `base_branch` and `ship_mode` so the command needs nothing copied by hand. From step 3 the cell also opens the register form.
@@ -131,7 +132,7 @@ This design makes one narrow exception, inside the register operation only ([dec
 
 Each step lands alone and is useful without the next.
 
-1. **Membership view** [ORB-30349]. The table, the conflict mark, and the command in `not registered` cells.
+1. **Membership view** [ORB-30349] — built. The table, the conflict mark, and the command in `not registered` cells.
 2. **Readiness report** [ORB-30350]. The operation, the route, `orbit workspace readiness`, and the report in replica cells.
 3. **Register action** [ORB-30351]. The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form.
 4. **Start pulling** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.

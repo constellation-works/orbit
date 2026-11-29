@@ -90,3 +90,10 @@
 .fleet-state.held, .fleet-state.winding_down { color: var(--warn-fg); }
 .fleet-more { margin-top: var(--space-12); font-size: var(--text-sm); }
 .fleet-more > summary { color: var(--accent); cursor: pointer; margin-bottom: var(--space-12); }
+
+.fleet-membership-scroll { overflow-x: auto; padding: 0; }
+.fleet-membership-table { border-collapse: collapse; width: 100%; font: 400 var(--text-sm)/1.5 var(--font-sans); }
+.fleet-membership-table th, .fleet-membership-table td { padding: var(--space-12); border-bottom: 1px solid var(--hair); text-align: left; vertical-align: top; min-width: 140px; overflow-wrap: anywhere; }
+.fleet-membership-table p { margin: var(--space-8) 0; }
+.fleet-membership-table code { white-space: normal; overflow-wrap: anywhere; }
+.fleet-membership-conflict { color: var(--warn-fg); }

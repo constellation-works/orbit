@@ -163,7 +163,7 @@ an entry for its owner, and the owner needs none for the follower.
 The local host comes first, marked `local` and read in-process. Then each entry, sorted by
 name. Each JSON row has name, machine_id, ssh, task_prefix, reachable, binary_version,
 protocol_fingerprint, optional `host_os`, a skew flag, and workspaces with their role on that
-host (`owner`, or `replica` of `<owner machine_id>`). A probed remote row prefers the live OS
+host (`owner`, or `replica` of `<owner machine_id>`), `base_branch` and effective `ship_mode`. A probed remote row prefers the live OS
 when the remote reports it; `--no-probe` uses the stored snapshot.
 
 - Hosts are probed in parallel, each within its own probe budget.

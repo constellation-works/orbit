@@ -6,11 +6,11 @@ updated_date: 2026-11-29
 last_validated: 2026-11-29
 status: Accepted
 stage: building
-next: "Build step 1, the membership view on Fleet [ORB-30349]"
+next: "Build step 2, the replica readiness report [ORB-30350]"
 feature: host-onboarding
 doc_role: overview
 type: design
-summary: An approved design, not built, to show on the dashboard which host is owner or replica of each workspace, and to register a host as a replica from there through the existing host forward.
+summary: An approved design, with the membership view built, to show on the dashboard which host is owner or replica of each workspace, and to register a host as a replica from there through the existing host forward.
 tags: [host-onboarding, dashboard, host-registry]
 paths: ["crates/orbit-web/**", "crates/orbit-core/src/app/**", "crates/orbit-cli/src/command/workspace/**"]
 related_features: [host-registry, remote-access, distributed-drain, user-interface]
@@ -19,7 +19,7 @@ related_artifacts: [ORB-30319, ORB-30349, ORB-30350, ORB-30351, ORB-30352]
 
 # Host onboarding — Overview
 
-Daniel approved this design on 2026-11-29. Nothing here is built yet. It lets the operator see on the dashboard which registered host is the owner or a replica of each workspace, and make a host a replica from there. The registration runs on the host being onboarded, in that host's own Orbit, reached through the dashboard's existing host forward. No command is sent over SSH, and no credential is created, copied or stored.
+Daniel approved this design on 2026-11-29. The membership view is built; readiness and registration follow. It lets the operator see on the dashboard which registered host is the owner or a replica of each workspace, and make a host a replica from there. The registration runs on the host being onboarded, in that host's own Orbit, reached through the dashboard's existing host forward. No command is sent over SSH, and no credential is created, copied or stored.
 
 ## 1. Motivation
 
@@ -31,7 +31,7 @@ A host joins a workspace only by hand today.
 | Joining took a terminal on the host: `orbit workspace init --role replica --owner <id> --base-branch <b> --ship-mode <m>`, with the owner's id, base branch and ship mode copied by hand | The dashboard has no route that registers a checkout. `/api/workspaces` is read-only |
 | Checking the result took three more commands: `orbit doctor`, `orbit host show` and a routed task read | No single read says whether a replica is ready to pull |
 
-The dashboard already holds most of what a flow needs. The Fleet view lists each host with its workspaces and their roles, and `/api/on/<host>/…` forwards a request to another host's dashboard with the operator session. What is missing is the view across hosts, one registration operation both surfaces can call, and one readiness read.
+The dashboard already holds most of what a flow needs. The Fleet view lists each host with its workspaces and their roles, and `/api/on/<host>/…` forwards a request to another host's dashboard with the operator session. The view across hosts is built; one registration operation both surfaces can call and one readiness read remain.
 
 ## 2. Core Concepts
 
