@@ -179,7 +179,18 @@ criteria plus its proposed status, and a `review_approval` request also to
 the candidate under review, so either reads superseded once what it was
 raised against changes and the next digest raises a fresh one. With the
 decision channel disabled in the workspace, the digest raises nothing,
-writes nothing and returns no requests.
+writes nothing and returns no requests or notice list.
+
+When enabled, the result can also include `notices`, ordered oldest first with
+notice id breaking ties. Each entry has five fields: `id`, `title`, `workspace`
+(the notice's home workspace `id` and `name`), `linked_task` (or `null`) and
+`age_seconds` (whole seconds since it was opened).
+Only readable, effective-open `warn` notices in this workspace or globally
+qualify; operator-authored notices and resident status-line notices are
+excluded. A notice must have been open for `notice_after` (60 minutes by
+default). The list includes notices that still stand whether or not the
+transport has already notified the human. It is omitted when none qualify,
+when `notice_after` is `off`, or when the decision channel is disabled.
 
 The tool form takes the same
 `channel` field. Mail rendering, batching, quiet hours and parsing a reply
