@@ -157,7 +157,7 @@ function pullStart(target, workspaceId, selector, register) {
     if (state.error && state.phase !== 'unknown') nodes.push(el('p', { class: 'fleet-membership-conflict', text: `Not started: ${state.error}` }));
     if (state.phase === 'unknown') {
       const history = el('a', { text: `Run history on ${target.name}` });
-      history.href = runsHref({ host: target.local ? null : target.name, workspace: workspaceId });
+      history.href = runsHref({ host: target.name, workspace: workspaceId });
       const acknowledge = fleetButton('I checked, start again', `Allow another pull start on ${target.name} after checking its run history`, () => {
         Object.assign(state, { phase: 'idle', error: null });
         state.show();
@@ -170,7 +170,7 @@ function pullStart(target, workspaceId, selector, register) {
     } else if (state.phase === 'started') {
       const runId = state.result?.run_id;
       const link = runId ? el('a', { text: runId }) : null;
-      if (link) link.href = runHref(runId, { host: target.local ? null : target.name, workspace: workspaceId });
+      if (link) link.href = runHref(runId, { host: target.name, workspace: workspaceId });
       nodes.push(el('p', {}, [`Run ${runId ? '' : '(no run id) '}${state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]));
     } else {
       const button = fleetButton(state.phase === 'starting' ? 'Starting…' : `Start pulling (${PULL_WINDOW})`, `Start a pull drain on ${target.name}`, start);
