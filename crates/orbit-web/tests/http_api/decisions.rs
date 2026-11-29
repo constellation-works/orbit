@@ -482,6 +482,18 @@ fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
                 "request_not_found",
             );
 
+            let open = super::support::json_ok(server.get(&format!("/api/decisions?{ws}")));
+            assert_eq!(open["items"][0]["id"], request.id.as_str(), "{open}");
+            assert_eq!(open["total"], 1, "{open}");
+            assert!(open.get("truncated").is_none(), "{open}");
+
+            let first_open_page = super::support::json_ok(
+                server.get(&format!("/api/decisions?{ws}&state=open&offset=0")),
+            );
+            assert_eq!(first_open_page["items"][0]["id"], request.id.as_str());
+            assert_eq!(first_open_page["total"], 1, "{first_open_page}");
+            assert_eq!(first_open_page["truncated"], false, "{first_open_page}");
+
             let rows = super::support::json_ok(server.get(&format!(
                 "/api/decisions?{ws}&state=open&state=answered&gate=block_triage,agent_request&projection=summary&limit=5&q={}",
                 request.task_id
