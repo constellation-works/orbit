@@ -395,6 +395,10 @@ fn doc_duties_mints_an_admissible_locking_context() {
             "docs/README.md",
             "README.md",
             "CONTRIBUTING.md",
+            "AGENTS.md",
+            "SECURITY.md",
+            "ARCHITECTURE.md",
+            "RELEASING.md",
         ],
     );
     // Unrelated work in flight: a whole-tree lock conflicts with it on every
@@ -419,6 +423,10 @@ fn doc_duties_mints_an_admissible_locking_context() {
             "dir:docs".to_string(),
             "file:README.md".to_string(),
             "file:CONTRIBUTING.md".to_string(),
+            "file:AGENTS.md".to_string(),
+            "file:SECURITY.md".to_string(),
+            "file:ARCHITECTURE.md".to_string(),
+            "file:RELEASING.md".to_string(),
         ],
         "the documentation chore must lock only the paths its brief validates [ORB-18264]"
     );
