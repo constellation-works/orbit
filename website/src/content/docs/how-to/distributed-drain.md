@@ -80,9 +80,13 @@ starting a pull. Its `owner-probe` row is an owner preflight: it asks whether
 the owner admits this replica, using a read-only check that submits nothing.
 This diagnostic does not guarantee that the pull will start. Pull startup runs
 earlier local checks, including crew availability and Git protection, which
-can refuse before contacting the owner. Each row reports its own state and,
-when it fails, the command that fixes it. The command exits 1 when a row fails;
-rerun it after each fix, or add `--json` for the full report.
+can refuse before contacting the owner. Every row reports a state and a message.
+A failed row may also name the command that fixes it, on a `fix` line; some
+failures name none. An `owner-probe` failure has a fix only when this host has
+no route to the owner. Other failures, such as a protocol mismatch between the
+two builds, have no fix, and the message gives the cause. The command exits 1
+when a row fails; rerun it after each fix, or add `--json` for the full report,
+where a row without a fix has `"fix": null`.
 
 ## Start the pull drain
 
