@@ -3,15 +3,19 @@
 
 use std::path::Path;
 
+use orbit_core::app::notice::{NoticeCaller, NoticePostRequest, post_notice};
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::context::ActorIdentity;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_core::test_support::fixture_engine::TaskAutomationUpdate;
+use orbit_core::test_support::with_notice_post_time;
+use orbit_types::record::NoticeKind;
 use orbit_types::task::{
     DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, PluginApply, TaskArtifact,
     TaskStatus,
 };
+use orbit_types::tool::{McpCapability, ToolSessionContext};
 
 use crate::isolated_cli_fixture::Fixture;
 
@@ -1306,4 +1310,124 @@ fn resident_grant_from_an_unidentified_cli_caller_raises_a_request() {
         "resident", "grant", &task_id, "--remove", "recover", "--json",
     ]);
     assert_eq!(held(&narrowed), serde_json::json!(["merge"]));
+}
+
+/// A digest whose only content is a standing notice lists the notice with
+/// its age in terminal output, and a disabled notice selection adds no
+/// section: the human renderer keeps every record `--json` carries.
+#[test]
+fn decision_digest_cli_lists_standing_notices_in_terminal_output() {
+    if crate::isolated_test::run_in_child(
+        "decision_cli::decision_digest_cli_lists_standing_notices_in_terminal_output",
+    ) {
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let shown = fixture.json(&["workspace", "show", "--format", "json"]);
+    let workspace_root = Path::new(shown["orbit_root"].as_str().unwrap());
+    let config_path = workspace_root.join("config.toml");
+    let base_config = std::fs::read_to_string(&config_path).unwrap_or_default();
+    std::fs::write(
+        &config_path,
+        format!("{base_config}\n[decision_channel]\nenabled = true\n"),
+    )
+    .unwrap();
+
+    let title = "Standing notice awaiting the operator";
+    {
+        let _authority = orbit_common::test_env::unset(
+            orbit_common::test_env::INHERITED_AUTHORITY_ENV
+                .iter()
+                .copied(),
+        );
+        let runtime = OrbitRuntime::from_roots(&fixture.root, workspace_root)
+            .unwrap()
+            .with_actor(ActorIdentity::human("decision-fixture"));
+        runtime
+            .register_decision_channel("email", "human:operator", "decision-mail", vec![])
+            .unwrap();
+        let caller = NoticeCaller {
+            session: ToolSessionContext {
+                effective_capabilities: [McpCapability::Agent].into(),
+                ..Default::default()
+            },
+            orchestrator: Some("sol".into()),
+            model: Some("codex".into()),
+            ..Default::default()
+        };
+        let opened = chrono::Utc::now() - chrono::Duration::hours(3);
+        with_notice_post_time(opened, || {
+            post_notice(
+                &runtime,
+                &caller,
+                NoticePostRequest {
+                    kind: NoticeKind::Warn,
+                    title: title.into(),
+                    body: None,
+                    scope: None,
+                    dedupe_key: Some("digest-cli-standing".into()),
+                    linked_task: None,
+                    close_on_linked_done: Some(false),
+                    evidence: Vec::new(),
+                    hosts: Vec::new(),
+                    expires_in_hours: None,
+                    expires_at: None,
+                },
+            )
+            .unwrap();
+        });
+    }
+
+    let digest_json: serde_json::Value = serde_json::from_slice(
+        &fixture
+            .command(&["decision", "digest", "--channel", "email", "--json"])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    let notices = digest_json["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 1, "{digest_json}");
+    let notice_id = notices[0]["id"].as_str().unwrap().to_string();
+
+    let human = String::from_utf8(
+        fixture
+            .command(&["decision", "digest", "--channel", "email"])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(human.contains("Standing notices (1)"), "{human}");
+    assert!(human.contains(&notice_id), "{human}");
+    assert!(human.contains(title), "{human}");
+    assert!(human.contains("3h"), "the notice's age shows: {human}");
+
+    std::fs::write(
+        &config_path,
+        format!("{base_config}\n[decision_channel]\nenabled = true\nnotice_after = \"off\"\n"),
+    )
+    .unwrap();
+    let human = String::from_utf8(
+        fixture
+            .command(&["decision", "digest", "--channel", "email"])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        !human.contains("Standing notices"),
+        "a disabled selection shows no notice section: {human}"
+    );
 }
