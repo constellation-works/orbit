@@ -3,7 +3,7 @@ id: STD-01-cli-surface
 title: CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces
 summary: Normative rules for any constellation CLI's user-facing surface — noun-verb grammar, honoring every input or rejecting it, read-only commands that never write, human vs `--json` output, stdout/stderr split, tables, color/TTY, errors and exit codes, help, goldens, deprecation, no internal IDs; adopt at a pinned version in every new CLI.
 tags: [standard, cli, output, ux, help, errors, deprecation]
-version: 5
+version: 6
 created_date: 2026-09-26
 updated_date: 2026-11-29
 last_validated: 2026-09-26
@@ -68,7 +68,7 @@ This standard is a directory. This file holds the binding text: the rules, where
 - **R14.** Human tables MUST be borderless, with one header row and exactly one line per record. Cells never wrap. Columns are separated by two-space gutters. Numbers are right-aligned, with the unit in the header (`DURATION (ms)`) rather than in every cell. An absent cell renders as `-`, never as blank. The number of body lines equals the number of records.
 - **R15.** A value cut to fit its column MUST end in a single `…`. Truncation MUST apply only to the human terminal table, never to piped or machine output. Every column that can be truncated MUST be retrievable in full, through a detail command (`show`) or the machine mode. The width to fit comes from the one resolver in R17. When no width is known, the table MUST NOT truncate at all. It never assumes a default such as 80 columns.
 - **R16.** A query that matches nothing MUST exit `0` and print one line to stderr naming what was searched. In the human and piped forms, stdout is empty. In `--json` the one document is still emitted: `[]` for a list, or the R34 envelope with an empty record array. In NDJSON nothing is written, because zero records is an empty stream. A list command's shape MUST NOT depend on how many records match: a list of one is still a table (and still a JSON array), not a key-value view. This rule governs list-shaped output. A `show` detail command (R2) is not a list of one, and its human view MAY be a key-value layout.
-- **R37.** On a terminal, a human table MUST fit the terminal width so that no row wraps. Each column is declared fixed (identifiers, states, times, numbers) or flexible (prose). Fixed columns keep their natural width. Flexible columns share the width that is left and are cut as R15 says. When the fixed columns alone are wider than the terminal, the command drops the columns it declared optional, from the right, and names them on stderr. A fixed cell is never cut. With no known width nothing is cut (R15 unchanged).
+- **R37.** On a terminal, a human table MUST fit the terminal width so that no row wraps. Each column is declared fixed (identifiers, states, times, numbers) or flexible (prose). Fixed columns keep their natural width. Flexible columns share the width that is left and are cut as R15 says. When the fixed columns alone are wider than the terminal, the command drops the columns it declared optional, in the order it declares for them, the rightmost first among columns with the same declared order, and names them on stderr. A fixed cell is never cut. With no known width nothing is cut (R15 unchanged).
 - **R38.** A human view SHOULD print a time in one short form used across the whole CLI, in UTC, for example `HH:MM` for today and `MM-DD HH:MM` for an earlier day, not a full RFC 3339 stamp. The full stamp stays in machine output (R11).
 
 ### Color and TTY

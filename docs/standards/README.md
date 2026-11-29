@@ -10,7 +10,7 @@ fails CI on any edit; changes come only from a re-sync.
 
 | Standard | Version | Title | Rules |
 |---|---|---|---|
-| STD-01 | 5 | CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces | [STD-01-cli-surface/STD-01.md](STD-01-cli-surface/STD-01.md) |
+| STD-01 | 6 | CLI surface — command grammar, inputs and effects, output modes, errors, help, and golden-tested public surfaces | [STD-01-cli-surface/STD-01.md](STD-01-cli-surface/STD-01.md) |
 | STD-02 | 11 | Rust architecture and errors — layering, visibility, typed errors, failure semantics, idiom and naming, logging, and test layout for constellation Rust projects | [STD-02-rust-architecture-and-errors/STD-02.md](STD-02-rust-architecture-and-errors/STD-02.md) |
 | STD-03 | 2 | Concurrency and process safety — locks, channels, durable writes, state evolution, subprocess lifecycles, destructive operations, remote effects, test containment and resource bounds | [STD-03-concurrency-and-process-safety/STD-03.md](STD-03-concurrency-and-process-safety/STD-03.md) |
 | STD-04 | 2 | Testing and verification — test design, hermetic tests, honest gates, docs as contracts, and evidence-based verification conduct | [STD-04-testing-and-verification/STD-04.md](STD-04-testing-and-verification/STD-04.md) |
@@ -25,7 +25,7 @@ deviate: read it first. `why.md` explains each rule, `checks.md` names the gate 
 enforces it, `exemplars.md` points at worked examples in Orbit, and `CHANGELOG.md`
 records its versions.
 
-Source: the constellation umbrella `docs/standards/` at commit `b69ee4ce991cc70aec710a30cd9377f36583c50e`.
+Source: the constellation umbrella `docs/standards/` at commit `bcc7969efe1bc25ab49efde1a638fa6e58077ed4`.
 
 ## Normative
 
