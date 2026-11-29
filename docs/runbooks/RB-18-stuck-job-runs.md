@@ -1851,8 +1851,9 @@ resume or replay that run, and do not unblock the task. No `[BLOCKED]` PR was
 opened. The task is in `backlog` under a `baseline_red_hold` history event, and
 its candidate is kept. `orbit run readiness --json` reports the task with
 `reason: "baseline_red_hold"`. Its `detail` names the red base commit and
-the tests failing there (or, for a command that names no test, the end of its
-output).
+the failures reproduced there. Matching identity-less validation failures can
+show a diagnostic SHA-256 fingerprint as the failure identity. Legacy holds
+without failure identities instead show the bounded tail of command output.
 
 The hold also carries the candidate to `refs/orbit/candidates/<task>/<run>` on
 `origin`, so a claim on any host can resume it. The hold comment is one line
