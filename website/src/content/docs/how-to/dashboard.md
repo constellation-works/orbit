@@ -258,7 +258,7 @@ Open a task to see its detail and every action its status allows:
 | Action | Shown for |
 |---|---|
 | **ship** | `backlog`. Runs the workspace's ship mode (`pr` or `local`). Disabled while a ship run for the task is in flight. |
-| **approve** | `proposed` or `review`. Refused while an unfinished local run lists the task; the error names the run. Stop the run, then approve. Also refused while an open revision-bound decision is pending, with ``Answer decision request `<id>` before approving this task``. The detail hides **approve** and says `Answer decision <id> above before approving.` Answer the decision above, then approve. |
+| **approve** | `proposed` or `review`. Refused while an unfinished local run lists the task; the error names the run. Stop the run, then approve. Also refused while an open revision-bound decision is pending, with ``Answer decision request `<id>` before approving this task``. The detail hides **approve** and says `Answer decision <id> above before approving.` A successful **Approve** answer to an approval request moves a proposal to `backlog` or closes a reviewed task as `done`; **Reject** can reject the task. Use **approve** after answering only if the task remains `proposed` or `review`. |
 | **reject** | `proposed`, `review`, or `backlog`. |
 | **archive** | Any status except `archived`. |
 | **comment** | Any status. A comment's **#** button copies a link to that comment. |
