@@ -107,7 +107,7 @@ an exact time.
 | Command | Purpose |
 |---|---|
 | `orbit friction add --body <text> --model <model>` \| `list\|stats\|tags` \| `show\|update\|resolve <id>` \| `rehome <id> --to-workspace <workspace>` | [Report and triage friction](/how-to/friction/) records. `rehome` moves a record to the workspace that owns it. |
-| `orbit search <query>` | Search tasks and frictions. `--all` includes every status; `--workspaces <selector>` or `--all-workspaces` searches other registered workspaces. |
+| `orbit search <query>` | Search tasks, frictions and decision requests. Decision requests default to answered; `--all` includes every status. `--workspaces <selector>` or `--all-workspaces` searches other registered workspaces. |
 | `orbit search reindex` | Rebuild the task search index after an import or restore. |
 
 ## Operate
