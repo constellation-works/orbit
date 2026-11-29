@@ -1,5 +1,5 @@
 // Observe › Fleet presentation. Registry mutation and probe state stay in hosts.js.
-import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime, requestJson, runHref, runsHref } from './common.js';
+import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime, requestJson, runHref, runsHref, submissionNoticeLines } from './common.js';
 import { describeResource, hostVerdict } from './host-resources.js';
 
 export function fleetButton(label, help, click, cls = '') {
@@ -213,6 +213,9 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     if (reason) nodes.push(el('p', { class: 'muted', text: reason }));
     if (state.error && state.phase !== 'unknown') nodes.push(el('p', { class: 'fleet-membership-conflict', text: `Not started: ${state.error}` }));
     const runId = state.result?.run_id;
+    // The start receipt's warning and note lines, the same projection the Tasks
+    // dock shows, so a validation-gate drift on the first pull is not lost.
+    const notices = () => submissionNoticeLines(state.result).map(line => el('p', { text: line }));
     const acknowledge = () => {
       const history = el('a', { text: `Run history on ${target.name}` });
       history.href = runsHref({ host: target.name, workspace: workspaceId });
@@ -232,7 +235,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     } else if (state.phase === 'started') {
       const link = runId ? el('a', { text: runId }) : null;
       if (link) link.href = runHref(runId, { host: target.name, workspace: workspaceId });
-      nodes.push(el('p', {}, [`Run ${runId ? '' : '(no run id) '}${state.live || state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]));
+      nodes.push(el('p', {}, [`Run ${runId ? '' : '(no run id) '}${state.live || state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]), ...notices());
       if (runId) watchPull(state, target, workspaceId);
       else {
         // Without a run id the run cannot be read, so it cannot be seen to settle.
@@ -243,7 +246,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
       if (state.phase === 'settled') {
         const link = runId ? el('a', { text: runId }) : null;
         if (link) link.href = runHref(runId, { host: target.name, workspace: workspaceId });
-        nodes.push(el('p', {}, [`Last run${runId ? ' ' : ''}`, link, ` ${state.ended === 'success' ? 'finished' : state.ended}. It is no longer pulling.`]));
+        nodes.push(el('p', {}, [`Last run${runId ? ' ' : ''}`, link, ` ${state.ended === 'success' ? 'finished' : state.ended}. It is no longer pulling.`]), ...notices());
       }
       const button = fleetButton(state.phase === 'starting' ? 'Starting…' : `Start pulling (${PULL_WINDOW})`, `Start a pull drain on ${target.name}`, start);
       button.disabled = Boolean(reason) || state.phase === 'starting';
