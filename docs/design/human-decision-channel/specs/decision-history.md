@@ -77,7 +77,7 @@ Measured on ws_orbit on 2026-11-28, before ORB-30028, from `orbit.decision` acti
   that picks answered, superseded or expired requests, a `summary` projection in place of the
   whole record, and `limit` and `offset` on any listing with a closed state, so that listing
   is bounded (§2). §4 proposes the `decision` kind for `orbit.search`.
-- The reviewed decision corpus does not fill the gap. `docs/agents/corpus/decisions/orbit-requests.md`
+- The reviewed decision corpus does not fill the gap. `docs/agents/corpus/decisions/0002-orbit-requests.md`
   has held no entry since it was seeded on 2026-11-01
   ([workspace-agent-corpus §4](../../workspace-agent-corpus/2_design.md#4-deterministic-writes-and-reviewed-batches)).
 
