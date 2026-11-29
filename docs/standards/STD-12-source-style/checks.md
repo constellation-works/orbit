@@ -50,3 +50,4 @@ allowed-idents-below-min-chars = []
 | R24 | review-only |
 | R25 | review-only |
 | R26 | `scripts/check-source-style.sh`: a text match for `super::super` in `.rs` files (the script is to be built in the Rust CLI template) |
+| R27 | `scripts/check-source-style.sh`: fails a `use` run that mixes groups, or groups out of order. To be built in the template. |
