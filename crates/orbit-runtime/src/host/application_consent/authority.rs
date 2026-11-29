@@ -35,8 +35,11 @@ impl RuntimeKernel {
                 "application consent request exceeds 1 MiB".into(),
             ));
         }
-        let request = serde_json::from_slice(&raw).map_err(|_| {
-            OrbitError::InvalidInput("application consent request is not valid JSON".into())
+        let request = serde_json::from_slice(&raw).map_err(|error| {
+            OrbitError::InvalidInput(format!(
+                "application consent request {} is not valid JSON: {error}",
+                input.display()
+            ))
         })?;
         let (consent, credential) =
             self.consent_application(request, &ToolSessionContext::default(), replaces)?;
@@ -62,35 +65,77 @@ impl RuntimeKernel {
         // application authority. Plugin callbacks cannot administer consent.
         let caller =
             CallerCapabilities::resolve(&CallerEnvelope::from_process_env(self.env(), session));
-        if agent_context_declared(self.env())
-            || session.application.is_some()
-            || !caller.grants().contains(&McpCapability::Operator)
-            || orbit_tools::plugin::resolve_plugin_callback(self.env(), &self.global_root())?
-                .is_some()
+        if agent_context_declared(self.env()) {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent for {:?} refused: agent context declared",
+                request.application_id
+            )));
+        }
+        if session.application.is_some() {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent for {:?} refused: application session active",
+                request.application_id
+            )));
+        }
+        if !caller.grants().contains(&McpCapability::Operator) {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent for {:?} refused: caller lacks Operator grant",
+                request.application_id
+            )));
+        }
+        if orbit_tools::plugin::resolve_plugin_callback(self.env(), &self.global_root())?.is_some()
         {
-            return Err(OrbitError::CapabilityDenied(
-                "application consent requires a host operator".into(),
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent for {:?} refused: plugin callback active",
+                request.application_id
+            )));
+        }
+        if request.application_id.is_empty() {
+            return Err(OrbitError::InvalidInput(
+                "application_id is empty; provide an id of 1..128 bytes".into(),
             ));
         }
-        if request.application_id.is_empty()
-            || request.application_id.len() > 128
-            || !request
-                .application_id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
-            || request.expires_at <= Utc::now()
-            || request.scopes.is_empty()
-            || request.scopes.len() > 64
+        if request.application_id.len() > 128 {
+            return Err(OrbitError::InvalidInput(format!(
+                "application_id is {} bytes; the limit is 128",
+                request.application_id.len()
+            )));
+        }
+        if !request
+            .application_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
         {
+            return Err(OrbitError::InvalidInput(format!(
+                "application_id {:?} contains invalid characters; use ASCII letters, digits, '-', '_' or '.'",
+                request.application_id
+            )));
+        }
+        if request.expires_at <= Utc::now() {
+            return Err(OrbitError::InvalidInput(format!(
+                "expires_at {} is not in the future; choose a future expiry",
+                request.expires_at
+            )));
+        }
+        if request.scopes.is_empty() {
             return Err(OrbitError::InvalidInput(
-                "application consent needs an application id, future expiry and 1..64 scopes"
-                    .into(),
+                "scopes is empty; provide 1..64 scopes".into(),
             ));
+        }
+        if request.scopes.len() > 64 {
+            return Err(OrbitError::InvalidInput(format!(
+                "scopes has {} entries; the limit is 64",
+                request.scopes.len()
+            )));
         }
         let schema_version = request.schema_version();
         if schema_version == orbit_types::tool::APPLICATION_CONSENT_SCHEMA_V1
             && serde_json::to_vec(&request)
-                .map_err(|_| OrbitError::InvalidInput("invalid application consent".into()))?
+                .map_err(|error| {
+                    OrbitError::Execution(format!(
+                        "failed to serialize application consent request: {error}"
+                    ))
+                })?
                 .len()
                 > 4096
         {
@@ -153,8 +198,9 @@ impl RuntimeKernel {
             fingerprint: credential.fingerprint(),
             revoked: false,
         };
-        let consent_json = serde_json::to_value(&consent)
-            .map_err(|_| OrbitError::InvalidInput("invalid application consent".into()))?;
+        let consent_json = serde_json::to_value(&consent).map_err(|error| {
+            OrbitError::Execution(format!("failed to serialize application consent: {error}"))
+        })?;
         if orbit_common::security::redaction::redact_sensitive_env_json(consent_json.clone())
             != consent_json
         {
@@ -190,15 +236,26 @@ impl RuntimeKernel {
     ) -> Result<(), OrbitError> {
         let caller =
             CallerCapabilities::resolve(&CallerEnvelope::from_process_env(self.env(), session));
-        if agent_context_declared(self.env())
-            || session.application.is_some()
-            || !caller.grants().contains(&McpCapability::Operator)
-            || orbit_tools::plugin::resolve_plugin_callback(self.env(), &self.global_root())?
-                .is_some()
+        if agent_context_declared(self.env()) {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "cannot revoke application consent {id}: agent context is declared; use a host operator session"
+            )));
+        }
+        if session.application.is_some() {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "cannot revoke application consent {id}: an application session is active; use a host operator session"
+            )));
+        }
+        if !caller.grants().contains(&McpCapability::Operator) {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "cannot revoke application consent {id}: caller lacks the Operator grant; use a host operator session"
+            )));
+        }
+        if orbit_tools::plugin::resolve_plugin_callback(self.env(), &self.global_root())?.is_some()
         {
-            return Err(OrbitError::CapabilityDenied(
-                "application revocation requires a host operator".into(),
-            ));
+            return Err(OrbitError::CapabilityDenied(format!(
+                "cannot revoke application consent {id}: a plugin callback is active; use a host operator session"
+            )));
         }
         let store = self.sqlite_store()?;
         let workspace_id = self.workspace_id()?;
@@ -225,9 +282,9 @@ impl RuntimeKernel {
         }
         store.write(|tx| {
             if !tx.application_consent().mark_revoked(id, &workspace_id)? {
-                return Err(OrbitError::CapabilityDenied(
-                    "application consent does not belong to this workspace".into(),
-                ));
+                return Err(OrbitError::CapabilityDenied(format!(
+                    "no consent row was revoked for application consent {id} in workspace {workspace_id}"
+                )));
             }
             Ok(())
         })?;
