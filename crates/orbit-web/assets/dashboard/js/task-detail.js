@@ -401,57 +401,65 @@ export function buildHumanTaskPanel(task) {
   return panel;
 }
 
-// One status line at a 375px detail (STD-07 R14). The detail is built
-// off-document, so the budget is a character estimate, as a long description is.
-// Forty matches the wide-capital line that fits that width in this typeface.
-const HOLD_LINE_CHARS = 40;
 // `<workspace>:<task id>` of holds the operator expanded; a repaint keeps them open.
 const expandedHolds = new Set();
 let holdTextSerial = 0;
-
-function holdTextIsLong(text) {
-  return String(text || "").length > HOLD_LINE_CHARS;
-}
 
 function holdHeading() {
   return el("h4", { class: "section-title" }, [el("span", { class: "field-title", text: "Hold" })]);
 }
 
-// Reason and release condition are plain text. A line longer than one status
-// line starts collapsed; "Show full hold" reveals both. The setter stays visible.
+// Reason and release condition are plain text, each on one clamped line (STD-07
+// R14). "Show full hold" appears only while a line is wider than the space it
+// has, measured after layout and again whenever that width changes; it reveals
+// both lines. The setter stays visible.
 function holdRecordBody(task, hold) {
   const reason = String(hold.reason || "");
   const release = `Release when: ${hold.until || ""}`;
-  const lines = el("div", { class: "task-hold-text" }, [
+  holdTextSerial += 1;
+  const textId = `task-hold-text-${holdTextSerial}`;
+  const key = taskDispatchIdentity(task);
+  const lines = el("div", { class: "task-hold-text", id: textId }, [
     el("p", { class: "task-hold-line", text: reason }),
     el("p", { class: "task-hold-line", text: release }),
   ]);
   const body = el("div", { class: "task-hold-body" }, [lines]);
-  if (holdTextIsLong(reason) || holdTextIsLong(release)) {
-    holdTextSerial += 1;
-    const textId = `task-hold-text-${holdTextSerial}`;
-    lines.id = textId;
-    const key = taskDispatchIdentity(task);
-    const open = expandedHolds.has(key);
-    if (!open) lines.classList.add("clamped");
-    const toggle = el("button", {
-      class: "task-hold-toggle",
-      type: "button",
-      text: open ? "Show less" : "Show full hold",
-      "aria-expanded": String(open),
-      "aria-controls": textId,
-    });
-    toggle.addEventListener("click", (event) => {
-      event.stopPropagation();
-      const nowOpen = lines.classList.contains("clamped");
-      lines.classList.toggle("clamped", !nowOpen);
-      if (nowOpen) expandedHolds.add(key);
-      else expandedHolds.delete(key);
-      toggle.setAttribute("aria-expanded", String(nowOpen));
-      toggle.textContent = nowOpen ? "Show less" : "Show full hold";
-    });
-    body.appendChild(toggle);
-  }
+  const open = expandedHolds.has(key);
+  lines.classList.toggle("clamped", !open);
+  const toggle = el("button", {
+    class: "task-hold-toggle",
+    type: "button",
+    text: open ? "Show less" : "Show full hold",
+    "aria-expanded": String(open),
+    "aria-controls": textId,
+  });
+  toggle.hidden = true;
+  toggle.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const nowOpen = lines.classList.contains("clamped");
+    lines.classList.toggle("clamped", !nowOpen);
+    if (nowOpen) expandedHolds.add(key);
+    else expandedHolds.delete(key);
+    toggle.setAttribute("aria-expanded", String(nowOpen));
+    toggle.textContent = nowOpen ? "Show less" : "Show full hold";
+  });
+  body.appendChild(toggle);
+  // A line overflows when, clamped to one line, its content is wider than its
+  // box. An expanded hold is measured clamped for an instant: no paint between.
+  const syncToggle = () => {
+    if (!lines.isConnected || !lines.clientWidth) return;
+    const wasClamped = lines.classList.contains("clamped");
+    lines.classList.add("clamped");
+    const overflows = Array.from(lines.children).some((line) => line.scrollWidth > line.clientWidth + 1);
+    if (!wasClamped) lines.classList.remove("clamped");
+    toggle.hidden = !overflows;
+  };
+  // The readout is built off-document, so measuring waits for the observer's
+  // first report once it is attached. A late web font changes a line's width
+  // but not its box, so the font load measures again.
+  if (typeof document !== "undefined" && document.fonts?.ready) document.fonts.ready.then(syncToggle);
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(syncToggle).observe(lines);
+  else if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncToggle);
   body.appendChild(el("p", {
     class: "muted",
     text: `Set by ${hold.set_by} · ${hold.set_at}`,
