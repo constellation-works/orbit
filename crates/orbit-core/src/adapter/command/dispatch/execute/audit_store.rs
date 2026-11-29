@@ -32,10 +32,6 @@ use crate::adapter::command::dispatch::callback::{
 /// [`refused_key_names_json`]).
 const REFUSED_ARGUMENTS_MAX_BYTES: usize = 4096;
 
-/// Longest mode selector a denial row keeps. Longer text is free text or a
-/// secret and is dropped rather than stored.
-const DENIAL_MODE_MAX_BYTES: usize = 64;
-
 thread_local! {
     static DENIAL_LIVENESS: Cell<Option<bool>> = const { Cell::new(None) };
 }
@@ -431,8 +427,8 @@ fn denied_registered_tool_arguments(
 /// Family action from the registry, and the caller's mode when this
 /// operation carries one. A family operation's own `action` travels as
 /// `mode` on the call and is put back into `action` before the audit sees
-/// the input. A mode that is not a short selector is omitted so free text
-/// cannot be stored by stuffing it into that field.
+/// the input. Only the drain status selector is retained; arbitrary mode
+/// values may contain secrets even when they look like identifiers.
 fn requested_family_action_and_mode(
     name: &str,
     input: &Value,
@@ -445,21 +441,11 @@ fn requested_family_action_and_mode(
     } else {
         input.get(orbit_types::tool::TOOL_MODE_FIELD)
     };
-    (Some(action.action), bounded_mode_selector(mode_value))
-}
-
-fn bounded_mode_selector(value: Option<&Value>) -> Option<String> {
-    let text = value?.as_str()?.trim();
-    if text.is_empty() || text.len() > DENIAL_MODE_MAX_BYTES {
-        return None;
-    }
-    if !text
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
-    {
-        return None;
-    }
-    Some(text.to_string())
+    let mode = match (name, mode_value.and_then(Value::as_str)) {
+        ("orbit.workflow.auto", Some("status")) => Some("status".to_string()),
+        _ => None,
+    };
+    (Some(action.action), mode)
 }
 
 /// The `arguments_json` of an invalid-input refusal: the refused call's

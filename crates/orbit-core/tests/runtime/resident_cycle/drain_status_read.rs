@@ -743,3 +743,68 @@ fn denied_workflow_auto_without_mode_records_action_mode_and_liveness() {
     assert!(!error.contains(SECRET), "{error}");
     assert!(!error.contains(FREE_TEXT), "{error}");
 }
+
+#[test]
+fn denied_workflow_auto_mode_does_not_disclose_secrets_in_audit_or_export() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::drain_status_read::denied_workflow_auto_mode_does_not_disclose_secrets_in_audit_or_export",
+    ) {
+        return;
+    }
+    const SECRET: &str = "sk-live-example-secret";
+    const FREE_TEXT: &str = "private-free-text";
+    let fx = fixture();
+    for mode in [SECRET, FREE_TEXT, "status"] {
+        let error = call_cli(
+            &fx.runtime,
+            "orbit.workflow",
+            json!({"action": "auto", "mode": mode}),
+        )
+        .expect_err("ordinary caller is denied");
+        assert!(error.contains("capability denied:"), "{error}");
+    }
+    let rows = orbit_core::app::audit::list_audit_events(
+        &fx.runtime,
+        None,
+        Some("orbit.workflow.auto".to_string()),
+        Some(orbit_types::telemetry::AuditEventStatus::Denied),
+        None,
+        10,
+    )
+    .expect("persisted audit rows");
+    assert_eq!(rows.len(), 3);
+    let modes: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            serde_json::from_str::<Value>(row.arguments_json.as_deref().unwrap()).unwrap()["mode"]
+                .clone()
+        })
+        .collect();
+    assert_eq!(
+        modes
+            .iter()
+            .filter(|mode| **mode == json!("status"))
+            .count(),
+        1
+    );
+    assert_eq!(modes.iter().filter(|mode| mode.is_null()).count(), 2);
+    let core = orbit_core::composition::core_for_command(fx.runtime.clone());
+    let orbit_core::app::audit::Outcome::Exported(exported) = orbit_core::app::audit::exec(
+        &core,
+        orbit_core::app::audit::Command::Export {
+            since: None,
+            tool: Some("orbit.workflow.auto".to_string()),
+        },
+    )
+    .expect("audit export") else {
+        panic!("expected export");
+    };
+    assert_eq!(exported.len(), 3);
+    for data in [
+        serde_json::to_string(&rows).unwrap(),
+        serde_json::to_string(&exported).unwrap(),
+    ] {
+        assert!(!data.contains(SECRET), "secret in audit data: {data}");
+        assert!(!data.contains(FREE_TEXT), "free text in audit data: {data}");
+    }
+}
