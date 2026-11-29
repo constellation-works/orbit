@@ -112,17 +112,18 @@ under their own terms.
   `orbit host list`, `orbit host show` and `orbit doctor` open an SSH session
   to each registered host to read its identity, version and workspaces.
   `orbit host list --no-probe` reads the stored registry locally.
-- `orbit workspace readiness`, run on a replica, performs the registered-host
-  SSH sweep used by `orbit doctor`. Separately, it runs a read-only admission
-  preflight with the replica's owner: it first asks whether the owner admits this
-  replica. It sends a second probe to exchange protocol fingerprints only if the
-  first call succeeds and its reply has a compatible protocol schema and
-  fingerprint. A compatible first reply may report an admission refusal; that
-  refusal does not decide the verdict or stop the second probe. An error from
-  either call or an incompatible reply stops the preflight and is reported. The
-  verdict uses the owner identity and admission result in the second successful,
-  compatible reply. The owner's probes use separate SSH sessions. Its other rows
-  read local state only.
+- `orbit workspace readiness`, run on a replica, opens an SSH session only to the
+  replica's selected owner, for its `owner-host` row. `orbit doctor`'s `hosts` row
+  probes every registered host; the readiness report probes only the owner.
+  Separately, it runs a read-only admission preflight with the replica's owner: it
+  first asks whether the owner admits this replica. It sends a second probe to
+  exchange protocol fingerprints only if the first call succeeds and its reply has
+  a compatible protocol schema and fingerprint. A compatible first reply may report
+  an admission refusal; that refusal does not decide the verdict or stop the second
+  probe. An error from either call or an incompatible reply stops the preflight and
+  is reported. The verdict uses the owner identity and admission result in the
+  second successful, compatible reply. The owner's probes use separate SSH sessions.
+  Its other rows read local state only.
 
 ## Local servers
 
