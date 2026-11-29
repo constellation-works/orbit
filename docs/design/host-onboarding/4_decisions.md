@@ -16,7 +16,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Decisions
 
-Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". The membership view is built; later steps remain.
+Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". The membership view and the readiness report are built; later steps remain.
 
 ## The full flow, view first
 
@@ -84,7 +84,7 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 
 ## The flow reports what is the operator's and never repairs it
 
-**Recorded:** 2026-11 · [ORB-30319] · approved with the design, not built
+**Recorded:** 2026-11 · [ORB-30319] · approved with the design; the readiness report built
 
 **Context.** A host can fail to pull for reasons outside Orbit's registry: no SSH access, no provider login, no scheduler unit, an old binary. Each could in principle be fixed by a remote action.
 

@@ -51,6 +51,7 @@ impl Commands {
                     WorkspaceSubcommand::Rebind(_) => ("rebind", RuntimeNeed::Forbidden),
                     WorkspaceSubcommand::List(_) => ("list", RuntimeNeed::HostReadOnly),
                     WorkspaceSubcommand::Show(_) => ("show", RuntimeNeed::HostReadOnly),
+                    WorkspaceSubcommand::Readiness(_) => ("readiness", RuntimeNeed::Required),
                     WorkspaceSubcommand::SourceRemote(command) => match &command.command {
                         WorkspaceSourceRemoteSubcommand::Show(_) => {
                             ("source-remote-show", RuntimeNeed::Required)

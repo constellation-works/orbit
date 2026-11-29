@@ -464,8 +464,9 @@ fn gate_drift(rt: &OrbitRuntime, recorded: Option<&Value>) -> Option<String> {
 
 /// The owner this replica pulls from, checked against the replica's own
 /// registration and the owner's live answer, with the validation gates
-/// that answer reported (`None` from an older owner).
-fn resolve_pull_destination(
+/// that answer reported (`None` from an older owner). Submits nothing; the
+/// replica readiness report calls it for its `owner-probe` row.
+pub(crate) fn resolve_pull_destination(
     rt: &OrbitRuntime,
     selector: &str,
 ) -> Result<(PullDestination, Option<ValidationGates>), OrbitError> {

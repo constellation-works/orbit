@@ -67,6 +67,10 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
         .route("/tasks/search", get(task_search::search_dashboard_tasks))
         .route("/job-runs/all", get(workspaces::list_all_job_runs))
         .route("/workspaces", get(workspaces::list_workspaces))
+        .route(
+            "/workspaces/{id}/replica-readiness",
+            get(workspaces::replica_readiness),
+        )
         .route("/fleet/drains", get(workspaces::list_fleet_drains))
         .route(
             "/tasks/{id}",

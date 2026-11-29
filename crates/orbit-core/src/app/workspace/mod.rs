@@ -17,6 +17,8 @@ mod preset;
 
 mod product_profile;
 
+mod replica_report;
+
 mod registry;
 
 mod sync;
@@ -75,6 +77,7 @@ pub use orbit_runtime::{
 };
 pub use preset::WorkspacePreset;
 pub(crate) use product_profile::ProductProfile;
+pub use replica_report::{READINESS_ROWS, ReadinessRow, ReadinessState, ReplicaReadiness};
 pub(crate) use sync::reconcile_workspace_catalog_copies;
 pub use sync::{
     ManagedArtifactOutcome, ManagedArtifactScope, ManagedArtifactSyncAction,
@@ -95,6 +98,14 @@ pub enum Command<'a> {
     List,
     /// Show the workspace bound to the current checkout.
     Show,
+    /// The replica readiness report of the bound checkout, refused for a
+    /// checkout that is not a replica.
+    Readiness {
+        /// The caller's environment, which the doctor checks judge.
+        env: orbit_common::Env,
+        /// The doctor's host reads above this crate.
+        host: std::sync::Arc<dyn crate::app::doctor::Host>,
+    },
     /// Show the bound workspace's registered source remote.
     SourceRemoteShow,
     /// Replace the bound workspace's source remote.
@@ -304,6 +315,8 @@ pub enum Outcome {
     Listed(WorkspaceRegistry),
     /// The bound workspace.
     Shown(Box<Shown>),
+    /// The replica readiness report.
+    Readiness(Box<ReplicaReadiness>),
     /// The bound workspace's registration.
     SourceRemote(Box<Workspace>),
     /// A source-remote rebind.
@@ -392,6 +405,7 @@ impl<'a> App for WorkspaceApp<'a> {
         let subcommand = match command {
             Command::List => "list",
             Command::Show => "show",
+            Command::Readiness { .. } => "readiness",
             Command::SourceRemoteShow => "source-remote-show",
             Command::SourceRemoteRebind { .. } => "source-remote-rebind",
             Command::ShipMode(_) => "ship-mode",
@@ -432,6 +446,9 @@ impl<'a> App for WorkspaceApp<'a> {
         Ok(match command {
             Command::List => Outcome::Listed(registry::list(core)?),
             Command::Show => Outcome::Shown(Box::new(registry::show(core)?)),
+            Command::Readiness { env, host } => {
+                Outcome::Readiness(Box::new(replica_report::report(core, &env, host.as_ref())?))
+            }
             Command::SourceRemoteShow => {
                 Outcome::SourceRemote(Box::new(registry::source_remote(core)?))
             }

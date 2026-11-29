@@ -594,6 +594,13 @@ ORBIT_OPERATOR=1 orbit workspace remove <workspace-id>
 orbit workspace init --role replica --owner <owner-machine-id>
 ```
 
+Check the replica with `orbit workspace readiness` (`--json` for the report
+the dashboard reads from `/api/workspaces/<id>/replica-readiness`). Each row
+reads an existing check: the registry, `orbit doctor`'s `hosts`,
+`forge-remote`, `provider-auth`, `clock-unit` and `pull-*` rows, the owner
+preflight `orbit run auto --pull` runs (step 6), and whether a pull window is
+live. A failing row exits 1 and names its fix when the check has one.
+
 `workspace init` and `workspace role` print the recorded role and owner
 (`--format json` carries `role` and `owner_machine_id`). A replica role always
 needs `--owner`; the refusals name the flag and say the id is the owner's

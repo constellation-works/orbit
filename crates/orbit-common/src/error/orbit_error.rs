@@ -76,6 +76,17 @@ pub enum OrbitError {
     /// The serving host does not offer the requested tool.
     #[error("tool is not available on this host: {0}")]
     ToolNotOnThisHost(String),
+    /// A read that only a replica checkout answers was asked of another
+    /// checkout. `role` is the checkout's registered role (`owner`), or
+    /// `unregistered` when the registry has no checkout at this path.
+    #[error(
+        "this checkout is not a replica: its role is `{role}`. Replica readiness reads only a \
+         checkout registered with `orbit workspace init --role replica`"
+    )]
+    NotReplicaCheckout {
+        /// The checkout's role.
+        role: String,
+    },
     /// The destination refused authority for the routed operation.
     #[error("destination capability refused: {0}")]
     CapabilityRefused(String),

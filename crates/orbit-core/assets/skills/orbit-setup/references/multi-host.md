@@ -41,6 +41,21 @@ orbit workspace show
 orbit workspace role <workspace-id> replica --owner <owner-machine-id>
 ```
 
+Then check that the replica can pull, from the replica checkout:
+
+```bash
+orbit workspace readiness
+```
+
+It prints one row each for `registered`, `owner-host`, `owner-probe`, `forge`,
+`providers`, `clock`, `pull` and `drain`, with a state (`pass`, `warn`, `fail`
+or `skipped`), the message of the check behind it (`orbit doctor`'s `hosts`,
+`forge-remote`, `provider-auth`, `clock-unit` and `pull-*` rows, and the owner
+preflight `orbit run auto --pull` runs), and the fix command when that check
+names one. It exits 1 when a row fails; `--json` prints the same report as the
+dashboard's `GET /api/workspaces/<id>/replica-readiness`. An owner or
+unregistered checkout is refused with its role (`not_replica_checkout`).
+
 `workspace role` validates or reasserts an existing role; it is not a takeover
 or role-conversion command. A replica must not originate owner-only task
 mutations or publish/restore the owner's live task set; route those to the
