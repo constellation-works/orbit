@@ -1019,7 +1019,17 @@ expanding the replica cell still shows its readiness report, but Fleet withholds
 the pull command and **Start pulling (1h)** until you resolve the owner claim.
 Starting a pull requires an [operator session](#authorization). On success, the
 report shows the run state and selector, with the run ID linked to that run as
-the receipt.
+the receipt. The receipt also lists each `Warning:` and `Note:` line the start
+returned, one paragraph per line; a start that returned none shows only the run
+and its link. A replica whose `workflow.required_validation_commands` or
+`review.baseline_commands` differ from the owner's gets a validation-gate
+`Warning:` that names each list that differs. Its remedy is in that line: copy
+the owner's values into this replica's `.orbit/config.toml`, then start a new
+pull; `orbit config get` on the owner prints them. `orbit doctor` on the replica
+reports the same comparison for the latest drain. An owner on an older build reports no
+gates, and its warning says to upgrade the owner or make the same copy. The
+[distributed drain guide](/how-to/distributed-drain/#how-it-fits-together) describes
+why a replica runs the owner's checks.
 
 ![Fleet: a local demo host and an unreachable remote shown as cards with health readings.](../../../assets/dashboard/dashboard-hosts.png)
 
