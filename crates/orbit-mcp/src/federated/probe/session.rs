@@ -1,5 +1,6 @@
 //! Bounded MCP session I/O, request deadlines, and lost-answer classification.
 
+use orbit_common::process::OwnedChild;
 use orbit_common::{LOCK_BUSY_ERROR_CODE, OrbitError, RemoteToolCode};
 use orbit_types::tool::mcp_advertised_tool_name;
 use serde_json::{Value, json};
@@ -36,6 +37,10 @@ const MAX_TOOL_RESULT_LINE_BYTES: u64 = 64 * 1024 * 1024;
 /// once; this only bounds a transport whose pipe some other process still
 /// holds open.
 const WRITE_SETTLE_GRACE: Duration = Duration::from_secs(1);
+
+/// A dedicated readiness connection gets a short TERM grace before its
+/// process group is killed and the SSH leader is reaped.
+const OWNER_PROBE_TERM_GRACE: Duration = Duration::from_millis(100);
 
 /// Ceiling on the `ping` a parked session must answer before it is reused.
 /// A live remote server answers at once; the bound exists so a wedged one
@@ -134,6 +139,9 @@ pub(in crate::federated) struct DestinationSession {
     answered: bool,
     peer_version: Option<String>,
     deadline: Instant,
+    /// These one-shot sessions own their SSH process group. The cap is
+    /// shared by the route probe and the dispatched owner probe.
+    owner_probe_deadline: Option<Instant>,
     next_id: i64,
     pub(super) worker_invocation: Option<orbit_types::tool::WorkerInvocation>,
     stderr: StderrTail,
@@ -223,6 +231,7 @@ impl DestinationSession {
             answered: false,
             peer_version: None,
             deadline: Instant::now() + timeout,
+            owner_probe_deadline: None,
             next_id: 0,
             worker_invocation: None,
             stderr,
@@ -232,7 +241,16 @@ impl DestinationSession {
     /// Start a fresh budget for the next phase, discarding whatever the
     /// previous phases left of the old one.
     pub(super) fn restart_budget(&mut self, timeout: Duration) {
-        self.deadline = Instant::now() + timeout;
+        let phase_deadline = Instant::now() + timeout;
+        self.deadline = self
+            .owner_probe_deadline
+            .map_or(phase_deadline, |deadline| deadline.min(phase_deadline));
+    }
+
+    /// Bound a dedicated, process-group-owned SSH connection.
+    pub(super) fn bound_owner_probe(&mut self, deadline: Instant) {
+        self.owner_probe_deadline = Some(deadline);
+        self.deadline = self.deadline.min(deadline);
     }
 
     /// Prepare an idle pooled session for the next call: a fresh probe
@@ -561,7 +579,9 @@ impl DestinationSession {
             Err(RecvTimeoutError::Timeout) => {
                 // Killing the child closes its end of the pipe, which is the
                 // only way to end a write the destination is not draining.
-                if let Err(error) = self.child.kill() {
+                if self.owner_probe_deadline.is_some() {
+                    self.close_owner_probe();
+                } else if let Err(error) = self.child.kill() {
                     tracing::debug!(
                         machine_id = %self.destination.machine_id,
                         %error,
@@ -781,10 +801,27 @@ impl DestinationSession {
         };
         self.send("peer response", &response, unreachable)
     }
+
+    fn close_owner_probe(&mut self) {
+        self.owner_probe_deadline = None;
+        if let Err(error) = OwnedChild::terminate_spawned(
+            &mut self.child,
+            15,
+            OWNER_PROBE_TERM_GRACE,
+            Duration::from_millis(10),
+        ) {
+            tracing::debug!(%error, "could not wait for the readiness SSH session");
+            OwnedChild::kill_and_reap_spawned(&mut self.child);
+        }
+    }
 }
 
 impl Drop for DestinationSession {
     fn drop(&mut self) {
+        if self.owner_probe_deadline.is_some() {
+            self.close_owner_probe();
+            return;
+        }
         if let Err(error) = self.child.kill() {
             tracing::debug!(
                 machine_id = %self.destination.machine_id,

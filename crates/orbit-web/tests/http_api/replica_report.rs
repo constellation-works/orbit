@@ -12,12 +12,56 @@ use orbit_types::workspace::{
     Workspace, WorkspaceCheckout, WorkspaceCheckoutRole, WorkspaceRegistry, WorkspaceStatus,
 };
 use reqwest::StatusCode;
+#[cfg(unix)]
+use serde_json::json;
 use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use super::support::{isolated, json_ok, spawn_server};
 
 const OWNER_MACHINE: &str = "hm_fixture_remote";
+
+/// A reachable owner answers discovery and the first drain probe. It holds
+/// the fingerprint exchange past Fleet's deadline, then answers so a
+/// baseline run can finish and reap the stub too.
+#[cfg(unix)]
+fn stalled_owner(root: &Path, global: &Path) -> std::ffi::OsString {
+    use orbit_core::app::host::{local_binary_version, local_protocol_fingerprint};
+
+    std::fs::write(
+        global.join("hosts.toml"),
+        format!(
+            "schema_version = 1\n[[hosts]]\nname = \"owner\"\nmachine_id = \"{OWNER_MACHINE}\"\n\
+             ssh = \"fixture-owner\"\ntask_prefix = \"OWN\"\n"
+        ),
+    )
+    .unwrap();
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    std::fs::write(&ssh, include_str!("readiness_owner_ssh.py")).unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        bin.join("owner.json"),
+        json!({
+            "machine_id": OWNER_MACHINE,
+            "task_prefix": "OWN",
+            "binary_version": local_binary_version(),
+            "protocol_fingerprint": local_protocol_fingerprint(),
+            "workspaces": [workspace("replica", Some(OWNER_MACHINE))],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap()
+}
 
 fn checkout(base: &Path, id: &str) -> PathBuf {
     let repo_root = base.join(id);
@@ -97,7 +141,7 @@ fn changed(
 fn workspace(id: &str, owner: Option<&str>) -> Workspace {
     let now = Utc::now();
     Workspace {
-        id: id.to_string(),
+        id: format!("ws_{id}"),
         name: id.to_string(),
         owner_machine_id: owner.map(str::to_string),
         git_remote: None,
@@ -131,12 +175,12 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 .workspaces
                 .push(workspace("replica", Some(OWNER_MACHINE)));
             registry.checkouts.push(WorkspaceCheckout::owner(
-                "fixture".to_string(),
+                "ws_fixture".to_string(),
                 owner_repo.clone(),
                 owner_repo.join(".orbit"),
             ));
             let mut replica = WorkspaceCheckout::owner(
-                "replica".to_string(),
+                "ws_replica".to_string(),
                 replica_repo.clone(),
                 replica_repo.join(".orbit"),
             );
@@ -159,6 +203,8 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 )
                 .expect("initialize the replica's stores"),
             );
+            #[cfg(unix)]
+            let path = stalled_owner(tmp.path(), &global);
             let server = spawn_server(
                 tmp.path(),
                 false,
@@ -166,7 +212,10 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 false,
                 &tmp.path().join("process.log"),
                 None,
-                &[],
+                &[
+                    #[cfg(unix)]
+                    ("PATH", &path),
+                ],
             );
 
             // Every runtime cache entry is cold: no request has opened a
@@ -178,14 +227,35 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
             ];
             let before = state(&roots);
 
-            let refused = server.get("/api/workspaces/fixture/replica-readiness");
+            let refused = server.get("/api/workspaces/ws_fixture/replica-readiness");
             let status = refused.status();
             let body: serde_json::Value = refused.json().unwrap();
             assert_eq!(status, StatusCode::CONFLICT, "{body}");
             assert_eq!(body["code"], "not_replica_checkout", "{body}");
             assert_eq!(body["role"], "owner", "{body}");
 
-            let report = json_ok(server.get("/api/workspaces/replica/replica-readiness"));
+            #[cfg(unix)]
+            let started = Instant::now();
+            let report = json_ok(server.get("/api/workspaces/ws_replica/replica-readiness"));
+            #[cfg(unix)]
+            {
+                let elapsed = started.elapsed();
+                // The stub creates this file only on the second probe and
+                // holds its lock throughout the stall.
+                let stall = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(tmp.path().join("bin/stalled.lock"))
+                    .unwrap_or_else(|error| panic!("the owner never stalled: {error}: {report:#}"));
+                assert!(
+                    elapsed < Duration::from_secs(30),
+                    "the report took {elapsed:?}, past Fleet's 30s deadline: {report:#}"
+                );
+                assert!(
+                    stall.try_lock().is_ok(),
+                    "the SSH process still holds the stall open after the response"
+                );
+            }
             let names = report["rows"]
                 .as_array()
                 .expect("rows")
@@ -208,6 +278,24 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
             );
             assert_eq!(report["owner_machine_id"], OWNER_MACHINE);
             assert_eq!(report["rows"][0]["state"], "pass", "{report:#}");
+            #[cfg(unix)]
+            {
+                assert_eq!(report["rows"][1]["state"], "pass", "{report:#}");
+                let owner_probe = &report["rows"][2];
+                assert_eq!(owner_probe["state"], "fail", "{owner_probe:#}");
+                assert!(
+                    owner_probe["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("timed out"),
+                    "{owner_probe:#}"
+                );
+                assert_eq!(
+                    owner_probe["fix"],
+                    format!("orbit host show {OWNER_MACHINE}"),
+                    "{owner_probe:#}"
+                );
+            }
             for row in report["rows"].as_array().unwrap() {
                 assert!(
                     ["pass", "warn", "fail", "skipped"].contains(&row["state"].as_str().unwrap()),

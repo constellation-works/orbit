@@ -51,6 +51,10 @@ The Fleet view gains a table: one row per workspace, one column per registered h
 
 One read answers "can this replica pull work": `GET /api/workspaces/<id>/replica-readiness` on the replica, and `orbit workspace readiness [--json]` for the same report at a terminal. The serving dashboard reads it through the forward.
 
+The readiness owner preflight shares one five-second deadline across discovery
+and both contract probes. When the deadline expires, the replica closes the
+SSH session and returns a failed `owner-probe` row alongside the other results.
+
 Each row is produced by a check that exists today. The report adds no check of its own.
 
 | Row | Produced by | Passes when |

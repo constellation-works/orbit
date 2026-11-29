@@ -18,6 +18,7 @@ use orbit_common::governance::workflow::WorkflowVerb;
 use orbit_common::governance::workspace_claim::WorkspaceClaimVerb;
 use serde_json::Value;
 use std::path::PathBuf;
+use std::time::Instant;
 
 /// Owner transport injected by composition. Implementations verify the
 /// destination identity and never substitute an execution-host store.
@@ -41,6 +42,19 @@ pub trait OwnerCoordinator: Send + Sync {
 pub trait DrainOwnerTransport: Send + Sync {
     /// Deliver `name` to the owner workspace `selector` names.
     fn call(&self, selector: &str, name: &str, input: Value) -> Result<Value, OrbitError>;
+
+    /// Read the owner's drain probe within a caller-supplied absolute deadline.
+    /// Implementations must close their delivery session on timeout.
+    fn probe_before(
+        &self,
+        _selector: &str,
+        _input: Value,
+        _deadline: Instant,
+    ) -> Result<Value, OrbitError> {
+        Err(OrbitError::CapabilityRefused(
+            "this owner route cannot run a bounded readiness probe".into(),
+        ))
+    }
 
     /// Read `orbit.task.show` from the owner workspace `selector` names.
     ///

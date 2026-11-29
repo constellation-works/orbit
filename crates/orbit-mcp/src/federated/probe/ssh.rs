@@ -9,15 +9,15 @@ use orbit_common::OrbitError;
 use orbit_types::tool::{ToolSessionContext, mcp_advertised_tool_name};
 use serde_json::{Value, json};
 use std::process::{Child, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::super::config::Destination;
 use super::contracts::{DestinationProbe, DestinationSnapshot, RoutedSession};
 use super::discovery::unreachable;
 use super::local::crews_arguments;
 use super::pool::{RoutedSessionKey, RoutedSessionPool};
 use super::session::DestinationSession;
-use crate::remote::McpSessionAuthority;
+use crate::federated::config::Destination;
+use crate::remote::{McpSessionAuthority, SshConnection};
 
 /// The production probe: SSH-hosted MCP sessions, fresh per listing and
 /// pooled per destination for routed calls.
@@ -27,6 +27,7 @@ pub struct SshDestinationProbe {
     caller_machine_id: String,
     probe_timeout: Duration,
     delivery_timeout: Duration,
+    internal_drain_deadline: Option<Instant>,
     /// The mux's orchestrator attribution default, carried into each
     /// destination's own argv [ORB-11313]. A routed session forwards no
     /// session context of its own, so this travels the same way the caller
@@ -58,10 +59,18 @@ impl SshDestinationProbe {
             caller_machine_id,
             probe_timeout,
             delivery_timeout,
+            internal_drain_deadline: None,
             orchestrator,
             authority,
             pool: RoutedSessionPool::default(),
         }
+    }
+
+    /// Use a fresh SSH session for each internal drain call and cap both
+    /// routing and delivery by the same caller-supplied absolute deadline.
+    pub fn with_internal_drain_deadline(mut self, deadline: Instant) -> Self {
+        self.internal_drain_deadline = Some(deadline);
+        self
     }
 
     /// Park routed sessions in `pool` instead of a pool of this probe's own,
@@ -111,21 +120,27 @@ impl DestinationProbe for SshDestinationProbe {
         &self,
         destination: &Destination,
     ) -> Result<Box<dyn RoutedSession>, OrbitError> {
-        Ok(Box::new(self.open_pooled_route(
-            destination,
-            SessionShape {
-                binding: None,
-                authority: McpSessionAuthority::Agent,
-                internal: true,
-                host_call: false,
-                origin_session_id: None,
-                origin_client_name: None,
-                self_reported_actor: None,
-                write_surface: None,
-                write_caller: None,
-            },
-        )?))
+        let shape = SessionShape {
+            binding: None,
+            authority: McpSessionAuthority::Agent,
+            internal: true,
+            host_call: false,
+            origin_session_id: None,
+            origin_client_name: None,
+            self_reported_actor: None,
+            write_surface: None,
+            write_caller: None,
+        };
+        let session = match self.internal_drain_deadline {
+            Some(deadline) => {
+                let session = self.start_shaped_session(destination, shape, Some(deadline))?;
+                SshRoutedSession::new(session, self.delivery_timeout)
+            }
+            None => self.open_pooled_route(destination, shape)?,
+        };
+        Ok(Box::new(session))
     }
+
     fn open_worker_route(
         &self,
         destination: &Destination,
@@ -222,7 +237,7 @@ impl SshDestinationProbe {
         };
         self.pool
             .close_idle_for_destination(&self.pool_key(destination, shape));
-        self.start_shaped_session(destination, shape)
+        self.start_shaped_session(destination, shape, None)
     }
 
     /// A worker-bound session asks only for agent authority.
@@ -241,18 +256,31 @@ impl SshDestinationProbe {
         &self,
         destination: &Destination,
         shape: SessionShape<'_>,
+        deadline: Option<Instant>,
     ) -> Result<DestinationSession, OrbitError> {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(unreachable(
+                destination,
+                "the owner probe deadline expired before connecting".into(),
+            ));
+        }
         let child = spawn_destination_session(
             destination,
             &self.caller_machine_id,
             self.orchestrator.as_deref(),
-            shape.authority,
-            shape.internal,
-            shape.host_call,
+            shape,
+            if deadline.is_some() {
+                SshConnection::Dedicated
+            } else {
+                SshConnection::Shared
+            },
         )?;
         // The session is one process; the guard ends it on every path,
         // including the timeout path where the child is still mid-answer.
         let mut session = self.session_from_child(destination, child)?;
+        if let Some(deadline) = deadline {
+            session.bound_owner_probe(deadline);
+        }
         session.handshake_with_provenance(
             shape.binding,
             super::session::HandshakeProvenance {
@@ -338,7 +366,7 @@ impl SshDestinationProbe {
             drop(session);
         }
         self.pool.close_idle_for_destination(&key);
-        let session = self.start_shaped_session(destination, shape)?;
+        let session = self.start_shaped_session(destination, shape, None)?;
         Ok(SshRoutedSession::new(session, self.delivery_timeout)
             .returning_to(self.pool.clone(), key))
     }
@@ -509,9 +537,8 @@ fn spawn_destination_session(
     destination: &Destination,
     caller_machine_id: &str,
     orchestrator: Option<&str>,
-    authority: McpSessionAuthority,
-    internal: bool,
-    worker_host: bool,
+    shape: SessionShape<'_>,
+    connection: SshConnection,
 ) -> Result<Child, OrbitError> {
     let ssh = destination.ssh_target().ok_or_else(|| {
         OrbitError::InvalidInput(format!(
@@ -520,14 +547,14 @@ fn spawn_destination_session(
         ))
     })?;
     let mut remote =
-        crate::remote::remote_serve_command(caller_machine_id, orchestrator, authority);
-    if internal {
+        crate::remote::remote_serve_command(caller_machine_id, orchestrator, shape.authority);
+    if shape.internal {
         remote.push_str(" --internal-drain");
     }
-    if worker_host {
+    if shape.host_call {
         remote.push_str(" --worker-host");
     }
-    crate::remote::ssh_command(ssh)?
+    crate::remote::ssh_command(ssh, connection)?
         .arg(remote)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

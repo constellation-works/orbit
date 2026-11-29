@@ -602,6 +602,9 @@ judges every registered host, so the two can disagree); `orbit doctor`'s
 `forge-remote`, `provider-auth`, `clock-unit` and `pull-*` rows; the owner
 preflight `orbit run auto --pull` runs (step 6); and whether a pull window is
 live. A failing row exits 1 and names its fix when the check has one.
+The readiness owner preflight has one five-second budget for SSH, discovery
+and both protocol probes. If it times out, check the owner's SSH route and
+drain service and retry readiness. The other rows still report their results.
 
 `workspace init` and `workspace role` print the recorded role and owner
 (`--format json` carries `role` and `owner_machine_id`). A replica role always

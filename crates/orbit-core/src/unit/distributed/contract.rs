@@ -11,6 +11,7 @@ use orbit_store::contract::{
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 use orbit_types::workflow::REVIEW_CONTRACT_VERSION;
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use crate::OrbitRuntime;
 use crate::app::review::crew::pre_landing_review_crew_unset;
@@ -462,23 +463,27 @@ pub(crate) fn probe_pull_contract(
     transport: &dyn orbit_tools::DrainOwnerTransport,
     selector: &str,
     before_pr: bool,
+    deadline: Option<Instant>,
 ) -> Result<serde_json::Value, OrbitError> {
+    let probe = |input| {
+        match deadline {
+            Some(deadline) => transport.probe_before(selector, input, deadline),
+            None => transport.call(selector, "orbit.drain.probe", input),
+        }
+        .map_err(owner_protocol_error)
+    };
     let mut input = serde_json::json!({
         "caller_version": owner_binary_version(),
         "caller_schema": DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
         "caller_before_pr": before_pr,
     });
-    let report = transport
-        .call(selector, "orbit.drain.probe", input.clone())
-        .map_err(owner_protocol_error)?;
+    let report = probe(input.clone())?;
     if let Some(error) = protocol_skew(&report) {
         return Err(error);
     }
     input["caller_fingerprint"] =
         serde_json::json!(orbit_store::contract::distributed_drain_protocol_fingerprint());
-    let report = transport
-        .call(selector, "orbit.drain.probe", input)
-        .map_err(owner_protocol_error)?;
+    let report = probe(input)?;
     if let Some(error) = protocol_skew(&report) {
         return Err(error);
     }
