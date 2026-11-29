@@ -883,6 +883,12 @@ export function runHref(runId, { host = selectedRunHost(), workspace = currentWo
   return scopedHref(`#runs/${encodeURIComponent(runId)}`, { host, workspace });
 }
 
+/// The dashboard address of the run list on `host` in `workspace`, scoped like
+/// `runHref`.
+export function runsHref({ host = selectedRunHost(), workspace = currentWorkspace } = {}) {
+  return scopedHref("#runs", { host, workspace });
+}
+
 /// The dashboard address that selects task `taskId` on the Tasks tab,
 /// scoped like `runHref`. The hash carries only `open`, so following it leaves
 /// the operator's status and search filter as it was. Every task link is built
