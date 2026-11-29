@@ -1,8 +1,6 @@
 //! A requeued claim whose earlier leaf stopped only at its pull request's
-//! completion resumes there: the candidate is carried without the
-//! implementer and republished through the same open pull request. Every
-//! other stop, and a pull request that no longer heads the carried
-//! candidate, keeps its implementer route.
+//! completion must run the implementer again because the claim does not carry
+//! the earlier deferral record. The candidate can still reuse its pull request.
 
 use super::*;
 
@@ -27,9 +25,8 @@ fn route(fx: &Fixture, fields: Value) -> (String, Value, Value) {
 }
 
 /// The earlier claim's leaf stopped at `complete_pr` with #41 open at its
-/// head. The re-claim carries the candidate without implementing, adopts the
-/// published branch, and its push and `pr_open` republish through #41: the
-/// task keeps one pull request.
+/// head. Without the earlier deferral record, the re-claim runs the
+/// implementer and adopts the branch, preserving the pull request.
 fn a_completion_stop_resumes_at_its_open_pull_request() {
     isolated(
         "completion::a_completion_stop_resumes_at_its_open_pull_request",
@@ -38,9 +35,9 @@ fn a_completion_stop_resumes_at_its_open_pull_request() {
             let host = Host::new(&fx.repo);
             let input = resume_with(&fx, json!({"failed_step_id": "complete_pr"}));
             let resumed = action(&host, "candidate_resume", &input).unwrap();
-            assert_eq!(resumed["outcome"], "resumed_carried", "{resumed}");
-            assert_eq!(resumed["implement"], false, "{resumed}");
-            assert!(resumed["repair"].is_null(), "{resumed}");
+            assert_eq!(resumed["outcome"], "resumed_repaired", "{resumed}");
+            assert_eq!(resumed["implement"], true, "{resumed}");
+            assert_eq!(resumed["repair"]["trigger"], "continuation", "{resumed}");
             assert_eq!(resumed["reused_branch"], EARLIER, "{resumed}");
             assert_eq!(resumed["reused_head_sha"], fx.earlier_head, "{resumed}");
             assert_eq!(resumed["prior_pull_request"], PRIOR_PR, "{resumed}");
@@ -50,7 +47,7 @@ fn a_completion_stop_resumes_at_its_open_pull_request() {
                 "the delivered candidate is applied unchanged"
             );
 
-            // The leaf's `commit` step commits the applied candidate as is.
+            // Simulate an implementer leaving the candidate unchanged.
             git(&fx.claim, &["add", "-A"]);
             git(&fx.claim, &["commit", "-q", "-m", "carried candidate"]);
             let head = git(&fx.claim, &["rev-parse", "HEAD"]);

@@ -15,14 +15,13 @@ use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProce
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string, required_job_run_id,
 };
-use crate::executor::automation::vcs::pr_answers::read_pr_status;
 
 use super::super::operations::valid_candidate_ref;
 use super::adopt::{Adoption, adopt_published_branch};
-use super::apply::{Applied, apply, continuation, outcome_name, output, record, resume, tail};
+use super::apply::{Applied, apply, outcome_name, output, record, resume, tail};
 use super::{
-    COMPLETION_STEPS, Candidate, ClaimSource, ForeignRun, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome,
-    Preserved, REVIEW_VERDICT_STEP,
+    Candidate, ClaimSource, ForeignRun, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome, Preserved,
+    REVIEW_VERDICT_STEP,
 };
 
 /// How the task's latest status decision released held run `run_id`.
@@ -153,7 +152,6 @@ pub(in crate::executor::automation) fn candidate_resume<
                 &workspace_path,
                 &base_sha,
                 from_claim,
-                false,
             )?;
             (candidate, outcome)
         }
@@ -193,15 +191,15 @@ fn claimed_resume<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
             base_sha,
         ));
     };
-    let completion = completion_ready(host, workspace_path, task_id, &candidate);
-    let mut outcome = resume(
+    // The claim does not carry the earlier implementer's deferral record.
+    // Run the implementer again so validation cannot silently omit it.
+    let outcome = resume(
         process_env,
         task_id,
         &candidate,
         workspace_path,
         base_sha,
         true,
-        completion,
     )?;
     let mut resumed = output(&outcome, Some(&candidate), base_sha);
     let Some(pull_request) = &candidate.pull_request else {
@@ -247,15 +245,6 @@ fn claimed_resume<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>(
             resumed["reused_head_sha"] = json!(candidate.head_sha);
         }
         Adoption::Refused(reason) => {
-            // A carried candidate publishes only through its own pull
-            // request; on another branch the implementer continues it.
-            if matches!(outcome, Outcome::Carried) {
-                outcome = continuation(&candidate);
-                let reuse = resumed.clone();
-                resumed = output(&outcome, Some(&candidate), base_sha);
-                resumed["prior_pull_request"] = reuse["prior_pull_request"].clone();
-                resumed["prior_pull_request_head"] = reuse["prior_pull_request_head"].clone();
-            }
             tracing::warn!(
                 task_id,
                 pull_request = %pull_request,
@@ -277,50 +266,6 @@ fn log_claimed_resume(task_id: &str, outcome: &Outcome, candidate: &Candidate) {
         source_run_id = %candidate.run_id,
         "claimed candidate resume"
     );
-}
-
-/// Whether claimed `candidate` resumes at its pull request's completion
-/// rather than through the implementer: its stop came at `complete_pr` or
-/// later, it was published on its own branch with a pull request, nothing
-/// else (a landing stop, a review, a hold or evidence findings) asks for a
-/// repair, and the forge reports that pull request open on the branch at
-/// exactly the carried head. An unreadable pull request is not ready.
-fn completion_ready<H: HostEnvironment + ?Sized>(
-    host: &H,
-    workspace_path: &Path,
-    task_id: &str,
-    candidate: &Candidate,
-) -> bool {
-    let Some(pull_request) = candidate.pull_request.as_deref() else {
-        return false;
-    };
-    if !COMPLETION_STEPS.contains(&candidate.failed_step_id.as_str())
-        || !candidate.published
-        || candidate.prior_pull_request_head() != candidate.branch
-        || candidate.held
-        || candidate.needs_review_repair
-        || candidate.landing_stop.is_some()
-        || candidate.interrupted_review.is_some()
-        || candidate.evidence_findings.is_some()
-    {
-        return false;
-    }
-    match read_pr_status(host, workspace_path, pull_request) {
-        Ok(pr) => {
-            pr.state.as_deref() == Some("OPEN")
-                && pr.merge_commit.is_none()
-                && pr.head_branch.as_deref() == Some(candidate.branch.as_str())
-                && pr.head_sha.as_deref() == Some(candidate.head_sha.as_str())
-        }
-        Err(error) => {
-            tracing::warn!(
-                task_id,
-                pull_request,
-                "cannot read the candidate's pull request; its implementer continues it: {error}"
-            );
-            false
-        }
-    }
 }
 
 /// The candidate a claim's leaf committed, from its kept reference (a

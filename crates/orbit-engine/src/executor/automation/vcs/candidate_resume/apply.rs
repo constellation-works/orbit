@@ -123,10 +123,7 @@ pub(super) fn apply(
 
 /// Apply `candidate` and decide whether it needs the implementer. `claimed`
 /// is a candidate a claim's leaf committed, resumed by a claimed leaf or by
-/// the owner's own run
-/// [ORB-14603]. `completion_ready` is a claimed candidate whose stop came at
-/// completion and whose pull request is open at its head
-/// ([`super::lookup`]'s `completion_ready`): a clean apply of it is carried.
+/// the owner's own run [ORB-14603].
 pub(super) fn resume(
     process_env: &orbit_common::Env,
     task_id: &str,
@@ -134,7 +131,6 @@ pub(super) fn resume(
     workspace_path: &Path,
     base_sha: &str,
     claimed: bool,
-    completion_ready: bool,
 ) -> Result<Outcome, OrbitError> {
     // [ORB-15314] A review stopped mid-way kept its reviewer's repair as a
     // commit on the head; resume that, or the head alone when it is gone.
@@ -264,13 +260,9 @@ pub(super) fn resume(
             ),
         })));
     }
-    // A claimed implementer runs, and the run's own validation judges what
-    // it leaves, unless only the open pull request's completion stopped: the
-    // delivered candidate then resumes at completion.
+    // The claim does not carry the earlier deferral record, so its
+    // implementer must run and supply validation with its own handoff.
     if claimed {
-        if completion_ready {
-            return Ok(Outcome::Carried);
-        }
         return Ok(continuation(candidate));
     }
     // A completed owner-local candidate is carried without judging it here.
