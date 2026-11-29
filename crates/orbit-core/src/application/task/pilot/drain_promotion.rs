@@ -613,7 +613,7 @@ pub(crate) fn dispatched_child_pilot(
     else {
         return Ok(false);
     };
-    Ok(runtime
+    Ok(crate::app::port::TaskJob(runtime)
         .stored_run_state(pilot_run_id)?
         .and_then(|state| state.trigger)
         .is_some_and(|trigger| trigger.kind == JobRunTriggerKind::Child))
@@ -769,7 +769,7 @@ pub(super) fn classify_reuse(
         return Ok(ExplicitAssessmentReuse::NotReusable);
     };
     if promotion_policy == PromotionPolicy::Drain
-        && !runtime
+        && !crate::app::port::TaskJob(runtime)
             .stored_run_state(pilot_run_id)?
             .and_then(|state| state.trigger)
             .is_some_and(|recorded| reusable_pilot_trigger(recorded.kind))
@@ -796,7 +796,9 @@ pub(super) fn classify_reuse(
     else {
         return Ok(ExplicitAssessmentReuse::NotReusable);
     };
-    if hold_live_pilot && let Some(run_id) = runtime.live_pilot_run(&task.id)? {
+    if hold_live_pilot
+        && let Some(run_id) = crate::app::port::TaskJob(runtime).live_pilot_run(&task.id)?
+    {
         return Ok(ExplicitAssessmentReuse::Hold {
             reason: "pilot_running",
             detail: Some(format!("task-pilot run {run_id} is assessing it")),

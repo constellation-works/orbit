@@ -113,7 +113,7 @@ impl OrbitRuntime {
             let (recent, bound) = self.mechanical_bound(task, STEP)?;
             // The resume path validates resumability before it inserts a run or
             // readmits the task, so its refusal changes nothing either.
-            let resumed_run_id = self
+            let resumed_run_id = crate::app::port::TaskJob(self)
                 .resume_failed_run(run_id, Some("final-recovery"), None)
                 .map_err(|error| format!("{STEP} refused: {error}"))?;
             Ok(Plan {

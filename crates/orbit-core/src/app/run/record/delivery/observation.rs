@@ -15,8 +15,8 @@ use super::checkpoint::{
 };
 use super::parsing::{observe_commit, observe_landing, parse_commit_output, summarize};
 use crate::OrbitRuntime;
+use crate::app::run::JobAutomationPort;
 use crate::app::run::V2JobNameCache;
-use crate::application::job::JobAutomationPort;
 
 pub(super) const COMMIT_ACTIVITY: &str = "git_commit";
 
@@ -148,7 +148,7 @@ pub(crate) fn observe_run_delivery_for_task(
 /// leaf, so only this side can answer for it.
 pub(crate) fn observe_claimed_leaf_delivery(
     rt: &OrbitRuntime,
-    leaf: &crate::application::job::claimed::ClaimedLeaf,
+    leaf: &crate::app::run::ClaimedLeaf,
 ) -> Result<RunDeliveryObservation, OrbitError> {
     let run_id = leaf.binding.bound_run_id.as_str();
     let task_id = leaf.claim.task_id.as_str();

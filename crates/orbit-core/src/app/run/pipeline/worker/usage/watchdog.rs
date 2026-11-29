@@ -106,7 +106,8 @@ pub(in crate::app::run::pipeline::worker) fn start_worker_watchdog(
                     // The executing thread joins this watchdog before its own
                     // finalization, so it cannot turn killed-tool EOF into success.
                     let error = OrbitError::Execution(message);
-                    if let Err(error) = runtime.finalize_v2_pipeline_run(
+                    if let Err(error) = crate::app::run::finalize_v2_pipeline_run(
+                        &runtime,
                         &run,
                         &run.input.clone().unwrap_or_default(),
                         started_at,

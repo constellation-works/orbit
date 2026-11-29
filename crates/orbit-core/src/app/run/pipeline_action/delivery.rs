@@ -9,7 +9,7 @@ use crate::runtime::stored::locks::parse_task_ids;
 
 /// Translate the gate's `{task_ids, mode}` into the resolved delivery route.
 /// The decision is the application's
-/// ([`OrbitRuntime::resolve_admitted_delivery_route`]); a refusal — including
+/// ([`crate::app::run::resolve_admitted_delivery_route`]); a refusal — including
 /// a PR route with no forge remote — fails the step before the gate reserves
 /// anything or creates a worktree.
 pub(crate) fn resolve_delivery_job(
@@ -35,13 +35,13 @@ pub(crate) fn resolve_delivery_job(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let route = runtime
-        .resolve_admitted_delivery_route(
-            &tasks,
-            mode,
-            &crate::application::job::delivery::PrForgeCheck::default(),
-        )
-        .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    let route = crate::app::run::resolve_admitted_delivery_route(
+        runtime,
+        &tasks,
+        mode,
+        &crate::app::run::PrForgeCheck::default(),
+    )
+    .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let mut output = serde_json::json!({
         "job_name": route.job_name,
         "selected": route.selected,

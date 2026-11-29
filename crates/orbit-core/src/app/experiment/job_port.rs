@@ -5,8 +5,8 @@ use orbit_types::workflow::CapturedExperiments;
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::app::run::JobExperimentPort;
 use crate::application::contracts::ExperimentCrewPool;
-use crate::application::job::JobExperimentPort;
 use crate::unit::crew_pool::CrewPoolExperimentPort;
 
 pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);

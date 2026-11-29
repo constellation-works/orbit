@@ -86,13 +86,12 @@ impl ReviewHistory {
         let mut modes: HashMap<String, BTreeSet<ReviewMode>> = HashMap::new();
         let mut gaps: BTreeMap<String, ReviewEvidenceGap> = BTreeMap::new();
         for (run_id, invocations) in by_run {
-            let run = runtime.stored_job_run(run_id)?;
+            let run = crate::app::port::TaskJob(runtime).stored_job_run(run_id)?;
             // Pilots, sweeps and coordinators are separate work, even when
             // linked to the delivered task. Missing runs remain unknown.
-            if run
-                .as_ref()
-                .is_some_and(|run| !runtime.is_forecast_delivery_run(run))
-            {
+            if run.as_ref().is_some_and(|run| {
+                !crate::app::port::TaskJob(runtime).is_forecast_delivery_run(run)
+            }) {
                 continue;
             }
             let enforced = enforced_review_mode(runtime, run.as_ref(), &invocations)?;
@@ -139,7 +138,7 @@ impl ReviewHistory {
             let run = task
                 .job_run_id
                 .as_deref()
-                .map(|run| runtime.stored_job_run(run))
+                .map(|run| crate::app::port::TaskJob(runtime).stored_job_run(run))
                 .transpose()?
                 .flatten();
             let captured = run
@@ -174,7 +173,7 @@ impl ReviewHistory {
             return Ok((ReviewMode::None, "no_diff_expected".into(), None));
         }
         let mode = ReviewMode::from_timing(self.current.timing);
-        let route = runtime.forecast_task_delivery_mode(task);
+        let route = crate::app::port::TaskJob(runtime).forecast_task_delivery_mode(task);
         let Ok(route) = route else {
             return Ok((
                 ReviewMode::Unknown,
@@ -221,7 +220,7 @@ fn forecast_checkpoint(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<ForecastCheckpoint, OrbitError> {
-    match runtime.stored_run_state(run_id) {
+    match crate::app::port::TaskJob(runtime).stored_run_state(run_id) {
         Ok(None) => Ok(ForecastCheckpoint::Missing),
         Ok(Some(state)) => Ok(ForecastCheckpoint::Readable(Box::new(state))),
         Err(error) => {

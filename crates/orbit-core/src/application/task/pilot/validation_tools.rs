@@ -120,7 +120,9 @@ pub(super) struct ImplementationLane {
 
 impl ImplementationLane {
     pub(super) fn resolve(runtime: &OrbitRuntime) -> Self {
-        let activity = runtime.implementer_activity_name().to_string();
+        let activity = crate::app::port::TaskJob(runtime)
+            .implementer_activity_name()
+            .to_string();
         let mut registered = runtime.allowlist_known_tool_names();
         registered.sort();
 
@@ -230,8 +232,8 @@ impl ImplementationLane {
 
         let mut findings = Findings::default();
         for tool in &task.required_tools {
-            if let Some(message) =
-                runtime.unliftable_implementer_requirement(&self.disallow_list, tool)
+            if let Some(message) = crate::app::port::TaskJob(runtime)
+                .unliftable_implementer_requirement(&self.disallow_list, tool)
             {
                 findings.push(message);
                 if findings.is_full() {

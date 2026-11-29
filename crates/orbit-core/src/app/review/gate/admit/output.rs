@@ -158,7 +158,7 @@ fn admission_output(
     let persisted = run_review_admission(runtime, &run_id)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let claimed_leaf = if runtime.role().is_worker() {
-        Some(runtime.current_claimed_leaf().map_err(refused_or_failed)?)
+        Some(crate::app::run::current_claimed_leaf(runtime).map_err(refused_or_failed)?)
     } else {
         None
     };

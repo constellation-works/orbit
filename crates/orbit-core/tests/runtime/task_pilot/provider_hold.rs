@@ -903,13 +903,12 @@ fn a_pilot_that_fails_on_the_provider_login_withholds_the_next_tick() {
     let task = workspace.task("pilot meets a revoked codex login");
     let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/jobs/task_pilot_pipeline.yaml");
-    let outcome = workspace
-        .runtime
-        .run_job_v2_from_yaml(
-            &job,
-            json!({"task_ids": [task.id], "workspace_path": workspace.repo, "base_branch": "main"}),
-        )
-        .unwrap();
+    let outcome = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({"task_ids": [task.id], "workspace_path": workspace.repo, "base_branch": "main"}),
+    )
+    .unwrap();
     assert!(
         !outcome.success,
         "the pilot's provider refused it: {outcome:?}"

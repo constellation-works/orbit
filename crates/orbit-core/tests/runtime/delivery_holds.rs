@@ -485,10 +485,12 @@ fn completion_outcome(
     }).to_string()).unwrap();
         let mut child = serde_json::to_value(&waited.results[0]).unwrap();
         for _ in 0..2 {
-            let result = fx
-                .runtime
-                .run_job_v2_from_yaml(&parent, json!({"result": child}))
-                .unwrap();
+            let result = orbit_core::app::run::run_job_v2_from_yaml(
+                &fx.runtime,
+                &parent,
+                json!({"result": child}),
+            )
+            .unwrap();
             assert!(result.success, "{:?}", result.message);
             assert_eq!(
                 orbit_core::app::run::show_job_run(&fx.runtime, &result.run_id)

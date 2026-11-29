@@ -260,7 +260,7 @@ fn run(runtime: &OrbitRuntime, input: &Value, limit: usize) -> Result<Value, Orb
     // missing record steps.
     add_bounded_display_steps_to_json(&mut value, &steps, state.as_ref(), steps_complete);
     let progress = &detail.progress;
-    value["agent_invocation"] = serde_json::to_value(crate::application::job::agent_invoke_result(
+    value["agent_invocation"] = serde_json::to_value(crate::app::run::agent_invoke_result(
         &run,
         state.as_ref(),
         progress.provider_processes.last(),

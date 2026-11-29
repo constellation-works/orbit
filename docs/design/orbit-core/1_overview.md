@@ -135,10 +135,10 @@ source scan, enforces the runtime direction.
 | Task-owned checkpoint cost projection | `crates/orbit-core/src/application/task/evolution_port.rs` (`TaskEvolutionPort`), implemented in `app/evolution/ledger.rs` and bound in `app/port.rs` | [ORB-23018] |
 | Task-owned commit-pinned readers and executor `host_os` limits | `crates/orbit-core/src/application/task/{base_revision,executor_host_os}.rs`; the declared hosts and per-crew limits are read in `crates/orbit-runtime/src/run/engine/crew/host_os.rs`; the host-OS wait is `job/crew_pools/host_os_wait.rs` | [ORB-22289], [ORB-28395] |
 | Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` at the crate root and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
-| Job review-admission hook | `crates/orbit-core/src/application/job/review_hook.rs` | [ORB-17924] |
-| Job-owned drain and pull-settlement ports | `crates/orbit-core/src/application/job/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
+| Job review-admission hook | `crates/orbit-core/src/app/run/review_hook.rs` | [ORB-17924] |
+| Job-owned drain and pull-settlement ports | `crates/orbit-core/src/app/run/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
 | Crew-pool-owned drain and experiment ports | `crates/orbit-core/src/unit/crew_pool/port.rs` (`CrewPoolDrainPort`, `CrewPoolExperimentPort`), implemented in `distributed/job_port.rs` and `experiment/job_port.rs`, bound in `app/port.rs` | [ORB-30484] |
-| Job-owned automation, admission and auto-concurrency ports | `crates/orbit-core/src/application/job/{automation,admission,auto_concurrency}_port.rs`, implemented in `automation/job_port.rs`, `admission/job_port.rs` and `workspace_auto/job_port.rs` | [ORB-17938] |
+| Job-owned automation, admission and auto-concurrency ports | `crates/orbit-core/src/app/run/{automation,admission,auto_concurrency}_port.rs`, implemented in `automation/job_port.rs`, `admission/job_port.rs` and `workspace_auto/job_port.rs` | [ORB-17938] |
 | Run-owned audit writer, worker-exit evidence and definition reads, below the pipeline (`app/run/pipeline`) | `crates/orbit-core/src/app/run/record/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
 | Automation-, review- and distributed-owned ports to the modules above them | `crates/orbit-core/src/app/automation/review_port.rs`, `review/distributed_port.rs` and `distributed/admission_port.rs`, implemented in `review/automation_port.rs`, `distributed/review_port.rs` and `admission/distributed_port.rs` | [ORB-17939] |
 | Distributed-owned experiment capture port | `crates/orbit-core/src/unit/distributed/experiment_port.rs` (`DistributedExperimentPort`), implemented in `experiment/distributed_port.rs` over the capture in `experiment/overlay.rs` | [ORB-22416] |
@@ -216,13 +216,14 @@ moved the backlog forecast out of `task` to its own place in the order:
   delivery-leaf job id is the exception described above. Their string values
   and serde shapes did not change.
 - **Ports.** A lower module that needs behaviour from a higher one owns a
-  trait. The higher module implements it on `OrbitRuntime`, so composing the
-  runtime binds it, and the lower module never names the higher one.
+  trait. The run app implements `TaskJobPort` on its runtime-backed
+  `TaskPort` in `app/run/task_port.rs`. The lower module uses the
+  `TaskJob` binding in `app/port.rs`.
   `task::TaskAutomationPort` gives task-pilot and
   escalation-triage steps (finding-verification steps too, until [ORB-22844]) the state claim, staleness, fingerprints and live
   holders, and since [ORB-17943] also atomic pilot task reservation and a
   bounded Git reader (`task::SourceGit`, which `automation`'s `Source`
-  implements), and `automation` implements it. `job::ReviewAdmissionHook` gives job submission, replay and
+  implements), and `automation` implements it. `run::ReviewAdmissionHook` gives job submission, replay and
   resume the review admission they install and compare, and `review`
   implements it. [ORB-17936] added one task-owned port per remaining upper
   module, each implemented in that module's `task_port.rs`:
@@ -234,7 +235,7 @@ moved the backlog forecast out of `task` to its own place in the order:
   reads, the published-owner and failure-handoff preservation records,
   inspection-capable pools and default crew, crew re-rating, purpose-pool
   candidates and delivery observation, under port names distinct from the
-  inherent `job` methods they wrap, with `CrewPoolDraw` in `contracts`;
+  run functions they wrap, with `CrewPoolDraw` in `contracts`;
   since [ORB-22003] also the script-grant decision answer, the decision
   pilot preflight and explicit pilot request, the native publication
   identity desktop review checks, purpose-pool members, the final-recovery
@@ -250,23 +251,23 @@ moved the backlog forecast out of `task` to its own place in the order:
   `task::TaskWorkspaceAutoPort` (the tasks live `run auto` leaves carry).
   [ORB-22313] added `task::TaskPrecedentDecisionPort` for the precedent
   consumer; [ORB-22808] removed both with decision assistance.
-  [ORB-17937] added two job-owned ports in `job/drain_port.rs`:
-  `job::JobDrainPort` (the explicit drain entry decision, the Git protection
+  [ORB-17937] added two job-owned ports in `app/run/drain_port.rs`:
+  `run::JobDrainPort` (the explicit drain entry decision, the Git protection
   preflight, the admission resource throttle, a pull drain's claimed leaves
   and carried admissions, the owner's handoff completion authority and commit
   boundary, and since [ORB-22003] the claimed-leaf stage this host holds for a
-  task), which `distributed` implements, and `job::JobPullSettlementPort` (the
+  task), which `distributed` implements, and `run::JobPullSettlementPort` (the
   settle-only passes, a claimed leaf's delivery and worker retry, a stopped
   leaf's release, and since [ORB-22003] the orphaned-admission settlement
   after a reconciling run read), which `pull_drain` implements. [ORB-17938] added three more job-owned ports:
-  `job::JobAutomationPort` (whether a run's bundle may mix crews, the
+  `run::JobAutomationPort` (whether a run's bundle may mix crews, the
   source's repository and the task-pilot routine warning), which
-  `automation` implements, `job::JobAdmissionPort` (a resumed published
+  `automation` implements, `run::JobAdmissionPort` (a resumed published
   delivery's deferred gate reservation and the execution claims holding a
   starved gate's blockers), which `admission` implements, and
-  `job::JobAutoConcurrencyPort` (the auto drain's captured concurrency
+  `run::JobAutoConcurrencyPort` (the auto drain's captured concurrency
   mode), which `workspace_auto` implements; [ORB-23198] added
-  `job::JobDrainLeafPort` beside it (a reconciling read of an auto drain
+  `run::JobDrainLeafPort` beside it (a reconciling read of an auto drain
   records its finished leaves terminal), also implemented by
   `workspace_auto`. [ORB-17939] added three ports
   above job: `automation::AutomationReviewPort` (the before-PR coverage
@@ -279,7 +280,7 @@ moved the backlog forecast out of `task` to its own place in the order:
   implements. Where a lower port already wraps the exact read, the cut
   reuses it rather than adding a twin: automation's pilot reservations and
   review's handoff console take the owner's commit boundary, and the console
-  the handoff completion authority, through `job::JobDrainPort`, and
+  the handoff completion authority, through `run::JobDrainPort`, and
   admission's backlog listing takes the tasks live `run auto` leaves carry
   through `task::TaskWorkspaceAutoPort`. `experiment` is outside the order
   and above `distributed`: its readout reads the claim receipt `distributed`
@@ -299,7 +300,7 @@ moved the backlog forecast out of `task` to its own place in the order:
   provider-hold read (`host_provider_holds`), which final recovery's crew draw
   uses, and the claim's admission-receipt read (`claim_admission_receipt`),
   which claimed-leaf write-back uses. Job keeps only two claimed-leaf
-  operations on `job::JobExperimentPort`: `install_job_claimed_experiment_crew`
+  operations on `run::JobExperimentPort`: `install_job_claimed_experiment_crew`
   freezes a claimed leaf's treatment crew on the executing host, and
   `validate_job_experiment_capture` refuses a missing or invalid owner capture.
   Two adapters in `app/port.rs` bind these ports: `experiment/job_port.rs`
@@ -630,7 +631,7 @@ the lower modules’ direct edges into `landing`.
 - [ORB-22808] — removed `task::TaskPrecedentDecisionPort` and the precedent consumer with decision assistance.
 - [ORB-22844] — stopped finding-verification steps from taking state claim, staleness, fingerprints and live holders through `task::TaskAutomationPort`.
 - [ORB-23015] — left the public `task_experiments` readout and the adapter's `experiment::validate_experiment_capture` call unchanged while the experiment back-edges were cut.
-- [ORB-23198] — added `job::JobDrainLeafPort` beside `JobAutoConcurrencyPort` so a reconciling auto-drain read records finished leaves terminal.
+- [ORB-23198] — added `run::JobDrainLeafPort` beside `JobAutoConcurrencyPort` so a reconciling auto-drain read records finished leaves terminal.
 - [ORB-24534] — moved request-time bundle export, import and reindex into `application/task_bundle`.
 - [ORB-24548] — kept `task` from naming `backlog_forecast`; `BacklogForecastHistory` and the budget override are reached directly from `backlog_forecast`.
 

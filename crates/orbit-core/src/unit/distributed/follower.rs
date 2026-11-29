@@ -460,7 +460,7 @@ fn gate_drift(rt: &OrbitRuntime, recorded: Option<&Value>) -> Option<String> {
         }
         value => serde_json::from_value::<ValidationGates>(value.clone()).ok()?,
     };
-    let drift = rt.local_validation_gates().drift_from(&owner);
+    let drift = crate::app::run::local_validation_gates(rt).drift_from(&owner);
     (!drift.is_empty()).then(|| {
         format!(
             "this replica's validation gates differ from the owner's: {}. Claimed leaves \

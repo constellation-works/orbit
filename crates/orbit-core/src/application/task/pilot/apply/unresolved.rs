@@ -33,7 +33,7 @@ pub(super) fn record_failed_repilots(
     };
     let runtime = context.runtime;
     let record = || -> Result<(), OrbitError> {
-        let run = runtime.stored_job_run(run_id)?;
+        let run = crate::app::port::TaskJob(runtime).stored_job_run(run_id)?;
         let independent_failure = run.is_some_and(|run| {
             run.steps.iter().any(|step| {
                 ProviderFailureClass::of(step.error_code.as_deref(), step.error_message.as_deref())

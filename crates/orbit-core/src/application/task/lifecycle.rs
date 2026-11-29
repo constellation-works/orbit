@@ -412,16 +412,18 @@ pub(crate) fn ensure_completion_run_stopped(
         if run_id.is_empty() || !visited.insert(run_id.to_string()) {
             continue;
         }
-        let Some(run) = runtime.stored_job_run(run_id)? else {
+        let Some(run) = crate::app::port::TaskJob(runtime).stored_job_run(run_id)? else {
             continue;
         };
-        if Some(run_id) != calling_run_id && runtime.run_owner_verified(&run) {
+        if Some(run_id) != calling_run_id
+            && crate::app::port::TaskJob(runtime).run_owner_verified(&run)
+        {
             return Err(OrbitError::TaskCompletionLiveRun {
                 task_id: task.id.clone(),
                 run_id: run_id.to_string(),
             });
         }
-        if let Some(state) = runtime.stored_run_state(run_id)? {
+        if let Some(state) = crate::app::port::TaskJob(runtime).stored_run_state(run_id)? {
             pending.extend(
                 state
                     .child_dispatches
@@ -493,7 +495,7 @@ fn completion_evidence_present(
         return Ok(false);
     };
 
-    Ok(runtime
+    Ok(crate::app::port::TaskJob(runtime)
         .stored_job_run(job_run_id)?
         .is_some_and(|run| run.state == JobRunState::Success))
 }

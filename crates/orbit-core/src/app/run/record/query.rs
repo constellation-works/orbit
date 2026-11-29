@@ -10,7 +10,7 @@ use super::projection::ActivityInvocationEvidence;
 use super::reconcile::ReconcilePass;
 use super::types::JobRunListParams;
 use crate::OrbitRuntime;
-use crate::application::job::JobDrainLeafPort;
+use crate::app::run::JobDrainLeafPort;
 
 pub fn job_history(rt: &OrbitRuntime, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
     let mut pass = ReconcilePass::default();

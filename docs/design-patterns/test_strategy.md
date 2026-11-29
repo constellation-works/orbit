@@ -2034,9 +2034,9 @@ and its child exits in 0.41s. With the match restored, a debug run spends
 
 Admitted unit tests:
 
-- `crates/orbit-core/src/application/job/tests/exec.rs::code_only_hold_is_audited_held_and_finalizes_held` (criterion 1, hold classification). A `JobOutcome` whose only hold signal is `failure_code` `owner_signoff_required`, and a remote-tool error whose only hold signal is code `baseline_red`, are audited `held`. Their messages do not contain the text tokens the classifier also accepts. The same outcome is finalized and the stored run is `Held`. A real job's error text usually embeds those tokens, so a crate-root run would not fail before the audit label used the typed code (ORB-24799, from ORB-18579).
+- `crates/orbit-core/src/app/run/tests/exec.rs::code_only_hold_is_audited_held_and_finalizes_held` (criterion 1, hold classification). A `JobOutcome` whose only hold signal is `failure_code` `owner_signoff_required`, and a remote-tool error whose only hold signal is code `baseline_red`, are audited `held`. Their messages do not contain the text tokens the classifier also accepts. The same outcome is finalized and the stored run is `Held`. A real job's error text usually embeds those tokens, so a crate-root run would not fail before the audit label used the typed code (ORB-24799, from ORB-18579).
 
-- `crates/orbit-core/src/application/job/tests/exec.rs::detached_worker_persists_unrecognized_audit_step_outcomes_as_failed` (criterion 1, audit-step state mapping). A detached worker's audit trail with a finished step whose outcome is not a run state, a finished step whose outcome is the projection's `finished` alias, and a step that only started, is persisted as failed, succeeded and failed. An unrecognized or missing outcome used to be stored as succeeded. The mapper is private to job execution, and this persist path runs only after an overall-success finalize, so the crate-root suites that drive failed runs do not reach a garbled per-step outcome (ORB-24799, from ORB-12255).
+- `crates/orbit-core/src/app/run/tests/exec.rs::detached_worker_persists_unrecognized_audit_step_outcomes_as_failed` (criterion 1, audit-step state mapping). A detached worker's audit trail with a finished step whose outcome is not a run state, a finished step whose outcome is the projection's `finished` alias, and a step that only started, is persisted as failed, succeeded and failed. An unrecognized or missing outcome used to be stored as succeeded. The mapper is private to job execution, and this persist path runs only after an overall-success finalize, so the crate-root suites that drive failed runs do not reach a garbled per-step outcome (ORB-24799, from ORB-12255).
 
 - `orbit-store`'s
   `boundary/coordination/tests/claim_index.rs::a_task_write_and_a_footprint_guard_decode_only_live_claims`
@@ -2177,7 +2177,7 @@ Admitted unit tests:
 
 - `crates/orbit-core/src/app/automation/tests/source.rs::replay_moves_a_retained_exclusion_onto_its_canonical_commit` (criterion 3, fail-closed replay identity). A real Git divergence is replayed through the source adapter, using a provider lookup that panics. The test proves that a retained certificate exclusion is restated from its own record, so no fresh provider proof is needed. The store then accepts it onto its canonical commit with the certificate intact. The public `auto-task recover --replay-history` path cannot swap in that lookup without a live GitHub provider. The evaluator and store outcomes are covered at the public boundary in `crates/orbit-automation/tests/scheduling/delivery_recovery.rs`.
 
-- `crates/orbit-core/src/application/job/tests/pipeline/admission.rs::a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew` (criterion 3, fail-closed task write). A keyed automation resubmission of a delivery is refused as a changed key, because admission stamps fresh timestamps into the stored input. The test proves the refused draw writes nothing to its task. A redrawn keyed submission has no public boundary: `submit_automation_pipeline_run` is reached only from automation claims, whose setup dwarfs the invariant. It fails on the base, where the crew write-back landed before the refusal (ORB-19485).
+- `crates/orbit-core/src/app/run/tests/pipeline/admission.rs::a_redrawn_keyed_resubmission_is_refused_without_rewriting_the_task_crew` (criterion 3, fail-closed task write). A keyed automation resubmission of a delivery is refused as a changed key, because admission stamps fresh timestamps into the stored input. The test proves the refused draw writes nothing to its task. A redrawn keyed submission has no public boundary: `submit_automation_pipeline_run` is reached only from automation claims, whose setup dwarfs the invariant. It fails on the base, where the crew write-back landed before the refusal (ORB-19485).
 
 - `crates/orbit-core/src/app/agent/tests/rank.rs` cases `rank_pools_models_bands_by_bootstrap_orders_by_cost_and_drops_unmeasured_weights`, `rank_expectations_match_the_implementer_scorecard_on_shared_terms` and `calibrated_season_stores_window_and_reference_size_and_drives_the_board` (criterion 1, ranking arithmetic; ORB-23302 acceptance criteria). `rank_keeps_partly_measured_model_out_of_top_band` (criterion 1, band selection; ORB-24203) is the regression for a model whose tasks predate review recording: with no reviewed delivery it is scored on escaped regressions alone, and it must not hold band 1 over a fully measured model. It fails with the top-band gate disabled. They drive the public `agent_rank` and `agent_rank_calibration` over fixture scan facts: crew pooling, the settle lag, eligibility, shrinkage, bootstrap bands, cost order within a band, unmeasured measures leaving the weights, parity of expectations with the public implementer scorecard, and season scales with their window and `n_ref`. Scan facts are opaque outside the crate, and a crate-root workspace fixture would need hundreds of reviewed, regressed and priced job runs for one board.
 
@@ -2882,7 +2882,7 @@ point, so the fixture records that durable state directly.
 
 ## Landing-review gate verdict parse admission
 
-`crates/orbit-core/src/application/job/tests/delivery_attention.rs::abandoned_landing_review_settle_reports_abandoned_verdict`
+`crates/orbit-core/src/app/run/tests/delivery_attention.rs::abandoned_landing_review_settle_reports_abandoned_verdict`
 and `blocked_landing_review_settle_still_parses_verdict_and_count` (criterion 1,
 parser edge cases) guard the verdict parse in `landing_review_gate_facts` for
 the observed ORB-18242 mislabel: an abandoned landing-review settlement records
@@ -2896,7 +2896,7 @@ either settlement at a boundary would need a full blocked-task delivery run
 through the landing-review settle step, so a boundary fixture cannot prove
 this two-token parse economically.
 
-`crates/orbit-core/src/application/job/tests/delivery_attention.rs::blocked_settlement_quoting_abandoned_marker_still_parses_verdict_and_count`
+`crates/orbit-core/src/app/run/tests/delivery_attention.rs::blocked_settlement_quoting_abandoned_marker_still_parses_verdict_and_count`
 (criterion 1, parser edge case) guards the ORB-18244 mislabel: a blocked
 settlement embeds the reviewers free-text escalation verbatim, so the
 escalation may quote the `review_abandoned:` marker, which the `contains`
@@ -2904,7 +2904,7 @@ check misread as an abandoned settlement. The test drives the public
 `landing_review_gate_facts` entry point with a blocked message whose
 escalation quotes the marker, asserting verdict `reject` with finding count 2.
 
-`crates/orbit-core/src/application/job/tests/delivery_attention.rs::abandoned_landing_review_settle_step_error_reports_abandoned_verdict`
+`crates/orbit-core/src/app/run/tests/delivery_attention.rs::abandoned_landing_review_settle_step_error_reports_abandoned_verdict`
 (criterion 1, parser edge case) guards the recorded shape of an abandoned settlement.
 The step error is the refusal's `Display`, which prefixes the settlement with the
 refused action (`deterministic action \`review_gate_settle\` refused: review_abandoned: ...`).

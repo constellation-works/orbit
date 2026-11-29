@@ -11,7 +11,7 @@ use orbit_core::app::agent::AgentQuery;
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
-use orbit_core::application::job::TaskPilotSubmitError;
+use orbit_core::app::run::TaskPilotSubmitError;
 use orbit_core::application::task::{
     TaskAddParams, TaskUpdateAuthority, TaskUpdateParams, TaskWriteScreen,
 };
@@ -284,10 +284,13 @@ fn the_task_pilot_never_assesses_a_human_crew_task() {
     );
     assert_eq!(explicit["task_ids"], json!([]), "{explicit:#}");
 
-    let refusal = fx
-        .runtime
-        .submit_explicit_task_pilot(&human, None, JobRunTrigger::cli())
-        .expect_err("an explicit pilot request is refused");
+    let refusal = orbit_core::app::run::submit_explicit_task_pilot(
+        &fx.runtime,
+        &human,
+        None,
+        JobRunTrigger::cli(),
+    )
+    .expect_err("an explicit pilot request is refused");
     let TaskPilotSubmitError::Refused(refusal) = refusal else {
         panic!("expected a preflight refusal, got {refusal}");
     };

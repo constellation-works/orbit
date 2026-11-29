@@ -12,8 +12,8 @@ use orbit_types::workflow::{
 use serde::{Deserialize, Serialize};
 
 use super::*;
+use crate::app::run::ReviewAdmissionHook;
 use crate::application::contracts::EngineHostPort;
-use crate::application::job::ReviewAdmissionHook;
 use crate::runtime::recovery_authority::RecoveryAuthority;
 
 enum CompletionAdmission<'a> {
@@ -76,7 +76,7 @@ pub(crate) fn published_completion_policy(
         "schema_version": 2, "run_id": run_id, "input": run.input,
         "tasks": task_ids, "meanings": meanings,
         "definition": source_repair_definition(rt, &run)?,
-        "gates": rt.host_validation_gates().gates,
+        "gates": crate::app::run::host_validation_gates(rt).gates,
         "review": rt.operation_policy(),
         "crews": rt.settings().crews(),
         "validation_policy": format!("{:?}", rt.settings().validation_env()),

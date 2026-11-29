@@ -8,8 +8,8 @@ use super::pass_types::TASK_LEAF_SCAN;
 use super::{PassReads, RepairAuthority, RepairObservation, Verdict};
 use super::{plan_repair, repair_verdict, skip_detail_with_budget, start_repair};
 use crate::OrbitRuntime;
+use crate::app::run::AdoptionAuthority;
 use crate::app::run::OUT_OF_RUN_AUTO_FIX_KEY;
-use crate::application::job::AdoptionAuthority;
 use crate::runtime::run_input::carried_task_ids;
 
 /// Start an out-of-run auto-fix for each blocked Orbit pull request whose

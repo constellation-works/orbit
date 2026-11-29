@@ -15,7 +15,7 @@ pub(crate) fn install_claimed_experiment_crew(
     rt: &OrbitRuntime,
     input: &mut Value,
 ) -> Result<(), OrbitError> {
-    let leaf = rt.current_claimed_leaf()?;
+    let leaf = crate::app::run::current_claimed_leaf(rt)?;
     let task = leaf
         .admission
         .receipt

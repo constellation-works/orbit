@@ -64,7 +64,7 @@ pub(super) fn update_task_from_activity(
 pub(super) fn claim_execution_context(
     runtime: &OrbitRuntime,
 ) -> Result<orbit_engine::ClaimExecutionContext, OrbitError> {
-    let leaf = runtime.current_claimed_leaf()?;
+    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
     let ship = &leaf.admission.request.ship;
     Ok(orbit_engine::ClaimExecutionContext {
         footprint: leaf.claim.footprint.clone(),
@@ -80,8 +80,7 @@ pub(super) fn claim_execution_context(
         // still re-derives its own requirements when it accepts the
         // handoff, so a list changed since admission produces evidence
         // the owner refuses, which is the fail-closed direction.
-        required_commands: runtime
-            .claim_validation_gates(Ok(leaf.owner_gates()))
+        required_commands: crate::app::run::claim_validation_gates(runtime, Ok(leaf.owner_gates()))
             .gates
             .required_validation_commands,
     })
@@ -91,7 +90,7 @@ pub(super) fn record_claim_handoff(
     runtime: &OrbitRuntime,
     handoff: &orbit_types::workflow::handoff::TaskHandoff,
 ) -> Result<(), OrbitError> {
-    let leaf = runtime.current_claimed_leaf()?;
+    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
     if handoff.task_id != leaf.claim.task_id
         || handoff.claim_id != leaf.claim.claim_id
         || handoff.run_id != leaf.binding.bound_run_id

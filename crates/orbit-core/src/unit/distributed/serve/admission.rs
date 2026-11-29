@@ -378,7 +378,7 @@ fn baseline_held_tasks(
 /// `spec.task_delivery` holders `orbit run ship` refuses a duplicate
 /// against — rather than handing the task to a follower as well.
 fn live_local_delivery_runs(rt: &OrbitRuntime) -> Result<BTreeMap<String, String>, OrbitError> {
-    let delivery_jobs = rt.task_delivery_job_ids()?;
+    let delivery_jobs = crate::app::run::task_delivery_job_ids(rt)?;
     let jobs = rt.stores().jobs();
     let mut runs = jobs.list_job_runs_filtered(&JobRunQuery {
         active_only: true,

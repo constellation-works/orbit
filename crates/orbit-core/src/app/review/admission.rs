@@ -29,9 +29,9 @@ use serde_json::Value;
 use super::REVIEW_ADMITTED_JOBS;
 use super::crew::pre_landing_review_crew_unset;
 use crate::OrbitRuntime;
+use crate::app::run::ReviewAdmissionHook;
 #[cfg(feature = "test-support")]
 use crate::application::contracts::review_layer_json_for_run;
-use crate::application::job::ReviewAdmissionHook;
 use crate::application::task::TaskReviewPort;
 use crate::runtime::run_input::carried_task_ids;
 
@@ -144,7 +144,7 @@ pub(super) fn handoff_landing_review_ready_with(
     observational: bool,
     require_certificate: bool,
 ) -> Result<bool, OrbitError> {
-    use crate::application::job::ReviewAdmissionHook;
+    use crate::app::run::ReviewAdmissionHook;
     use orbit_types::task::ArtifactWriter;
     use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate, ReviewTiming};
     // No handoff head means no candidate to cover, whatever the review policy.

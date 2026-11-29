@@ -32,7 +32,9 @@ impl OrbitRuntime {
                     "{GRANTED_TOOLS_FIELD} cannot grant '{name}': {reason}"
                 )));
             }
-            if let Some(reason) = self.task_tool_availability_refusal(&name)? {
+            if let Some(reason) =
+                crate::app::port::TaskJob(self).task_tool_availability_refusal(&name)?
+            {
                 return Err(OrbitError::InvalidInput(format!(
                     "{GRANTED_TOOLS_FIELD} cannot grant '{name}': {reason}"
                 )));

@@ -1081,7 +1081,11 @@ fn decision_cli_shows_and_answers_a_script_grant_request() {
     };
     let refused = format!(
         "{:?}",
-        runtime().run_job_v2_from_yaml(&repo.join("sweep.yaml"), serde_json::json!({}))
+        orbit_core::app::run::run_job_v2_from_yaml(
+            &runtime(),
+            &repo.join("sweep.yaml"),
+            serde_json::json!({})
+        )
     );
     assert!(refused.contains("grant_missing"), "{refused}");
 

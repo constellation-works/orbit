@@ -107,7 +107,7 @@ pub(super) fn script_grant_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorRe
 }
 
 fn script_sandbox_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
-    let report = runtime.script_sandbox_report();
+    let report = crate::app::run::script_sandbox_report(runtime);
     let (status, message, remediation) = match report.profile {
         Err(reason) => (
             WorkspaceDoctorStatus::Warning,

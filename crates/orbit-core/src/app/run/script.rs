@@ -122,10 +122,12 @@ impl<'a> Command<'a, DashboardScriptGrant> {
                 let (value, row) = match reviewed {
                     None => (DashboardScriptGrant::DigestMissing, RowDue::Nothing),
                     Some(reviewed) => {
-                        match core
-                            .runtime()
-                            .grant_script_from_dashboard(name, &reviewed, grantor)
-                        {
+                        match super::grant_script_from_dashboard(
+                            core.runtime(),
+                            name,
+                            &reviewed,
+                            grantor,
+                        ) {
                             Ok(grant) => (
                                 DashboardScriptGrant::Granted(Box::new(grant)),
                                 RowDue::Declared,

@@ -42,7 +42,8 @@ impl OrbitRuntime {
         &self,
         task: &Task,
     ) -> Result<Option<OwnerPublicationRevision>, OrbitError> {
-        let Some(run) = self.current_publication_run_digest(task)? else {
+        let Some(run) = crate::app::port::TaskJob(self).current_publication_run_digest(task)?
+        else {
             return Ok(None);
         };
         let history = match self.stores().task_history().task_history_stamp(&task.id)? {

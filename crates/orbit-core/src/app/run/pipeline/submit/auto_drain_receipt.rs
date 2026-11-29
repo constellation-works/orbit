@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::application::job::{JobAutoConcurrencyPort, JobDrainPort, ReviewAdmissionHook};
+use crate::app::run::{JobAutoConcurrencyPort, JobDrainPort, ReviewAdmissionHook};
 
 /// Default `max_active_leaf_runs` ceiling when neither the run input nor the
 /// drain job definition's `default_input` records one.

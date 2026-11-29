@@ -7,11 +7,11 @@ use orbit_store::contract::{AdmissionReceipt, DrainLeafOccupancy, LocalPullAdmis
 use orbit_types::workflow::ResourceThrottle;
 
 use crate::OrbitRuntime;
+use crate::app::run::JobDrainPort;
 use crate::application::contracts::{
     ClaimedLeafStage, DrainClaimedLeaf, DrainEntryPoint, HostProviderHold, PullCrewWindow,
     PullLeafClaim, RefusedPullSettlement,
 };
-use crate::application::job::JobDrainPort;
 use crate::unit::crew_pool::CrewPoolDrainPort;
 
 pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);

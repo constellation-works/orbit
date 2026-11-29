@@ -11,7 +11,7 @@ use orbit_types::workflow::handoff::{HandoffCandidate, TaskHandoff};
 use crate::OrbitRuntime;
 use crate::app::port::ReviewLandingDispatch;
 use crate::app::review::ReviewLandingDispatchPort;
-use crate::application::job::JobDrainPort;
+use crate::app::run::JobDrainPort;
 
 pub fn accepted_task_handoff(
     rt: &OrbitRuntime,

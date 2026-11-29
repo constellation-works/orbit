@@ -12,8 +12,7 @@
 //! runs are live, and filing and task-pilot ask whether a required tool is
 //! one the implementer can be granted. `job` owns all of that, and it also
 //! drives task writes, so a direct call from here would close a cycle. This
-//! port is the way in: `job` implements it on [`OrbitRuntime`](crate::OrbitRuntime), so
-//! composing the runtime binds it. The values both sides name live in
+//! port is implemented by the run app and bound in `app::port`. The values both sides name live in
 //! [`contracts`](crate::application::contracts).
 
 use std::collections::{BTreeMap, HashMap};
@@ -36,7 +35,8 @@ use crate::application::contracts::{
 };
 
 /// The crew pools an admitting pipeline captured, as task code names them.
-pub(in crate::application::task) type CrewPools = <crate::OrbitRuntime as TaskJobPort>::CrewPools;
+pub(in crate::application::task) type CrewPools =
+    <crate::app::port::TaskJob<'static> as TaskJobPort>::CrewPools;
 
 /// What a task's newest delivery run says about merging its pull request.
 pub(crate) enum DeliveryCompletion {

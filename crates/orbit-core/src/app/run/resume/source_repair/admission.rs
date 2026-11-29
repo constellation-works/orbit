@@ -28,11 +28,11 @@ use super::{
 };
 use crate::OrbitRuntime;
 use crate::app::run::PipelineSubmission;
+use crate::app::run::ReviewAdmissionHook;
 use crate::app::run::resume::plan::ResumePlan;
 use crate::app::run::resume::resume_lineage_run_ids;
 use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::application::contracts::{ConflictSourceRepairRoute, EngineHostPort};
-use crate::application::job::ReviewAdmissionHook;
 use crate::runtime::run_input::carried_task_ids;
 
 #[derive(Deserialize)]
@@ -204,7 +204,7 @@ fn source_rework_policy(
         "schema_version":1, "workspace":rt.workspace_id()?,
         "machine":rt.automation_machine_identity(), "actor":actor, "provenance":provenance,
         "definition":definition, "review":fresh,
-        "gates":rt.host_validation_gates().gates,
+        "gates":crate::app::run::host_validation_gates(rt).gates,
         "operation":rt.operation_policy(), "crews":rt.settings().crews(),
         "validation_policy":format!("{:?}",rt.settings().validation_env()),
         "environment":format!("{environment:?}"),

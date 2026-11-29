@@ -202,14 +202,17 @@ impl OrbitRuntime {
         if matches!(
             CrewSource::parse(source),
             CrewSource::Purpose(_) | CrewSource::Type { .. }
-        ) && let Some((pool, pool_source)) = self.assigned_pool_candidates(task)?
+        ) && let Some((pool, pool_source)) =
+            crate::app::port::TaskJob(self).assigned_pool_candidates(task)?
         {
             let pool = permitted(&pool);
             if drawable(&pool) {
                 return Ok(Some((pool, held(&pool_source))));
             }
         }
-        if let Some((pool, pool_source)) = self.complexity_pool_members(task.complexity, pools)? {
+        if let Some((pool, pool_source)) =
+            crate::app::port::TaskJob(self).complexity_pool_members(task.complexity, pools)?
+        {
             let pool = permitted(&pool);
             if drawable(&pool) {
                 return Ok(Some((pool, held(&pool_source))));
@@ -244,7 +247,8 @@ impl OrbitRuntime {
         // A hold that excludes no crew has no draw to narrow, so it defers
         // whatever the task would otherwise draw, even when that draw fails.
         if !hold.excluded_crews.is_empty() {
-            let (candidates, source) = self.crew_candidates_before_holds(task, pools)?;
+            let (candidates, source) =
+                crate::app::port::TaskJob(self).crew_candidates_before_holds(task, pools)?;
             if self
                 .provider_held_candidates(task, pools, &hold, &candidates, &source)?
                 .is_some()
@@ -297,9 +301,9 @@ impl OrbitRuntime {
         claimed_leaf: bool,
     ) -> Result<HeldCandidates, OrbitError> {
         let (candidates, source) = if claimed_leaf {
-            self.claimed_leaf_candidates_before_holds(task, pools)?
+            crate::app::port::TaskJob(self).claimed_leaf_candidates_before_holds(task, pools)?
         } else {
-            self.crew_candidates_before_holds(task, pools)?
+            crate::app::port::TaskJob(self).crew_candidates_before_holds(task, pools)?
         };
         let Some(hold) = self.admission_provider_hold(task) else {
             return Ok((candidates, source, None, None));

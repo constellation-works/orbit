@@ -91,7 +91,7 @@ fn foreground_replay_setup_failure_finalizes_with_its_original_cause() {
         .finalize_job_run(&source.run_id, JobRunState::Success, Utc::now(), Some(0))
         .unwrap();
 
-    let error = fixture.runtime.replay_job_run(&source.run_id).unwrap_err();
+    let error = orbit_core::app::run::replay_job_run(&fixture.runtime, &source.run_id).unwrap_err();
     assert!(error.to_string().contains("removed-crew"), "{error}");
     let runs = orbit_core::app::run::list_job_runs(&fixture.runtime, Default::default()).unwrap();
     let replay = runs
@@ -163,10 +163,12 @@ fn successful_runs_stay_successful_when_final_summary_writes_fail() {
                 .unwrap();
             run.run_id.clone()
         } else {
-            let result = fixture
-                .runtime
-                .run_job_v2_from_yaml(&fixture.job, json!({}))
-                .unwrap();
+            let result = orbit_core::app::run::run_job_v2_from_yaml(
+                &fixture.runtime,
+                &fixture.job,
+                json!({}),
+            )
+            .unwrap();
             assert!(result.success);
             result.run_id
         };

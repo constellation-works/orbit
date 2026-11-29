@@ -177,7 +177,7 @@ impl OrbitRuntime {
             Err(error) => return absent(format!("run {run_id} names no worktree: {error}")),
         };
         let Some(path) = paths.into_iter().find(|path| path.is_dir()) else {
-            let rescue = self
+            let rescue = crate::app::port::TaskJob(self)
                 .stored_run_state(run_id)
                 .ok()
                 .flatten()

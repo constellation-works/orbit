@@ -5,7 +5,7 @@ use orbit_types::tool::{AttentionItem, AttentionKind, AttentionNext};
 use serde_json::json;
 
 use super::{AttentionCandidates, AttentionSourceContext, Subject, item};
-use crate::application::job::delivery_attention::StalledReviewDelivery;
+use crate::app::run::StalledReviewDelivery;
 
 const KIND: AttentionKind = AttentionKind::ReviewDeliveryStalled;
 
@@ -42,7 +42,7 @@ pub(super) fn read_stalled_reviews(
             Err(error) => degrade(format!("{}: {error}", task.id)),
         }
     }
-    match runtime.stalled_review_deliveries(&rows, now) {
+    match crate::app::run::stalled_review_deliveries(runtime, &rows, now) {
         Ok(mut read) => {
             for (task, error) in read.errors {
                 degrade(format!("{task}: {error}"));

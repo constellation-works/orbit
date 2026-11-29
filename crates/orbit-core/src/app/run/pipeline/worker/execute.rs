@@ -1,7 +1,7 @@
 //! The child process's own work: execute the run it was handed.
 
 use super::*;
-use crate::application::job::{JobAutomationPort, JobExperimentPort, JobPullSettlementPort};
+use crate::app::run::{JobAutomationPort, JobExperimentPort, JobPullSettlementPort};
 use crate::unit::crew_pool;
 
 pub fn execute_pipeline_run_worker(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
@@ -35,8 +35,8 @@ fn execute_pipeline_worker_body(rt: &OrbitRuntime, run_id: &str) -> Result<(), O
     // environment value or a caller-supplied label — so a generic worker
     // that happens to pick up the run is refused exactly as before, and a
     // worker bound to a different claim is refused too.
-    if let Some(admission) = rt.claimed_leaf_admission(run_id)? {
-        rt.authorize_claimed_leaf(run_id, admission)?;
+    if let Some(admission) = crate::app::run::claimed_leaf_admission(rt, run_id)? {
+        crate::app::run::authorize_claimed_leaf(rt, run_id, admission)?;
     } else if orbit_types::workflow::is_claimed_delivery_leaf_job(
         &crate::app::run::show_job_run(rt, run_id)?.job_id,
     ) {
@@ -238,7 +238,8 @@ pub(super) fn execute_started_pipeline_run(
                     .values()
                     .any(|step_state| *step_state == JobRunState::Success)
         });
-        rt.run_job_v2_from_yaml_with_run_id_and_resume(
+        crate::app::run::run_job_v2_from_yaml_with_run_id_and_resume(
+            rt,
             yaml_path,
             input.clone(),
             Some(run.run_id.clone()),
@@ -255,7 +256,8 @@ pub(super) fn execute_started_pipeline_run(
     }
     let finished_at = Utc::now();
     super::audit::record_worker_resource_limit(rt, run, started_at, finished_at, outcome.as_ref());
-    rt.finalize_v2_pipeline_run(
+    crate::app::run::finalize_v2_pipeline_run(
+        rt,
         run,
         &input,
         started_at,

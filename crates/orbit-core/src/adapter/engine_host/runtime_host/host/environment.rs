@@ -44,18 +44,19 @@ impl HostEnvironment for EngineHost<'_> {
     }
 
     fn required_validation_commands(&self) -> Vec<String> {
-        self.runtime
-            .host_validation_gates()
+        crate::app::run::host_validation_gates(self.runtime)
             .gates
             .required_validation_commands
     }
 
     fn review_baseline_commands(&self) -> Vec<String> {
-        self.runtime.host_validation_gates().gates.baseline_commands
+        crate::app::run::host_validation_gates(self.runtime)
+            .gates
+            .baseline_commands
     }
 
     fn validation_gates(&self) -> orbit_types::workflow::HostValidationGates {
-        self.runtime.host_validation_gates()
+        crate::app::run::host_validation_gates(self.runtime)
     }
 
     fn record_validated_tree(&self, tree: &orbit_engine::ValidatedTree) -> Result<(), OrbitError> {

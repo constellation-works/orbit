@@ -81,11 +81,15 @@ impl OrbitRuntime {
                 )));
             }
         }
-        let Some(disallow_list) = self.required_tool_implementer_disallow_list()? else {
+        let Some(disallow_list) =
+            crate::app::port::TaskJob(self).required_tool_implementer_disallow_list()?
+        else {
             return Ok(warnings);
         };
         for name in normalize_required_tools(required_tools.to_vec()) {
-            if let Some(message) = self.unliftable_implementer_requirement(&disallow_list, &name) {
+            if let Some(message) = crate::app::port::TaskJob(self)
+                .unliftable_implementer_requirement(&disallow_list, &name)
+            {
                 return Err(OrbitError::InvalidInput(message));
             }
         }
@@ -294,7 +298,7 @@ impl OrbitRuntime {
         // transition. A caller-supplied crew is kept verbatim; otherwise the
         // purpose pool its tags name, then the complexity pools (then
         // `default_crew`), choose one for this task.
-        let mut crew_assignment = self.creation_crew(
+        let mut crew_assignment = crate::app::port::TaskJob(self).creation_crew(
             Some(params.complexity),
             params.crew.as_deref(),
             &normalized_tags,
@@ -464,10 +468,12 @@ fn creation_crew_ticket<'a>(
     runtime: &'a OrbitRuntime,
     action_key: Option<&str>,
 ) -> impl FnMut() -> Result<u64, OrbitError> + use<'a> {
-    let mut keyed = action_key.map(|key| runtime.seeded_crew_draw_tickets(format!("crew:{key}")));
+    let mut keyed = action_key.map(|key| {
+        crate::app::port::TaskJob(runtime).seeded_crew_draw_tickets(format!("crew:{key}"))
+    });
     move || match &mut keyed {
         Some(ticket) => ticket(),
-        None => runtime.random_crew_draw_ticket(),
+        None => crate::app::port::TaskJob(runtime).random_crew_draw_ticket(),
     }
 }
 

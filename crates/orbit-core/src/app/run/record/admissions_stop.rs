@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::state_write::{RunStateCreation, terminal_run_error};
 use crate::OrbitRuntime;
-use crate::application::job::{JobDrainPort, JobPullSettlementPort};
+use crate::app::run::{JobDrainPort, JobPullSettlementPort};
 
 const STOP_REQUEST_AUDIT: &str = "pipeline.run.admissions_stop.requested";
 

@@ -29,8 +29,7 @@ pub(crate) fn existing_task_experiment_capture(
     task_id: &str,
 ) -> Result<CapturedExperiments, OrbitError> {
     if rt.role().is_worker() {
-        let capture = rt
-            .current_claimed_leaf()?
+        let capture = crate::app::run::current_claimed_leaf(rt)?
             .admission
             .receipt
             .and_then(|receipt| receipt.experiments);
@@ -128,7 +127,7 @@ pub(crate) fn install_experiment_capture(
     };
     // Claimed leaves never consult replica experiments, including on resume.
     let mut capture = if rt.role().claimed_task() == Some(task_id.as_str()) {
-        let leaf = rt.current_claimed_leaf()?;
+        let leaf = crate::app::run::current_claimed_leaf(rt)?;
         leaf.admission
             .receipt
             .and_then(|receipt| receipt.experiments)

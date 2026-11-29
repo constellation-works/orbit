@@ -1,7 +1,7 @@
 //! A pipeline worker's part in an Orbit upgrade: the run it bound, the switch
 //! it must yield to and the handover variable. The yield and the handover
 //! themselves finish through job-run finalization, so they are `orbit-core`'s
-//! (`application::job::upgrade_resume`).
+//! (`app::run::upgrade_resume`).
 //!
 //! A detached pipeline worker (`orbit job run-pipeline-worker`) joins the
 //! generation authority as a drain participant. It never holds a newer

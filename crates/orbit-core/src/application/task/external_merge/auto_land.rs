@@ -157,20 +157,21 @@ impl OrbitRuntime {
         {
             return Ok(None);
         }
-        let (run_id, needs_passed_check) = match self.delivery_completion(&id)? {
-            DeliveryCompletion::Live => return Ok(None),
-            DeliveryCompletion::NotAuthorized => {
-                self.record_unauthorized_follow_up(&task, &history)?;
-                return Ok(None);
-            }
-            // The run had completion authority and stopped; its own hold or
-            // failure carries the disposition, not a missing-authority note.
-            DeliveryCompletion::Stopped => return Ok(None),
-            DeliveryCompletion::Authorized {
-                run_id,
-                needs_passed_check,
-            } => (run_id, needs_passed_check),
-        };
+        let (run_id, needs_passed_check) =
+            match crate::app::port::TaskJob(self).delivery_completion(&id)? {
+                DeliveryCompletion::Live => return Ok(None),
+                DeliveryCompletion::NotAuthorized => {
+                    self.record_unauthorized_follow_up(&task, &history)?;
+                    return Ok(None);
+                }
+                // The run had completion authority and stopped; its own hold or
+                // failure carries the disposition, not a missing-authority note.
+                DeliveryCompletion::Stopped => return Ok(None),
+                DeliveryCompletion::Authorized {
+                    run_id,
+                    needs_passed_check,
+                } => (run_id, needs_passed_check),
+            };
         if current_completion_hold(task.status, &history).is_some() {
             return Ok(None);
         }

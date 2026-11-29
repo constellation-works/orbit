@@ -261,7 +261,7 @@ fn list_backlog_tasks_impl(
         // An operator's explicit ship overrides the drain's readiness gates
         // (see `operator_override`); a drain child carrying task ids does not.
         let operator_override = input
-            .get(crate::application::job::OPERATOR_READINESS_OVERRIDE_INPUT)
+            .get(crate::app::run::OPERATOR_READINESS_OVERRIDE_INPUT)
             .and_then(Value::as_bool)
             .unwrap_or(false);
         for task_id in &explicit_task_ids {

@@ -6,7 +6,7 @@
 //! close a cycle. This port is the way in: `unit::distributed` implements it
 //! on a runtime-backed adapter bound in `app::port`.
 //! The handoff console's commit boundary and completion authority come
-//! through [`JobDrainPort`](crate::application::job::JobDrainPort), which
+//! through [`JobDrainPort`](crate::app::run::JobDrainPort), which
 //! already carries both.
 
 use orbit_store::contract::AdmissionShipContract;

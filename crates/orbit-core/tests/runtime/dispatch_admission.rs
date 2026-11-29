@@ -1040,12 +1040,17 @@ fn a_held_workspace_claim_gates_dispatch_to_its_holder() {
         "resume takes the same gate: {resume:?}"
     );
     for stranger in [None, Some("wrong-token")] {
-        let foreground = runtime
-            .replay_job_run_with_claim("missing", stranger)
-            .unwrap_err();
-        let detached = runtime
-            .submit_replay_run("missing", None, stranger, JobRunTrigger::dashboard())
-            .unwrap_err();
+        let foreground =
+            orbit_core::app::run::replay_job_run_with_claim(&runtime, "missing", stranger)
+                .unwrap_err();
+        let detached = orbit_core::app::run::submit_replay_run(
+            &runtime,
+            "missing",
+            None,
+            stranger,
+            JobRunTrigger::dashboard(),
+        )
+        .unwrap_err();
         for error in [foreground, detached] {
             assert!(
                 matches!(error, OrbitError::WorkspaceClaimHeld(_)),
@@ -1054,19 +1059,23 @@ fn a_held_workspace_claim_gates_dispatch_to_its_holder() {
         }
     }
     assert!(matches!(
-        runtime.replay_job_run("missing").unwrap_err(),
+        orbit_core::app::run::replay_job_run(&runtime, "missing").unwrap_err(),
         OrbitError::WorkspaceClaimHeld(_)
     ));
     assert!(matches!(
-        runtime
-            .replay_job_run_with_claim("missing", Some(token))
+        orbit_core::app::run::replay_job_run_with_claim(&runtime, "missing", Some(token))
             .unwrap_err(),
         OrbitError::NotFound { .. }
     ));
     assert!(matches!(
-        runtime
-            .submit_replay_run("missing", None, Some(token), JobRunTrigger::dashboard())
-            .unwrap_err(),
+        orbit_core::app::run::submit_replay_run(
+            &runtime,
+            "missing",
+            None,
+            Some(token),
+            JobRunTrigger::dashboard()
+        )
+        .unwrap_err(),
         OrbitError::NotFound { .. }
     ));
 
@@ -1086,10 +1095,15 @@ fn a_replica_refuses_foreground_and_detached_replay_before_persisting_a_run() {
     );
     let replica = runtime.with_coordination_write_owner(Some("owner-machine".into()));
     let before = orbit_core::app::run::list_job_runs(&replica, Default::default()).unwrap();
-    let foreground = replica.replay_job_run(&source).unwrap_err();
-    let detached = replica
-        .submit_replay_run(&source, None, None, JobRunTrigger::dashboard())
-        .unwrap_err();
+    let foreground = orbit_core::app::run::replay_job_run(&replica, &source).unwrap_err();
+    let detached = orbit_core::app::run::submit_replay_run(
+        &replica,
+        &source,
+        None,
+        None,
+        JobRunTrigger::dashboard(),
+    )
+    .unwrap_err();
     for error in [foreground, detached] {
         assert!(
             matches!(error, OrbitError::CapabilityRefused(_)),

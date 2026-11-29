@@ -203,10 +203,9 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     assert_eq!(resolved(&fx.runtime, &type_hard).unwrap(), "wonder");
 
     // The first claimed leaf runs the owner's crew and Muse refuses it.
-    let first = fx
-        .runtime
-        .run_job_v2_from_yaml(&claimed_job, medium.clone())
-        .unwrap();
+    let first =
+        orbit_core::app::run::run_job_v2_from_yaml(&fx.runtime, &claimed_job, medium.clone())
+            .unwrap();
     let recorded = orbit_core::app::run::show_job_run(&fx.runtime, &first.run_id).unwrap();
     assert_eq!(recorded.state, JobRunState::Failed);
     assert_eq!(
@@ -244,17 +243,17 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     // refused model leaves the draw (both of its aliases), and the leaf
     // runs the eligible alternative instead of failing a second time.
     assert_eq!(resolved(&fx.runtime, &medium).unwrap(), "spark");
-    let second = fx
-        .runtime
-        .run_job_v2_from_yaml(&claimed_job, medium.clone())
-        .unwrap();
+    let second =
+        orbit_core::app::run::run_job_v2_from_yaml(&fx.runtime, &claimed_job, medium.clone())
+            .unwrap();
     assert!(second.success, "{second:?}");
     assert_eq!(launched(), format!("{WONDER}\n{SPARK}\n"));
 
     // A pool with no eligible member left holds before any invocation.
     let detail = held(&fx.runtime, &hard);
     assert!(detail.contains(WONDER), "{detail}");
-    let refused_start = fx.runtime.run_job_v2_from_yaml(&claimed_job, hard.clone());
+    let refused_start =
+        orbit_core::app::run::run_job_v2_from_yaml(&fx.runtime, &claimed_job, hard.clone());
     match refused_start {
         Err(OrbitError::ProviderModelAccessHold(_)) => {}
         other => panic!("expected the leaf to hold at crew resolution, got {other:?}"),
@@ -313,10 +312,9 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
     std::fs::write(&recovered, "").unwrap();
     let mut pinned_medium = medium.clone();
     pinned_medium["crew"] = json!("wonder");
-    let verified = fx
-        .runtime
-        .run_job_v2_from_yaml(&claimed_job, pinned_medium)
-        .unwrap();
+    let verified =
+        orbit_core::app::run::run_job_v2_from_yaml(&fx.runtime, &claimed_job, pinned_medium)
+            .unwrap();
     assert!(verified.success, "{verified:?}");
     assert_eq!(launched(), format!("{WONDER}\n{SPARK}\n{WONDER}\n"));
     assert_eq!(resolved(&fx.runtime, &hard).unwrap(), "wonder-alias");

@@ -9,7 +9,7 @@ use super::preparation::active_task_pilot_preparations;
 use crate::OrbitRuntime;
 use crate::app::automation::members::bundle_crews;
 use crate::app::automation::source::Source;
-use crate::application::job::JobAutomationPort;
+use crate::app::run::JobAutomationPort;
 use crate::runtime::engine::crew::BundleCrews;
 
 /// State automation's implementation of the job-owned

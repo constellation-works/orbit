@@ -154,7 +154,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
                 .and_then(Value::as_str)
                 == Some("done")
             {
-                super::exec::require(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)?;
+                crate::app::exec::require(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)?;
             }
             Ok(crate::app::run::submit_resume_run(
                 rt,

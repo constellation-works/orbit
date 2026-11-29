@@ -296,7 +296,7 @@ fn admit_local_leaf(
             "the run's worker is still alive".to_string(),
         ));
     }
-    match rt.is_claimed_execution(&run.run_id) {
+    match crate::app::run::is_claimed_execution(rt, &run.run_id) {
         Ok(false) => {}
         Ok(true) => {
             return Err(skip(

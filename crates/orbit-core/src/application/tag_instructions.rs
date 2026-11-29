@@ -305,7 +305,7 @@ impl OrbitRuntime {
         if !self.role().is_worker() {
             return None;
         }
-        let captured = self.current_claimed_leaf().map(|leaf| {
+        let captured = crate::app::run::current_claimed_leaf(self).map(|leaf| {
             leaf.admission
                 .receipt
                 .and_then(|receipt| receipt.tag_instructions)

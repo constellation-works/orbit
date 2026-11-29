@@ -52,7 +52,7 @@ names `orbit.auto_task` action `add`, `orbit.auto_task` action `mint`, `orbit.au
 [`activity_tools.rs`](../../../crates/orbit-core/src/adapter/engine_host/runtime_host/activity_tools.rs)
 fails implementer admission when the deny policy covers a requirement, and
 only non-implementer activities (review, recovery, pilot — see
-[`activity_tool_requirements.rs`](../../../crates/orbit-core/src/application/job/activity_tool_requirements.rs))
+[`activity_tool_requirements.rs`](../../../crates/orbit-core/src/app/run/activity_tool_requirements.rs))
 drop a covered requirement with a note instead. [ORB-15162] made "a
 requirement never overrides a disallow list" the rule; the reason is
 [operator admission](../../principles/05-operator-admission.md).

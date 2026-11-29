@@ -768,13 +768,12 @@ fn same_version_skew_ends_the_pull_job_failed_before_any_pull() {
     // between two builds with the same version and manual revision.
     for fingerprint in [Value::Null, json!("different-request-shape")] {
         *pair.wire.fingerprint.lock().unwrap() = Some(fingerprint);
-        let error = pair
-            .follower
-            .run_job_v2_from_yaml(
-                &job.path,
-                json!({"for_seconds": 3600, "destination": pair.destination}),
-            )
-            .unwrap_err();
+        let error = orbit_core::app::run::run_job_v2_from_yaml(
+            &pair.follower,
+            &job.path,
+            json!({"for_seconds": 3600, "destination": pair.destination}),
+        )
+        .unwrap_err();
         assert!(matches!(error, OrbitError::ProtocolSkew(_)), "{error}");
         let runs = orbit_core::app::run::list_job_runs(
             &pair.follower,
@@ -2122,10 +2121,15 @@ fn a_task_under_a_live_claim_is_never_admitted_by_the_local_drain() {
             .insert_job_run("replay_fixture", 1, Utc::now(), Some(input), None)
             .unwrap();
         let before = orbit_core::app::run::list_job_runs(owner, Default::default()).unwrap();
-        let foreground = owner.replay_job_run(&source.run_id).unwrap_err();
-        let detached = owner
-            .submit_replay_run(&source.run_id, None, None, JobRunTrigger::dashboard())
-            .unwrap_err();
+        let foreground = orbit_core::app::run::replay_job_run(owner, &source.run_id).unwrap_err();
+        let detached = orbit_core::app::run::submit_replay_run(
+            owner,
+            &source.run_id,
+            None,
+            None,
+            JobRunTrigger::dashboard(),
+        )
+        .unwrap_err();
         for error in [foreground, detached] {
             assert!(matches!(error, OrbitError::PolicyDenied(_)), "{error:?}");
         }
@@ -2270,17 +2274,17 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
                     sleep_elapsed.set(sleep_elapsed.get() + delay);
                 },
                 || {
-                    owner
-                        .run_job_v2_from_yaml(
-                            &gate_job.path,
-                            json!({
-                                "task_ids": [target],
-                                "mode": "local",
-                                "max_wait_seconds": budget,
-                                "poll_interval_seconds": interval,
-                            }),
-                        )
-                        .expect("gate run")
+                    orbit_core::app::run::run_job_v2_from_yaml(
+                        &owner,
+                        &gate_job.path,
+                        json!({
+                            "task_ids": [target],
+                            "mode": "local",
+                            "max_wait_seconds": budget,
+                            "poll_interval_seconds": interval,
+                        }),
+                    )
+                    .expect("gate run")
                 },
             );
             assert_eq!(elapsed.get(), Duration::from_secs(budget));

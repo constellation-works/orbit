@@ -1,6 +1,6 @@
 use super::{Command, Operation, Outcome};
+use crate::app::run::V2JobRunResult;
 use crate::app::run::run_error_step;
-use crate::application::job::V2JobRunResult;
 use crate::{
     JobRunState, OrbitError, OrbitRuntime, PipelineInvokeResult, PipelineWaitEntry,
     PipelineWaitStatus, find_workflow,
@@ -207,7 +207,7 @@ impl<'a> Command<'a, V2JobRunResult> {
         Self {
             operation: job_run_operation("replay", id),
             flow: Box::new(move |core| {
-                let value = core.runtime().replay_job_run_with_claim(id, claim_token)?;
+                let value = super::replay_job_run_with_claim(core.runtime(), id, claim_token)?;
                 let exit_code = i32::from(!value.success);
                 Ok(Outcome {
                     value,

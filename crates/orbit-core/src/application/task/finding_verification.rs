@@ -320,7 +320,7 @@ impl OrbitRuntime {
     ) -> Result<Option<VerifierAssignment>, OrbitError> {
         let Some(InspectionPool {
             tier, candidates, ..
-        }) = self.inspection_pool(tier)?
+        }) = crate::app::port::TaskJob(self).inspection_pool(tier)?
         else {
             return Ok(None);
         };
@@ -339,9 +339,10 @@ impl OrbitRuntime {
             preferred
         };
         let source = format!("pool:{tier}");
-        let mut ticket =
-            self.seeded_crew_draw_tickets(format!("{FINDING_VERIFICATION_JOB}:{}:{tier}", task.id));
-        let draw = self.crew_pool_draw(candidates, &source, &mut *ticket)?;
+        let mut ticket = crate::app::port::TaskJob(self)
+            .seeded_crew_draw_tickets(format!("{FINDING_VERIFICATION_JOB}:{}:{tier}", task.id));
+        let draw =
+            crate::app::port::TaskJob(self).crew_pool_draw(candidates, &source, &mut *ticket)?;
         Ok(Some(VerifierAssignment {
             crew: draw.crew.name,
             tier,

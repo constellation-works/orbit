@@ -56,9 +56,8 @@ pub(super) fn execute_findings_read(
         .job_run_id
         .as_deref()
         .ok_or_else(|| denied("the run has no job-run authority"))?;
-    let leaf = runtime
-        .live_claimed_leaf(job_run_id)
-        .map_err(|error| match error {
+    let leaf =
+        crate::app::run::live_claimed_leaf(runtime, job_run_id).map_err(|error| match error {
             OrbitError::PolicyDenied(reason) => denied(&reason),
             other => other,
         })?;

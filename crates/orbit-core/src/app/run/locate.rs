@@ -1,8 +1,8 @@
 //! Resolve a run against one pinned set of host workspaces before reading or changing it.
 
 use super::detail::{job_run_detail_to_json, recorded_run_detail_to_json};
-use super::exec::Session;
 use super::{Command, Operation};
+use crate::app::exec::Session;
 use crate::app::run::{JobRunCancelResult, JobRunHolder, RecordedJobRun};
 use crate::runtime::audit::run_events::{RunEventsPage, RunEventsPageResult};
 use crate::runtime::audit::run_logs::RunCliInvocationProfile;
@@ -205,9 +205,10 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, LookupError>> {
                     .and_then(Value::as_str)
                     == Some("done")
                 {
-                    super::exec::require(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)?;
+                    crate::app::exec::require(core, &DASHBOARD_AUTO_DRAIN_COMPLETE)?;
                 }
-                Ok(rt.submit_replay_run(
+                Ok(super::submit_replay_run(
+                    &rt,
                     lookup.id,
                     Some("dashboard"),
                     claim,
@@ -227,5 +228,5 @@ fn replay_operation() -> Operation {
 /// Decide a dashboard replay for `session` before the workspace that holds
 /// the run is discovered. `exec` decides the same requirement again.
 pub fn admit_dashboard_replay(session: Session) -> Result<(), OrbitError> {
-    super::exec::admit_operation(session, &replay_operation())
+    crate::app::exec::admit_operation(session, &replay_operation())
 }

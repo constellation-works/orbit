@@ -372,7 +372,8 @@ pub(in super::super) fn apply_task(
             let mut assessed = current.clone();
             assessed.context_files = task.after.clone();
             assessed.tags = tags_after.clone();
-            let crew_redraw_history = runtime.rerated_crew(&mut assessed, Some(task.complexity))?;
+            let crew_redraw_history = crate::app::port::TaskJob(runtime)
+                .rerated_crew(&mut assessed, Some(task.complexity))?;
             assessed.complexity = Some(task.complexity);
             assessed.status = target_status;
             // The final crew (kept, or redrawn for the assessed complexity)

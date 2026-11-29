@@ -21,7 +21,7 @@ impl OrbitRuntime {
     /// tag-instruction and experiment reads to a different revision
     /// with no trace of the substitution.
     pub(crate) fn run_base_revision(&self, run_id: &str) -> Result<String, String> {
-        let state = match self.stored_run_state(run_id) {
+        let state = match crate::app::port::TaskJob(self).stored_run_state(run_id) {
             Ok(state) => state,
             Err(error) => {
                 tracing::warn!(

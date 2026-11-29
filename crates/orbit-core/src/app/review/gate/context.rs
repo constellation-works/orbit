@@ -137,7 +137,7 @@ impl GateContext {
             tasks.push(task);
         }
         let claimed_leaf = if runtime.role().is_worker() {
-            Some(runtime.current_claimed_leaf()?)
+            Some(crate::app::run::current_claimed_leaf(runtime)?)
         } else {
             None
         };
@@ -239,7 +239,7 @@ impl GateContext {
 /// a claim-sourced [`ReviewTiming::None`] admission without reading follower
 /// configuration.
 pub(super) fn reconcile_claimed_review_admission(
-    leaf: Option<&crate::application::job::claimed::ClaimedLeaf>,
+    leaf: Option<&crate::app::run::ClaimedLeaf>,
     run_id: &str,
     persisted: Option<ReviewAdmission>,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
@@ -318,7 +318,7 @@ fn claimed_leaf_claim(
     if !runtime.role().is_worker() {
         return Ok(None);
     }
-    let leaf = runtime.current_claimed_leaf()?;
+    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
     if leaf.binding.bound_run_id != run_id || task_ids != [leaf.claim.task_id.clone()] {
         return Err(OrbitError::PolicyDenied(format!(
             "review gate: a claimed leaf reviews only its claimed task as its bound run; run \

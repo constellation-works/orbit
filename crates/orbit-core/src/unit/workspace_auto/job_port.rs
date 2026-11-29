@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::mode;
 use crate::OrbitRuntime;
-use crate::application::job::JobAutoConcurrencyPort;
+use crate::app::run::JobAutoConcurrencyPort;
 
 /// Adapter binding [`JobAutoConcurrencyPort`] to workspace auto's concurrency
 /// mode operations.

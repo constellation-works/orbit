@@ -158,7 +158,7 @@ pub(crate) fn task_context_for_agent_input(
             "light_delivery".to_string(),
             serde_json::json!({
                 "tags": light_tags,
-                "paths": runtime.host_validation_gates().light_delivery_paths(),
+                "paths": crate::app::run::host_validation_gates(runtime).light_delivery_paths(),
             }),
         );
     }
@@ -354,7 +354,7 @@ fn final_validation_commands(runtime: &OrbitRuntime, input: &Value) -> Option<Ve
     if input.get("final_validation").and_then(Value::as_bool) != Some(true) {
         return None;
     }
-    let commands = runtime.captured_final_validation_commands();
+    let commands = crate::app::run::captured_final_validation_commands(runtime);
     (!commands.is_empty()).then_some(commands)
 }
 

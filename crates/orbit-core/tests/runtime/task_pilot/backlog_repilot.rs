@@ -257,10 +257,13 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                     "human:fixture".into(),
                 )
                 .unwrap();
-            let explicit = workspace
-                .runtime
-                .submit_explicit_task_pilot(&task.id, Some("operator"), JobRunTrigger::cli())
-                .unwrap();
+            let explicit = orbit_core::app::run::submit_explicit_task_pilot(
+                &workspace.runtime,
+                &task.id,
+                Some("operator"),
+                JobRunTrigger::cli(),
+            )
+            .unwrap();
             orbit_core::app::run::cancel_job_run(&workspace.runtime, &explicit.run_id).unwrap();
             let run = workspace
                 .jobs

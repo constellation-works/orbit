@@ -2,7 +2,7 @@
 //! requests before it admits new work, and, in an `--auto-fix` drain, hands
 //! a conflicting or red Orbit pull request whose task has no live run back to
 //! its delivery for a repair. What qualifies is
-//! `application::job::orphan_adoption`'s and
+//! `app::run::orphan_adoption`'s and
 //! `app::run::repair_out_of_run_pull_requests`'s decision; this step only supplies
 //! the drain's authority and its free leaf slots. Only a malformed step input
 //! or a non-contention checkpoint failure fails it; candidate store or forge
@@ -18,7 +18,7 @@ use super::drains::{
     DEFAULT_MAX_ACTIVE_LEAF_RUNS, drain_run_id, live_admissions_stop, live_worker_limit,
 };
 use crate::OrbitRuntime;
-use crate::application::job::AdoptionAuthority;
+use crate::app::run::AdoptionAuthority;
 
 pub(crate) fn adopt_orphaned_deliveries(
     runtime: &OrbitRuntime,
@@ -107,7 +107,7 @@ fn adoption_pass(
             .unwrap_or(usize::MAX)
             .saturating_sub(occupied),
     };
-    let mut output = runtime.adopt_orphaned_deliveries(&authority, Utc::now());
+    let mut output = crate::app::run::adopt_orphaned_deliveries(runtime, &authority, Utc::now());
     // Adoption came first: its leaves hold slots the repairs may not. Without
     // `auto_fix` the repair reports why it started nothing.
     let adopted = output

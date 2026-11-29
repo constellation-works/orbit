@@ -17,7 +17,7 @@ use orbit_types::task::{
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::job::JobAdmissionPort;
+use crate::app::run::JobAdmissionPort;
 use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, emit_expired_reservation_events,
     merge_task_lock_conflicts, parse_task_ids, prepare_reserve_with_index,
@@ -212,7 +212,7 @@ fn operator_lock_override(
     task_ids: &[String],
 ) -> Result<ReservationOutcome, OrbitError> {
     let operator_override = input
-        .get(crate::application::job::OPERATOR_READINESS_OVERRIDE_INPUT)
+        .get(crate::app::run::OPERATOR_READINESS_OVERRIDE_INPUT)
         .and_then(Value::as_bool)
         == Some(true);
     if !operator_override {

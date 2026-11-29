@@ -528,7 +528,9 @@ fn named_commits(
         if relation.relation_type != TaskRelationType::RegressionFrom {
             continue;
         }
-        let observation = match runtime.delivery_observation(relation.target.as_str(), None) {
+        let observation = match crate::app::port::TaskJob(runtime)
+            .delivery_observation(relation.target.as_str(), None)
+        {
             Ok(observation) => observation,
             Err(OrbitError::TaskDeliveryUnavailable(_)) => continue,
             Err(error) => {

@@ -52,8 +52,8 @@ use crate::OrbitRuntime;
 #[cfg(unix)]
 use crate::app::run::CANCELLATION_WORKER_EXIT_AUDIT;
 use crate::app::run::ResumePlan;
-use crate::application::job::exec::V2RunFinalizationOptions;
-use crate::application::job::log_best_effort;
+use crate::app::run::V2RunFinalizationOptions;
+use crate::app::run::log_best_effort;
 
 #[cfg(test)]
 pub(crate) use admission::record_run_trigger;

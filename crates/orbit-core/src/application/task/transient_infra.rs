@@ -311,7 +311,7 @@ impl OrbitRuntime {
                 )?;
                 return Ok(None);
             }
-            None if self.unbound_publication(&task)? => {
+            None if crate::app::port::TaskJob(self).unbound_publication(&task)? => {
                 self.refuse_transient_infra_requeue(
                     scanned,
                     "a pull request or preserved candidate is on record that no failure-handoff \
@@ -411,7 +411,7 @@ impl OrbitRuntime {
         if let Some(message) = PRESERVATION_FAULT.with(|fault| fault.borrow_mut().take()) {
             return Err(OrbitError::Execution(message));
         }
-        self.failure_handoff_preservation(task)
+        crate::app::port::TaskJob(self).failure_handoff_preservation(task)
     }
 
     /// Append `event` (a refusal or a deferral) to `scanned`'s block, while

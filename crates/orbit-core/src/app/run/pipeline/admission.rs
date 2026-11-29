@@ -2,9 +2,7 @@ use super::*;
 use crate::app::gc;
 use crate::app::run::catalog::check_auto_task_job;
 use crate::app::run::run_definition_snapshot_path;
-use crate::application::job::{
-    JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery,
-};
+use crate::app::run::{JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery};
 use crate::unit::crew_pool;
 
 /// Durable insertion outcome before worker setup, which runs outside task locks.
@@ -152,7 +150,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         if !spec.auto_task_steps().is_empty() {
             check_auto_task_job(job_name, Path::new(job_name), spec, Utc::now())?;
         }
-        rt.validate_pilot_string_task_ids_input(job_name, spec, &input)?;
+        crate::app::run::validate_pilot_string_task_ids_input(rt, job_name, spec, &input)?;
         delivery::normalize_delivery_input(spec, &mut input)?;
     }
     let reuse_admission = resume.is_some() && !source_repair;
@@ -374,7 +372,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
         // admission and keeps its state.
         let delivered = (|| -> Result<ChildSubmission, OrbitError> {
             if seed_after_insert {
-                rt.seed_v2_pipeline_run(&run, &input, resume, trigger.clone())?;
+                crate::app::run::seed_v2_pipeline_run(rt, &run, &input, resume, trigger.clone())?;
             }
             // The transaction's outcome, rather than the run's
             // pending/running state, decides initialization. A retry may

@@ -261,9 +261,14 @@ impl Fixture {
             .unwrap();
         jobs.finalize_job_run(&source.run_id, JobRunState::Failed, Utc::now(), Some(1))
             .unwrap();
-        let replay = runtime
-            .submit_replay_run(&source.run_id, None, None, JobRunTrigger::dashboard())
-            .unwrap();
+        let replay = orbit_core::app::run::submit_replay_run(
+            &runtime,
+            &source.run_id,
+            None,
+            None,
+            JobRunTrigger::dashboard(),
+        )
+        .unwrap();
         jobs.get_job_run(&replay.run_id)
             .unwrap()
             .unwrap()

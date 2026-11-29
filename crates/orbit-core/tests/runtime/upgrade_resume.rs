@@ -891,8 +891,12 @@ fn upgrade_quiesced_runs_stay_resumable_outside_the_failure_count() {
             &PipelineState::new(paused.clone(), "test_pipeline".into(), json!({})),
         )
         .unwrap();
-    ctx.runtime
-        .record_upgrade_interruption_for_test(&paused, 4242, ParticipantRole::Drain);
+    orbit_core::app::run::record_upgrade_interruption_for_test(
+        &ctx.runtime,
+        &paused,
+        4242,
+        ParticipantRole::Drain,
+    );
     let stored = ctx.jobs.get_job_run(&paused).unwrap().unwrap();
     assert_eq!(stored.state, JobRunState::Interrupted);
     echo(&paused, "upgrade_quiesce");

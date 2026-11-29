@@ -148,7 +148,7 @@ fn attach_readiness_runtime_fields(runtime: &OrbitRuntime, payload: &mut Value) 
     };
     // [ORB-25991] The standing-drain keeper: whether it is enabled, its
     // flags and breaker while it is, and its last recorded decision.
-    payload["drain_keeper"] = match runtime.standing_drain_keeper_view() {
+    payload["drain_keeper"] = match crate::app::run::standing_drain_keeper_view(runtime) {
         Ok(view) => view.to_json(),
         Err(error) => json!({ "error": error.to_string() }),
     };

@@ -593,7 +593,12 @@ impl OrbitRuntime {
                 ..Default::default()
             }),
             DecisionGate::ScriptGrant => {
-                self.answer_script_grant_decision(request, answer_id, actor_label, via)?;
+                crate::app::port::TaskJob(self).answer_script_grant_decision(
+                    request,
+                    answer_id,
+                    actor_label,
+                    via,
+                )?;
                 Ok(DecisionAnswerEffects::default())
             }
         }

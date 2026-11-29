@@ -29,7 +29,7 @@ pub(super) fn light_review_skipped(
     runtime: &OrbitRuntime,
     context: &GateContext,
 ) -> Result<bool, OrbitError> {
-    let gates = runtime.host_validation_gates();
+    let gates = crate::app::run::host_validation_gates(runtime);
     let any_mapped = context.tasks.iter().any(|task| {
         task.tags.iter().any(|tag| {
             gates

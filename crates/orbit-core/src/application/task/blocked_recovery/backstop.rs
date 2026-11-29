@@ -91,7 +91,7 @@ impl OrbitRuntime {
         now: DateTime<Utc>,
     ) -> Result<BlockedRecoveryTick, OrbitError> {
         self.run_blocked_task_recovery_tick_with(now, &mut |input| {
-            self.submit_routine_run(
+            crate::app::port::TaskJob(self).submit_routine_run(
                 BLOCKED_TASK_RECOVERY_JOB,
                 input,
                 SYSTEM_ACTOR_LABEL,
@@ -234,7 +234,9 @@ impl OrbitRuntime {
         };
         let task = self.get_task(&input.task_id)?;
         let failed_run = match &episode.failed_run_id {
-            Some(run_id) if self.task_run_is_local(&task) => self.stored_job_run(run_id)?,
+            Some(run_id) if self.task_run_is_local(&task) => {
+                crate::app::port::TaskJob(self).stored_job_run(run_id)?
+            }
             _ => None,
         };
         let failed_step = failed_run.as_ref().and_then(|run| {
@@ -301,9 +303,9 @@ impl OrbitRuntime {
             }
         };
         let failed_run = match &input.failed_run_id {
-            Some(run_id) if self.task_run_is_local(&task) => {
-                self.stored_job_run(run_id).unwrap_or_default()
-            }
+            Some(run_id) if self.task_run_is_local(&task) => crate::app::port::TaskJob(self)
+                .stored_job_run(run_id)
+                .unwrap_or_default(),
             _ => None,
         };
         self.retained_candidate(&task, input.failed_run_id.as_deref(), failed_run.as_ref())
@@ -467,7 +469,7 @@ impl OrbitRuntime {
         let Some(publisher) = publisher.filter(|id| id != recovery_run_id) else {
             return Ok(None);
         };
-        let Some(run) = self.stored_job_run(&publisher)? else {
+        let Some(run) = crate::app::port::TaskJob(self).stored_job_run(&publisher)? else {
             return Ok(task.github_pr_number().map(|number| {
                 (
                     publisher.clone(),
@@ -478,7 +480,7 @@ impl OrbitRuntime {
                 )
             }));
         };
-        let state = self.stored_run_state(&publisher)?;
+        let state = crate::app::port::TaskJob(self).stored_run_state(&publisher)?;
         let published = state.as_ref().is_some_and(|state| {
             ["push", "pr_open"].iter().any(|key| {
                 state
@@ -491,7 +493,9 @@ impl OrbitRuntime {
         if !published {
             return Ok(None);
         }
-        let detail = match self.published_requeue_identity_refusal(&task, &publisher)? {
+        let detail = match crate::app::port::TaskJob(self)
+            .published_requeue_identity_refusal(&task, &publisher)?
+        {
             Some(refusal) => format!(
                 "its source fails the owner-source identity the next run authenticates ({})",
                 refusal.code()

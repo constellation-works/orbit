@@ -31,7 +31,7 @@ use super::capture::{validate_claimed_experiment_capture, validate_experiment_ca
 use super::definition::{ExperimentOverlay, InstructionOverlay, OverlayRole};
 use crate::OrbitRuntime;
 use crate::app::crew_memory::memory_key;
-use crate::application::job::granted_tool_refusal;
+use crate::app::run::granted_tool_refusal;
 use crate::application::tag_instructions::{LazyRevision, TagInstructionFailure, read_blob_at};
 use crate::runtime::run_input::singular_task_id_from_input;
 
@@ -250,8 +250,7 @@ fn claimed_experiment_overlays(
             "claimed leaf experiment capture refused: {detail}"
         )))
     };
-    let capture = rt
-        .current_claimed_leaf()
+    let capture = crate::app::run::current_claimed_leaf(rt)
         .map_err(TagInstructionFailure::Store)?
         .admission
         .receipt

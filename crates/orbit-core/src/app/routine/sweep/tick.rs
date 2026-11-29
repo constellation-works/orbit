@@ -620,7 +620,8 @@ fn run_post_scheduling_maintenance(
             skipped,
             Some("sweep.upgrade_interrupted_runs_resume_failed"),
             |workspace, runtime| {
-                let resumed = runtime.auto_resume_upgrade_interrupted_runs(now_utc)?;
+                let resumed =
+                    crate::app::run::auto_resume_upgrade_interrupted_runs(runtime, now_utc)?;
                 if !resumed.is_empty() {
                     tracing::info!(
                         target: "orbit.core.sweep",
@@ -647,8 +648,8 @@ fn run_post_scheduling_maintenance(
             skipped,
             Some("sweep.standing_drain_keeper_failed"),
             |workspace, runtime| {
-                if let Some(crate::application::job::KeeperDecision::Submitted { run_id }) =
-                    runtime.run_standing_drain_keeper_tick(now_utc)?
+                if let Some(crate::app::run::KeeperDecision::Submitted { run_id }) =
+                    crate::app::run::run_standing_drain_keeper_tick(runtime, now_utc)?
                 {
                     tracing::info!(
                         target: "orbit.core.sweep",
@@ -671,7 +672,7 @@ fn run_post_scheduling_maintenance(
         skipped,
         Some("sweep.forge_held_runs_failed"),
         |workspace, runtime| {
-            let tick = runtime.auto_resume_forge_held_runs(now_utc)?;
+            let tick = crate::app::run::auto_resume_forge_held_runs(runtime, now_utc)?;
             if !tick.resumed.is_empty() || !tick.expired.is_empty() {
                 tracing::info!(
                     target: "orbit.core.sweep",

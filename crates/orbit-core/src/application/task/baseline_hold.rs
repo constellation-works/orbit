@@ -123,7 +123,7 @@ impl OrbitRuntime {
         if refresh.unchecked.is_empty() || self.baseline_hold_refresh_live()? {
             return Ok(refresh);
         }
-        let run_id = self.submit_routine_run(
+        let run_id = crate::app::port::TaskJob(self).submit_routine_run(
             BASELINE_HOLD_REFRESH_JOB,
             json!({}),
             SYSTEM_ACTOR_LABEL,
