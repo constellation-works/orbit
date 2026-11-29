@@ -247,6 +247,17 @@ def fix(root, *args):
     )
 
 
+def fix_status(root, *args):
+    """The fixer's completed process, without raising on a refusal."""
+    return subprocess.run(
+        [sys.executable, "-I", str(SCRIPTS / "check-source-style.py"), "--fix", *args],
+        cwd=root,
+        env=ENV,
+        capture_output=True,
+        text=True,
+    )
+
+
 def rustfmt_check(test, root, path):
     rustfmt = shutil.which("rustfmt")
     test.assertIsNotNone(rustfmt, "rustfmt is required to check the fixer's output")
@@ -326,6 +337,56 @@ class SourceStyleRules(unittest.TestCase):
         fix(root, "src/scrambled.rs", "src/mod_gaps.rs")
         self.assertEqual((root / "src/mod_gaps.rs").read_text(encoding="utf-8"), MOD_GAPS)
         self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
+
+    def test_fix_directory_rewrites_its_sources_and_skips_ignored_ones(self):
+        files = {
+            ".gitignore": "src/beneath/ignored.rs\n",
+            "src/beneath/scrambled.rs": SCRAMBLED,
+            "src/beneath/nested/scrambled.rs": SCRAMBLED,
+            "src/beneath/ignored.rs": SCRAMBLED,
+            "src/outside.rs": SCRAMBLED,
+        }
+        root = scratch_repo(self, files)
+        completed = fix(root, "src/beneath/")
+        self.assertIn("rewrote 2 of 2", completed.stdout)
+        self.assertEqual((root / "src/beneath/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
+        self.assertEqual(
+            (root / "src/beneath/nested/scrambled.rs").read_text(encoding="utf-8"), REGROUPED
+        )
+        self.assertEqual((root / "src/beneath/ignored.rs").read_text(encoding="utf-8"), SCRAMBLED)
+        self.assertEqual((root / "src/outside.rs").read_text(encoding="utf-8"), SCRAMBLED)
+
+    def test_fix_without_operands_rewrites_every_tracked_source(self):
+        files = {
+            "src/scrambled.rs": SCRAMBLED,
+            "src/nested/scrambled.rs": SCRAMBLED,
+            "src/notes.txt": SCRAMBLED,
+        }
+        root = scratch_repo(self, files)
+        fix(root)
+        self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
+        self.assertEqual((root / "src/nested/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
+        self.assertEqual((root / "src/notes.txt").read_text(encoding="utf-8"), SCRAMBLED)
+
+    def test_fix_stops_at_a_missing_path_before_rewriting_anything(self):
+        files = {"src/scrambled.rs": SCRAMBLED, "src/beneath/scrambled.rs": SCRAMBLED}
+        root = scratch_repo(self, files)
+        completed = fix_status(root, "src/scrambled.rs", "src/beneath", "src/missing.rs")
+        self.assertEqual(completed.returncode, 2, completed.stdout + completed.stderr)
+        self.assertEqual(completed.stdout, "")
+        self.assertEqual(
+            completed.stderr.splitlines(),
+            ["source-style fix: not a file or directory: src/missing.rs"],
+        )
+        self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), SCRAMBLED)
+        self.assertEqual((root / "src/beneath/scrambled.rs").read_text(encoding="utf-8"), SCRAMBLED)
+
+    def test_fix_refuses_an_unknown_option_and_rewrites_nothing(self):
+        root = scratch_repo(self, {"src/scrambled.rs": SCRAMBLED})
+        completed = fix_status(root, "--check", "src/scrambled.rs")
+        self.assertEqual(completed.returncode, 2, completed.stdout + completed.stderr)
+        self.assertIn("unknown option --check", completed.stderr)
+        self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), SCRAMBLED)
 
     def test_metadata_across_blank_lines_keeps_enabled_items(self):
         use = ("#[cfg(any())]\n\nuse std::io;\nuse std::fmt;\n\n"
