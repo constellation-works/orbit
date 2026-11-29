@@ -28,10 +28,10 @@ use super::{
 };
 use crate::app::routine::RoutineSeedIdentity;
 use identity::{
-    canonical_workspace_id, preserve_corrupt_workspace_identity, read_workspace_identity,
-    registry_claims, reject_colliding_routine_names, validate_existing_registration,
-    validate_or_recover_workspace_identity, validate_shared_root_identity,
-    write_workspace_identity,
+    canonical_workspace_id, conflicting_checkout_identity, identity_conflict_message,
+    preserve_corrupt_workspace_identity, registry_claims, reject_colliding_routine_names,
+    validate_existing_registration, validate_or_recover_workspace_identity,
+    validate_shared_root_identity, write_workspace_identity,
 };
 
 pub use replica::{
@@ -238,8 +238,7 @@ pub fn register_checkout(
                     identity_recovery = validate_or_recover_workspace_identity(orbit_dir, &id)?;
                 }
             } else if !registered_shared_root
-                && let Some(identity) = read_workspace_identity(orbit_dir)?
-                && identity.workspace_id != id
+                && let Some(retained) = conflicting_checkout_identity(orbit_dir, &id)?
             {
                 // A checkout can carry an identity the registry never recorded:
                 // any command that opens a runtime in an uninitialized checkout
@@ -248,17 +247,15 @@ pub fn register_checkout(
                 // durable registration still claims.
                 if !request.force {
                     return Err(OrbitError::WorkspaceError(format!(
-                        "workspace identity '{}' at '{}' conflicts with requested workspace '{}'; rerun with --force to reconcile it",
-                        identity.workspace_id,
-                        orbit_dir.join("config.yaml").display(),
-                        id
+                        "{}; rerun with --force to reconcile it",
+                        identity_conflict_message(&retained, orbit_dir, &id)
                     )));
                 }
-                if registry_claims(&registry, &identity.workspace_id) {
+                if registry_claims(&registry, &retained) {
                     return Err(OrbitError::WorkspaceError(format!(
                         "cannot reconcile workspace '{}': checkout identity '{}' at '{}' is claimed by an existing registration",
                         id,
-                        identity.workspace_id,
+                        retained,
                         orbit_dir.join("config.yaml").display()
                     )));
                 }

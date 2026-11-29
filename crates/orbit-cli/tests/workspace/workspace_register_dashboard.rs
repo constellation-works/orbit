@@ -335,3 +335,50 @@ fn a_credentialed_origin_is_refused_before_the_owner_host_entry_is_written() {
         assert_eq!(arguments(row)["host_entry_added"], false, "{row}");
     }
 }
+
+#[test]
+fn a_retained_other_identity_is_refused_before_the_owner_host_entry_is_written() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    fleet.route("alpha", &alpha, "plain");
+    let root = checkout(&fleet, "retained", Some(REMOTE));
+    // What registry-only removal leaves behind: the checkout's identity file
+    // names a workspace other than the one requested.
+    let orbit_dir = root.join(".orbit");
+    orbit_common::fs::io::create_private_dir_all(&orbit_dir).expect("orbit dir");
+    fs::write(
+        orbit_dir.join("config.yaml"),
+        "schema_version: 1\nworkspace_id: ws_formerly\n",
+    )
+    .expect("retained identity");
+    let dashboard = Dashboard::start(&fleet, true);
+    let body = with(
+        request(&root, &alpha.machine_id, "retained"),
+        "owner_ssh",
+        json!("alpha"),
+    );
+    let before = written(&fleet);
+    assert!(
+        fleet.hosts_bytes().is_none(),
+        "the fleet starts with no host file"
+    );
+
+    // The dry run refuses what the real request would, and neither writes.
+    for dry_run in [true, false] {
+        let (status, answer) = dashboard.send(
+            "POST",
+            "/api/workspaces",
+            Some(with(body.clone(), "dry_run", json!(dry_run))),
+        );
+        assert_eq!(status, 409, "dry_run {dry_run}: {answer}");
+        assert_eq!(answer["code"], "identity_conflict", "{answer}");
+        assert_eq!(written(&fleet), before, "dry_run {dry_run} writes nothing");
+    }
+    assert!(fleet.hosts_bytes().is_none(), "no host entry is written");
+
+    let rows = register_rows(&fleet);
+    assert_eq!(rows.len(), 2, "one row per request: {rows:#?}");
+    for row in &rows {
+        assert_eq!(arguments(row)["host_entry_added"], false, "{row}");
+    }
+}

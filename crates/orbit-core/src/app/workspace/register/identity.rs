@@ -123,6 +123,31 @@ pub(super) fn registry_claims(registry: &WorkspaceRegistry, workspace_id: &str) 
             .any(|checkout| checkout.workspace_id == workspace_id)
 }
 
+/// The workspace id a checkout's retained identity file claims when it differs
+/// from `workspace_id`: a conflict a registration without `--force` refuses.
+/// Read-only, so a dry run and the locked registration decide alike.
+pub(super) fn conflicting_checkout_identity(
+    orbit_dir: &Path,
+    workspace_id: &str,
+) -> Result<Option<String>, OrbitError> {
+    Ok(read_workspace_identity(orbit_dir)?
+        .map(|identity| identity.workspace_id)
+        .filter(|retained| retained != workspace_id))
+}
+
+/// The refusal text for a retained identity `retained` that conflicts with
+/// the requested `workspace_id`.
+pub(super) fn identity_conflict_message(
+    retained: &str,
+    orbit_dir: &Path,
+    workspace_id: &str,
+) -> String {
+    format!(
+        "workspace identity '{retained}' at '{}' conflicts with requested workspace '{workspace_id}'",
+        orbit_dir.join("config.yaml").display(),
+    )
+}
+
 pub(super) fn read_workspace_identity(
     orbit_dir: &Path,
 ) -> Result<Option<StoredWorkspaceIdentity>, OrbitError> {
