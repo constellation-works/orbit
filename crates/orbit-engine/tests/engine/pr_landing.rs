@@ -2484,6 +2484,39 @@ fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_err
             "{route}: the host PATH line is not a failure: {message}"
         );
     }
+    // A guard runner prints its finding, then phase timings and make's error.
+    let command = format!(
+        "test ! -e src/feature.txt || {{ echo '{guard}' >&2; \
+         echo 'ci-guardrails-phase: style wall_seconds=1 exit=2' >&2; \
+         echo 'make: *** [Makefile:9: ci-guards] Error 2' >&2; exit 2; }}"
+    );
+    host.require_commands(&[&command]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert!(
+            message.contains(&format!("no failing test named; the output ends `{guard}`")),
+            "{route}: the finding ends the tail: {message}"
+        );
+        // The error also quotes the command text, so look only at the tail.
+        let ends = message.split("the output ends").nth(1).unwrap_or_default();
+        let ends = ends.split(". Candidate log").next().unwrap_or_default();
+        assert!(
+            !ends.contains("ci-guardrails-phase:") && !ends.contains("make: ***"),
+            "{route}: phase records and make's error are not in the tail: {message}"
+        );
+        assert!(message.contains("Base verdict:"), "{route}: {message}");
+    }
+    // Output made only of phase records keeps a non-empty tail.
+    let command = "test ! -e src/feature.txt || { \
+                   echo 'ci-guardrails-phase: style wall_seconds=1 exit=2' >&2; exit 2; }";
+    host.require_commands(&[command]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert!(
+            message.contains("the output ends `ci-guardrails-phase: style wall_seconds=1 exit=2`"),
+            "{route}: {message}"
+        );
+    }
     let fail_line = "        FAIL [   0.1s] (1/1) orbit-core::runtime suite::broken";
     let command = format!(
         "test ! -e src/feature.txt || {{ echo '{fail_line}'; echo 'trailing line'; exit 100; }}"

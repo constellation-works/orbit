@@ -1,4 +1,5 @@
 mod activity_v2;
+mod baseline_tail;
 mod candidate_carry;
 
 mod ci_evidence;
