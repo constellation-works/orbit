@@ -24,6 +24,10 @@ use super::super::auto_fix::{
     reserve_base_refresh, stopped,
 };
 use super::super::delivery::{PrMergeState, classify_pr_state};
+use super::base_refresh::{
+    RefreshContext, adopt_refreshed_checkout, merge_refreshed_candidate_for_review,
+    validate_refreshed_candidate, verify_refresh_parents,
+};
 use super::conflict::{
     admit_conflict_repair, completion_conflict_error, has_completion_recovery_checkpoint,
     is_blocked_merge_state, re_review_on_conflict, rebase_conflicting_pr_branch,
@@ -378,6 +382,57 @@ impl<H: ?Sized> PollDriver<'_, H> {
                         &evidence,
                     )?;
                     record_landed_repair(host, auto_fix, pr_number, &evidence)?;
+                    let expected_base = evidence["landed_base"].as_str().ok_or_else(|| {
+                        stopped(pr_number, "the base refresh lacks its diagnosed base head")
+                    })?;
+                    let base_branch = evidence["base_branch"]
+                        .as_str()
+                        .unwrap_or(&candidate.base_branch);
+                    let workspace = Path::new(workspace_path);
+                    let env = host.process_env();
+                    let base_ref =
+                        crate::executor::automation::vcs::git::resolve_worktree_start_point(
+                            &env,
+                            workspace,
+                            base_branch,
+                            crate::executor::automation::vcs::git::base_sync_mode_from_input(
+                                input,
+                            )?,
+                        )?;
+                    let observed_base = crate::executor::automation::vcs::git::git_output(
+                        &env,
+                        workspace,
+                        &["rev-parse", "--verify", &format!("{base_ref}^{{commit}}")],
+                    )?;
+                    if observed_base != expected_base {
+                        return Err(stopped(
+                            pr_number,
+                            "the base advanced after the diagnosed green checks; retry on its current head",
+                        ));
+                    }
+                    let refresh = RefreshContext {
+                        workspace_path,
+                        pr_number,
+                        source_branch: &candidate.source_branch,
+                        base_branch,
+                        base_ref: &base_ref,
+                        previous_head: from,
+                        base_head: expected_base,
+                    };
+                    if self.reviewed_head_sha.is_some() {
+                        let Some(rebased) =
+                            merge_refreshed_candidate_for_review(host, &env, input, &refresh)?
+                        else {
+                            return self.dispatch_conflict(status);
+                        };
+                        self.landed_refresh_attempted = true;
+                        return Ok(DispatchFlow::Deliver(Box::new(
+                            Delivery::RebasedForReview {
+                                rebased,
+                                reason: "auto_fix_landed_check_repair",
+                            },
+                        )));
+                    }
                     let number = pr_number
                         .parse::<u64>()
                         .map_err(|_| stopped(pr_number, "invalid pull request number"))?;
@@ -431,35 +486,19 @@ impl<H: ?Sized> PollDriver<'_, H> {
                             return Err(stopped(pr_number, &reason));
                         }
                     };
-                    let env = host.process_env();
                     crate::executor::automation::vcs::checks::verify_refreshed_head_from_base(
                         &env,
-                        Path::new(workspace_path),
+                        workspace,
                         from,
                         &to,
-                        &candidate.base_branch,
+                        base_branch,
                         Some(&candidate.source_branch),
                         Some(number),
                     )
                     .map_err(|why| stopped(pr_number, &why))?;
-                    let parents = crate::executor::automation::vcs::git::git_output(
-                        &env,
-                        Path::new(workspace_path),
-                        &["rev-list", "--parents", "-n", "1", &to],
-                    )
-                    .map_err(|why| stopped(pr_number, &why.to_string()))?;
-                    let expected_base = evidence["landed_base"].as_str().unwrap_or_default();
-                    let mut commits = parents.split_whitespace();
-                    if commits.next() != Some(to.as_str())
-                        || commits.next() != Some(from)
-                        || commits.next() != Some(expected_base)
-                        || commits.next().is_some()
-                    {
-                        return Err(stopped(
-                            pr_number,
-                            "the refreshed head does not merge the diagnosed base",
-                        ));
-                    }
+                    verify_refresh_parents(&env, &refresh, &to)?;
+                    adopt_refreshed_checkout(&env, &refresh, &to)?;
+                    validate_refreshed_candidate(host, &env, input, &refresh)?;
                     record_published_repair(
                         host,
                         auto_fix,
