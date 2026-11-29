@@ -329,24 +329,41 @@ fn adoption_refuses_an_unstaged_git_link_move() {
     assert_eq!(git(&nested, &["rev-parse", "HEAD"]), nested_head);
 }
 
-/// Commits enough long-path files into the retained checkout's own history
-/// that `git ls-files --stage -z` exceeds the candidate status capture limit,
-/// while `HEAD` keeps its published identity (the commit is replaced, as the
-/// Git link fixture does) and the checkout stays clean. The retained edits of
-/// `incident` are discarded; callers restore the ones they need.
+/// Commits enough files into the retained checkout's own history that
+/// `git ls-files --stage -z` exceeds the candidate status capture limit, with
+/// every path kept inside macOS `PATH_MAX`. `HEAD` keeps its published identity
+/// (the commit is replaced, as the Git link fixture does) and the checkout stays
+/// clean. The retained edits of `incident` are discarded; callers restore the
+/// ones they need.
 fn track_a_large_index(checkout: &std::path::Path) {
     // Mirrors the 256 KiB status capture limit the runtime reads under.
     const STATUS_LIMIT: usize = 256 * 1024;
+    // macOS PATH_MAX (sys/syslimits.h) is 1,024 bytes: absolute paths stay under
+    // it, and relative paths under the portable bound, so no edit can reintroduce
+    // ENAMETOOLONG.
+    const MACOS_PATH_MAX: usize = 1024;
+    const PORTABLE_RELATIVE_BOUND: usize = 512;
     git(checkout, &["reset", "-q", "--hard", "HEAD"]);
     git(checkout, &["clean", "-qfd"]);
     let original_head = git(checkout, &["rev-parse", "HEAD"]);
+    // Two 100-byte directory levels give a 216-byte relative path, which makes
+    // each index entry 267 bytes; 1,100 of them list past the status limit.
     let mut bulk = PathBuf::from("bulk");
-    for level in 0..7 {
-        bulk.push(format!("{level}{}", "d".repeat(199)));
+    for level in 0..2 {
+        bulk.push(format!("{level}{}", "d".repeat(99)));
     }
     std::fs::create_dir_all(checkout.join(&bulk)).unwrap();
-    for index in 0..240 {
-        std::fs::write(checkout.join(&bulk).join(format!("file-{index:03}")), "x\n").unwrap();
+    for index in 0..1100 {
+        let relative = bulk.join(format!("file-{index:04}"));
+        assert!(
+            relative.as_os_str().len() < PORTABLE_RELATIVE_BOUND,
+            "{relative:?} exceeds the portable relative path bound"
+        );
+        assert!(
+            checkout.join(&relative).as_os_str().len() < MACOS_PATH_MAX,
+            "{relative:?} exceeds macOS PATH_MAX"
+        );
+        std::fs::write(checkout.join(&relative), "x\n").unwrap();
     }
     git(checkout, &["add", "bulk"]);
     git(checkout, &["commit", "-qm", "track a large index"]);
