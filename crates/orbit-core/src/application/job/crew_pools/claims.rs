@@ -133,7 +133,32 @@ impl OrbitRuntime {
                 let mut view = task.clone();
                 view.crew = None;
                 view.crew_source = Some(source.clone());
-                self.unheld_task_crew_candidates(&view, &pools, host)?
+                let (candidates, draw_source) =
+                    self.unheld_task_crew_candidates(&view, &pools, host)?;
+                // Resolution normally falls through to another pool or the default
+                // when this host excludes every member. A claim redraw must stay
+                // within the recorded pool instead of offering that fallback.
+                let expected = match source {
+                    CrewSource::Pool(tier) => {
+                        pools.get(tier.as_str()).map(|pool| pool.source.clone())
+                    }
+                    CrewSource::Purpose(purpose) => {
+                        orbit_types::workflow::CrewPurpose::parse(purpose)
+                            .map(|purpose| purpose.config_key().to_string())
+                    }
+                    CrewSource::Type { task_type, tier } => {
+                        Some(orbit_config::type_complexity_crews_key(task_type, *tier))
+                    }
+                    _ => None,
+                };
+                if matches!(
+                    source,
+                    CrewSource::Pool(_) | CrewSource::Purpose(_) | CrewSource::Type { .. }
+                ) && expected.as_deref() != Some(draw_source.as_str())
+                {
+                    return Ok(None);
+                }
+                (candidates, draw_source)
             }
             None if self.provider_limit_policy().explicit_crews
                 == ProviderLimitExplicitCrews::Pool =>
