@@ -382,3 +382,100 @@ fn a_retained_other_identity_is_refused_before_the_owner_host_entry_is_written()
         assert_eq!(arguments(row)["host_entry_added"], false, "{row}");
     }
 }
+
+/// Strip the logical owner from the local workspace, as a registry written
+/// before this machine had an identity records it. Loading the registry then
+/// migrates it (validation fills the owner back in).
+fn strip_local_owner(fleet: &Fleet) {
+    let path = fleet.local.home.join(".orbit/workspaces.json");
+    let mut registry: Value =
+        serde_json::from_slice(&fs::read(&path).expect("registry")).expect("registry JSON");
+    for workspace in registry["workspaces"].as_array_mut().expect("workspaces") {
+        workspace
+            .as_object_mut()
+            .expect("workspace")
+            .remove("owner_machine_id");
+    }
+    fs::write(
+        &path,
+        serde_json::to_vec_pretty(&registry).expect("registry bytes"),
+    )
+    .expect("write registry");
+}
+
+#[test]
+fn a_preview_and_a_refusal_leave_a_registry_needing_migration_unwritten() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    fleet.route("alpha", &alpha, "plain");
+    let retained = checkout(&fleet, "retained", Some(REMOTE));
+    let orbit_dir = retained.join(".orbit");
+    orbit_common::fs::io::create_private_dir_all(&orbit_dir).expect("orbit dir");
+    fs::write(
+        orbit_dir.join("config.yaml"),
+        "schema_version: 1\nworkspace_id: ws_formerly\n",
+    )
+    .expect("retained identity");
+    let fresh = checkout(&fleet, "fresh", Some(REMOTE));
+    // Starting the server migrates a registry that needs it, so strip the
+    // owner once the server runs.
+    let dashboard = Dashboard::start(&fleet, true);
+    strip_local_owner(&fleet);
+    let stripped = written(&fleet);
+    assert!(
+        !String::from_utf8_lossy(&stripped.0.clone().expect("registry"))
+            .contains("owner_machine_id\": \"hm_"),
+        "the registry needs owner canonicalization before the requests"
+    );
+
+    // A retained-identity refusal, before and after the dry-run flag.
+    let conflicting = with(
+        request(&retained, &alpha.machine_id, "retained"),
+        "owner_ssh",
+        json!("alpha"),
+    );
+    for dry_run in [true, false] {
+        let (status, answer) = dashboard.send(
+            "POST",
+            "/api/workspaces",
+            Some(with(conflicting.clone(), "dry_run", json!(dry_run))),
+        );
+        assert_eq!(status, 409, "dry_run {dry_run}: {answer}");
+        assert_eq!(answer["code"], "identity_conflict", "{answer}");
+        assert_eq!(
+            written(&fleet),
+            stripped,
+            "refusal {dry_run} writes nothing"
+        );
+    }
+
+    // A valid dry run reports and leaves the bytes as they were.
+    let valid = request(&fresh, &alpha.machine_id, "fresh");
+    let dry = ok(dashboard.send(
+        "POST",
+        "/api/workspaces",
+        Some(with(valid.clone(), "dry_run", json!(true))),
+    ));
+    assert_eq!(dry["outcome"], "would_register", "{dry}");
+    assert_eq!(written(&fleet), stripped, "a dry run writes nothing");
+
+    // The accepted registration persists, and writes its audit row.
+    let (status, registered) = dashboard.send("POST", "/api/workspaces", Some(valid));
+    assert_eq!(status, 201, "{registered}");
+    assert_eq!(registered["outcome"], "registered", "{registered}");
+    let registry: Value =
+        serde_json::from_slice(&written(&fleet).0.expect("registry")).expect("registry JSON");
+    assert!(
+        registry["checkouts"]
+            .as_array()
+            .expect("checkouts")
+            .iter()
+            .any(|checkout| checkout["workspace_id"] == "ws_fresh"
+                && checkout["role"] == "replica"),
+        "{registry}"
+    );
+    let rows = register_rows(&fleet);
+    assert_eq!(rows.len(), 4, "one row per request: {rows:#?}");
+    assert_eq!(rows[3]["workspace_id"], "ws_fresh", "{:#?}", rows[3]);
+    assert_eq!(arguments(&rows[3])["outcome"], "registered");
+}
