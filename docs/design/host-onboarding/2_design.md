@@ -66,7 +66,15 @@ Each row reports the relevant readiness evidence; the drain row also verifies th
 | `providers` | doctor's `provider-auth` rows | no provider account is excluded from the pull drain after a login failure; says nothing before the first drain |
 | `clock` | doctor's `clock-unit` row | the scheduler unit is installed, matches this binary and is armed, so pending settlements retry |
 | `pull` | doctor's `pull-gates`, `pull-protocol` and `pull-settlements` rows | the last pull drain matched the owner's protocol and validation commands and owes no delivery; skipped before the first one |
-| `drain` | the replica workspace's running pull-drain records, worker process identities and stored state; the report retains the public `fleet-drains` check label | informational: whether a pull window is verified live; unknown worker identity warns and exited workers do not count |
+| `drain` | the replica workspace's running pull-drain records, worker process identities and stored state; the report retains the public `fleet-drains` check label | informational: whether a pull window is verified live; unknown liveness or worker identity warns only when no verified live window is found, and exited workers do not count |
+
+The report scans running pull-drain records until it finds a worker whose PID
+is alive and whose saved process-start identity matches. If it can read that
+worker's stored state, it reports `pass`, even when another running record has
+unresolved liveness or identity. If the scan exhausts the records without a
+verified live window, unresolved liveness or identity reports `warn`; if all
+running workers have exited, or there are no running records, the row is
+`skipped`.
 
 Asked of a checkout that is not a replica, the read refuses. A fresh checkout that was never initialized on the host, with no local or task-registry state, fails the write-free open first, with the `workspace_error` that tells the operator to run `orbit workspace init`, so the report never runs. A checkout that was initialized and then deregistered (`orbit workspace remove` removes the registry entry only) keeps its local state, so the open succeeds and the report refuses it with `not_replica_checkout` naming the role `unregistered`; its diagnostic names `orbit workspace init --role replica --name <original-workspace-name> --owner <owner-machine-id>`. Reuse the original name supplied to `--name`; when the checkout was initialized without `--name`, its directory name is the original workspace name. An initialized owner is refused with `not_replica_checkout` naming its role `owner`. The dashboard route `GET /api/workspaces/<id>/replica-readiness` takes a registered workspace ID. Its refusals below come before any workspace opens:
 
