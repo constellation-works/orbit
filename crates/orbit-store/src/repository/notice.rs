@@ -12,7 +12,10 @@ use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::contract::{NoticeEventRow, NoticePosterEventFilter, NoticeRow, NoticeScopeFilter};
+use crate::contract::{
+    NoticeEventRow, NoticePosterEventFilter, NoticeRow, NoticeScan, NoticeScopeFilter,
+    UnreadableNoticeRow,
+};
 use crate::driver::sqlite::codec::stamp;
 use crate::store::{Snapshot, Tx};
 
@@ -190,31 +193,24 @@ impl<Access> NoticeRepository<'_, Access> {
             .map_err(sqlite_store_error)
     }
 
-    /// Notices selected by `scope`, newest update first.
+    /// Notices selected by `scope`, newest update first. A row that fails to
+    /// decode fails the whole read; see [`Self::list_isolating`].
     pub fn list(&self, scope: NoticeScopeFilter<'_>) -> Result<Vec<NoticeRow>, OrbitError> {
-        match scope {
-            NoticeScopeFilter::AllWorkspaces => query_rows(
-                self.conn,
-                &format!("SELECT {NOTICE_COLUMNS} FROM notices ORDER BY updated_at DESC, id"),
-                [],
-            ),
-            NoticeScopeFilter::Workspace(workspace_id) => query_rows(
-                self.conn,
-                &format!(
-                    "SELECT {NOTICE_COLUMNS} FROM notices WHERE workspace_id = ?1 \
-                     ORDER BY updated_at DESC, id"
-                ),
-                params![workspace_id],
-            ),
-            NoticeScopeFilter::WorkspaceAndGlobal(workspace_id) => query_rows(
-                self.conn,
-                &format!(
-                    "SELECT {NOTICE_COLUMNS} FROM notices \
-                     WHERE workspace_id = ?1 OR scope = 'global' \
-                     ORDER BY updated_at DESC, id"
-                ),
-                params![workspace_id],
-            ),
+        let (sql, workspace_id) = list_query(scope);
+        match workspace_id {
+            Some(workspace_id) => query_rows(self.conn, &sql, params![workspace_id]),
+            None => query_rows(self.conn, &sql, []),
+        }
+    }
+
+    /// Like [`Self::list`], but a row whose columns fail to decode (such as a
+    /// malformed timestamp) is reported by id in [`NoticeScan::unreadable`]
+    /// instead of failing the read. Statement and driver errors still fail.
+    pub fn list_isolating(&self, scope: NoticeScopeFilter<'_>) -> Result<NoticeScan, OrbitError> {
+        let (sql, workspace_id) = list_query(scope);
+        match workspace_id {
+            Some(workspace_id) => scan_rows(self.conn, &sql, params![workspace_id]),
+            None => scan_rows(self.conn, &sql, []),
         }
     }
 
@@ -305,6 +301,57 @@ fn query_rows(
         .map_err(sqlite_store_error)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(sqlite_store_error)
+}
+
+fn list_query(scope: NoticeScopeFilter<'_>) -> (String, Option<&str>) {
+    match scope {
+        NoticeScopeFilter::AllWorkspaces => (
+            format!("SELECT {NOTICE_COLUMNS} FROM notices ORDER BY updated_at DESC, id"),
+            None,
+        ),
+        NoticeScopeFilter::Workspace(workspace_id) => (
+            format!(
+                "SELECT {NOTICE_COLUMNS} FROM notices WHERE workspace_id = ?1 \
+                 ORDER BY updated_at DESC, id"
+            ),
+            Some(workspace_id),
+        ),
+        NoticeScopeFilter::WorkspaceAndGlobal(workspace_id) => (
+            format!(
+                "SELECT {NOTICE_COLUMNS} FROM notices \
+                 WHERE workspace_id = ?1 OR scope = 'global' \
+                 ORDER BY updated_at DESC, id"
+            ),
+            Some(workspace_id),
+        ),
+    }
+}
+
+fn scan_rows(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<NoticeScan, OrbitError> {
+    let mut statement = conn.prepare(sql).map_err(sqlite_store_error)?;
+    let decoded = statement
+        .query_map(params, |row| {
+            // The id is a plain text column; keep it so a row that fails
+            // below can still be named.
+            let id: String = row.get(1)?;
+            Ok(hydrate_notice(row).map_err(|error| UnreadableNoticeRow {
+                id,
+                reason: error.to_string(),
+            }))
+        })
+        .map_err(sqlite_store_error)?;
+    let mut scan = NoticeScan::default();
+    for row in decoded {
+        match row.map_err(sqlite_store_error)? {
+            Ok(row) => scan.rows.push(row),
+            Err(unreadable) => scan.unreadable.push(unreadable),
+        }
+    }
+    Ok(scan)
 }
 
 fn query_events(
