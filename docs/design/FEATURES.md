@@ -6,7 +6,7 @@ Where each feature in `docs/design/` stands, from the `stage` and `next` fields 
 entry doc. Stages run idea, designing, building, shipped, with parked for work on hold.
 Live task progress is in Orbit; this board records what the feature lead last set.
 
-### Building (13)
+### Building (12)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -19,7 +19,6 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Model Ranking](./model-ranking/1_overview.md) | R4 has no open task (ORB-23305 rejected): file the freeze and 4-week shadow run | claude |
 | [Operations as Data](./operations-as-data/1_overview.md) | Restore ORB-15934 after 2026-11-12 to refuse unknown fields | claude |
 | [Pilot Notes](./pilot-notes/1_overview.md) | Task-pilot stays owner-side; no claimed note capture [ORB-29590] | claude |
-| [Plugin Pages](./plugin-pages/1_overview.md) | First pages: a Formation page and a Scribe page, each designed in its own repository | claude |
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
@@ -36,7 +35,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Symbol Risk Index](./symbol-risk-index/1_overview.md) | Daniel reviews this overview and 2_design.md; implementation tasks are filed after acceptance | claude |
 | [Task Risk](./task-risk/1_overview.md) | Review estimands and evidence prerequisites before authorizing implementation. | codex |
 
-### Shipped (39)
+### Shipped (40)
 
 | Feature | Next | Lead |
 | --- | --- | --- |
@@ -63,6 +62,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Operator Attention](./operator-attention/1_overview.md) | Show a hold on the dashboard and ask for it in the tag control [ORB-29658] | claude |
 | [Orbit Core](./orbit-core/1_overview.md) | — | codex |
 | [Task Search](./orbit-search/1_overview.md) | — | codex |
+| [Plugin Pages](./plugin-pages/1_overview.md) | — | claude |
 | [Plugins](./plugins/1_overview.md) | — | claude |
 | [Policy & Sandboxing](./policy-sandbox/1_overview.md) | — | claude |
 | [Process Supervision](./process-supervision/1_overview.md) | — | claude |

@@ -4,9 +4,9 @@ owner: claude
 created_date: 2026-11-27
 updated_date: 2026-11-28
 last_validated: 2026-11-28
-status: Accepted
-stage: building
-next: "First pages: a Formation page and a Scribe page, each designed in its own repository"
+status: Implemented
+stage: shipped
+next: "—"
 feature: plugin-pages
 doc_role: overview
 type: design
@@ -36,10 +36,11 @@ route returns, under its own policy ([ORB-29538]).
 ## 1. Motivation
 
 The [plugin standard](../plugins/1_overview.md) gives a plugin one manifest, one sandboxed backend,
-consented grants and audited tool calls. Its dashboard contribution is declarative: panels drawn
-by one generic renderer, and link tiles ([ORB-12738]).
+consented grants and audited tool calls. Before pages, its dashboard contribution was
+declarative: panels drawn by one generic renderer and link tiles ([ORB-12738]). A plugin had
+no dashboard screen for data that did not fit a panel.
 
-A plugin cannot show the operator anything a table does not fit.
+At design time:
 
 | Observed | Cause |
 |---|---|
@@ -88,13 +89,13 @@ it. Phases 1, 2 and 3 are built.
 
 | Concern | Design section | Phase |
 |---|---|---|
-| What a plugin declares, and what validation refuses | [The manifest](./2_design.md#1-the-manifest) | 1 |
-| How the page is served, and what the frame cannot do | [Serving](./2_design.md#2-serving) | 1 |
-| How a page gets data | [The bridge](./2_design.md#3-the-bridge) | 1 |
-| Where the operator finds a page | [Surfaces](./2_design.md#4-surfaces) | 1 |
-| Pages of a host reached through this dashboard | [Other hosts](./2_design.md#5-other-hosts) | 2 |
+| What a plugin declares, and what validation refuses | [The manifest](./2_design.md#1-the-manifest) | 1, done by [ORB-29534] |
+| How the page is served, and what the frame cannot do | [Serving](./2_design.md#2-serving) | 1, done by [ORB-29536] |
+| How a page gets data | [The bridge](./2_design.md#3-the-bridge) | 1, done by [ORB-29536] and [ORB-29537] |
+| Where the operator finds a page | [Surfaces](./2_design.md#4-surfaces) | 1, done by [ORB-29537] |
+| Pages of a host reached through this dashboard | [Other hosts](./2_design.md#5-other-hosts) | 2, done by [ORB-29538] |
 | Why Orbit starts no server for a page | [Why no server per plugin](./2_design.md#6-why-no-server-per-plugin) | — |
-| A page that changes something | [The bridge](./2_design.md#3-the-bridge) | 3 |
+| A page that changes something | [The bridge](./2_design.md#3-the-bridge) | 3, done by [ORB-29539] |
 | The Scribe and Formation pages | [Phasing](./2_design.md#8-phasing) | 4 |
 
 ## 4. Decided at approval
@@ -117,15 +118,15 @@ approved its replacement on 2026-11-27 ([ORB-29573]), recorded as a third decisi
 
 | Phase | Task |
 |---|---|
-| 1. Local read-only pages | [ORB-29532] measures the frame policy in browser engines; [ORB-29573] revised the page contract to one document after it; [ORB-29534] adds the manifest key, validation and the bundle digest; [ORB-29536] serves a page and runs its tool calls; [ORB-29537] adds the sub-tabs, the frame and the relay |
-| 2. Pages on other hosts | [ORB-29538] |
-| 3. Actions | [ORB-29539] |
-| 4. First pages | Designed in the Formation and Scribe repositories |
+| 1. Local read-only pages | Done: [ORB-29532] measured the frame policy; [ORB-29573] revised the contract; [ORB-29534] added the manifest, validation and digest; [ORB-29536] served pages and calls; [ORB-29537] added the frame and relay |
+| 2. Pages on other hosts | Done: [ORB-29538] built forwarding |
+| 3. Actions | Done: [ORB-29539] built confirmed actions |
+| 4. First pages | Outside Orbit scope; designed in the Formation and Scribe repositories |
 
 ## Task References
 
 - [ORB-12738] — added the Plugins tab, the generic panel renderer and link tiles.
-- [ORB-29504] — this design.
+- [ORB-29504] — designed plugin pages, approved by the operator.
 - [ORB-29532] — measures the frame policy in browser engines.
 - [ORB-29534] — adds `spec.web.pages`, validation, the bundle digest and the listings.
 - [ORB-29536] — serves a page under the frame policy and runs its tool calls.
