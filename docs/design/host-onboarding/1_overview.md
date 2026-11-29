@@ -4,22 +4,22 @@ owner: claude
 created_date: 2026-11-29
 updated_date: 2026-11-29
 last_validated: 2026-11-29
-status: Draft
-stage: designing
-next: "Daniel reviews the proposal and its two open decisions [ORB-30319]"
+status: Accepted
+stage: building
+next: "Build step 1, the membership view on Fleet [ORB-30349]"
 feature: host-onboarding
 doc_role: overview
 type: design
-summary: A proposal to show, on the dashboard, which host is owner or replica of each workspace, and to register a host as a replica from there through the existing host forward.
+summary: An approved design, not built, to show on the dashboard which host is owner or replica of each workspace, and to register a host as a replica from there through the existing host forward.
 tags: [host-onboarding, dashboard, host-registry]
 paths: ["crates/orbit-web/**", "crates/orbit-core/src/app/**", "crates/orbit-cli/src/command/workspace/**"]
 related_features: [host-registry, remote-access, distributed-drain, user-interface]
-related_artifacts: [ORB-30319]
+related_artifacts: [ORB-30319, ORB-30349, ORB-30350, ORB-30351, ORB-30352]
 ---
 
 # Host onboarding — Overview
 
-This is a proposal. Nothing here is built. It lets the operator see on the dashboard which registered host is the owner or a replica of each workspace, and make a host a replica from there. The registration runs on the host being onboarded, in that host's own Orbit, reached through the dashboard's existing host forward. No command is sent over SSH, and no credential is created, copied or stored.
+Daniel approved this design on 2026-11-29. Nothing here is built yet. It lets the operator see on the dashboard which registered host is the owner or a replica of each workspace, and make a host a replica from there. The registration runs on the host being onboarded, in that host's own Orbit, reached through the dashboard's existing host forward. No command is sent over SSH, and no credential is created, copied or stored.
 
 ## 1. Motivation
 
@@ -54,5 +54,9 @@ The dashboard already holds most of what a flow needs. The Fleet view lists each
 ## Task References
 
 - [ORB-30319] — Designed host onboarding from the dashboard.
+- [ORB-30349] — Builds step 1, the membership view.
+- [ORB-30350] — Builds step 2, the replica readiness report.
+- [ORB-30351] — Builds step 3, the register action.
+- [ORB-30352] — Builds step 4, the control that starts pulling.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

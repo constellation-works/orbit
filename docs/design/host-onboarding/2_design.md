@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-29
 updated_date: 2026-11-29
 last_validated: 2026-11-29
-status: Draft
+status: Accepted
 feature: host-onboarding
 doc_role: design
 type: design
@@ -17,7 +17,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Design
 
-This is a proposal; nothing in it is built. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+Daniel approved this design on 2026-11-29; nothing in it is built yet. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 
@@ -62,6 +62,8 @@ Each row is produced by a check that exists today. The report adds no check of i
 | `clock` | doctor's `clock-unit` row | the scheduler unit is installed, matches this binary and is armed, so pending settlements retry |
 | `pull` | doctor's `pull-gates`, `pull-protocol` and `pull-settlements` rows | the last pull drain matched the owner's protocol and validation commands and owes no delivery; skipped before the first one |
 | `drain` | the fleet drains read | informational: whether a pull window is live |
+
+Asked of a checkout that is not a replica, the read answers with a typed refusal naming the checkout's role.
 
 Each row carries `state` (`pass`, `warn`, `fail` or `skipped`), the check's own message, and `fix`: the exact command, when one exists. The operator runs fixes that touch credentials or system units ([section 6](#6-credentials-and-what-runs-on-another-host)).
 
@@ -129,10 +131,10 @@ This design makes one narrow exception, inside the register operation only ([dec
 
 Each step lands alone and is useful without the next.
 
-1. **Membership view.** The table, the conflict mark, and the command in `not registered` cells.
-2. **Readiness report.** The operation, the route, `orbit workspace readiness`, and the report in replica cells.
-3. **Register action.** The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form.
-4. **Start pulling.** The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.
+1. **Membership view** [ORB-30349]. The table, the conflict mark, and the command in `not registered` cells.
+2. **Readiness report** [ORB-30350]. The operation, the route, `orbit workspace readiness`, and the report in replica cells.
+3. **Register action** [ORB-30351]. The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form.
+4. **Start pulling** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.
 
 Verification:
 
@@ -157,5 +159,9 @@ Verification:
 ## Task References
 
 - [ORB-30319] — Designed host onboarding from the dashboard.
+- [ORB-30349] — Builds step 1, the membership view.
+- [ORB-30350] — Builds step 2, the replica readiness report.
+- [ORB-30351] — Builds step 3, the register action.
+- [ORB-30352] — Builds step 4, the control that starts pulling.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
