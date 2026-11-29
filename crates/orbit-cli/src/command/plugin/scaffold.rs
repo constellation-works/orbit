@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use clap::Args;
@@ -38,10 +39,13 @@ impl ExecuteCore for PluginScaffoldArgs {
         let source_display = scaffold.source;
         let root_display = scaffold.root;
         let written = scaffold.files;
+        // The next-step commands are meant to be pasted into a shell, so the
+        // source must arrive there as one argument.
+        let source_word = shell_word(&source_display);
         let text = format!(
             "Created the '{namespace}' plugin in {root_display}:\n{}\n\nNext steps:\n  orbit \
-             plugin validate {source_display}\n  orbit plugin add {source_display} --enable\n  \
-             orbit plugin test {source_display}\n  orbit {namespace} status\n\nThe seeded \
+             plugin validate {source_word}\n  orbit plugin add {source_word} --enable\n  \
+             orbit plugin test {source_word}\n  orbit {namespace} status\n\nThe seeded \
              auto-task is disabled; review it before switching it on.",
             written
                 .iter()
@@ -59,5 +63,21 @@ impl ExecuteCore for PluginScaffoldArgs {
             text,
         )
         .into())
+    }
+}
+
+/// Quotes `path` as one POSIX shell word. A path made only of shell-safe
+/// bytes is returned bare; anything else is single-quoted, with each embedded
+/// quote closed, escaped and reopened.
+fn shell_word(path: &str) -> Cow<'_, str> {
+    const SAFE: &[u8] = b"@%+=:,./-_";
+    let bare = !path.is_empty()
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || SAFE.contains(&byte));
+    if bare {
+        Cow::Borrowed(path)
+    } else {
+        Cow::Owned(format!("'{}'", path.replace('\'', r"'\''")))
     }
 }
