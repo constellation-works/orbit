@@ -40,10 +40,9 @@ impl Fixture {
         let repo = root.path().join("repo");
         let bare = root.path().join("origin.git");
         fs::create_dir_all(&home).expect("home");
-        crate::git_repo::init(&repo);
-        fs::write(repo.join("README.md"), "fixture\n").expect("readme");
-        crate::git_repo::run(&repo, &["add", "README.md"]);
-        crate::git_repo::run(&repo, &["commit", "-m", "seed"]);
+        crate::git_repo::SeededRepo::new(&repo)
+            .readme("fixture\n")
+            .build();
         let origin = origin.unwrap_or_else(|| {
             crate::git_repo::run(root.path(), &["init", "--bare", bare.to_str().unwrap()]);
             bare.to_str().unwrap()
