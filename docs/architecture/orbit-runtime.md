@@ -1,6 +1,6 @@
 ---
 type: context
-summary: Architecture map for orbit-runtime: what it owns, main modules, dependencies and entry points.
+summary: "Architecture map for orbit-runtime: what it owns, main modules, dependencies and entry points."
 last_validated: 2026-11-26
 tags: [architecture, orbit-runtime]
 ---
