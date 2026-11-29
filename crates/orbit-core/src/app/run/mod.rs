@@ -147,7 +147,8 @@ pub(crate) use pr_repair::{
     admit_pr_infrastructure, live_out_of_run_auto_fixes, repair_out_of_run_pull_requests,
 };
 pub(crate) use pr_repair::{handed_back_hold, held_refusal};
-pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 pub use read::RunRead;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use record::watchdog_diagnostic_step;
@@ -206,7 +207,8 @@ pub(crate) use record::{
     run_outcome_reason, run_owner_liveness, running_run_has_verified_owner,
     running_run_owner_is_stale, stat_value, validate_step_recovery_mutation,
 };
-pub use resume::submit_resume_run;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use resume::submit_resume_run;
 pub(crate) use resume::{PublishedResume, ResumePlan, task_ids_from_input};
 pub use resume::{ResumeSubmissionProfile, ResumeSubmissionReceipt};
 pub(crate) use resume::{
@@ -271,8 +273,15 @@ pub use pipeline::{
     WorkerReapPhase, install_worker_reap_hook, pipeline_worker_observer_completed,
     pipeline_workers_spawned,
 };
+// Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 #[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use resume::submit_resume_run;
 
 /// A run operation whose result has type `T`.
 pub struct Command<'a, T> {
