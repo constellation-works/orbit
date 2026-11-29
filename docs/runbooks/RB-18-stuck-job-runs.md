@@ -1850,10 +1850,16 @@ proceeds, with a `known_red_validation` history event naming those tests. Do not
 resume or replay that run, and do not unblock the task. No `[BLOCKED]` PR was
 opened. The task is in `backlog` under a `baseline_red_hold` history event, and
 its candidate is kept. `orbit run readiness --json` reports the task with
-`reason: "baseline_red_hold"`. Its `detail` names the red base commit and
-the failures reproduced there. Matching identity-less validation failures can
-show a diagnostic SHA-256 fingerprint as the failure identity. Legacy holds
-without failure identities instead show the bounded tail of command output.
+`reason: "baseline_red_hold"`. Its `detail` names the red base commit and,
+when the hold records any, the failures reproduced there. Matching
+identity-less validation failures can show a diagnostic SHA-256 fingerprint as
+the failure identity. A hold that recorded output but no failure identity
+instead shows up to five trailing output lines, as `no failing test named; the
+output ends ...`. A hold with no recorded failure details has neither
+identities nor output lines. That is a hold written before failure records
+existed, or one whose base run printed no retained output. Its `detail` adds
+no failure clause for the held base, so it names no failing test; reproduce the
+held command at the base commit to see what fails there.
 
 The hold also carries the candidate to `refs/orbit/candidates/<task>/<run>` on
 `origin`, so a claim on any host can resume it. The hold comment is one line
@@ -1864,10 +1870,12 @@ when it was refused. A refused push leaves the candidate on the host that ran
 it, and a claim elsewhere implements fresh.
 
 Fix the base instead: land a repair of the failing command on the integration
-branch. The owner's clock tick has already filed one `baseline-red-repair`
-task for it, naming the failing tests, the first red base and every task the
+branch. For a hold that records failures, the owner's clock tick has already
+filed one `baseline-red-repair` task for it, naming the failing tests (or, for
+an output-only hold, its output tail), the first red base and every task the
 same failures hold; find it with `orbit task list --tag baseline-red-repair`
-and work that task rather than filing another. After the ref advances, the owner's clock tick dispatches one
+and work that task rather than filing another. A hold with no recorded failure
+details files none. After the ref advances, the owner's clock tick dispatches one
 `baseline_hold_refresh_pipeline` run, which runs the held command on the new
 tip and records a `baseline_red_hold_verdict` history event; the hold lifts
 only when that check passes. The tick itself never runs the command, so a
