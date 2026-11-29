@@ -4622,7 +4622,7 @@ fn open_moved_base_ci(row: &std::path::Path) {
 fn auto_fix_holds_an_inherited_failure_until_the_base_proves_it() {
     auto_fix_table(
         "auto_fix::auto_fix_holds_an_inherited_failure_until_the_base_proves_it",
-        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_stays_red pending_tip_new_red pending_tip_new_signature pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
+        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_stays_red pending_tip_new_red pending_tip_passing_sibling pending_tip_new_signature pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
         |case, row| {
             let _timer = RowTimer::start(case);
             inherited_failure_case(row, case);
@@ -4638,10 +4638,15 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
     let pair = case.starts_with("pending_tip");
     // The tip stays red on both checks; `pending_tip_new_red` first reads only
     // `test` failing on the pull request, then `lint` as well, all on the
-    // same head and base commits.
+    // same head and base commits. `pending_tip_passing_sibling` reads the same
+    // polls, but the tip passes `lint` while its fork point failed it: the
+    // evidence keeps `lint` as a passing job, which proves no failure.
     let stays_red = matches!(
         case,
-        "pending_tip_stays_red" | "pending_tip_new_red" | "pending_tip_new_signature"
+        "pending_tip_stays_red"
+            | "pending_tip_new_red"
+            | "pending_tip_passing_sibling"
+            | "pending_tip_new_signature"
     );
     let failing: &[(&str, &str)] = if pair {
         &[("test", "failure"), ("lint", "failure")]
@@ -4686,7 +4691,12 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
                 );
                 green = Some(tip.clone());
             } else {
-                stage_commit_jobs(&fx, &tip, 3, Some(failing));
+                let tip_jobs: &[(&str, &str)] = if case == "pending_tip_passing_sibling" {
+                    &[("test", "failure"), ("lint", "success")]
+                } else {
+                    failing
+                };
+                stage_commit_jobs(&fx, &tip, 3, Some(tip_jobs));
                 fs::write(fx.forge.join("commit-ci").join(&tip).join("log"), shared).unwrap();
                 if case == "pending_tip_new_signature" {
                     // A rerun on the same commits fails differently, on the
@@ -4709,7 +4719,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
     match (&green, pair) {
         (Some(_), true) => fx.script_checks(&[rollup, rollup, rollup, "success"]),
         (Some(_), false) => fx.script_checks(&[rollup, "success"]),
-        (None, _) if case == "pending_tip_new_red" => {
+        (None, _) if matches!(case, "pending_tip_new_red" | "pending_tip_passing_sibling") => {
             fx.script_checks(&["failure", "failure", "failure", rollup]);
         }
         (None, _) => fx.script_checks(&[rollup]),
@@ -4907,6 +4917,33 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
                         "{case}: {check}"
                     );
                 }
+            }
+        } else if case == "pending_tip_passing_sibling" {
+            // A later poll sees `lint` red on the pull request, but the tip
+            // passes it: the entry carries no signature and proves no red
+            // check. The signed `test` proof is unchanged, so no second
+            // known-red proof is written for it.
+            let proven = base_red
+                .iter()
+                .filter(|record| record.retains_failure_evidence())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                proven
+                    .iter()
+                    .map(|record| record.failing_check_names())
+                    .collect::<Vec<_>>(),
+                [vec!["test"]],
+                "{case}: the unchanged proof is retained once: {base_red:?}"
+            );
+            assert!(
+                polls >= 5,
+                "{case}: the sibling poll was repeated ({polls})"
+            );
+            for check in proven[0].checks.as_ref().unwrap() {
+                assert_ne!(
+                    check["failed_job"]["name"], "lint",
+                    "{case}: a passing sibling is no failed job: {check}"
+                );
             }
         } else if case == "pending_tip_new_signature" {
             // The same failed head, landed base and job names are read again

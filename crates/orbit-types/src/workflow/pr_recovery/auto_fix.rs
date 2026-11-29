@@ -132,9 +132,12 @@ impl PrAutoFixBaseRed {
     }
 
     /// Whether every failure `other` proves is already proven here: each of
-    /// its checks appears by name, normalized signature and decisive base
-    /// commit. A record naming no checks is covered by any record. A re-read
-    /// that sees fewer red checks is covered; one that sees another red check
+    /// its proven-red checks appears by name, normalized signature and
+    /// decisive base commit. An entry carrying a `passing_job` records a
+    /// check the base passed; it proves no failure, so it is neither required
+    /// of the holder nor counted as held. A record proving no failure is
+    /// covered by any record. A re-read that sees fewer red checks, or an
+    /// extra passing-base sibling, is covered; one that sees another red check
     /// is not, so the new proof is retained.
     #[must_use]
     pub fn covers_failures(&self, other: &Self) -> bool {
@@ -145,12 +148,17 @@ impl PrAutoFixBaseRed {
                 check["base_commit"].as_str().map(str::to_owned),
             )
         };
-        let held: Vec<_> = self.checks.iter().flatten().map(proven).collect();
-        other
-            .checks
-            .iter()
-            .flatten()
-            .all(|check| held.contains(&proven(check)))
+        let red = |record: &Self| -> Vec<_> {
+            record
+                .checks
+                .iter()
+                .flatten()
+                .filter(|check| check.get("passing_job").is_none())
+                .map(proven)
+                .collect()
+        };
+        let held = red(self);
+        red(other).iter().all(|check| held.contains(check))
     }
 
     /// Whether `other` records the same hold: the same failed head, landed

@@ -107,6 +107,18 @@ fn a_hold_covers_only_the_failures_it_proved() {
         test.same_hold(&another),
         "the same hold still carries the new proof the ledger must retain"
     );
+    let mut with_sibling = test.clone();
+    with_sibling.checks.as_mut().unwrap().push(json!({
+        "failed_job": {"name": "lint"}, "passing_job": {"name": "lint"},
+        "base_commit": "4d4b9eb", "fork_point_failed": true}));
+    assert!(
+        test.covers_failures(&with_sibling),
+        "a passing-base sibling proves no failure, so it is covered"
+    );
+    assert!(
+        with_sibling.covers_failures(&test),
+        "a passing entry is not a held proof either"
+    );
     let minimal = PrAutoFixBaseRed::for_failed_head("a".repeat(40), "base_red".into());
     assert!(
         test.covers_failures(&minimal),
