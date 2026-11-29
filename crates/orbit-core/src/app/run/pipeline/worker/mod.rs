@@ -6,7 +6,7 @@
 //!   worker, watches its startup, and settles a run whose worker died.
 //! - `exit` — how a worker process's exit is observed and written, and a late
 //!   exit amended into reconciliation's diagnostic. The persisted record's
-//!   format and its readers belong to `job/run` (`worker_exit`).
+//!   format and its readers belong to `app/run/record` (`worker_exit`).
 //!
 //! What takes an [`OrbitRuntime`] here is the *child* process's own work:
 //! executing the run it was handed (`execute`), its startup checks (`start`),

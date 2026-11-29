@@ -243,7 +243,10 @@ fn a_drain_retries_after_its_adoption_checkpoint_hits_a_sqlite_writer() {
     let deferred = admission.expect("a busy deferral checkpoint must leave the loop alive");
     assert_eq!(deferred["pass_deferred"]["code"], "lock_busy", "{deferred}");
     assert_eq!(
-        runtime.show_job_run(&drain).unwrap().state.to_string(),
+        orbit_core::app::run::show_job_run(&runtime, &drain)
+            .unwrap()
+            .state
+            .to_string(),
         "running"
     );
     let next = orbit_core::test_support::EngineHost::new(&runtime)

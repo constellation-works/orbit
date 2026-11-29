@@ -203,7 +203,7 @@ fn muse_model_refusals_in_runs(
 ) -> Result<MuseModelRefusals, OrbitError> {
     let mut refusals = BTreeMap::new();
     let mut successes = BTreeMap::new();
-    for (_, state) in rt.read_run_states(run_ids)? {
+    for (_, state) in rt.stores().jobs().read_run_states(run_ids)? {
         let Some(mut state) = state else { continue };
         let Some(evidence) = state
             .pipeline

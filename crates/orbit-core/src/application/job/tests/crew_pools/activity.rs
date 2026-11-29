@@ -103,8 +103,7 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
     );
     assert_eq!(calls.get(), 0, "a frozen draw never rolls again");
     assert!(
-        runtime
-            .read_run_state(&failed_run_id)
+        crate::app::run::read_run_state(&runtime, &failed_run_id)
             .expect("read originating state")
             .expect("originating state exists")
             .activity_crew_draws
@@ -112,8 +111,7 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
         "ORB-13964: recovery never freezes its draw in the originating run"
     );
 
-    let state = runtime
-        .read_run_state(&run_id)
+    let state = crate::app::run::read_run_state(&runtime, &run_id)
         .expect("read state")
         .expect("state exists");
     let frozen = &state.activity_crew_draws[FINAL_RECOVERY_CREWS_KEY];

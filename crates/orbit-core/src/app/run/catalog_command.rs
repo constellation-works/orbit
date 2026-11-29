@@ -3,9 +3,9 @@
 use super::lineage::add_run_lineage;
 use super::task_labels::{add_tasks, task_titles};
 use super::{Command, Operation};
+use crate::app::run::{JOB_FAILURE_STREAK_WARN, JobFailureStreak, JobRunListParams};
 use crate::app::run::{JobCatalogEntry, JobCatalogFilter};
-use crate::application::job::{JOB_FAILURE_STREAK_WARN, JobFailureStreak, JobRunListParams};
-use crate::application::job::{JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run};
+use crate::app::run::{JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run};
 use crate::{JobRun, OrbitError, OrbitRuntime, PipelineInvokeResult};
 use orbit_common::governance::authorization::{DASHBOARD_AUTO_DRAIN_COMPLETE, DASHBOARD_JOB_RUN};
 use serde_json::Value;
@@ -37,7 +37,7 @@ impl Command<'static, JobCatalog> {
                 )?;
                 let job_ids: Vec<String> =
                     rows.iter().map(|(entry, _)| entry.job_id.clone()).collect();
-                let streaks = runtime.job_failure_streaks(&job_ids)?;
+                let streaks = crate::app::run::job_failure_streaks(runtime, &job_ids)?;
                 Ok(JobCatalog { rows, streaks })
             },
         )
@@ -59,8 +59,7 @@ impl<'a> Command<'a, (u32, Vec<JobFailureStreak>)> {
             .filter(|(entry, _)| entry.supports_no_input_submission())
             .map(|(entry, _)| entry.job_id)
             .collect();
-            let failing = runtime
-                .job_failure_streaks(&job_ids)?
+            let failing = crate::app::run::job_failure_streaks(runtime, &job_ids)?
                 .into_iter()
                 .filter(|streak| streak.count >= threshold as usize)
                 .collect::<Vec<_>>();
@@ -74,12 +73,12 @@ impl<'a> Command<'a, JobRunsPage> {
     pub fn job_page(params: JobRunListParams, running: Option<JobRunListParams>) -> Self {
         Self::new(Operation::command("job", "job-page"), move |core| {
             let rt = core.runtime();
-            let runs = rt.list_job_runs(params.clone())?;
-            let total = rt.count_job_runs_observed(params)?;
+            let runs = crate::app::run::list_job_runs(rt, params.clone())?;
+            let total = crate::app::run::count_job_runs_observed(rt, params)?;
             let items = run_list_rows(rt, &runs, &task_titles(rt, &runs)?);
             let running = running
                 .map(|params| -> Result<_, OrbitError> {
-                    let runs = rt.list_job_runs_observed(params)?;
+                    let runs = crate::app::run::list_job_runs_observed(rt, params)?;
                     Ok(run_list_rows(rt, &runs, &task_titles(rt, &runs)?))
                 })
                 .transpose()?;
@@ -117,11 +116,14 @@ impl<'a> Command<'a, Vec<Result<FleetCandidates, OrbitError>>> {
             Operation::command("job", "fleet-candidates"),
             move |first| {
                 Ok(super::fleet::read(first, others, |rt| {
-                    let runs = rt.list_job_runs_observed(params.clone())?;
-                    let total = rt.count_job_runs_observed(JobRunListParams {
-                        limit: None,
-                        ..params.clone()
-                    })?;
+                    let runs = crate::app::run::list_job_runs_observed(rt, params.clone())?;
+                    let total = crate::app::run::count_job_runs_observed(
+                        rt,
+                        JobRunListParams {
+                            limit: None,
+                            ..params.clone()
+                        },
+                    )?;
                     let titles = task_titles(rt, &runs)?;
                     Ok(FleetCandidates {
                         runs,
@@ -144,7 +146,7 @@ impl<'a> Command<'a, Result<PipelineInvokeResult, OrbitError>> {
     pub fn resume_dashboard(id: &'a str, claim: Option<&'a str>) -> Self {
         Self::new(Operation::command("job", "resume-dashboard"), move |core| {
             let rt = core.runtime();
-            let source = rt.show_job_run(id)?;
+            let source = crate::app::run::show_job_run(rt, id)?;
             if source
                 .input
                 .as_ref()
@@ -198,8 +200,7 @@ fn run_list_rows(
     runs: &[JobRun],
     titles: &BTreeMap<String, String>,
 ) -> Vec<Value> {
-    let states = runtime
-        .read_job_run_list_states(runs)
+    let states = crate::app::run::read_job_run_list_states(runtime, runs)
         .inspect_err(|error| {
             tracing::warn!(%error, "run list omitted pipeline state and dispatch lineage");
         })

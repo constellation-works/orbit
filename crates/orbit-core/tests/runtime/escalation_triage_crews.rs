@@ -132,7 +132,7 @@ pub(super) fn held_pilot_warning(fx: &Fixture, author: Option<&str>) -> String {
                 auto_effort: None,
             },
         );
-        fx.runtime.write_run_state(&run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&fx.runtime, &run.run_id, &state).unwrap();
         audit["pilot_run_id"] = json!(run.run_id);
     }
     // A comment is a pilot receipt only when the task pilot wrote it.
@@ -279,7 +279,7 @@ fn a_capped_automatic_pass_reports_its_tail_as_unexamined() {
             "task_ids": [already_triaging], "tasks": [], "partitions": [],
         }),
     );
-    fx.runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&fx.runtime, &run.run_id, &state).unwrap();
 
     let prepare_automatic = |max_tasks| {
         orbit_core::test_support::EngineHost::new(&fx.runtime)

@@ -65,7 +65,7 @@ fn task_pilot_branch_admission_preserves_source_identity() {
         if let Ok(result) = serde_json::from_slice::<Value>(&output.stdout)
             && let Some(id) = result["run_id"].as_str()
         {
-            let run = runtime.show_job_run(id).unwrap();
+            let run = orbit_core::app::run::show_job_run(&runtime, id).unwrap();
             test_env::wait_until("disposable pilot worker exit", || {
                 run.pid.is_none_or(|pid| {
                     probe_process_liveness(pid, run.pid_start_time.as_deref())
@@ -145,10 +145,10 @@ fn task_pilot_branch_admission_preserves_source_identity() {
         ]);
         assert!(output.status.success(), "{output:?}");
         let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let state = runtime
-            .read_run_state(result["run_id"].as_str().unwrap())
-            .unwrap()
-            .unwrap();
+        let state =
+            orbit_core::app::run::read_run_state(&runtime, result["run_id"].as_str().unwrap())
+                .unwrap()
+                .unwrap();
         let source = &state.pipeline["prepare"]["source"];
         let normalized = branch.strip_prefix("origin/").unwrap_or(&branch);
         assert_eq!(source["source_ref"], format!("origin/{normalized}"));
@@ -175,8 +175,7 @@ fn task_pilot_branch_admission_preserves_source_identity() {
     ]);
     assert!(output.status.success(), "{output:?}");
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let state = runtime
-        .read_run_state(result["run_id"].as_str().unwrap())
+    let state = orbit_core::app::run::read_run_state(&runtime, result["run_id"].as_str().unwrap())
         .unwrap()
         .unwrap();
     assert_eq!(state.pipeline["prepare"]["source"]["base_branch"], "main");
@@ -264,7 +263,7 @@ fn generic_job_run_rejects_string_task_ids_for_task_pilot_before_submission() {
         if let Ok(result) = serde_json::from_slice::<Value>(&output.stdout)
             && let Some(id) = result["run_id"].as_str()
         {
-            let run = runtime.show_job_run(id).unwrap();
+            let run = orbit_core::app::run::show_job_run(&runtime, id).unwrap();
             test_env::wait_until("disposable pilot worker exit", || {
                 run.pid.is_none_or(|pid| {
                     probe_process_liveness(pid, run.pid_start_time.as_deref())
@@ -365,13 +364,12 @@ fn generic_job_run_rejects_string_task_ids_for_task_pilot_before_submission() {
     assert!(explicit.status.success(), "{explicit:?}");
     let explicit_doc: Value = serde_json::from_slice(&explicit.stdout).unwrap();
     let explicit_run_id = explicit_doc["run_id"].as_str().unwrap();
-    let explicit_run = runtime.show_job_run(explicit_run_id).unwrap();
+    let explicit_run = orbit_core::app::run::show_job_run(&runtime, explicit_run_id).unwrap();
     assert_eq!(
         explicit_run.input.as_ref().unwrap()["task_ids"],
         json!([task.id])
     );
-    let explicit_state = runtime
-        .read_run_state(explicit_run_id)
+    let explicit_state = orbit_core::app::run::read_run_state(&runtime, explicit_run_id)
         .unwrap()
         .expect("explicit pilot run state");
     assert_eq!(
@@ -390,9 +388,8 @@ fn generic_job_run_rejects_string_task_ids_for_task_pilot_before_submission() {
     ]);
     assert!(auto_pilot.status.success(), "{auto_pilot:?}");
     let auto_doc: Value = serde_json::from_slice(&auto_pilot.stdout).unwrap();
-    let auto_run = runtime
-        .show_job_run(auto_doc["run_id"].as_str().unwrap())
-        .unwrap();
+    let auto_run =
+        orbit_core::app::run::show_job_run(&runtime, auto_doc["run_id"].as_str().unwrap()).unwrap();
     assert!(auto_run.input.as_ref().unwrap().get("task_ids").is_none());
 
     // Absent task_ids with unrelated generic key=value string inputs on task_pilot_pipeline works.
@@ -411,9 +408,9 @@ fn generic_job_run_rejects_string_task_ids_for_task_pilot_before_submission() {
     ]);
     assert!(generic_pilot.status.success(), "{generic_pilot:?}");
     let generic_pilot_doc: Value = serde_json::from_slice(&generic_pilot.stdout).unwrap();
-    let generic_pilot_run = runtime
-        .show_job_run(generic_pilot_doc["run_id"].as_str().unwrap())
-        .unwrap();
+    let generic_pilot_run =
+        orbit_core::app::run::show_job_run(&runtime, generic_pilot_doc["run_id"].as_str().unwrap())
+            .unwrap();
     assert_eq!(
         generic_pilot_run.input.as_ref().unwrap()["base_branch"],
         json!("main")
@@ -437,9 +434,9 @@ fn generic_job_run_rejects_string_task_ids_for_task_pilot_before_submission() {
     ]);
     assert!(generic_other.status.success(), "{generic_other:?}");
     let generic_other_doc: Value = serde_json::from_slice(&generic_other.stdout).unwrap();
-    let generic_other_run = runtime
-        .show_job_run(generic_other_doc["run_id"].as_str().unwrap())
-        .unwrap();
+    let generic_other_run =
+        orbit_core::app::run::show_job_run(&runtime, generic_other_doc["run_id"].as_str().unwrap())
+            .unwrap();
     assert_eq!(
         generic_other_run.input.as_ref().unwrap()["task_ids"],
         json!("plain-string-value")
@@ -699,7 +696,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         if let Ok(result) = serde_json::from_slice::<Value>(&output.stdout)
             && let Some(id) = result["run_id"].as_str()
         {
-            let run = runtime.show_job_run(id).unwrap();
+            let run = orbit_core::app::run::show_job_run(&runtime, id).unwrap();
             test_env::wait_until("disposable pilot worker exit", || {
                 run.pid.is_none_or(|pid| {
                     probe_process_liveness(pid, run.pid_start_time.as_deref())
@@ -729,8 +726,7 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             );
             let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
             assert_eq!(doc["job_id"], "string_input_probe", "{doc}");
-            let run = runtime
-                .show_job_run(doc["run_id"].as_str().unwrap())
+            let run = orbit_core::app::run::show_job_run(&runtime, doc["run_id"].as_str().unwrap())
                 .unwrap();
             assert_eq!(
                 run.input.as_ref().unwrap()["task_ids"],
@@ -752,9 +748,9 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
     ]);
     assert!(meta_probe_output.status.success(), "{meta_probe_output:?}");
     let meta_probe_doc: Value = serde_json::from_slice(&meta_probe_output.stdout).unwrap();
-    let meta_probe_run = runtime
-        .show_job_run(meta_probe_doc["run_id"].as_str().unwrap())
-        .unwrap();
+    let meta_probe_run =
+        orbit_core::app::run::show_job_run(&runtime, meta_probe_doc["run_id"].as_str().unwrap())
+            .unwrap();
     assert_eq!(
         meta_probe_run.input.as_ref().unwrap()["task_ids"],
         json!("plain-string-value")
@@ -782,12 +778,14 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
         let run_id = doc["run_id"].as_str().unwrap();
-        let run = runtime.show_job_run(run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
         assert_eq!(
             run.input.as_ref().unwrap()["task_ids"],
             json!("plain-string-value")
         );
-        let state = runtime.read_run_state(run_id).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+            .unwrap()
+            .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("automatic"));
         assert_eq!(state.pipeline["prepare"]["task_ids"], json!([]));
     }
@@ -819,13 +817,15 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
         let run_id = doc["run_id"].as_str().unwrap();
-        let run = runtime.show_job_run(run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
         assert_eq!(
             run.input.as_ref().unwrap()["task_ids"],
             json!(task.id),
             "stored outer input must remain a string"
         );
-        let state = runtime.read_run_state(run_id).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+            .unwrap()
+            .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
         assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
     }
@@ -850,13 +850,15 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
         let run_id = doc["run_id"].as_str().unwrap();
-        let run = runtime.show_job_run(run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
         assert_eq!(
             run.input.as_ref().unwrap()["task_ids"],
             json!(quoted_task_id),
             "stored outer input must preserve the caller quotes"
         );
-        let state = runtime.read_run_state(run_id).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+            .unwrap()
+            .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
         assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
     }
@@ -998,12 +1000,14 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             );
             let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
             let run_id = doc["run_id"].as_str().unwrap();
-            let run = runtime.show_job_run(run_id).unwrap();
+            let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
             assert_eq!(
                 run.input.as_ref().unwrap()["task_ids"],
                 json!("plain-string-value")
             );
-            let state = runtime.read_run_state(run_id).unwrap().unwrap();
+            let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+                .unwrap()
+                .unwrap();
             assert!(
                 state.pipeline.get("prepare").is_none(),
                 "{subcommand:?} {target} must record no preparation output: {state:?}"
@@ -1240,7 +1244,9 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
         let run_id = doc["run_id"].as_str().unwrap();
-        let state = runtime.read_run_state(run_id).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+            .unwrap()
+            .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
         assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
     }
@@ -1263,7 +1269,9 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         );
         let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
         let run_id = doc["run_id"].as_str().unwrap();
-        let state = runtime.read_run_state(run_id).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+            .unwrap()
+            .unwrap();
         assert_eq!(state.pipeline["prepare"]["mode"], json!("explicit"));
         assert_eq!(state.pipeline["prepare"]["task_ids"], json!([task.id]));
     }
@@ -1285,13 +1293,15 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
         let run_id = doc["run_id"].as_str().unwrap();
         test_env::wait_until("deferred mixed run settles", || {
             matches!(
-                runtime.show_job_run(run_id).unwrap().state,
+                orbit_core::app::run::show_job_run(&runtime, run_id)
+                    .unwrap()
+                    .state,
                 orbit_types::workflow::JobRunState::Failed
                     | orbit_types::workflow::JobRunState::Success
                     | orbit_types::workflow::JobRunState::Cancelled
             )
         });
-        let run = runtime.show_job_run(run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
         test_env::wait_until("deferred mixed worker exit", || {
             run.pid.is_none_or(|pid| {
                 probe_process_liveness(pid, run.pid_start_time.as_deref())
@@ -1307,7 +1317,9 @@ fn generic_job_run_validates_pilot_input_against_resolved_job_and_step() {
             run.input.as_ref().unwrap()["task_ids"],
             json!("plain-string")
         );
-        let state = runtime.read_run_state(run_id).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+            .unwrap()
+            .unwrap();
         assert!(
             state.pipeline.get("locate").is_some(),
             "{subcommand:?} deferred run must reach runtime execution of locate step: {state:?}"
@@ -1467,7 +1479,7 @@ fn runtime_when_guard_lets_string_task_ids_reach_an_unguarded_probe() {
         if let Ok(result) = serde_json::from_slice::<Value>(&output.stdout)
             && let Some(id) = result["run_id"].as_str()
         {
-            let run = runtime.show_job_run(id).unwrap();
+            let run = orbit_core::app::run::show_job_run(&runtime, id).unwrap();
             test_env::wait_until("disposable pilot worker exit", || {
                 run.pid.is_none_or(|pid| {
                     probe_process_liveness(pid, run.pid_start_time.as_deref())
@@ -1507,7 +1519,7 @@ fn runtime_when_guard_lets_string_task_ids_reach_an_unguarded_probe() {
             );
             let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
             let run_id = doc["run_id"].as_str().unwrap();
-            let run = runtime.show_job_run(run_id).unwrap();
+            let run = orbit_core::app::run::show_job_run(&runtime, run_id).unwrap();
             assert_eq!(
                 run.state,
                 orbit_types::workflow::JobRunState::Success,
@@ -1517,7 +1529,9 @@ fn runtime_when_guard_lets_string_task_ids_reach_an_unguarded_probe() {
                 run.input.as_ref().unwrap()["task_ids"],
                 json!("plain-string-value")
             );
-            let state = runtime.read_run_state(run_id).unwrap().unwrap();
+            let state = orbit_core::app::run::read_run_state(&runtime, run_id)
+                .unwrap()
+                .unwrap();
             assert!(
                 state.pipeline.get("prepare").is_none(),
                 "{subcommand:?} {target} must record no preparation output: {state:?}"

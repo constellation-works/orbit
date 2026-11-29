@@ -196,7 +196,7 @@ fn blocked_run_stopped(runtime: &OrbitRuntime, task: &Task) -> Result<bool, Auto
     if !runtime.task_run_is_local(task) {
         return Ok(true);
     }
-    match runtime.show_job_run_observed(run_id) {
+    match crate::app::run::show_job_run_observed(runtime, run_id) {
         Ok(run) => Ok(run.state == JobRunState::Failed),
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,
@@ -333,10 +333,9 @@ pub(crate) fn job_outcome(
         return Ok(ActionOutcome::Pending);
     };
 
-    let run = runtime.show_job_run(id)?;
+    let run = crate::app::run::show_job_run(runtime, id)?;
     let stopped = run.state.is_terminal()
-        && crate::application::job::run_owner_liveness(&run)
-            == crate::application::job::RunOwnerLiveness::Stopped;
+        && crate::app::run::run_owner_liveness(&run) == crate::app::run::RunOwnerLiveness::Stopped;
 
     // Only a canonical persisted step result can attest job-only examination.
     let input = run.input.as_ref();
@@ -453,7 +452,7 @@ fn evidence_owner(
     if !runtime.task_run_is_local(task) {
         return Ok(None);
     }
-    let run = runtime.show_job_run(&submission.run_id)?;
+    let run = crate::app::run::show_job_run(runtime, &submission.run_id)?;
     // Exact, untrimmed membership. A padded stored id must not match the
     // canonical task: that would flip `assigned` and the `run:<id>` owner.
     // The singular key still counts; the array half is the shared raw reader.
@@ -553,7 +552,7 @@ pub(crate) fn is_task_own_orbit_run(
     if task.job_run_id.as_deref() != Some(run_id) || !runtime.task_run_is_local(task) {
         return Ok(false);
     }
-    let run = match runtime.show_job_run(run_id) {
+    let run = match crate::app::run::show_job_run(runtime, run_id) {
         Ok(run) => run,
         Err(OrbitError::NotFound {
             kind: NotFoundKind::JobRun,

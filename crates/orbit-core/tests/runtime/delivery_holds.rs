@@ -4,8 +4,8 @@
 use std::os::unix::fs::PermissionsExt;
 
 use chrono::{Duration, Utc};
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::ReliabilityWindow;
-use orbit_core::application::job::JobRunListParams;
 use orbit_engine::RunLifecycle;
 use orbit_engine::TaskAutomationUpdate;
 use orbit_types::task::TaskStatus;
@@ -335,12 +335,12 @@ fn completion_outcome(
             },
         )
         .unwrap();
-    fx.runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, input),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &fx.runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, input),
+    )
+    .unwrap();
     if case == "deadline_parked" {
         let hit = fx.repo.join("deadline-hit");
         let _ = orbit_engine::test_support::with_prerequisite_clock(
@@ -399,7 +399,7 @@ fn completion_outcome(
             &run.run_id,
         );
     }
-    let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
+    let stored = orbit_core::app::run::show_job_run(&fx.runtime, &run.run_id).unwrap();
     let expected = if refusal.is_some() {
         JobRunState::Held
     } else {
@@ -451,10 +451,8 @@ fn completion_outcome(
             !calls.contains("rerun"),
             "a deadline hold never dispatches a repair"
         );
-        let runs = fx
-            .runtime
-            .list_job_runs(JobRunListParams::default())
-            .unwrap();
+        let runs =
+            orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default()).unwrap();
         assert_eq!(
             runs.iter()
                 .map(|row| row.run_id.as_str())
@@ -493,21 +491,25 @@ fn completion_outcome(
                 .unwrap();
             assert!(result.success, "{:?}", result.message);
             assert_eq!(
-                fx.runtime.show_job_run(&result.run_id).unwrap().state,
+                orbit_core::app::run::show_job_run(&fx.runtime, &result.run_id)
+                    .unwrap()
+                    .state,
                 JobRunState::Success
             );
             child = json!({"status": "success", "run_id": result.run_id});
         }
     }
     assert!(
-        fx.runtime
-            .list_job_runs(JobRunListParams {
+        orbit_core::app::run::list_job_runs(
+            &fx.runtime,
+            JobRunListParams {
                 state: Some(expected),
                 ..Default::default()
-            })
-            .unwrap()
-            .iter()
-            .any(|row| row.run_id == run.run_id)
+            }
+        )
+        .unwrap()
+        .iter()
+        .any(|row| row.run_id == run.run_id)
     );
     let metrics = fx
         .runtime
@@ -569,7 +571,7 @@ fn completion_outcome(
         );
         std::fs::write(&released, "").unwrap();
         executed.unwrap();
-        let after = fx.runtime.show_job_run(&resumed.run_id).unwrap();
+        let after = orbit_core::app::run::show_job_run(&fx.runtime, &resumed.run_id).unwrap();
         assert_eq!(after.state, JobRunState::Success, "{:?}", after.steps);
         assert_eq!(fx.runtime.get_task(&task).unwrap().status, TaskStatus::Done);
         let calls = std::fs::read_to_string(&calls).unwrap();

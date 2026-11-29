@@ -110,7 +110,7 @@ fn seed_claimed_refusal(runtime: &OrbitRuntime, task: &str, ago: Duration) {
             .unwrap(),
         },
     });
-    runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime, &run.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();
@@ -207,7 +207,7 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
         .runtime
         .run_job_v2_from_yaml(&claimed_job, medium.clone())
         .unwrap();
-    let recorded = fx.runtime.show_job_run(&first.run_id).unwrap();
+    let recorded = orbit_core::app::run::show_job_run(&fx.runtime, &first.run_id).unwrap();
     assert_eq!(recorded.state, JobRunState::Failed);
     assert_eq!(
         recorded.steps.last().unwrap().error_code.as_deref(),
@@ -223,7 +223,9 @@ fn a_follower_routes_a_reclaimed_leaf_around_the_model_its_account_refused() {
             .map(|at| at.machine_id.as_str()),
         Some(FOLLOWER)
     );
-    let state = fx.runtime.read_run_state(&first.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&fx.runtime, &first.run_id)
+        .unwrap()
+        .unwrap();
     let access = &state.pipeline[IMPLEMENT_ONE_STEP_ID][MUSE_MODEL_ACCESS_OUTPUT_KEY];
     assert_eq!(access["model"], WONDER, "{access}");
     assert_eq!(access["refused"], true, "{access}");

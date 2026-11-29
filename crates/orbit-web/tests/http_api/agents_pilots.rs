@@ -149,7 +149,9 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         now,
                     );
                 }
-                let mut state = fixture.runtime.read_run_state(&run_id).unwrap().unwrap();
+                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+                    .unwrap()
+                    .unwrap();
                 state.activity_crew_draws.clear();
                 if let Some(key) = key {
                     state.activity_crew_draws.insert(
@@ -174,7 +176,7 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         },
                     );
                 }
-                fixture.runtime.write_run_state(&run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
                 let task = add_with_status(
                     &fixture,
                     &format!("piloted {index}"),
@@ -290,7 +292,9 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                         })
                         .unwrap();
                 }
-                let mut state = fixture.runtime.read_run_state(&run).unwrap().unwrap();
+                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run)
+                    .unwrap()
+                    .unwrap();
                 for (step, linked) in [
                     ("apply", false),
                     ("apply_repairs", false),
@@ -339,19 +343,21 @@ fn pilots_attribute_assessments_to_recorded_activity() {
                     );
                     land(&fixture, &repo, &task, &["src/overlap.rs"], now);
                 }
-                fixture.runtime.write_run_state(&run, &state).unwrap();
+                orbit_core::app::run::write_run_state(&fixture.runtime, &run, &state).unwrap();
             }
             // Another run may mention the operation as part of a longer field.
             // Only exact structured operation ids can break the overlap tie.
             for run in ["jrun-overlap-0", "jrun-overlap-1"] {
-                let mut state = fixture.runtime.read_run_state(run).unwrap().unwrap();
+                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, run)
+                    .unwrap()
+                    .unwrap();
                 for (_, operation) in overlap_operations.iter().filter(|(owner, _)| owner != run) {
                     state.pipeline["apply"]["tasks"]
                         .as_array_mut()
                         .unwrap()
                         .push(json!({"operation_id": format!("prefix-{operation}-suffix")}));
                 }
-                fixture.runtime.write_run_state(run, &state).unwrap();
+                orbit_core::app::run::write_run_state(&fixture.runtime, run, &state).unwrap();
             }
             let server = fixture.server(false);
             let card = json_ok(server.get(&format!(

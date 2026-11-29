@@ -38,9 +38,16 @@ fn cancel_without_effort(pair: &Pair, leaf: String) -> (String, String) {
         .unwrap()
         .write(|tx| tx.job_run().put(&workspace, &run, None))
         .unwrap();
-    pair.follower
-        .cancel_job_run_with_options_and_policy(&leaf, "operator", "cli", None, false, false)
-        .expect("cancel claimed leaf");
+    orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &pair.follower,
+        &leaf,
+        "operator",
+        "cli",
+        None,
+        false,
+        false,
+    )
+    .expect("cancel claimed leaf");
     let settles = pair.wire.calls("orbit.drain.claim.settle");
     assert_eq!(
         settles.len(),

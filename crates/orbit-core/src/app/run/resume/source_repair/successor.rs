@@ -35,7 +35,7 @@ pub(super) fn repairable_published_source(
                 // the task either: the run it resumed failed again, and the
                 // receipt it inherited keeps final recovery from running twice.
                 || (source.state == JobRunState::Failed
-                    && rt.read_run_state(&source.run_id)?.is_some_and(|state| {
+                    && crate::app::run::read_run_state(rt, &source.run_id)?.is_some_and(|state| {
                         super::inline_publication::resumed_in_place_publication(
                             source, &state, task,
                         )
@@ -63,8 +63,7 @@ pub(super) fn observe_source_successor(
         .job_run_id
         .as_deref()
         .ok_or_else(|| refuse("newer task binding missing"))?;
-    let current = rt
-        .get_job_run_backend(id)?
+    let current = crate::app::run::get_job_run_backend(rt, id)?
         .ok_or_else(|| refuse("newer execution missing"))?;
     let mut members = vec![observe_successor_member(rt, source, task, &current)?];
     for older in successor_chain(rt, source, task, &current)? {
@@ -122,7 +121,7 @@ fn successor_chain(
                     "newer execution makes publication association ambiguous",
                 ));
             }
-            rt.get_job_run_backend(&run.run_id)?
+            crate::app::run::get_job_run_backend(rt, &run.run_id)?
                 .ok_or_else(|| refuse("newer execution missing"))
         })
         .collect()
@@ -167,8 +166,7 @@ pub(super) fn observe_successor_member(
             "newer failed execution has no settled final recovery",
         ));
     }
-    let state = rt
-        .read_run_state(id)?
+    let state = crate::app::run::read_run_state(rt, id)?
         .ok_or_else(|| refuse("newer checkpoints missing"))?;
     // No candidate produced by another attempt may be discarded to select an
     // older head. Even failed/partial publication is an unknown outcome.
@@ -318,13 +316,11 @@ pub(super) fn source_successor_unchanged(
     let Some(expected) = &binding.superseded else {
         return Ok(true);
     };
-    let source = rt
-        .get_job_run_backend(&binding.source_run_id)?
+    let source = crate::app::run::get_job_run_backend(rt, &binding.source_run_id)?
         .ok_or_else(|| refuse("source disappeared"))?;
     let mut task = rt.get_task(&binding.task_id)?;
     task.job_run_id = Some(expected.run_id.clone());
-    let state = rt
-        .read_run_state(&source.run_id)?
+    let state = crate::app::run::read_run_state(rt, &source.run_id)?
         .ok_or_else(|| refuse("source checkpoints disappeared"))?;
     if source.state == JobRunState::Failed && inline_publication::kept_inline_publication(&state) {
         return Ok(observe_inline_repair_lineage(

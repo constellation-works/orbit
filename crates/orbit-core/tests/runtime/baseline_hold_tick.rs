@@ -410,7 +410,9 @@ fn execute(fixture: &Fixture, workers: &WorkerGuard, run_id: &str) {
     workers.release(run_id);
     executed.unwrap();
     assert_eq!(
-        fixture.runtime.show_job_run(run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, run_id)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
 }
@@ -534,9 +536,7 @@ fn a_checked_tip_is_judged_from_its_recorded_result_without_another_run() {
     let run_id = first.dispatched.clone().expect("a refresh run");
     assert_eq!(base_check_runs(&fixture), 0, "the tick ran the command");
     execute(&fixture, &workers, &run_id);
-    let output = fixture
-        .runtime
-        .read_run_state(&run_id)
+    let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
         .unwrap()
         .unwrap()
         .pipeline["refresh"]

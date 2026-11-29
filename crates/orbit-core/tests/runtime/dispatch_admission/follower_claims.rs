@@ -45,7 +45,7 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
     let workspace_id = runtime.workspace_id().unwrap();
     let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
-    let runs_before = runtime.list_job_runs(Default::default()).unwrap();
+    let runs_before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
 
     for _ in 0..2 {
         let explicit = list_backlog_tasks(&runtime, json!({"task_ids": [queued.id]}));
@@ -86,7 +86,7 @@ fn assert_follower_claim_holds_admission_until_released(queued_tags: &[&str]) {
         );
     }
     assert_eq!(
-        runtime.list_job_runs(Default::default()).unwrap(),
+        orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap(),
         runs_before,
         "held admission passes must create no run, including failed runs"
     );
@@ -165,7 +165,7 @@ fn follower_claim_over_unlocked_context_defers_admission_until_settled() {
     let workspace_id = runtime.workspace_id().unwrap();
     let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
     let drain = running_run(&runtime, "workspace_auto_pipeline", json!({}));
-    let runs_before = runtime.list_job_runs(Default::default()).unwrap();
+    let runs_before = orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap();
 
     for _ in 0..2 {
         let discovery = list_backlog_tasks(&runtime, json!({}));
@@ -201,7 +201,7 @@ fn follower_claim_over_unlocked_context_defers_admission_until_settled() {
         );
     }
     assert_eq!(
-        runtime.list_job_runs(Default::default()).unwrap(),
+        orbit_core::app::run::list_job_runs(&runtime, Default::default()).unwrap(),
         runs_before,
         "a task the work-start guard refuses must create no run"
     );

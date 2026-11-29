@@ -385,7 +385,7 @@ pub(super) fn doctor_check_stale_locks(runtime: &OrbitRuntime) -> WorkspaceDocto
 /// files. The runtime classifier deliberately ignores fresh/live/ambiguous
 /// reservations and reports only owner/task states that prove inactivity.
 pub(super) fn doctor_check_task_reservations(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
-    let stale = match runtime.list_stale_task_reservations() {
+    let stale = match crate::app::run::list_stale_task_reservations(runtime) {
         Ok(stale) => stale,
         Err(error) => {
             return actionable_check(

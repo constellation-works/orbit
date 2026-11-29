@@ -2,7 +2,7 @@
 //! class. External prerequisites hold the task for an operator while retaining
 //! release evidence; transient failures still release within a per-task budget.
 
-use orbit_core::application::job::JobRunCancelOutcome;
+use orbit_core::app::run::JobRunCancelOutcome;
 use orbit_engine::Dispatch;
 use orbit_engine::HostEnvironment;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,15 +30,13 @@ const UNAUTHORIZED: &str =
 /// Record `outputs` as the steps `leaf` completed, the way its pipeline
 /// state holds them when it stops.
 fn leaf_completed(pair: &Pair, leaf: &str, outputs: Value) {
-    let mut state = pair
-        .follower
-        .read_run_state(leaf)
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, leaf)
         .unwrap()
         .expect("the leaf's pipeline state");
     for (step, output) in outputs.as_object().expect("step outputs") {
         state.pipeline[step] = output.clone();
     }
-    pair.follower.write_run_state(leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, leaf, &state).unwrap();
 }
 
 /// What a claimed PR leaf's steps leave once its candidate is committed and
@@ -154,10 +152,16 @@ fn held_entry<'a>(pull: &'a Value, list: &str, task: &str) -> Option<&'a Value> 
 
 /// Cancel `leaf` as an operator does with `orbit run cancel`.
 fn cancel_leaf(pair: &Pair, leaf: &str, reason: &str, block: bool) {
-    let cancel = pair
-        .follower
-        .cancel_job_run_with_options_and_policy(leaf, "operator", "cli", Some(reason), false, block)
-        .expect("cancel the leaf");
+    let cancel = orbit_core::app::run::cancel_job_run_with_options_and_policy(
+        &pair.follower,
+        leaf,
+        "operator",
+        "cli",
+        Some(reason),
+        false,
+        block,
+    )
+    .expect("cancel the leaf");
     assert_eq!(cancel.outcome, JobRunCancelOutcome::Cancelled, "{cancel:?}");
 }
 
@@ -1622,13 +1626,11 @@ fn a_persisted_forge_hold_outranks_the_hold_in_a_held_message() {
         ..persisted.clone()
     }
     .text("step `push` held: the forge refused the push");
-    let mut state = pair
-        .follower
-        .read_run_state(&leaf)
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
         .unwrap()
         .expect("the leaf's pipeline state");
     state.pull_drain.forge_hold = Some(persisted);
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     end_leaf_at(
         &pair,
         &leaf,
@@ -2715,7 +2717,7 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
         "expected typed StaleBranch delivery refusal: {err:?}"
     );
     assert_eq!(pair.run_state(&leaf_stale), JobRunState::Held);
-    let run = pair.follower.show_job_run(&leaf_stale).unwrap();
+    let run = orbit_core::app::run::show_job_run(&pair.follower, &leaf_stale).unwrap();
     let step = run.steps.last().expect("diagnostic step");
     assert_eq!(
         step.error_code.as_deref(),
@@ -2833,7 +2835,9 @@ fn a_stale_branch_setup_refusal_holds_and_settles_outside_failure_accounting() {
     orbit_core::app::run::execute_pipeline_run_worker(&bound_valid, &leaf_valid)
         .expect("matching branch proceeds through worker setup");
     assert_eq!(pair.run_state(&leaf_valid), JobRunState::Success);
-    let valid_state = pair.follower.read_run_state(&leaf_valid).unwrap().unwrap();
+    let valid_state = orbit_core::app::run::read_run_state(&pair.follower, &leaf_valid)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         valid_state.pipeline["worktree"]["base_sha"], base_v2,
         "{valid_state:?}"

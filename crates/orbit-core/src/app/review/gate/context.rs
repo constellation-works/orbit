@@ -338,8 +338,7 @@ fn lineage_root(runtime: &OrbitRuntime, run_id: &str) -> Result<String, OrbitErr
         let adopted = crate::app::run::read_owner_publication_binding(runtime, &root, false)?;
         let source = adopted
             .map(|binding| binding.source_run_id)
-            .or(runtime
-                .get_job_run_backend(&root)?
+            .or(crate::app::run::get_job_run_backend(runtime, &root)?
                 .and_then(|run| run.retry_source_run_id))
             .filter(|source| !source.trim().is_empty() && *source != root);
         match source {

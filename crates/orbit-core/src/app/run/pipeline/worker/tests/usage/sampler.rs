@@ -10,9 +10,9 @@ use orbit_store::Store;
 use orbit_store::contract::HostResourceMinute;
 use tempfile::TempDir;
 
+use crate::app::run::WorkerScopeCgroup;
 use crate::app::run::pipeline::worker::class_capture::DeliveryResourceClass;
 use crate::app::run::pipeline::worker::usage::sampler::RunResourceSampler;
-use crate::application::job::run::worker_scope::WorkerScopeCgroup;
 
 const GB: u64 = 1_000_000_000;
 const CPUS: u64 = 4;

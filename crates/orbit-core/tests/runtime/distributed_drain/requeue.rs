@@ -68,7 +68,7 @@ fn requeue_ignores_a_colliding_owner_run_for_a_settled_follower() {
                         }),
                     });
             }
-            owner.write_run_state(&leaf, &state).unwrap();
+            orbit_core::app::run::write_run_state(owner, &leaf, &state).unwrap();
         }
         let requeued = requeue(owner, &task_id).unwrap_or_else(|error| panic!(
             "ORB-16822: {publication} owner run must never stand in for a settled follower leaf: {error}"

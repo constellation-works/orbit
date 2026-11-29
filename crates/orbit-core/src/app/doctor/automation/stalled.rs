@@ -6,11 +6,11 @@ use crate::app::doctor::*;
 
 /// `running`/`pending` job runs with no live worker process — dead recorded
 /// owner, or a queued run no worker ever claimed (read-only view of the
-/// reconcile signal; see `job/run/reconcile.rs`) [ORB-10070].
+/// reconcile signal; see `app/run/record/reconcile.rs`) [ORB-10070].
 pub(in crate::app::doctor) fn doctor_check_job_runs(
     runtime: &OrbitRuntime,
 ) -> WorkspaceDoctorResult {
-    let running = match runtime.list_orphaned_running_job_runs() {
+    let running = match crate::app::run::list_orphaned_running_job_runs(runtime) {
         Ok(orphans) => orphans,
         Err(error) => {
             return check(
@@ -20,7 +20,7 @@ pub(in crate::app::doctor) fn doctor_check_job_runs(
             );
         }
     };
-    let pending = match runtime.list_orphaned_pending_job_runs() {
+    let pending = match crate::app::run::list_orphaned_pending_job_runs(runtime) {
         Ok(orphans) => orphans,
         Err(error) => {
             return check(

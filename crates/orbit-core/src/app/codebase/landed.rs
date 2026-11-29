@@ -7,7 +7,7 @@ use orbit_types::workflow::LandingObservationStatus;
 use orbit_types::workflow::handoff::LandingCompletedNote;
 
 use crate::OrbitRuntime;
-use crate::application::job::CodebaseDeliveryScan;
+use crate::app::run::CodebaseDeliveryScan;
 use crate::application::task::{
     EXTERNAL_MERGE_SETTLED_EVENT, pull_request_delivery, settled_merge_commit,
 };
@@ -70,9 +70,8 @@ impl Scanner {
     /// delivery run observed as merged. Only a window-scoped related scan
     /// asks, so nothing it returns is stored with the task.
     pub(super) fn observe(&mut self, runtime: &OrbitRuntime, id: &str) -> Option<Landed> {
-        let delivery = runtime
-            .observe_codebase_task_delivery(id, &self.delivery)
-            .ok()?;
+        let delivery =
+            crate::app::run::observe_codebase_task_delivery(runtime, id, &self.delivery).ok()?;
         if delivery.landing.status != LandingObservationStatus::Merged {
             return None;
         }

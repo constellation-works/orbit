@@ -19,7 +19,7 @@ impl Host<'_> {
             return Ok(MemberOutcome::Pending);
         };
 
-        let run = self.runtime.show_job_run(id)?;
+        let run = crate::app::run::show_job_run(self.runtime, id)?;
         let expected =
             serde_json::to_value(attempt).map_err(|e| AutomationError::Evidence(e.to_string()))?;
 
@@ -34,8 +34,8 @@ impl Host<'_> {
         }
 
         let stopped = run.state.is_terminal()
-            && crate::application::job::run_owner_liveness(&run)
-                == crate::application::job::RunOwnerLiveness::Stopped;
+            && crate::app::run::run_owner_liveness(&run)
+                == crate::app::run::RunOwnerLiveness::Stopped;
 
         // The triager records each decision itself; its durable marker, not
         // the agent's final message, settles the member.
@@ -73,7 +73,7 @@ impl Host<'_> {
         // Only the exact canonical deterministic apply steps can provide this
         // record. Agent prose and unrelated output keys are never searched.
         let steps = PilotSteps::of(self.runtime, &run, self.trigger.kind)?;
-        let state = self.runtime.read_run_state(id)?;
+        let state = crate::app::run::read_run_state(self.runtime, id)?;
         let checkpoint = |step: Option<PilotStep>| checkpoint(state.as_ref(), step);
         let Some(initial) = checkpoint(steps.apply).filter(|output| is_apply_output(output)) else {
             if !stopped {

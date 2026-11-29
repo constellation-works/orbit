@@ -196,7 +196,9 @@ impl Workspace {
         self.task_with_crew(title, &[], &["file:README.md"], TaskComplexity::Low, crew)
     }
     fn run_state(&self, run_id: &str) -> PipelineState {
-        self.runtime.read_run_state(run_id).unwrap().unwrap()
+        orbit_core::app::run::read_run_state(&self.runtime, run_id)
+            .unwrap()
+            .unwrap()
     }
     fn drain_report(&self, drain: &str) -> orbit_types::workflow::DrainApprovalReport {
         self.run_state(drain).pull_drain.drain_approvals.unwrap()
@@ -325,7 +327,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(step_id, output);
         }
-        self.runtime.write_run_state(&run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
     }
     /// The same delivery job, pinned as a present file that does not parse.
     fn pin_malformed_delivery(&self, task: &Task) {
@@ -427,7 +429,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some(output.clone()), None);
             state.record_pipeline_output(step_id, output);
         }
-        self.runtime.write_run_state(&run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
     }
     fn task_with_crew(
         &self,
@@ -556,7 +558,7 @@ impl Workspace {
             .insert_job_run(job, 1, Utc::now(), Some(input), None)
             .unwrap();
         let state = PipelineState::new(run.run_id.clone(), run.job_id, json!({}));
-        self.runtime.write_run_state(&run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &run.run_id, &state).unwrap();
         jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
             .unwrap();
         run.run_id
@@ -572,7 +574,7 @@ impl Workspace {
             false,
             Utc::now(),
         ));
-        self.runtime.write_run_state(drain, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, drain, &state).unwrap();
         pilot
     }
     fn select(&self, drain: &str) -> Value {
@@ -626,12 +628,12 @@ impl Workspace {
     fn set_trigger(&self, run_id: &str, trigger: JobRunTrigger) {
         let mut state = self.run_state(run_id);
         state.trigger = Some(trigger);
-        self.runtime.write_run_state(run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
     }
     fn checkpoint_prepare(&self, run_id: &str, prepared: &Value) {
         let mut state = self.run_state(run_id);
         state.record_step(0, JobRunState::Success, Some(prepared.clone()), None);
-        self.runtime.write_run_state(run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
     }
     fn prepare_named(&self, run_id: &str, task_ids: &[String]) -> Value {
         let input = json!({
@@ -1407,17 +1409,14 @@ fn an_unreadable_culprit_delivery_holds_a_relation_only_finding() {
     let never_delivered = ws.readme_task("never delivered");
     assert!(
         matches!(
-            ws.runtime.observe_task_delivery(&never_delivered.id, None),
+            orbit_core::app::run::observe_task_delivery(&ws.runtime, &never_delivered.id, None),
             Err(OrbitError::TaskDeliveryUnavailable(_))
         ),
         "a task with no recorded delivery stays unavailable"
     );
     let unreadable_target = ws.readme_task("unreadable delivery");
     ws.pin_malformed_delivery(&unreadable_target);
-    match ws
-        .runtime
-        .observe_task_delivery(&unreadable_target.id, None)
-    {
+    match orbit_core::app::run::observe_task_delivery(&ws.runtime, &unreadable_target.id, None) {
         Err(OrbitError::TaskDeliveryUnavailable(_)) => {
             panic!("an unreadable delivery definition must not look like no delivery");
         }
@@ -1431,10 +1430,9 @@ fn an_unreadable_culprit_delivery_holds_a_relation_only_finding() {
     }
     let readable_target = ws.readme_task("readable delivery");
     ws.record_landed_delivery(&readable_target, &culprit);
-    let observed = ws
-        .runtime
-        .observe_task_delivery(&readable_target.id, None)
-        .expect("a readable delivery is observed");
+    let observed =
+        orbit_core::app::run::observe_task_delivery(&ws.runtime, &readable_target.id, None)
+            .expect("a readable delivery is observed");
     assert_eq!(
         observed.landing.landed_commit.as_deref(),
         Some(culprit.as_str()),
@@ -1486,9 +1484,7 @@ fn a_local_fast_forward_culprit_stays_excluded_until_a_later_repair() {
     let drain = ws.drain();
     let known = ws.readme_task("known local landing");
     ws.record_local_fast_forward(&known, Some(&culprit), &culprit, true);
-    let observed = ws
-        .runtime
-        .observe_task_delivery(&known.id, None)
+    let observed = orbit_core::app::run::observe_task_delivery(&ws.runtime, &known.id, None)
         .expect("a local fast-forward with a landed commit is observed");
     assert_eq!(
         observed.landing.method,
@@ -1502,9 +1498,7 @@ fn a_local_fast_forward_culprit_stays_excluded_until_a_later_repair() {
     );
     let unnamed = ws.readme_task("landed without a commit");
     ws.record_local_fast_forward(&unnamed, None, &culprit, true);
-    let observed = ws
-        .runtime
-        .observe_task_delivery(&unnamed.id, None)
+    let observed = orbit_core::app::run::observe_task_delivery(&ws.runtime, &unnamed.id, None)
         .expect("an older local checkpoint is still a merged landing");
     assert_eq!(
         observed.landing.method,
@@ -1517,10 +1511,8 @@ fn a_local_fast_forward_culprit_stays_excluded_until_a_later_repair() {
     );
     let unchanged = ws.readme_task("already included in base");
     ws.record_local_fast_forward(&unchanged, None, &fix, false);
-    let observed = ws
-        .runtime
-        .observe_task_delivery(&unchanged.id, None)
-        .unwrap();
+    let observed =
+        orbit_core::app::run::observe_task_delivery(&ws.runtime, &unchanged.id, None).unwrap();
     assert_eq!(
         observed.landing.status,
         LandingObservationStatus::NotRequested
@@ -1529,7 +1521,7 @@ fn a_local_fast_forward_culprit_stays_excluded_until_a_later_repair() {
     let never_delivered = ws.readme_task("never delivered");
     assert!(
         matches!(
-            ws.runtime.observe_task_delivery(&never_delivered.id, None),
+            orbit_core::app::run::observe_task_delivery(&ws.runtime, &never_delivered.id, None),
             Err(OrbitError::TaskDeliveryUnavailable(_))
         ),
         "a task with no recorded delivery stays unavailable"
@@ -1587,9 +1579,7 @@ fn a_local_fast_forward_with_a_malformed_landed_commit_holds_a_relation_only_fin
     let drain = ws.drain();
     let malformed = ws.readme_task("malformed landed commit");
     ws.record_local_fast_forward(&malformed, Some("abc"), &culprit, true);
-    let observed = ws
-        .runtime
-        .observe_task_delivery(&malformed.id, None)
+    let observed = orbit_core::app::run::observe_task_delivery(&ws.runtime, &malformed.id, None)
         .expect("a malformed landing checkpoint is still observed");
     assert_eq!(
         observed.landing.status,

@@ -880,11 +880,13 @@ fn a_merged_delivery_whose_landing_push_was_when_skipped_settles() {
         yaml + "    - id: landing_push\n      target: 'activity:git_push'\n      when: '{{ false }}'\n",
     )
     .unwrap();
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.record_step(8, JobRunState::Success, Some(Value::Null), None);
     state.record_step_skipped(8, true);
     state.pipeline["landing_push"] = Value::Null;
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.state = state;
     let head = f.head.clone();
     let (_, merge) = squash_merged_at(&mut f, &checkout, &head);

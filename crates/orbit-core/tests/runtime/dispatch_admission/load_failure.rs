@@ -39,12 +39,12 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
             None,
         )
         .unwrap();
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id.clone(), json!({})),
+    )
+    .unwrap();
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     let now = Utc::now();
@@ -80,7 +80,9 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
     if !at_load {
         record_started_step(runtime, &run.run_id, "commit");
     }
-    let mut state = runtime.read_run_state(drain).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(runtime, drain)
+        .unwrap()
+        .unwrap();
     state.record_child_dispatch(ChildDispatch::submitted(
         run.run_id.clone(),
         "task_auto_pipeline".into(),
@@ -89,7 +91,7 @@ fn failed_leaf(runtime: &OrbitRuntime, drain: &str, task_id: &str, at_load: bool
         false,
         now,
     ));
-    runtime.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime, drain, &state).unwrap();
     run.run_id.to_string()
 }
 

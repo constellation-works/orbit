@@ -54,7 +54,11 @@ pub(crate) fn install_resource_class_admission(
         return;
     };
     let inherited = parent_run_id
-        .and_then(|run_id| rt.get_job_run_backend(run_id).ok().flatten())
+        .and_then(|run_id| {
+            crate::app::run::get_job_run_backend(rt, run_id)
+                .ok()
+                .flatten()
+        })
         .and_then(|parent| parent.input)
         .and_then(|parent| resource_class_in(&parent, &task_id));
     let carried = retried
@@ -132,8 +136,7 @@ pub(crate) fn delivery_resource_class(
         .get("resume_candidate")
         .is_some_and(|candidate| !candidate.is_null())
         || input.get(CLAIM_REPAIR_KEY).is_some();
-    let checkpointed = rt
-        .read_run_state(&run.run_id)
+    let checkpointed = crate::app::run::read_run_state(rt, &run.run_id)
         .ok()
         .flatten()
         .is_some_and(|state| {

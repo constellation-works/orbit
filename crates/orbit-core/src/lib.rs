@@ -134,10 +134,10 @@ pub mod test_support {
     pub use crate::app::run::install_substitute_pipeline_worker;
     #[cfg(unix)]
     pub use crate::app::run::with_pipeline_worker_log_open_hook;
+    pub use crate::app::run::with_run_root_cause_write_hook;
     /// Stop a worker's startup observer around reaping and exit recording.
     pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
     pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
-    pub use crate::application::job::with_run_root_cause_write_hook;
     pub use crate::application::task::candidate_checkpoint::install_candidate_selection_checkpoint;
     pub use crate::application::task::{
         with_decision_answer_checkpoint, with_decision_dkim_resolver,
@@ -302,11 +302,11 @@ pub(crate) use app::run::{
     AutoDrainRequest, CatalogReferenceLayer, PipelineInvokeResult, PipelineWaitEntry,
     PipelineWaitStatus, ShipModeResolutionProfile, ShipRunRequest,
 };
-pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
-pub(crate) use application::contracts::DrainEntryPoint;
-pub(crate) use application::job::{
+pub(crate) use app::run::{
     DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
 };
+pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
+pub(crate) use application::contracts::DrainEntryPoint;
 pub(crate) use application::workflow::{
     CompletionPolicy, ShipMode, find_workflow, resolved_ship_mode,
 };

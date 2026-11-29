@@ -484,7 +484,7 @@ impl OrbitRuntime {
             return Ok(FailureEchoes::default());
         }
         let mut echoes = FailureEchoes::default();
-        for (run_id, state) in self.read_run_states(&failed_ids)? {
+        for (run_id, state) in crate::app::run::read_run_states(self, &failed_ids)? {
             let Some(cause) = state.and_then(|state| state.root_cause) else {
                 continue;
             };

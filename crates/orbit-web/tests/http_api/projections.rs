@@ -198,7 +198,7 @@ projections_test!(
                         .insert(0, json!({"proceed": true, "recovery": {"task_id": id}}));
                 }
             }
-            rt.write_run_state(&run_id, &state).unwrap();
+            orbit_core::app::run::write_run_state(rt, &run_id, &state).unwrap();
             let expected =
                 json!([{"run_id": run_id, "crew": if index == 0 {"triager"} else {"recoverer"}}]);
             assert_visible(&expected);
@@ -209,7 +209,7 @@ projections_test!(
                         step_id: "implement_bundle".into(),
                         rationale: "Repair handed back".into(),
                     });
-                rt.write_run_state(&run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(rt, &run_id, &state).unwrap();
                 assert_visible(&Value::Null);
             }
             run.state = JobRunState::Success;
@@ -248,7 +248,7 @@ projections_test!(
         run.input = Some(json!({"task_id": id, "task_ids": [id]}));
         fixture.save_run(&run);
         let state = PipelineState::new(run_id.into(), job.into(), run.input.clone().unwrap());
-        rt.write_run_state(run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(rt, run_id, &state).unwrap();
         let workspace = rt.workspace_id().unwrap();
         rt.sqlite_store()
             .unwrap()
@@ -306,7 +306,7 @@ projections_test!(
         run.input = Some(json!({}));
         fixture.save_run(&run);
         let state = PipelineState::new(unread_run.into(), job.into(), json!({}));
-        fixture.runtime.write_run_state(unread_run, &state).unwrap();
+        orbit_core::app::run::write_run_state(&fixture.runtime, unread_run, &state).unwrap();
         let workspace = fixture.runtime.workspace_id().unwrap();
         fixture
             .runtime
@@ -1660,7 +1660,7 @@ projections_test!(
             drain.input.clone().unwrap(),
         );
         let rt = &fixture.runtime;
-        rt.write_run_state(&drain.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(rt, &drain.run_id, &state).unwrap();
         let readiness =
             orbit_core::unit::workspace_auto::workspace_auto_readiness(rt, &[], None, 500, &[])
                 .unwrap();

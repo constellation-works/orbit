@@ -307,6 +307,8 @@ fn frozen_activity_draw(
 ) -> Result<Option<ActivityCrewDraw>, OrbitError> {
     let run_id = activity_draw_run_id(input, key)?;
     Ok(rt
+        .stores()
+        .jobs()
         .read_run_state(run_id)?
         .and_then(|mut state| state.activity_crew_draws.remove(key)))
 }

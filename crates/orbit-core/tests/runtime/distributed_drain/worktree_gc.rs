@@ -294,7 +294,9 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
 
             let delivered = runtime.run_job_v2_from_yaml(&job, input.clone()).unwrap();
             assert!(delivered.success, "{delivered:?}");
-            let state = runtime.read_run_state(&delivered.run_id).unwrap().unwrap();
+            let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+                .unwrap()
+                .unwrap();
             let cleanup = &state.pipeline["worktree_cleanup"];
             assert_eq!(
                 gc_report(cleanup, &delivered.run_id, &worktree)["action"],
@@ -352,7 +354,9 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                     .unwrap();
                 let delivered = runtime.run_job_v2_from_yaml(&job, input.clone()).unwrap();
                 assert!(delivered.success, "{delivered:?}");
-                let state = runtime.read_run_state(&delivered.run_id).unwrap().unwrap();
+                let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+                    .unwrap()
+                    .unwrap();
                 let report = gc_report(
                     &state.pipeline["worktree_cleanup"],
                     &delivered.run_id,
@@ -376,7 +380,9 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             }
             let delivered = runtime.run_job_v2_from_yaml(&job, input).unwrap();
             assert!(delivered.success, "{delivered:?}");
-            let state = runtime.read_run_state(&delivered.run_id).unwrap().unwrap();
+            let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 gc_report(
                     &state.pipeline["worktree_cleanup"],
@@ -558,9 +564,15 @@ fn a_released_claim_keeps_its_backlogged_worktree_and_unhanded_commit() {
     let head = git(&worktree, &["rev-parse", "HEAD"]);
     assert!(git(&worktree, &["status", "--porcelain"]).is_empty());
 
-    pair.follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", Some("host maintenance"), true)
-        .expect("forced cancel");
+    orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        Some("host maintenance"),
+        true,
+    )
+    .expect("forced cancel");
     assert!(worker.stopped());
     assert_eq!(pair.run_state(&leaf), JobRunState::Cancelled);
     assert_eq!(pair.owner_status(&task), "backlog");

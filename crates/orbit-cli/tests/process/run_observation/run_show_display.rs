@@ -967,8 +967,7 @@ fn run_show_reports_the_failed_step_before_a_later_skip() {
         false,
         now,
     ));
-    runtime
-        .write_run_state(PARENT, &parent_state)
+    orbit_core::app::run::write_run_state(&runtime, PARENT, &parent_state)
         .expect("seed parent state");
     seed_audit_steps(&fixture, PARENT, &["dispatch_children", "pipeline_guard"]);
     seed_provider_process(
@@ -1255,7 +1254,7 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
             false,
             now,
         ));
-        runtime.write_run_state(leaf, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, leaf, &state).unwrap();
     }
     const DRAIN: &str = "jrun-show-drain";
     insert(DRAIN, "workspace_auto_pipeline", "success", None);
@@ -1274,7 +1273,7 @@ fn run_show_failed_leaf_uses_root_cause_and_current_task_status() {
             now,
         ));
     }
-    runtime.write_run_state(DRAIN, &drain).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, DRAIN, &drain).unwrap();
 
     let output = fixture
         .orbit()
@@ -1464,7 +1463,7 @@ fn run_show_prints_a_settled_leaf_terminal_status() {
             .unwrap();
         dispatch(&mut state, id, job, "invoke_detached", now);
     }
-    runtime.write_run_state(DRAIN, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, DRAIN, &state).unwrap();
 
     let before = fixture.show_text(DRAIN);
     let failed_before = dispatch_line(&before, FAILED_LEAF);
@@ -1538,7 +1537,7 @@ fn run_show_settles_a_leaf_that_finished_after_the_drain_ended() {
             .unwrap();
         dispatch(&mut state, id, job, "invoke_detached", now);
     }
-    runtime.write_run_state(DRAIN, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, DRAIN, &state).unwrap();
     // The drain ends with its leaves still live, so no admission pass ever
     // sees them finish. Then the leaf and the pilot end.
     fixture.set_run_state(DRAIN, "success");

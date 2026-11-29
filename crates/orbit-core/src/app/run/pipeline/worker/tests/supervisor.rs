@@ -25,7 +25,7 @@ use orbit_types::workspace::WorkspacePaths;
 use super::super::super::wait::{sleep_until_worker_exit, worker_exits_seen};
 use super::super::command::WorkerCommandConfig;
 use super::super::supervisor::{PipelineRunHost, PipelineWorkerSupervisor};
-use crate::application::job::run::audit_record::SupervisedRuns;
+use crate::app::run::SupervisedRuns;
 use crate::runtime::event_bus::EventLog;
 
 struct ReadFaultStore {

@@ -4,7 +4,7 @@
 //! listed runs' child dispatches and their retry sources'.
 
 use crate::JobRun;
-use crate::application::job::JobRunListStates;
+use crate::app::run::JobRunListStates;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 

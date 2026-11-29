@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use super::super::drains::{ActiveDrain, DRAIN_JOB_NAME, LEAF_JOB_NAME};
 use crate::OrbitRuntime;
-use crate::application::job::drain_deadline;
+use crate::app::run::drain_deadline;
 
 /// The status drain's progress: the most recent finished drain when no local
 /// drain is live, the status drain's pipeline state, its window deadline and

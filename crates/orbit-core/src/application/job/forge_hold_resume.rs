@@ -26,8 +26,8 @@ use orbit_types::workflow::{
 
 use crate::OrbitRuntime;
 use crate::app::run::task_ids_from_input;
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::application::contracts::EngineHostPort;
-use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
 use crate::runtime::run::task_coupling::resumed_task_run_id;
 
 /// How long after a lineage's first hold the clock keeps resuming it.
@@ -60,7 +60,7 @@ impl OrbitRuntime {
             ..JobRunQuery::default()
         })?;
         for run in held {
-            let Some(state) = self.read_run_state(&run.run_id)? else {
+            let Some(state) = crate::app::run::read_run_state(self, &run.run_id)? else {
                 continue;
             };
             if state.pull_drain.forge_hold_expired_at.is_some() {

@@ -2,7 +2,7 @@
 
 use crate::{
     OrbitRuntime,
-    application::job::{RunOwnerLiveness, run_owner_liveness},
+    app::run::{RunOwnerLiveness, run_owner_liveness},
 };
 use chrono::{DateTime, Utc};
 use orbit_automation::{
@@ -132,7 +132,7 @@ impl IncidentSession {
         }
 
         for (run_id, expected) in &snapshot.runs {
-            let Some(run) = runtime.get_job_run_backend(run_id)? else {
+            let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
                 return Ok(false);
             };
             let liveness = run_owner_liveness(&run);
@@ -144,7 +144,7 @@ impl IncidentSession {
                 return Ok(false);
             }
 
-            let state = runtime.read_run_state(run_id)?;
+            let state = crate::app::run::read_run_state(runtime, run_id)?;
             if child_dispatch_token(state.as_ref()) != expected.child_dispatches {
                 return Ok(false);
             }
@@ -271,8 +271,7 @@ fn root(runtime: &OrbitRuntime, run: &JobRun) -> Result<String, AutomationError>
         let Some(parent) = &current.retry_source_run_id else {
             return Ok(current.run_id);
         };
-        current = runtime
-            .get_job_run_backend(parent)?
+        current = crate::app::run::get_job_run_backend(runtime, parent)?
             .ok_or_else(|| AutomationError::Deferred(DeferredReason::IncidentLineageMissing))?;
     }
 
@@ -304,7 +303,7 @@ fn diagnose(
         .as_deref()
         .ok_or_else(|| AutomationError::Deferred(DeferredReason::HumanBlock))?;
 
-    let mut run = runtime.show_job_run(run_id)?;
+    let mut run = crate::app::run::show_job_run(runtime, run_id)?;
     let coupled = failure_coupled(runtime, task, run_id)?;
     let cancelled = run.state == JobRunState::Cancelled;
     let failed = matches!(run.state, JobRunState::Failed | JobRunState::Timeout);
@@ -327,7 +326,7 @@ fn diagnose(
         let liveness = run_owner_liveness(&run);
         path_settled &= run.state.is_terminal() && liveness == RunOwnerLiveness::Stopped;
 
-        let state = runtime.read_run_state(&run.run_id)?;
+        let state = crate::app::run::read_run_state(runtime, &run.run_id)?;
         session.note_run(&run, liveness, &state);
         path_settled &= state
             .as_ref()
@@ -361,7 +360,7 @@ fn diagnose(
             break;
         };
 
-        run = runtime.show_job_run(&child.child_run_id)?;
+        run = crate::app::run::show_job_run(runtime, &child.child_run_id)?;
         episode = root(runtime, &run)?;
     }
 
@@ -373,8 +372,7 @@ fn diagnose(
 
     // Collect the whole retry tree under the episode root: an incident is only
     // settled once every run in it has stopped.
-    let root_run = runtime
-        .get_job_run_backend(&episode)?
+    let root_run = crate::app::run::get_job_run_backend(runtime, &episode)?
         .ok_or_else(|| AutomationError::Deferred(DeferredReason::IncidentLineageMissing))?;
 
     let mut related = vec![root_run];
@@ -405,13 +403,13 @@ fn diagnose(
             continue;
         }
         let liveness = run_owner_liveness(related_run);
-        let state = runtime.read_run_state(&related_run.run_id)?;
+        let state = crate::app::run::read_run_state(runtime, &related_run.run_id)?;
         session.note_run(related_run, liveness, &state);
         settled &= related_run.state.is_terminal() && liveness == RunOwnerLiveness::Stopped;
     }
 
     let cause_liveness = run_owner_liveness(&run);
-    let state = runtime.read_run_state(&run.run_id)?;
+    let state = crate::app::run::read_run_state(runtime, &run.run_id)?;
     session.note_run(&run, cause_liveness, &state);
     settled &= cause_liveness == RunOwnerLiveness::Stopped;
     let descendants_settled = state

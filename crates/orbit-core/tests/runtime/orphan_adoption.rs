@@ -461,7 +461,9 @@ fn base_chase_holds_resume_on_the_next_authorized_drain_pass() {
     let adopted = fx.pass(&drain, "done", true);
     assert_eq!(adopted["adopted"].as_array().unwrap().len(), 1, "{adopted}");
     let resumed = fx.retries(&run).pop().unwrap();
-    let state = fx.runtime.read_run_state(&resumed.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&fx.runtime, &resumed.run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(state.next_step_index, 2, "resume starts at completion");
     assert_eq!(state.pipeline["pr_open"]["head"], head);
     assert_eq!(

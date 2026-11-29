@@ -196,7 +196,7 @@ fn held_commit_explains_tip_with(
     for listed in runs {
         // The filtered list omits steps; `footprint_held` judges them, so
         // reload the full run exactly as `predecessor()` does.
-        let Some(run) = rt.get_job_run_backend(&listed.run_id)? else {
+        let Some(run) = crate::app::run::get_job_run_backend(rt, &listed.run_id)? else {
             continue;
         };
         if !super::published_owner::footprint_held(&run) {
@@ -207,7 +207,7 @@ fn held_commit_explains_tip_with(
         {
             continue;
         }
-        let Ok(Some(state)) = rt.read_run_state(&run.run_id) else {
+        let Ok(Some(state)) = crate::app::run::read_run_state(rt, &run.run_id) else {
             continue;
         };
         if state

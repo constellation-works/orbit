@@ -240,7 +240,7 @@ fn live_drain_resource_throttle(rt: &OrbitRuntime) -> Option<ResourceThrottle> {
         .flatten()
         .filter(|run| run.state == JobRunState::Running)
         .filter_map(|run| {
-            rt.read_run_state(&run.run_id)
+            crate::app::run::read_run_state(rt, &run.run_id)
                 .ok()
                 .flatten()?
                 .pull_drain

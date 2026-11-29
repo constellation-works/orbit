@@ -335,7 +335,7 @@ fn note_probe_recoveries(
     if ids.is_empty() {
         return Ok(());
     }
-    let states = match rt.read_run_states(&ids) {
+    let states = match crate::app::run::read_run_states(rt, &ids) {
         Ok(states) => states,
         Err(error) => {
             tracing::warn!("could not read pull-drain auth recoveries: {error}");

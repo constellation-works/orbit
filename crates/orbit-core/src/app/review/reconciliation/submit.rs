@@ -379,8 +379,7 @@ fn live_run(
     else {
         return Ok(None);
     };
-    Ok(runtime
-        .get_job_run_backend(run_id)?
+    Ok(crate::app::run::get_job_run_backend(runtime, run_id)?
         .filter(|run| !run.state.is_terminal())
         .map(|_| run_id.to_string()))
 }
@@ -797,9 +796,9 @@ fn summary(
         .current_attempt()
         .and_then(|attempt| attempt.run_id.clone());
     let run_state = match &run_id {
-        Some(run_id) => runtime
-            .get_job_run_backend(run_id)?
-            .map(|run| run.state.to_string()),
+        Some(run_id) => {
+            crate::app::run::get_job_run_backend(runtime, run_id)?.map(|run| run.state.to_string())
+        }
         None => None,
     };
     Ok(json!({
@@ -831,7 +830,8 @@ fn audit(
     event: &str,
     run_id: Option<&str>,
 ) -> Result<(), OrbitError> {
-    runtime.record_pipeline_audit(
+    crate::app::run::record_pipeline_audit(
+        runtime,
         RECONCILIATION_AUDIT,
         run_id,
         Some(&operator.actor),

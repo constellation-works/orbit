@@ -14,9 +14,7 @@ fn incident() -> (Fixture, JobRun) {
     let red = super::handoff_requeue::requeue(&f, false).unwrap_err();
     assert!(red.to_string().contains("required checks failed"), "{red}");
     f.state.completion_deadlines.insert("17".into(), 1);
-    f.runtime
-        .write_run_state(&f.source.run_id, &f.state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
@@ -47,7 +45,8 @@ fn incident() -> (Fixture, JobRun) {
         expired.to_string().contains("deadline expired"),
         "{expired}"
     );
-    let mut stopped = f.runtime.show_job_run_observed(&retry.run_id).unwrap();
+    let mut stopped =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &retry.run_id).unwrap();
     stopped.state = JobRunState::Held;
     stopped.pid = None;
     stopped.finished_at = Some(Utc::now());
@@ -74,7 +73,9 @@ fn incident() -> (Fixture, JobRun) {
         refused.to_string().contains("unique requeue binding"),
         "{refused}"
     );
-    let mut state = f.runtime.read_run_state(&empty.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &empty.run_id)
+        .unwrap()
+        .unwrap();
     state.record_step(
         6,
         JobRunState::Failed,
@@ -86,7 +87,7 @@ fn incident() -> (Fixture, JobRun) {
         "resume_candidate".into(),
         json!({"phase":"failure_handoff","decision":"no_candidate"}),
     );
-    f.runtime.write_run_state(&empty.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &empty.run_id, &state).unwrap();
     empty.state = JobRunState::Failed;
     empty.pid = None;
     empty.finished_at = Some(Utc::now());
@@ -106,9 +107,7 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
         .record_step(6, JobRunState::Success, Some(Value::Null), None);
     f.state
         .record_pipeline_output("resume_candidate", Value::Null);
-    f.runtime
-        .write_run_state(&f.source.run_id, &f.state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &f.state).unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .apply_task_automation_update(
             &f.task,
@@ -141,8 +140,10 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
         .as_str()
         .unwrap_or_else(|| panic!("{pass}"));
     f.wait(id);
-    let mut retry = f.runtime.show_job_run_observed(id).unwrap();
-    let mut state = f.runtime.read_run_state(id).unwrap().unwrap();
+    let mut retry = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap();
     assert!(state.completion_deadlines.is_empty());
     assert_eq!(
         retry.input.as_ref().unwrap()["out_of_run_auto_fix"]["drain_run_id"],
@@ -170,18 +171,21 @@ pub(super) fn supported_incident() -> (Fixture, JobRun, JobRun) {
     retry.pid = None;
     retry.finished_at = Some(Utc::now());
     save_run(&f, &retry);
-    f.runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
     super::inline_completion_retry::audit_started(&f, &retry, "complete_pr");
     let inherited =
         orbit_core::app::run::submit_resume_run(&f.runtime, id, Some("operator"), None).unwrap();
     f.wait(&inherited.run_id);
-    let mut held = f.runtime.show_job_run_observed(&inherited.run_id).unwrap();
+    let mut held =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &inherited.run_id).unwrap();
     held.state = JobRunState::Held;
     held.pid = None;
     held.finished_at = Some(Utc::now());
     save_run(&f, &held);
     super::inline_completion_retry::audit_started(&f, &held, "complete_pr");
-    let inherited_state = f.runtime.read_run_state(&held.run_id).unwrap().unwrap();
+    let inherited_state = orbit_core::app::run::read_run_state(&f.runtime, &held.run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         inherited_state.failure_activity_checkpoint,
         state.failure_activity_checkpoint
@@ -199,11 +203,13 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         .replace("before_landing = false", "before_landing = true");
     std::fs::write(config, policy).unwrap();
     reload(&mut f);
-    let original = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
-    let retry_before = f.runtime.read_run_state(&retry.run_id).unwrap().unwrap();
-    let inherited_before = f
-        .runtime
-        .read_run_state(&inherited.run_id)
+    let original = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
+    let retry_before = orbit_core::app::run::read_run_state(&f.runtime, &retry.run_id)
+        .unwrap()
+        .unwrap();
+    let inherited_before = orbit_core::app::run::read_run_state(&f.runtime, &inherited.run_id)
         .unwrap()
         .unwrap();
     let inspection = f
@@ -224,7 +230,7 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         .unwrap();
     let id = result["run_id"].as_str().unwrap();
     f.wait(id);
-    let run = f.runtime.show_job_run_observed(id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
     let admitted = run.input.as_ref().unwrap();
     assert_eq!(admitted["completion"], "review");
     assert_eq!(admitted["auto_fix"], false);
@@ -235,7 +241,9 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         admitted["review"]["required_validation_commands"],
         json!(["true"])
     );
-    let fresh = f.runtime.read_run_state(id).unwrap().unwrap();
+    let fresh = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap();
     assert!(fresh.step_states.is_empty());
     assert!(fresh.completion_deadlines.is_empty());
     let audit = [&retry, &inherited]
@@ -283,8 +291,11 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
     }
     let repaired = super::generations::publish_and_cancel(&f, id, 1);
     assert_ne!(repaired, f.head);
-    let resumed =
-        f.runtime.read_run_state(id).unwrap().unwrap().pipeline["resume_candidate"].clone();
+    let resumed = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap()
+        .pipeline["resume_candidate"]
+        .clone();
     assert_eq!(resumed["implement"], true);
     assert_eq!(resumed["reused_branch"], f.branch);
     assert_eq!(resumed["reused_head_sha"], f.head);
@@ -314,16 +325,19 @@ fn expired_inline_publication_gets_fresh_same_pr_repair() {
         id
     );
     assert_eq!(
-        f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap(),
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap(),
         original
     );
     assert_eq!(
-        f.runtime.read_run_state(&retry.run_id).unwrap().unwrap(),
+        orbit_core::app::run::read_run_state(&f.runtime, &retry.run_id)
+            .unwrap()
+            .unwrap(),
         retry_before
     );
     assert_eq!(
-        f.runtime
-            .read_run_state(&inherited.run_id)
+        orbit_core::app::run::read_run_state(&f.runtime, &inherited.run_id)
             .unwrap()
             .unwrap(),
         inherited_before
@@ -359,7 +373,7 @@ pub(super) fn refused_without_effects(f: &Fixture, input: Value, case: &str) -> 
     let snapshot = || {
         json!({"task":f.runtime.get_task(&f.task).unwrap(),
         "history":f.runtime.get_task_history(&f.task).unwrap(),
-        "source":f.runtime.read_run_state(&f.source.run_id).unwrap(),
+        "source":orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
         "refs":git(&f.repo, &["ls-remote", "origin"])})
     };
     let before = snapshot();
@@ -380,7 +394,9 @@ pub(super) fn refused_without_effects(f: &Fixture, input: Value, case: &str) -> 
 fn inline_publication_refuses_changed_proof_scope_and_lineage() {
     let (f, retry) = incident();
     let request = rework(&f);
-    let original = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let original = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     for field in [
         "phase",
         "decision",
@@ -395,14 +411,10 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
         let mut changed = original.clone();
         changed.failure_activity_checkpoint.as_mut().unwrap().output[field] =
             json!("contradictory");
-        f.runtime
-            .write_run_state(&f.source.run_id, &changed)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
         refused_without_effects(&f, f.request("inspect"), field);
         refused_without_effects(&f, request.clone(), field);
-        f.runtime
-            .write_run_state(&f.source.run_id, &original)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &original).unwrap();
     }
     for case in [
         "missing receipt",
@@ -431,13 +443,9 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
             }
             _ => unreachable!(),
         }
-        f.runtime
-            .write_run_state(&f.source.run_id, &changed)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &changed).unwrap();
         refused_without_effects(&f, f.request("inspect"), case);
-        f.runtime
-            .write_run_state(&f.source.run_id, &original)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &original).unwrap();
     }
     let answer: Value = serde_json::from_slice(&std::fs::read(&f.answer).unwrap()).unwrap();
     for (field, value) in [
@@ -481,10 +489,11 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
         .unwrap();
     f.inspect();
 
-    let current = f
-        .runtime
-        .show_job_run_observed(task.job_run_id.as_deref().unwrap())
-        .unwrap();
+    let current = orbit_core::app::run::show_job_run_observed(
+        &f.runtime,
+        task.job_run_id.as_deref().unwrap(),
+    )
+    .unwrap();
     for member in [&f.source, &retry, &current] {
         for case in ["active", "claimed", "unfinished"] {
             let mut changed = member.clone();
@@ -521,7 +530,9 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
         refused_without_effects(&f, f.request("inspect"), "foreign lineage member");
         set_origin(&origin.machine_id);
     }
-    let retry_state = f.runtime.read_run_state(&retry.run_id).unwrap().unwrap();
+    let retry_state = orbit_core::app::run::read_run_state(&f.runtime, &retry.run_id)
+        .unwrap()
+        .unwrap();
     for case in [
         "changed deadline",
         "different prefix",
@@ -546,20 +557,18 @@ fn inline_publication_refuses_changed_proof_scope_and_lineage() {
             }
             _ => unreachable!(),
         }
-        f.runtime.write_run_state(&retry.run_id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &retry.run_id, &changed).unwrap();
         refused_without_effects(&f, f.request("inspect"), case);
-        f.runtime
-            .write_run_state(&retry.run_id, &retry_state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &retry.run_id, &retry_state).unwrap();
     }
-    let mut changed = f.runtime.read_run_state(&current.run_id).unwrap().unwrap();
+    let mut changed = orbit_core::app::run::read_run_state(&f.runtime, &current.run_id)
+        .unwrap()
+        .unwrap();
     let empty = changed.clone();
     changed.record_pipeline_output("pr_open", json!({"pr_number":"18"}));
-    f.runtime
-        .write_run_state(&current.run_id, &changed)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &current.run_id, &changed).unwrap();
     refused_without_effects(&f, f.request("inspect"), "ambiguous newer publication");
-    f.runtime.write_run_state(&current.run_id, &empty).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &current.run_id, &empty).unwrap();
     let retained = PathBuf::from(
         original.pipeline["worktree"]["workspace_path"]
             .as_str()

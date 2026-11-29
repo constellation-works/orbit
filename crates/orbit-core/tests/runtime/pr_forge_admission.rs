@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 
 use orbit_common::OrbitError;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::job::JobRunListParams;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -177,7 +177,7 @@ fn a_pr_workspace_without_a_forge_remote_refuses_untagged_work_before_any_run() 
         matches!(admitted, OrbitError::NotFound { .. }),
         "a tagged task passes admission and reaches the job load: {admitted:?}"
     );
-    let runs = runtime.list_job_runs(JobRunListParams::default()).unwrap();
+    let runs = orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default()).unwrap();
     assert!(runs.is_empty(), "no run may exist: {runs:#?}");
     let worktrees = git(&fixture.repo, &["worktree", "list", "--porcelain"]);
     assert_eq!(
@@ -291,8 +291,7 @@ fn multi_task_pr_is_refused_before_gate_reservation() {
         assert!(task.job_run_id.is_none());
     }
     assert!(
-        runtime
-            .list_job_runs(JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default())
             .unwrap()
             .is_empty()
     );
@@ -383,8 +382,10 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
     jobs.write_run_state(&parent.run_id, &checkpoint).unwrap();
     let saved_checkpoint =
         serde_json::to_value(jobs.read_run_state(&parent.run_id).unwrap()).unwrap();
-    let saved_runs =
-        serde_json::to_value(runtime.list_job_runs(JobRunListParams::default()).unwrap()).unwrap();
+    let saved_runs = serde_json::to_value(
+        orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default()).unwrap(),
+    )
+    .unwrap();
 
     let yaml = std::fs::read_to_string(
         runtime
@@ -563,7 +564,10 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         );
     }
     assert_eq!(
-        serde_json::to_value(runtime.list_job_runs(JobRunListParams::default()).unwrap()).unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::list_job_runs(runtime, JobRunListParams::default()).unwrap()
+        )
+        .unwrap(),
         saved_runs
     );
     assert_eq!(

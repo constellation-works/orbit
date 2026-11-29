@@ -151,7 +151,7 @@ pub(super) fn landing_job_is_live(
     let Some(run_id) = attempt.job_run_id.as_deref() else {
         return Ok(false);
     };
-    match rt.show_job_run_observed(run_id) {
+    match crate::app::run::show_job_run_observed(rt, run_id) {
         Ok(run) => Ok(!run.state.is_terminal()),
         Err(OrbitError::NotFound { .. }) => Ok(false),
         Err(error) => Err(error),

@@ -195,8 +195,7 @@ pub(super) fn gap_fit_selection(
 /// The starvation guard's head as the drain's previous pass recorded it.
 fn previous_head(runtime: &OrbitRuntime, input: &Value) -> Option<GapFitHead> {
     let run_id = drain_run_id(input)?;
-    runtime
-        .read_run_state(run_id)
+    crate::app::run::read_run_state(runtime, run_id)
         .ok()
         .flatten()?
         .pull_drain

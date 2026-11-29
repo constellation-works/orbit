@@ -240,8 +240,7 @@ fn child_wait_message(
     if let Some(error) = error_message {
         return error.to_string();
     }
-    let reason = runtime
-        .run_outcome_reason(child_run_id)
+    let reason = crate::app::run::run_outcome_reason(runtime, child_run_id)
         .unwrap_or_else(|error| {
             tracing::warn!(child_run_id, %error, "could not read a settled child's reason");
             None

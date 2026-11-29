@@ -1589,7 +1589,7 @@ fn install_pr_delivery_run_with_evidence(
         state.record_step(index, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output(step_id, output);
     }
-    runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime, &run.run_id, &state).unwrap();
 }
 
 /// ORB-29223: Replay of the 18 pre-fix alert instances across 3 landed repairs

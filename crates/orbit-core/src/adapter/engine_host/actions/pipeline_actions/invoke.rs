@@ -9,10 +9,10 @@ use serde_json::Value;
 
 use super::super::child_dispatch;
 use crate::OrbitRuntime;
+use crate::app::run::JobRunCancelOutcome;
 use crate::app::run::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
 use crate::app::run::{gate_admission_stop, wait_success_status};
-use crate::application::job::JobRunCancelOutcome;
-use crate::application::job::{kept_candidate, kept_clause};
+use crate::app::run::{kept_candidate, kept_clause};
 
 /// A child the wait's expiry cancelled, with the candidate it kept.
 struct CancelledChild {
@@ -275,7 +275,7 @@ fn cancels_child_on_timeout(input: &Value) -> bool {
 /// Whether `child_run_id` is still pending or running. An unreadable child
 /// counts as live: a caller is never told an unobserved child settled.
 fn child_is_live(runtime: &OrbitRuntime, child_run_id: &str) -> bool {
-    match runtime.get_job_run_backend(child_run_id) {
+    match crate::app::run::get_job_run_backend(runtime, child_run_id) {
         Ok(Some(run)) => !run.state.is_terminal(),
         Ok(None) => false,
         Err(error) => {
@@ -317,10 +317,9 @@ fn stop_unfinished_child(
         parent_run_id.unwrap_or("-"),
     );
     let mut stopped = entry;
-    match runtime.cancel_timed_out_child(child_run_id, &reason) {
+    match crate::app::run::cancel_timed_out_child(runtime, child_run_id, &reason) {
         Ok(result) if result.outcome == JobRunCancelOutcome::Cancelled => {
-            let handoff = runtime
-                .read_run_state(child_run_id)
+            let handoff = crate::app::run::read_run_state(runtime, child_run_id)
                 .ok()
                 .flatten()
                 .and_then(|state| state.failure_activity_checkpoint)
@@ -433,7 +432,7 @@ pub(in super::super) fn invoke_detached(
     // state inside the SQLite transaction that creates and links the child.
     if parent_run_id
         .as_deref()
-        .is_some_and(|run_id| runtime.drain_admissions_stopped(run_id))
+        .is_some_and(|run_id| crate::app::run::drain_admissions_stopped(runtime, run_id))
     {
         return Ok(serde_json::json!({
             "skipped": true,

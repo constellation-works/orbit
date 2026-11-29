@@ -450,9 +450,7 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     );
 
     // The follower's pass names the reading and the reset.
-    let recorded = pair
-        .follower
-        .read_run_state(&drain)
+    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .unwrap()
         .pull_drain

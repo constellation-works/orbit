@@ -48,8 +48,7 @@ pub(crate) fn record_direct_landing_intent(
         .collect::<Vec<_>>();
 
     let task_ids: Vec<String> = if request.task_ids.is_empty() {
-        runtime
-            .show_job_run(&request.run_id)?
+        crate::app::run::show_job_run(runtime, &request.run_id)?
             .input
             .as_ref()
             .map(recorded_task_ids)

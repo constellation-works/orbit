@@ -325,9 +325,7 @@ fn escalated_publication_requeue_keeps_its_neighbouring_refusals() {
         assert!(!error.contains("source_repair"), "{case}: {error}");
         std::fs::write(&f.answer, original.to_string()).unwrap();
     }
-    let local = f
-        .runtime
-        .show_job_run_observed(&f.source.run_id)
+    let local = orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id)
         .unwrap()
         .executed_on
         .unwrap();
@@ -466,9 +464,11 @@ fn record_pr_auto_fix_attempt(f: &Fixture) {
 /// and updates `blocked_next_step` to name the discard command.
 fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget() {
     let (mut f, _, _) = escalated_completion_fixture();
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.failure_activity_checkpoint = None;
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.source.state = JobRunState::Cancelled;
     published_owner::save_run(&f, &f.source);
     record_pr_auto_fix_attempt(&f);
@@ -488,9 +488,11 @@ fn cancelled_publication_with_green_checks_is_requeued_preserving_repair_budget(
     drop(f);
 
     let (mut f, _, _) = escalated_completion_fixture();
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.failure_activity_checkpoint = None;
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.source.state = JobRunState::Cancelled;
     published_owner::save_run(&f, &f.source);
     green_forge(&mut f);
@@ -555,9 +557,11 @@ fn live_run_refusal_and_next_step_name_cancel() {
 /// naming `orbit task requeue`.
 fn succeeded_review_publication_is_requeued_preserving_repair_budget() {
     let (mut f, _, _) = escalated_completion_fixture();
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.failure_activity_checkpoint = None;
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.source.state = JobRunState::Success;
     published_owner::save_run(&f, &f.source);
     record_pr_auto_fix_attempt(&f);
@@ -601,9 +605,11 @@ fn succeeded_review_publication_is_requeued_preserving_repair_budget() {
     drop(f);
 
     let (mut f, _, _) = escalated_completion_fixture();
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     state.failure_activity_checkpoint = None;
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.source.state = JobRunState::Success;
     published_owner::save_run(&f, &f.source);
     green_forge(&mut f);
@@ -621,9 +627,11 @@ fn succeeded_review_publication_is_requeued_preserving_repair_budget() {
 fn combined_specification_edit_and_backlog_move_refuses_a_no_receipt_publication() {
     let succeeded_review = || {
         let (mut f, _, _) = escalated_completion_fixture();
-        let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         state.failure_activity_checkpoint = None;
-        f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
         f.source.state = JobRunState::Success;
         published_owner::save_run(&f, &f.source);
         green_forge(&mut f);
@@ -1024,15 +1032,12 @@ fn conflicting_publications_guide_to_admissible_source_repair_or_discard() {
             .unwrap();
     };
     let set_terminal_without_receipt = |fixture: &mut Fixture, state_kind: JobRunState| {
-        let mut run_state = fixture
-            .runtime
-            .read_run_state(&fixture.source.run_id)
-            .unwrap()
-            .unwrap();
+        let mut run_state =
+            orbit_core::app::run::read_run_state(&fixture.runtime, &fixture.source.run_id)
+                .unwrap()
+                .unwrap();
         run_state.failure_activity_checkpoint = None;
-        fixture
-            .runtime
-            .write_run_state(&fixture.source.run_id, &run_state)
+        orbit_core::app::run::write_run_state(&fixture.runtime, &fixture.source.run_id, &run_state)
             .unwrap();
         fixture.source.state = state_kind;
         published_owner::save_run(fixture, &fixture.source);

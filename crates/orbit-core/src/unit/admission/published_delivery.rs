@@ -41,8 +41,8 @@ use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use crate::OrbitRuntime;
+use crate::app::run::JobRunListParams;
 use crate::application::contracts::PublishedDelivery;
-use crate::application::job::JobRunListParams;
 use crate::runtime::stored::locks::{
     EmptyTaskSurfacePolicy, ReservationOutcome, TaskLockIndex, parse_task_ids,
     prepare_reserve_with_index, reserve_deferred_footprint, runs_holding_file_reservations,
@@ -127,7 +127,7 @@ pub(crate) fn acquire_deferred_footprint(
     if activity_name == FINAL_RECOVERY_ACTIVITY {
         return Ok(());
     }
-    let Some(run) = rt.get_job_run_backend(run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(());
     };
     let Some(input) = run
@@ -164,23 +164,25 @@ pub(crate) fn acquire_deferred_footprint(
     loop {
         let index = TaskLockIndex::load(rt, &task_ids)?
             .without_status_holders(&unacquired_deferred_waiters(rt, run_id)?, &task_ids);
-        let output = rt.grant_after_stale_owner_reconcile(prepare_reserve_with_index(
+        let output = crate::app::run::grant_after_stale_owner_reconcile(
             rt,
-            json!({"task_ids": task_ids, "ttl_seconds": FOOTPRINT_TTL_SECONDS}),
-            None,
-            None,
-            Some(owner.clone()),
-            &index,
-            EmptyTaskSurfacePolicy::Admit,
-        )?)?;
+            prepare_reserve_with_index(
+                rt,
+                json!({"task_ids": task_ids, "ttl_seconds": FOOTPRINT_TTL_SECONDS}),
+                None,
+                None,
+                Some(owner.clone()),
+                &index,
+                EmptyTaskSurfacePolicy::Admit,
+            )?,
+        )?;
         let conflicts = match output {
             ReservationOutcome::Granted { .. } => return Ok(()),
             ReservationOutcome::Denied { conflicts } => conflicts,
         };
         // A stopped run keeps its permanent classification even when the
         // budget is spent, so check it before the retryable hold below.
-        if rt
-            .get_job_run_backend(run_id)?
+        if crate::app::run::get_job_run_backend(rt, run_id)?
             .is_none_or(|run| run.state != JobRunState::Running)
         {
             return Err(OrbitError::Execution(format!(
@@ -212,10 +214,13 @@ fn unacquired_deferred_waiters(
     run_id: &str,
 ) -> Result<BTreeSet<String>, OrbitError> {
     let acquired = runs_holding_file_reservations(rt)?;
-    let running = rt.list_job_runs_observed(JobRunListParams {
-        states: vec![JobRunState::Running],
-        ..Default::default()
-    })?;
+    let running = crate::app::run::list_job_runs_observed(
+        rt,
+        JobRunListParams {
+            states: vec![JobRunState::Running],
+            ..Default::default()
+        },
+    )?;
     let mut waiters = BTreeSet::new();
     for run in running {
         let Some(input) = run

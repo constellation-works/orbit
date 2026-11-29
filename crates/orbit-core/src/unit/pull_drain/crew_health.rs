@@ -22,7 +22,7 @@ pub(crate) fn record_pool_crew_health(
 ) {
     let result = (|| {
         let members = crew_pool::pool_health_crew_names(runtime, input)?;
-        let recorded = runtime.read_run_state(run_id)?;
+        let recorded = crate::app::run::read_run_state(runtime, run_id)?;
         if members.is_empty()
             && recorded
                 .as_ref()

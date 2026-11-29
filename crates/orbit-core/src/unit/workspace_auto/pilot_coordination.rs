@@ -328,11 +328,11 @@ fn read_pilots_liveness_only(
 /// worker died is finalized `interrupted` there and so reads as ended.
 /// A missing run reads as ended, matching `pilot_children` skipping it.
 fn pilot_run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
-    let Some(run) = runtime.get_job_run_backend(run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
         return Ok(false);
     };
-    if runtime.reconcile_stale_job_run(&run)? {
-        let Some(run) = runtime.get_job_run_backend(run_id)? else {
+    if crate::app::run::reconcile_stale_job_run(runtime, &run)? {
+        let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
             return Ok(false);
         };
         return Ok(!run.state.is_terminal());

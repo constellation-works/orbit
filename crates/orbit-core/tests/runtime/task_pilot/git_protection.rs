@@ -78,7 +78,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
 
     let run_worker = |run_id: &str| {
         let _ = orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, run_id);
-        workspace.runtime.show_job_run(run_id).unwrap()
+        orbit_core::app::run::show_job_run(&workspace.runtime, run_id).unwrap()
     };
     let run_explicit_pilot = || {
         let input =
@@ -93,13 +93,12 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
                 None,
             )
             .unwrap();
-        workspace
-            .runtime
-            .write_run_state(
-                &run.run_id,
-                &PipelineState::new(run.run_id.clone(), run.job_id, input),
-            )
-            .unwrap();
+        orbit_core::app::run::write_run_state(
+            &workspace.runtime,
+            &run.run_id,
+            &PipelineState::new(run.run_id.clone(), run.job_id, input),
+        )
+        .unwrap();
         run_worker(&run.run_id)
     };
     mixed_crews::install_routine(&workspace);
@@ -141,7 +140,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
         &child.stdout,
         &child.stderr,
     );
-    let held = workspace.runtime.show_job_run(&run_id).unwrap();
+    let held = orbit_core::app::run::show_job_run(&workspace.runtime, &run_id).unwrap();
     assert_eq!(held.state, JobRunState::Held, "{:?}", held.steps);
     let diagnostic = held.steps.last().expect("held pilot diagnostic");
     assert_eq!(
@@ -214,10 +213,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
         false,
         now,
     ));
-    workspace
-        .runtime
-        .write_run_state(&drain.run_id, &drain_state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&workspace.runtime, &drain.run_id, &drain_state).unwrap();
     let recorded = workspace.action("record_proposed_approvals", json!({"run_id": drain.run_id}));
     assert!(recorded["held"].as_array().unwrap().iter().any(|entry| {
         entry["task_id"] == drain_task.id && entry["reason"] == GIT_OBJECT_LINK_ESCAPE_ERROR_CODE

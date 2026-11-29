@@ -18,12 +18,12 @@ fn running(runtime: &OrbitRuntime, job: &str, input: Value) -> String {
     let run = jobs
         .insert_job_run(job, 1, Utc::now(), Some(input), None)
         .expect("insert run");
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .expect("write run state");
+    orbit_core::app::run::write_run_state(
+        runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .expect("write run state");
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .expect("mark run running");
     run.run_id
@@ -41,8 +41,7 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         "task_pilot_pipeline",
         json!({"task_ids": [task_id]}),
     );
-    let mut state = runtime
-        .read_run_state(&drain)
+    let mut state = orbit_core::app::run::read_run_state(runtime, &drain)
         .expect("read drain state")
         .expect("drain state");
     state.record_child_dispatch(ChildDispatch::submitted(
@@ -53,9 +52,7 @@ fn drain_with_pilot(runtime: &OrbitRuntime, task_id: &str) -> (String, String) {
         false,
         Utc::now(),
     ));
-    runtime
-        .write_run_state(&drain, &state)
-        .expect("record pilot dispatch");
+    orbit_core::app::run::write_run_state(runtime, &drain, &state).expect("record pilot dispatch");
     (drain, pilot)
 }
 

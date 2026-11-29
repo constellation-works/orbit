@@ -76,8 +76,7 @@ pub(super) fn source_repair_linked_run(
         return Err(refuse("repair key has ambiguous run evidence"));
     }
     if let Some(id) = ids.into_iter().next() {
-        let run = rt
-            .get_job_run_backend(&id)?
+        let run = crate::app::run::get_job_run_backend(rt, &id)?
             .ok_or_else(|| refuse("linked repair run is missing"))?;
         if child.as_ref().is_none_or(|c| c.run_id != id) {
             return Err(refuse("linked repair and child evidence disagree"));

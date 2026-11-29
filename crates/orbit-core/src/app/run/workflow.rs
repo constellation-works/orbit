@@ -3,13 +3,12 @@ use super::{
     Command, Operation, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunListFilter,
     RunListProfile,
 };
+use crate::app::run::{
+    ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run,
+    run_display_steps, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
+};
 use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
 use crate::app::tool_fields::serialize_error;
-use crate::application::job::{
-    ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile, project_job_run,
-    pull_drain_detail, run_display_steps, run_execution_progress_to_json,
-    trim_full_show_agent_invocation_answer,
-};
 use crate::runtime::audit::run::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
 };
@@ -184,17 +183,18 @@ pub(super) fn review_layer(
 fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, OrbitError> {
     let id = orbit_common::protocol::tool_input::required_string(&input, &["id"], "id")?;
     let run = if observed {
-        runtime.show_job_run_observed(&id)?
+        crate::app::run::show_job_run_observed(runtime, &id)?
     } else {
-        runtime.show_job_run(&id)?
+        crate::app::run::show_job_run(runtime, &id)?
     };
-    let state = runtime.read_run_state(&run.run_id).ok().flatten();
+    let state = crate::app::run::read_run_state(runtime, &run.run_id)
+        .ok()
+        .flatten();
     let recovery = runtime.collect_run_recovery_attempts(&run.run_id).ok();
     // An unreadable invocation store shows every activity as `unavailable`,
     // never as a failed read of the run.
-    let evidence = runtime
-        .activity_invocation_evidence(&run.run_id)
-        .unwrap_or_default();
+    let evidence =
+        crate::app::run::activity_invocation_evidence(runtime, &run.run_id).unwrap_or_default();
     let url = runtime.run_permalink_url(&run);
     let mut value = run_json_enriched(
         runtime,
@@ -224,8 +224,8 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
         .collect_run_tag_instructions(&run.run_id)
         .unwrap_or_else(|_| RunTagInstructions::unavailable())
         .to_json();
-    let pull = pull_drain_detail::read_run_pull_drain_evidence(
-        pull_drain_detail::RunPullDrainSource::Registered(runtime),
+    let pull = super::read_run_pull_drain_evidence(
+        super::RunPullDrainSource::Registered(runtime),
         &run.run_id,
         state.as_ref(),
     );
@@ -255,13 +255,16 @@ fn list(runtime: &OrbitRuntime, input: Value) -> Result<Value, OrbitError> {
             )
         })
         .transpose()?;
-    let runs = runtime.list_job_runs(RunListProfile::Workflow.params(RunListFilter {
-        states,
-        job_id: optional_string(&input, "job_id")?,
-        since,
-        limit: Some(parse_limit(&input)?),
-        ..Default::default()
-    }))?;
+    let runs = crate::app::run::list_job_runs(
+        runtime,
+        RunListProfile::Workflow.params(RunListFilter {
+            states,
+            job_id: optional_string(&input, "job_id")?,
+            since,
+            limit: Some(parse_limit(&input)?),
+            ..Default::default()
+        }),
+    )?;
     // Default list stays the enriched projection. A summary mode, if added,
     // must be an explicit opt-in and cannot replace this path [ORB-11625].
     let (items, _reads) = project_workflow_run_list(runtime, &runs)?;
@@ -287,7 +290,7 @@ fn project_workflow_run_list(
         .iter()
         .map(|run| run.run_id.clone())
         .collect::<Vec<_>>();
-    let states = runtime.read_job_run_list_states(runs).unwrap_or_default();
+    let states = crate::app::run::read_job_run_list_states(runtime, runs).unwrap_or_default();
     let recoveries = runtime
         .collect_run_recovery_attempts_for_runs(&run_ids)
         .map(|page| page.by_run_id)

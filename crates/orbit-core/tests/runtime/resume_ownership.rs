@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_core::application::job::JobRunCancelOutcome;
+use orbit_core::app::run::JobRunCancelOutcome;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -278,7 +278,9 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
             )
             .unwrap();
         assert_eq!(
-            fx.runtime.show_job_run(&source.run_id).unwrap().state,
+            orbit_core::app::run::show_job_run(&fx.runtime, &source.run_id)
+                .unwrap()
+                .state,
             JobRunState::Interrupted,
         );
         let first_state = fx.jobs.read_run_state(&source.run_id).unwrap().unwrap();
@@ -352,7 +354,7 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         std::fs::write(repo.join("repair.rs"), "// first repair\n// later repair\n").unwrap();
         std::fs::write(repo.join("later.rs"), "// later untracked repair\n").unwrap();
         let status = git(&repo, &["status", "--porcelain"]);
-        let cancel = fx.runtime.cancel_job_run(&resumed.run_id).unwrap();
+        let cancel = orbit_core::app::run::cancel_job_run(&fx.runtime, &resumed.run_id).unwrap();
         assert_eq!(cancel.final_state, "cancelled", "{stale}: {cancel:?}");
         let second_state = fx.jobs.read_run_state(&resumed.run_id).unwrap().unwrap();
         let second = &second_state.pipeline["interrupted_review"];
@@ -401,7 +403,9 @@ fn checkpoint_resume_preserves_the_later_interrupted_review_repair() {
         }
         // Repeated stop requests must not mint another repair or comment.
         assert_eq!(
-            fx.runtime.cancel_job_run(&resumed.run_id).unwrap().outcome,
+            orbit_core::app::run::cancel_job_run(&fx.runtime, &resumed.run_id)
+                .unwrap()
+                .outcome,
             JobRunCancelOutcome::AlreadyTerminal
         );
         assert_eq!(

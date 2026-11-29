@@ -427,7 +427,7 @@ fn a_retained_forecast_reports_the_current_status_of_a_done_task() {
         json!({}),
     );
     state.pull_drain.drain_last_forecast = Some(forecast);
-    runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
     jobs.finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
         .unwrap();
 
@@ -511,7 +511,7 @@ fn a_terminal_built_forecast_is_projected_as_current_history() {
         }))
         .unwrap(),
     );
-    runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
     jobs.finalize_job_run(&run.run_id, JobRunState::Success, now, Some(0))
         .unwrap();
 

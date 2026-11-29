@@ -55,7 +55,7 @@ pub(crate) fn published_completion_policy(
     if rt.role().is_worker() {
         return Ok(None);
     }
-    let Some(run) = rt.get_job_run_backend(run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(None);
     };
     if run.job_id != orbit_types::workflow::TASK_PR_PIPELINE_JOB {
@@ -148,8 +148,7 @@ fn classify_completion(
 ) -> Result<CompletionObservationAdmission, OrbitError> {
     let observation = matches!(admission, CompletionAdmission::Observation);
     let stopped_quota = matches!(admission, CompletionAdmission::QuotaHold(_));
-    let source = rt
-        .get_job_run_backend(run_id)?
+    let source = crate::app::run::get_job_run_backend(rt, run_id)?
         .ok_or_else(|| refuse("completion run missing"))?;
     let task = rt.get_task(task_id)?;
     owner_source_identity(rt, &source, &task)?;
@@ -186,8 +185,7 @@ fn classify_completion(
     let state = if let CompletionAdmission::QuotaHold(state) = admission {
         state
     } else {
-        loaded = rt
-            .read_run_state(run_id)?
+        loaded = crate::app::run::read_run_state(rt, run_id)?
             .ok_or_else(|| refuse("completion state missing"))?;
         &loaded
     };

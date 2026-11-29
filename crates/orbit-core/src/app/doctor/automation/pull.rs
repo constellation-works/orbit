@@ -38,15 +38,18 @@ pub(in crate::app::doctor) fn doctor_check_pull_protocol(
         // [ORB-25811] Observed, not reconciled: a reconciling list finalizes a
         // stale pull drain and releases its reservations on any runtime that is
         // not write-free, including a same-generation read-only one.
-        let runs = runtime.list_job_runs_observed(crate::application::job::JobRunListParams {
-            job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.to_string()),
-            limit: Some(1),
-            ..Default::default()
-        })?;
+        let runs = crate::app::run::list_job_runs_observed(
+            runtime,
+            crate::app::run::JobRunListParams {
+                job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.to_string()),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )?;
         let Some(run) = runs.first() else {
             return Ok(None);
         };
-        let state = runtime.read_run_state(&run.run_id)?;
+        let state = crate::app::run::read_run_state(runtime, &run.run_id)?;
         let pass = state
             .as_ref()
             .and_then(|state| state.pull_drain.drain_last_pass.as_ref());
@@ -88,11 +91,14 @@ pub(in crate::app::doctor) fn doctor_check_pull_gates(
     const CHECK: &str = "pull-gates";
     let inspect = || -> Result<Option<Option<String>>, OrbitError> {
         // [ORB-25811] Observed, not reconciled; see `doctor_check_pull_protocol`.
-        let runs = runtime.list_job_runs_observed(crate::application::job::JobRunListParams {
-            job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.to_string()),
-            limit: Some(1),
-            ..Default::default()
-        })?;
+        let runs = crate::app::run::list_job_runs_observed(
+            runtime,
+            crate::app::run::JobRunListParams {
+                job_id: Some(crate::application::contracts::PULL_DRAIN_JOB.to_string()),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )?;
         let Some(run) = runs.first() else {
             return Ok(None);
         };

@@ -109,8 +109,7 @@ pub(crate) fn freeze_auto_task_run(
     }
     // A keyed or child admission is not seeded until its worker runs: the
     // checkpoint is its first state, unless another writer got there first.
-    let run = runtime
-        .get_job_run_backend(run_id)?
+    let run = crate::app::run::get_job_run_backend(runtime, run_id)?
         .ok_or_else(|| OrbitError::not_found(NotFoundKind::JobRun, run_id.to_string()))?;
     let mut state = PipelineState::new(
         run.run_id.clone(),
@@ -153,8 +152,7 @@ pub(crate) fn checkpoint_step_record(
     step_id: &str,
     record: &AutoTaskStepRecord,
 ) -> Result<(), OrbitError> {
-    let frozen = runtime
-        .read_run_state(run_id)?
+    let frozen = crate::app::run::read_run_state(runtime, run_id)?
         .and_then(|state| state.auto_task)
         .filter(|checkpoint| !checkpoint.frozen_targets.contains_key(&record.auto_task))
         .map(|_| resolve_target(runtime, &record.auto_task, Utc::now()))
@@ -414,7 +412,7 @@ pub(crate) fn step_bound_admission_hold(
             invocation.run_id, invocation.step_id
         ))
     };
-    let run = match runtime.get_job_run_backend(&invocation.run_id) {
+    let run = match crate::app::run::get_job_run_backend(runtime, &invocation.run_id) {
         Ok(Some(run)) => run,
         Ok(None) => return hold("its run no longer exists".into()),
         Err(error) => return hold(format!("its run is unreadable: {error}")),
@@ -534,7 +532,7 @@ fn live_invocation_continuation(
             let Some(parent) = cursor.retry_source_run_id else {
                 break;
             };
-            cursor = runtime.get_job_run_backend(&parent)?.ok_or_else(|| {
+            cursor = crate::app::run::get_job_run_backend(runtime, &parent)?.ok_or_else(|| {
                 OrbitError::InvalidInput("retry lineage has a missing parent".into())
             })?;
         }

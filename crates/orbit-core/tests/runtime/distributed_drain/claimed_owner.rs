@@ -281,8 +281,7 @@ fn a_colliding_owner_run_does_not_supply_a_followers_friction_model() {
         .write(|tx| tx.job_run().put(&workspace, &colliding, None))
         .unwrap();
     assert_eq!(
-        owner
-            .show_job_run_observed(&leaf.leaf)
+        orbit_core::app::run::show_job_run_observed(owner, &leaf.leaf)
             .unwrap()
             .crew_model
             .as_deref(),

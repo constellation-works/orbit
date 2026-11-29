@@ -200,16 +200,14 @@ fn a_reviewing_leaf_lets_its_full_drain_admit_a_replacement() {
 
     // The leaf's `landing_review_gate_admit` step checkpoints that its
     // before-landing review applies.
-    let mut state = pair
-        .follower
-        .read_run_state(&leaf)
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
         .unwrap()
         .expect("leaf state");
     state.record_pipeline_output(
         "landing_review_gate_admit",
         crate::review_admission_shape::admitted_review("landing-attempt", "lineage", "HEAD"),
     );
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     assert_eq!(stages(), vec![(leaf.clone(), ClaimedLeafStage::Reviewing)]);
 
     let replacement = pair.queued_leaf(&drain, 1);

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use chrono::Utc;
-use orbit_core::application::job::{fold_run_incidents, job_run_to_json};
+use orbit_core::app::run::{fold_run_incidents, job_run_to_json};
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
@@ -308,7 +308,7 @@ fn a_leaf_held_on_a_red_base_still_holds_its_task_in_the_backlog() {
 fn a_cancelled_leaf_cancels_the_gate_and_auto_parents_that_wait_on_it() {
     let fixture = Fixture::new();
     let leaf = fixture.queued(json!({}));
-    fixture.runtime.cancel_job_run(&leaf).unwrap();
+    orbit_core::app::run::cancel_job_run(&fixture.runtime, &leaf).unwrap();
     assert_eq!(fixture.stored(&leaf).state, JobRunState::Cancelled);
 
     let gate = fixture.guard(None, json!([{ "status": "cancelled", "run_id": leaf }]));
@@ -616,16 +616,15 @@ fn root_cause_preserves_interleaved_control_and_backlog_policy() {
     assert_eq!(state.child_dispatches.len(), 1);
     assert!(!state.task_cancellation_policy.as_ref().unwrap().block);
 
-    fixture
-        .runtime
-        .finalize_job_run_with_reservation_cleanup(
-            &parent,
-            JobRunState::Cancelled,
-            Utc::now(),
-            None,
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .unwrap();
+    orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+        &fixture.runtime,
+        &parent,
+        JobRunState::Cancelled,
+        Utc::now(),
+        None,
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
     assert_eq!(
         fixture.runtime.get_task(&task).unwrap().status,
         TaskStatus::Backlog
@@ -699,16 +698,15 @@ fn an_owner_signoff_hold_blocks_its_task_outside_the_recovery_backstop() {
             },
         )
         .unwrap();
-    fixture
-        .runtime
-        .finalize_job_run_with_reservation_cleanup(
-            &held_run,
-            JobRunState::Held,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .unwrap();
+    orbit_core::app::run::finalize_job_run_with_reservation_cleanup(
+        &fixture.runtime,
+        &held_run,
+        JobRunState::Held,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .unwrap();
 
     assert_eq!(
         fixture.runtime.get_task(&held_task).unwrap().status,

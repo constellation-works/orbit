@@ -10,7 +10,7 @@
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
-use orbit_core::application::job::{JobRunCancelOutcome, JobRunListParams};
+use orbit_core::app::run::{JobRunCancelOutcome, JobRunListParams};
 use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::test_support::{WorkerReapPhase, install_worker_reap_hook};
@@ -124,8 +124,7 @@ fn submit(fx: &Fixture, job: &std::path::Path, input: Value) -> Value {
         Some("admitted-crew-test"),
     )
     .unwrap();
-    fx.runtime
-        .show_job_run_observed(&submitted.run_id)
+    orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id)
         .unwrap()
         .input
         .unwrap()
@@ -467,10 +466,8 @@ fn a_disabled_delivery_leaves_the_task_crew_and_history_unchanged() {
     assert_eq!(crew_assigned_entries(&fx, &task), assigned_before);
     // A disabled job has no catalog entry to filter runs by, so list them all:
     // the fixture workspace admitted nothing.
-    let runs = fx
-        .runtime
-        .list_job_runs(JobRunListParams::default())
-        .unwrap();
+    let runs =
+        orbit_core::app::run::list_job_runs(&fx.runtime, JobRunListParams::default()).unwrap();
     assert!(runs.is_empty(), "{runs:?}");
 }
 
@@ -793,7 +790,7 @@ fn submit_and_cancel_before_the_worker_settles(
     )
     .unwrap();
     at_observer.recv_timeout(HOLD_DEADLINE).unwrap();
-    let cancelled = fx.runtime.cancel_job_run(&submitted.run_id).unwrap();
+    let cancelled = orbit_core::app::run::cancel_job_run(&fx.runtime, &submitted.run_id).unwrap();
     assert_eq!(
         cancelled.outcome,
         JobRunCancelOutcome::Cancelled,
@@ -819,7 +816,7 @@ fn backfill_skips_a_latest_run_cancelled_before_implementation() {
     let task = fx.tagged_task(&[], None).id;
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("sol"));
     let run_id = submit_and_cancel_before_the_worker_settles(&fx, &job, &task);
-    let run = fx.runtime.show_job_run_observed(&run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&fx.runtime, &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Cancelled, "{run:?}");
     // Seed the historical system redraw that older binaries allowed after
     // cancellation, without an explicit assignment.
@@ -859,9 +856,7 @@ fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
     )
     .unwrap();
     let deadline = std::time::Instant::now() + HOLD_DEADLINE;
-    while !fx
-        .runtime
-        .show_job_run_observed(&submitted.run_id)
+    while !orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id)
         .unwrap()
         .state
         .is_terminal()
@@ -872,13 +867,13 @@ fn backfill_copies_from_a_latest_run_its_worker_abandoned_before_the_cancel() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let cancelled = fx.runtime.cancel_job_run(&submitted.run_id).unwrap();
+    let cancelled = orbit_core::app::run::cancel_job_run(&fx.runtime, &submitted.run_id).unwrap();
     assert_eq!(
         cancelled.outcome,
         JobRunCancelOutcome::AlreadyTerminal,
         "{cancelled:?}"
     );
-    let run = fx.runtime.show_job_run_observed(&submitted.run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&fx.runtime, &submitted.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     seed_historical_scope_redraw(&fx, &task);
     assert_eq!(crew_of(&fx, &task).0.as_deref(), Some("luna"));

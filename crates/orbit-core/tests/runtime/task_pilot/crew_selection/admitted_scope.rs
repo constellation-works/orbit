@@ -71,7 +71,7 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
     assert_eq!(before.crew_model.as_deref(), Some("fixture-low"));
     assert_eq!(after.crew_model, before.crew_model);
     assert_eq!(after.resolved_crew, before.resolved_crew);
-    let shown = orbit_core::application::job::job_run_to_json(&after, None);
+    let shown = orbit_core::app::run::job_run_to_json(&after, None);
     assert_eq!(shown["requested_crew"], "low_lane");
 
     // Pilot's shared rerating port must respect the same backlog reservation.
@@ -271,12 +271,11 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             Some("fixture"),
         )
         .unwrap();
-        let fresh_input = workspace
-            .runtime
-            .show_job_run_observed(&fresh.run_id)
-            .unwrap()
-            .input
-            .unwrap();
+        let fresh_input =
+            orbit_core::app::run::show_job_run_observed(&workspace.runtime, &fresh.run_id)
+                .unwrap()
+                .input
+                .unwrap();
         assert_eq!(fresh_input["crew_selection"]["crew"], "low_lane");
         assert_eq!(
             workspace
@@ -307,9 +306,7 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
             Some("explicit")
         );
         assert_eq!(
-            workspace
-                .runtime
-                .show_job_run_observed(&run.run_id)
+            orbit_core::app::run::show_job_run_observed(&workspace.runtime, &run.run_id)
                 .unwrap()
                 .input,
             historical
@@ -399,10 +396,8 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
             None,
         )
         .unwrap();
-    let run = workspace
-        .runtime
-        .show_job_run_observed(&admitted.run_id)
-        .unwrap();
+    let run =
+        orbit_core::app::run::show_job_run_observed(&workspace.runtime, &admitted.run_id).unwrap();
     assert_eq!(
         run.input.unwrap()["crew_selection"]["crew"],
         updated.crew.unwrap()

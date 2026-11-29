@@ -98,9 +98,7 @@ enabled = true
             Some("fixture"),
         )
         .unwrap();
-        self.runtime
-            .show_job_run_observed(&submitted.run_id)
-            .unwrap()
+        orbit_core::app::run::show_job_run_observed(&self.runtime, &submitted.run_id).unwrap()
     }
     fn pin(&self) {
         self.runtime
@@ -161,8 +159,7 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
             events
         );
         assert_eq!(
-            f.runtime
-                .show_job_run_observed(&first.run_id)
+            orbit_core::app::run::show_job_run_observed(&f.runtime, &first.run_id)
                 .unwrap()
                 .input
                 .as_ref(),
@@ -195,9 +192,7 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
             Some("fixture"),
         )
         .unwrap();
-        let resumed = f
-            .runtime
-            .show_job_run_observed(&resumed.run_id)
+        let resumed = orbit_core::app::run::show_job_run_observed(&f.runtime, &resumed.run_id)
             .unwrap()
             .input
             .unwrap();

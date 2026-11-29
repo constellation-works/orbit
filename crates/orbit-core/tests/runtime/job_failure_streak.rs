@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-use orbit_core::application::job::StreakErrorAgreement;
+use orbit_core::app::run::StreakErrorAgreement;
 use orbit_core::runtime::JobRuns;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_store::contract::JobRunStepParams;
@@ -44,6 +44,13 @@ impl Fixture {
             jobs,
             next_minute: 0,
         }
+    }
+
+    fn streak(&self) -> Option<orbit_core::app::run::JobFailureStreak> {
+        orbit_core::app::run::job_failure_streaks(&self.runtime, &[JOB.to_string()])
+            .unwrap()
+            .into_iter()
+            .next()
     }
 
     fn at(&mut self) -> DateTime<Utc> {
@@ -94,14 +101,6 @@ impl Fixture {
             .unwrap()
             .created_at;
         (run.run_id.to_string(), created_at)
-    }
-
-    fn streak(&self) -> Option<orbit_core::application::job::JobFailureStreak> {
-        self.runtime
-            .job_failure_streaks(&[JOB.to_string()])
-            .unwrap()
-            .into_iter()
-            .next()
     }
 }
 

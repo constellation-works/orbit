@@ -292,7 +292,7 @@ pub(super) fn reconcile_orphaned_claimed_leaves(rt: &OrbitRuntime, destination: 
                 continue;
             }
         };
-        if let Err(error) = rt.reconcile_stale_job_run(&run) {
+        if let Err(error) = crate::app::run::reconcile_stale_job_run(rt, &run) {
             tracing::warn!(
                 target: "orbit.core.pull",
                 leaf,

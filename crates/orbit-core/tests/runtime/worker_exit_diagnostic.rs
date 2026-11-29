@@ -154,7 +154,7 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
     assert_eq!(at_phase.recv_timeout(DEADLINE).unwrap(), run_id);
 
     // Reconciliation, as any reader of the run performs it, wins the race.
-    let reconciled = fixture.runtime.show_job_run(&run_id).unwrap();
+    let reconciled = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(reconciled.state, JobRunState::Interrupted, "{reconciled:?}");
     settled.send(()).unwrap();
 
@@ -162,7 +162,7 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
     wait_for("the supervisor's settlement", || {
         pipeline_worker_observer_completed(workspace, &run_id, pid).then_some(())
     });
-    let run = fixture.runtime.show_job_run(&run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let diagnostic = fixture.diagnostic(&run);
     assert!(
@@ -232,7 +232,7 @@ fn a_reconciled_run_whose_worker_exit_nobody_observed_says_so() {
     worker.kill().unwrap();
     worker.wait().unwrap();
 
-    let run = fixture.runtime.show_job_run(&run.run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run.run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let diagnostic = fixture.diagnostic(&run);
     assert!(
@@ -307,7 +307,7 @@ fn a_terminated_run_names_who_sent_the_signal() {
     let uid = unsafe { libc::getuid() };
     let command = std::fs::read_to_string("/proc/self/comm").unwrap();
     let command = command.trim();
-    let run = fixture.runtime.show_job_run(&run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
     assert_eq!(run.state, JobRunState::Interrupted, "{run:?}");
     let step = run
         .steps
@@ -422,7 +422,7 @@ fn reconciliation_keeps_worker_provenance_without_a_supervisor_exit_row() {
     assert!(!status.success());
     worker.mark_reaped();
     let run = wait_for("orphan reconciliation after startup grace", || {
-        let run = fixture.runtime.show_job_run(&run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
         run.state.is_terminal().then_some(run)
     });
     assert_eq!(run.state, JobRunState::Interrupted);
@@ -502,7 +502,7 @@ fn reconciliation_recovers_a_reaped_status_when_the_exit_audit_is_missing() {
             > 0
     );
     let reconciled = wait_for("reconciliation with a missing exit audit", || {
-        let run = fixture.runtime.show_job_run(&run_id).unwrap();
+        let run = orbit_core::app::run::show_job_run(&fixture.runtime, &run_id).unwrap();
         run.state.is_terminal().then_some(run)
     });
     resume.send(()).unwrap();

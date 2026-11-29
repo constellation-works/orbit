@@ -144,7 +144,7 @@ fn edited_backlog_is_repiloted_once_by_the_bundled_routine() {
         let applied = apply_claim(&workspace, &attempt, &prepared);
         assert_eq!(applied["applied_count"], 1, "{applied}");
         workspace.record_steps(run_id, &[("prepare", &prepared), ("apply", &applied)]);
-        workspace.runtime.cancel_job_run(run_id).unwrap();
+        orbit_core::app::run::cancel_job_run(&workspace.runtime, run_id).unwrap();
         assert_eq!(
             workspace.action("list_backlog_tasks", json!({}))["task_ids"],
             json!([task.id])
@@ -227,7 +227,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
         // Cancel an unexpected run before asserting, including when reproducing
         // the original refusal on the unmodified scheduler.
         if let Some(run_id) = run.as_ref().and_then(|attempt| attempt.action_id.as_ref()) {
-            workspace.runtime.cancel_job_run(run_id).unwrap();
+            orbit_core::app::run::cancel_job_run(&workspace.runtime, run_id).unwrap();
         }
         assert_eq!(
             started
@@ -261,7 +261,7 @@ fn manual_backlog_starts_after_edits_without_a_routine_pilot() {
                 .runtime
                 .submit_explicit_task_pilot(&task.id, Some("operator"), JobRunTrigger::cli())
                 .unwrap();
-            workspace.runtime.cancel_job_run(&explicit.run_id).unwrap();
+            orbit_core::app::run::cancel_job_run(&workspace.runtime, &explicit.run_id).unwrap();
             let run = workspace
                 .jobs
                 .get_job_run(&explicit.run_id)
@@ -419,10 +419,11 @@ fn failed_backlog_repilot_stops_at_the_routine_retry_bound() {
     // Follow the configured retry budget rather than pinning its policy.
     for index in 1..=max_attempts {
         assert_eq!(attempt.attempt, index);
-        workspace
-            .runtime
-            .cancel_job_run(attempt.action_id.as_ref().unwrap())
-            .unwrap();
+        orbit_core::app::run::cancel_job_run(
+            &workspace.runtime,
+            attempt.action_id.as_ref().unwrap(),
+        )
+        .unwrap();
         tick += 1;
         let failed = evaluate_routine(
             &workspace.runtime,

@@ -1,7 +1,7 @@
 //! Diagnostic, resource-limit and cancellation records for a worker's run.
 
 use super::*;
-use crate::application::job::run::worker_scope::WorkerScopeCgroup;
+use crate::app::run::WorkerScopeCgroup;
 
 /// The bounded process snapshot captured when this run's watchdog tripped.
 /// Resource evidence is workspace-scoped and contains no argv or env.
@@ -45,7 +45,8 @@ pub(super) fn record_worker_resource_limit(
     log_best_effort(
         "record resource limit diagnostic",
         &run.run_id,
-        rt.record_pipeline_diagnostic_step(
+        crate::app::run::record_pipeline_diagnostic_step(
+            rt,
             run,
             started_at,
             finished_at,

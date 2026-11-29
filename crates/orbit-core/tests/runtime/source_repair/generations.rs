@@ -16,10 +16,12 @@ fn checkpoint(f: &Fixture, id: &str, step: &str, output: Value) {
         "resume_candidate" => 6,
         _ => panic!("unknown fixture checkpoint {step}"),
     };
-    let mut state = f.runtime.read_run_state(id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap();
     state.record_step(index, JobRunState::Success, Some(output.clone()), None);
     state.record_pipeline_output(step, output);
-    f.runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .complete_job_run_step(
             id,
@@ -130,9 +132,11 @@ fn publish_generation(
         );
         answer["number"] = json!(17);
         std::fs::write(&f.answer, answer.to_string()).unwrap();
-        let mut state = f.runtime.read_run_state(id).unwrap().unwrap();
+        let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+            .unwrap()
+            .unwrap();
         state.record_step(5, JobRunState::Failed, None, Some(json!(error.to_string())));
-        f.runtime.write_run_state(id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
     } else {
         let opened = f.action("pr_open", input.clone());
         assert_eq!(opened["pr_number"], "17");
@@ -153,7 +157,7 @@ fn publish_generation(
         let admitted = f.action("review_gate_admit", gate);
         assert_eq!(admitted["applies"], true);
     }
-    let mut run = f.runtime.show_job_run_observed(id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
     run.state = if failed_open {
         JobRunState::Failed
     } else {
@@ -169,9 +173,11 @@ fn publish_generation(
                 .put(&f.runtime.workspace_id().unwrap(), &run, None)
         })
         .unwrap();
-    let mut state = f.runtime.read_run_state(id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap();
     state.compact_for_terminal(run.state);
-    f.runtime.write_run_state(id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
     head
 }
 
@@ -208,7 +214,9 @@ fn assert_refused(f: &Fixture, id: &str, binding: &Value, case: &str) {
 }
 
 fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value) {
-    let state = f.runtime.read_run_state(id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&f.runtime, id)
+        .unwrap()
+        .unwrap();
     for (field, value) in [
         ("reused_branch", json!("orbit/foreign")),
         ("reused_head_sha", json!(f.base)),
@@ -225,7 +233,7 @@ fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value)
         changed
             .step_outputs
             .insert(6, changed.pipeline["resume_candidate"].clone());
-        f.runtime.write_run_state(id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, id, &changed).unwrap();
         assert_refused(f, id, binding, field);
     }
     for case in ["missing", "failed", "copy"] {
@@ -246,11 +254,11 @@ fn changed_adoption_and_admission_refuse(f: &Fixture, id: &str, binding: &Value)
             }
             _ => unreachable!(),
         }
-        f.runtime.write_run_state(id, &changed).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, id, &changed).unwrap();
         assert_refused(f, id, binding, case);
     }
-    f.runtime.write_run_state(id, &state).unwrap();
-    let run = f.runtime.show_job_run_observed(id).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, id, &state).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
     for case in [
         "admission",
         "task",

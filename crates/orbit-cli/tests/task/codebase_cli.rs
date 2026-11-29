@@ -274,14 +274,14 @@ fn codebase_cli_marks_the_absent_partner_in_a_path_show() {
                 ..Default::default()
             })
             .unwrap();
-        let reservation = runtime
-            .reserve_task_locks(
-                json!({"task_ids": [task.id.to_string()], "ttl_seconds": 600}),
-                None,
-                None,
-                None,
-            )
-            .unwrap();
+        let reservation = orbit_core::app::run::reserve_task_locks(
+            &runtime,
+            json!({"task_ids": [task.id.to_string()], "ttl_seconds": 600}),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(reservation["reserved"], true, "{reservation}");
     }
     fs::remove_file(fixture.repo.join("src/gone.rs")).unwrap();
@@ -567,14 +567,14 @@ fn run_coupling_pairs_analytics(
                 })
                 .unwrap();
             let id = task.id.to_string();
-            let reservation = runtime
-                .reserve_task_locks(
-                    json!({"task_ids": [id], "ttl_seconds": 600}),
-                    None,
-                    None,
-                    None,
-                )
-                .unwrap();
+            let reservation = orbit_core::app::run::reserve_task_locks(
+                &runtime,
+                json!({"task_ids": [id], "ttl_seconds": 600}),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
             assert_eq!(reservation["reserved"], true, "{reservation}");
             // History keeps released rows, so release at once: later pairs
             // may share a file without tripping the live lock.
@@ -898,7 +898,7 @@ fn pilot_cli_ranks_task_pilot_crews_against_the_landed_diff() {
                 auto_effort: None,
             },
         );
-        runtime.write_run_state(&run.run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&runtime, &run.run_id, &state).unwrap();
         runtime
             .insert_invocation_trace_record(
                 &orbit_core::test_support::fixture_store::InvocationInsertParams {
@@ -1119,7 +1119,7 @@ fn codebase_delivery_reads_are_lazy_and_window_bounded() {
             .env("GIT_TRACE", &trace)
             .env(
                 "RUST_LOG",
-                "orbit_core::application::job::run::delivery=debug,\
+                "orbit_core::app::run::record::delivery=debug,\
                  orbit_core::app::run::catalog=debug",
             )
             .assert()

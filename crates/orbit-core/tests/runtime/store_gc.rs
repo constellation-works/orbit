@@ -168,7 +168,9 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             })
             .unwrap();
         assert_eq!(
-            runtime.show_job_run(&run.run_id).unwrap().state,
+            orbit_core::app::run::show_job_run(&runtime, &run.run_id)
+                .unwrap()
+                .state,
             JobRunState::Running,
             "audit silence must not interrupt a live worker"
         );
@@ -186,7 +188,7 @@ fn orphan_timing_uses_exit_observation_or_detection_after_a_silent_step() {
             ).unwrap();
         }
         let before_reconciliation = Utc::now();
-        let shown = runtime.show_job_run(&run.run_id).unwrap();
+        let shown = orbit_core::app::run::show_job_run(&runtime, &run.run_id).unwrap();
         assert_eq!(shown.state, JobRunState::Interrupted);
         assert!(
             shown.duration_ms.unwrap() >= 538_000,

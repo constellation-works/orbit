@@ -22,8 +22,8 @@ fn set_plan(f: &Fixture, plan: &str) {
 fn snapshot(f: &Fixture) -> Value {
     json!({"task":f.runtime.get_task(&f.task).unwrap(),
         "history":f.runtime.get_task_history(&f.task).unwrap(),
-        "runs":f.runtime.job_history("task_pr_pipeline").unwrap(),
-        "source":f.runtime.read_run_state(&f.source.run_id).unwrap(),
+        "runs":orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline").unwrap(),
+        "source":orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
         "refs":git(&f.repo, &["ls-remote", "origin"])})
 }
 

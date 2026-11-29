@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
-use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::runtime::run_input::carried_task_ids;
 use admission::source_repair_definition;
 use admission::{

@@ -66,7 +66,7 @@ pub(super) fn resolve_plugin_delivery_worktree(
     let requested_workspace_path = extract_requested_workspace_path(action, config, input)?;
 
     let stored_run = match run_id {
-        Some(run_id) => runtime.get_job_run_backend(run_id).map_err(|error| {
+        Some(run_id) => crate::app::run::get_job_run_backend(runtime, run_id).map_err(|error| {
             DispatchError::action_failed(
                 action,
                 format!("read job run '{run_id}' for plugin worktree binding: {error}"),
@@ -76,15 +76,16 @@ pub(super) fn resolve_plugin_delivery_worktree(
     };
     let job_spec = match stored_run.as_ref() {
         Some(run) => {
-            let (_, spec) = runtime.resolve_run_definition(run).map_err(|error| {
-                DispatchError::action_failed(
-                    action,
-                    format!(
-                        "resolve job definition '{}' for run '{}': {error}",
-                        run.job_id, run.run_id
-                    ),
-                )
-            })?;
+            let (_, spec) =
+                crate::app::run::resolve_run_definition(runtime, run).map_err(|error| {
+                    DispatchError::action_failed(
+                        action,
+                        format!(
+                            "resolve job definition '{}' for run '{}': {error}",
+                            run.job_id, run.run_id
+                        ),
+                    )
+                })?;
             Some(spec)
         }
         None => None,
@@ -164,8 +165,7 @@ pub(super) fn resolve_plugin_delivery_worktree(
         ));
     }
 
-    let state = runtime
-        .read_run_state(&run.run_id)
+    let state = crate::app::run::read_run_state(runtime, &run.run_id)
         .map_err(|error| {
             DispatchError::action_failed(
                 action,
@@ -581,8 +581,7 @@ fn authenticate_checkpoint_owner(
                 ),
             ));
         }
-        let parent = runtime
-            .get_job_run_backend(parent_id)
+        let parent = crate::app::run::get_job_run_backend(runtime, parent_id)
             .map_err(|error| {
                 DispatchError::action_failed(
                     action,

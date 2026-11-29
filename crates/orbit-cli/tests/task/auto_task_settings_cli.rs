@@ -1402,8 +1402,7 @@ fn await_auto_task_park(
     if let Some(reason) = parked_after_worker_exit(runtime, job, run_id) {
         return reason;
     }
-    let run = runtime
-        .show_job_run(run_id)
+    let run = orbit_core::app::run::show_job_run(runtime, run_id)
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     panic!(
         "{job} run {run_id} did not park within {timeout:?} ({:?}); worker terminated and reaped: {reaped}; worker log:\n{}",
@@ -1419,8 +1418,7 @@ fn parked_after_worker_exit(
     job: &str,
     run_id: &str,
 ) -> Option<String> {
-    let run = runtime
-        .show_job_run(run_id)
+    let run = orbit_core::app::run::show_job_run(runtime, run_id)
         .unwrap_or_else(|error| panic!("{job} show {run_id}: {error}"));
     let pid = run.pid?;
     if !orbit_core::test_support::pipeline_worker_observer_completed(
@@ -1430,8 +1428,7 @@ fn parked_after_worker_exit(
     ) {
         return None;
     }
-    let parked = runtime
-        .read_run_state(run_id)
+    let parked = orbit_core::app::run::read_run_state(runtime, run_id)
         .unwrap_or_else(|error| panic!("{job} state {run_id}: {error}"))
         .and_then(|state| state.parked_wait().map(|park| park.reason.clone()));
     Some(parked.unwrap_or_else(|| {

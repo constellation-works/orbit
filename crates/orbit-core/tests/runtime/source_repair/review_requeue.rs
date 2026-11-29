@@ -24,7 +24,10 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
     put_in_review(&f);
     let task = serde_json::to_value(f.runtime.get_task(&f.task).unwrap()).unwrap();
     let history = serde_json::to_value(f.runtime.get_task_history(&f.task).unwrap()).unwrap();
-    let source = serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap();
+    let source = serde_json::to_value(
+        orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+    )
+    .unwrap();
     let refs = git(&f.repo, &["ls-remote", "origin"]);
     let answer = std::fs::read(&f.answer).unwrap();
     let update = handoff_requeue::plain_backlog(&f, false);
@@ -63,7 +66,10 @@ fn review_return_refuses_an_unauthenticated_inline_publication() {
         history
     );
     assert_eq!(
-        serde_json::to_value(f.runtime.read_run_state(&f.source.run_id).unwrap()).unwrap(),
+        serde_json::to_value(
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap()
+        )
+        .unwrap(),
         source
     );
     assert_eq!(git(&f.repo, &["ls-remote", "origin"]), refs);
@@ -75,8 +81,8 @@ fn review_publication_snapshot(f: &Fixture) -> Value {
     json!({
         "task": f.runtime.get_task(&f.task).unwrap(),
         "history": f.runtime.get_task_history(&f.task).unwrap(),
-        "source": f.runtime.read_run_state(&f.source.run_id).unwrap(),
-        "run": f.runtime.show_job_run_observed(&f.source.run_id).unwrap(),
+        "source": orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id).unwrap(),
+        "run": orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap(),
         "refs": git(&f.repo, &["ls-remote", "origin"]),
         "refs_local": git(&f.repo, &["for-each-ref", "--format=%(refname):%(objectname)"]),
         "forge": std::fs::read(&f.answer).unwrap(),
@@ -201,7 +207,8 @@ fn review_returns_keep_publication_identity_scope_and_check_refusals() {
     ] {
         review_update_refused(&f, edits, "mixed specification and backlog update");
     }
-    let stopped = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+    let stopped =
+        orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
     for case in ["live", "mixed tasks", "claimed"] {
         let mut run = stopped.clone();
         match case {

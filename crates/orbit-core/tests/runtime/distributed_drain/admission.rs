@@ -25,12 +25,13 @@ fn drain_pair(pair: Pair, start: fn(&Pair) -> String) -> (Pair, String) {
 }
 
 fn drain_state(pair: &Pair, drain: &str) -> PipelineState {
-    pair.follower.read_run_state(drain).unwrap().unwrap()
+    orbit_core::app::run::read_run_state(&pair.follower, drain)
+        .unwrap()
+        .unwrap()
 }
 
 fn recorded_pass(runtime: &OrbitRuntime, drain: &str) -> DrainAdmissionPass {
-    runtime
-        .read_run_state(drain)
+    orbit_core::app::run::read_run_state(runtime, drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -482,7 +483,7 @@ fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
 
     let probes_before = pair.wire.calls("orbit.drain.probe").len();
     for seconds in [86_401, 172_800, u64::MAX] {
-        let before = follower.list_job_runs(Default::default()).unwrap();
+        let before = orbit_core::app::run::list_job_runs(&follower, Default::default()).unwrap();
         let error = orbit_core::unit::distributed::submit_workspace_pull_run(
             &follower,
             WorkspacePullRequest {
@@ -498,7 +499,10 @@ fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
             if message == "for_seconds must be a whole number from 1 to 86400 (24 hours)"),
             "{error}"
         );
-        assert_eq!(follower.list_job_runs(Default::default()).unwrap(), before);
+        assert_eq!(
+            orbit_core::app::run::list_job_runs(&follower, Default::default()).unwrap(),
+            before
+        );
         assert_eq!(
             pair.wire.calls("orbit.drain.probe").len(),
             probes_before,
@@ -535,9 +539,15 @@ fn a_follower_without_required_validation_commands_starts_a_pull_drain() {
 /// cannot probe, request or launch work without readable control state.
 fn unreadable_cancel_state_fails_visibly_without_admission() {
     let (pair, drain) = drain_pair(Pair::new(1), Pair::run_drain);
-    pair.follower
-        .cancel_job_run_with_options(&drain, "operator", "cli", None, false)
-        .expect("persist graceful cancellation");
+    orbit_core::app::run::cancel_job_run_with_options(
+        &pair.follower,
+        &drain,
+        "operator",
+        "cli",
+        None,
+        false,
+    )
+    .expect("persist graceful cancellation");
     let state = drain_state(&pair, &drain);
     assert!(state.drain_cancelling());
     let store = pair.follower.sqlite_store().unwrap();
@@ -552,9 +562,7 @@ fn unreadable_cancel_state_fails_visibly_without_admission() {
             Ok(())
         })
         .unwrap();
-    let read_error = pair
-        .follower
-        .read_run_state(&drain)
+    let read_error = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap_err()
         .to_string();
 
@@ -571,7 +579,7 @@ fn unreadable_cancel_state_fails_visibly_without_admission() {
     assert_no_calls(&pair, &["orbit.drain.probe", "orbit.task.pull"]);
     assert_no_admission(&pair);
 
-    pair.follower.write_run_state(&drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &drain, &state).unwrap();
     let recovered = pair.pass(&drain);
     assert!(recovered["error"].is_null(), "{recovered}");
     assert_eq!(recovered["cancelling"], true, "{recovered}");
@@ -768,14 +776,15 @@ fn same_version_skew_ends_the_pull_job_failed_before_any_pull() {
             )
             .unwrap_err();
         assert!(matches!(error, OrbitError::ProtocolSkew(_)), "{error}");
-        let runs = pair
-            .follower
-            .list_job_runs(orbit_core::application::job::JobRunListParams {
+        let runs = orbit_core::app::run::list_job_runs(
+            &pair.follower,
+            orbit_core::app::run::JobRunListParams {
                 job_id: Some("workspace_pull_pipeline".into()),
                 limit: Some(1),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         let run = &runs[0];
         assert_eq!(run.state, JobRunState::Failed);
         assert!(
@@ -837,9 +846,10 @@ fn cancel_recorded_during_orphan_reconciliation_admits_nothing() {
     let follower = pair.follower.clone();
     let drain_id = drain.clone();
     pair.follower.install_orphan_reconcile_hook(move || {
-        follower
-            .cancel_job_run_with_options(&drain_id, "operator", "cli", None, false)
-            .expect("persist graceful cancellation during reconciliation");
+        orbit_core::app::run::cancel_job_run_with_options(
+            &follower, &drain_id, "operator", "cli", None, false,
+        )
+        .expect("persist graceful cancellation during reconciliation");
     });
 
     let pass = pair.pass(&drain);
@@ -971,14 +981,16 @@ fn breaker(pair: &Pair, drain: &str) -> PullBreaker {
 
 /// Let the breaker's cooldown pass, as the clock would.
 fn cooldown_passes(pair: &Pair, drain: &str) {
-    let mut state = pair.follower.read_run_state(drain).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, drain)
+        .unwrap()
+        .unwrap();
     let breaker = state
         .pull_drain
         .pull_breaker
         .as_mut()
         .expect("an open breaker");
     breaker.half_open_at = Utc::now() - chrono::Duration::seconds(1);
-    pair.follower.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, drain, &state).unwrap();
 }
 
 /// [ORB-15639] An open breaker does not latch for the drain's life: once its
@@ -2109,7 +2121,7 @@ fn a_task_under_a_live_claim_is_never_admitted_by_the_local_drain() {
         let source = owner_jobs
             .insert_job_run("replay_fixture", 1, Utc::now(), Some(input), None)
             .unwrap();
-        let before = owner.list_job_runs(Default::default()).unwrap();
+        let before = orbit_core::app::run::list_job_runs(owner, Default::default()).unwrap();
         let foreground = owner.replay_job_run(&source.run_id).unwrap_err();
         let detached = owner
             .submit_replay_run(&source.run_id, None, None, JobRunTrigger::dashboard())
@@ -2118,7 +2130,7 @@ fn a_task_under_a_live_claim_is_never_admitted_by_the_local_drain() {
             assert!(matches!(error, OrbitError::PolicyDenied(_)), "{error:?}");
         }
         assert_eq!(
-            owner.list_job_runs(Default::default()).unwrap(),
+            orbit_core::app::run::list_job_runs(owner, Default::default()).unwrap(),
             before,
             "a replay cannot admit beside the live claim"
         );
@@ -2166,12 +2178,12 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
     let local_drain = owner_jobs
         .insert_job_run("workspace_auto_pipeline", 1, Utc::now(), None, None)
         .unwrap();
-    owner
-        .write_run_state(
-            &local_drain.run_id,
-            &PipelineState::new(local_drain.run_id.clone(), local_drain.job_id, json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        owner,
+        &local_drain.run_id,
+        &PipelineState::new(local_drain.run_id.clone(), local_drain.job_id, json!({})),
+    )
+    .unwrap();
     let local_drain = local_drain.run_id;
     let wave = classify(
         owner,

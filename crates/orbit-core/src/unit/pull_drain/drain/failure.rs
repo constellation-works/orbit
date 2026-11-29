@@ -129,7 +129,7 @@ pub(crate) fn leaf_run_report(
     diagnostic: Option<(&str, &str)>,
 ) -> LeafRunReport {
     let has_cause = |cause: &LeafRootCause| cause.code.is_some() || cause.message.is_some();
-    let root_cause = crate::application::job::run_error_step(run)
+    let root_cause = crate::app::run::run_error_step(run)
         .map(|step| LeafRootCause {
             step: Some(step.target_id.to_string()),
             code: step
@@ -770,8 +770,7 @@ fn is_stale_branch_hold(
     diagnostic: Option<(&str, &str)>,
 ) -> bool {
     let code = DeliveryRefusal::StaleBranch.error_code();
-    crate::application::job::run_error_step(run).and_then(|step| step.error_code.as_deref())
-        == Some(code)
+    crate::app::run::run_error_step(run).and_then(|step| step.error_code.as_deref()) == Some(code)
         || diagnostic.is_some_and(|(diag_code, _)| diag_code == code)
 }
 

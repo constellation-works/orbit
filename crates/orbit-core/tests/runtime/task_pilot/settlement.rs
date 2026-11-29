@@ -185,7 +185,9 @@ fn a_step_inserted_before_apply_does_not_move_what_settles_a_member() {
             ("inserted_before_apply", &Value::Null),
         ],
     );
-    let state = workspace.runtime.read_run_state(&run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&workspace.runtime, &run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         state.step_states.get(&shipped_apply),
         Some(&JobRunState::Success),
@@ -499,7 +501,7 @@ fn a_delivery_routine_settles_held_and_timed_out_jobs_without_retrying() {
             .jobs
             .finalize_job_run(&run.run_id, terminal, now, Some(1))
             .unwrap();
-        let stopped = workspace.runtime.show_job_run(&run.run_id).unwrap();
+        let stopped = orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id).unwrap();
         assert_eq!(stopped.state, terminal);
         // The run was only marked running and finalized, never executed.
         assert!(stopped.steps.is_empty(), "{:?}", stopped.steps);

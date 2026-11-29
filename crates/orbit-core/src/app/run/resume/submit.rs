@@ -155,7 +155,7 @@ pub(super) fn submit_planned_resume(
     // Settle orphans first: a lineage run whose worker died (a host reboot)
     // still reads as running and would otherwise refuse the resume that
     // exists to recover it.
-    rt.reconcile_stale_job_runs(Some(&job_id))?;
+    crate::app::run::reconcile_stale_job_runs(rt, Some(&job_id))?;
     let pinned = plan.pinned_definition.clone();
     let input = plan.input.clone();
     match &pinned {

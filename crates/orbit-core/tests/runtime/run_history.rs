@@ -1,7 +1,7 @@
 //! Run history predicates and tool projection through the public runtime.
 //! The store filters before hydration; task identity costs no task reads.
 use chrono::{Duration, Utc};
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::RunLifecycle;
@@ -138,19 +138,21 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
             limit: Some(1),
             ..params
         };
-        let runs = runtime.list_job_runs_observed(params.clone()).unwrap();
+        let runs = orbit_core::app::run::list_job_runs_observed(&runtime, params.clone()).unwrap();
         assert_eq!(runs.len(), 1, "{params:?}");
         assert_eq!(runs[0].job_id, expected, "{params:?}");
     }
-    let combined = runtime
-        .list_job_runs_observed(JobRunListParams {
+    let combined = orbit_core::app::run::list_job_runs_observed(
+        &runtime,
+        JobRunListParams {
             task_id: Some(task_id.clone()),
             states: vec![JobRunState::Failed, JobRunState::Held],
             since: Some(since),
             limit: Some(200),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(
         combined
             .iter()
@@ -160,14 +162,16 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
     );
     // Array and singular bindings both match, each run once; empty,
     // malformed and unbound runs stay out.
-    let bound = runtime
-        .list_job_runs_observed(JobRunListParams {
+    let bound = orbit_core::app::run::list_job_runs_observed(
+        &runtime,
+        JobRunListParams {
             task_id: Some(task_id.clone()),
             since: Some(since),
             limit: Some(200),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(bound.len(), 4);
     assert_eq!(
         bound
@@ -177,22 +181,26 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         BTreeSet::from(["failed", "held", "singular", "success"])
     );
     assert!(
-        runtime
-            .list_job_runs_observed(JobRunListParams {
+        orbit_core::app::run::list_job_runs_observed(
+            &runtime,
+            JobRunListParams {
                 since: Some(now + Duration::seconds(1)),
                 limit: Some(1),
                 ..Default::default()
-            })
-            .unwrap()
-            .is_empty()
+            }
+        )
+        .unwrap()
+        .is_empty()
     );
-    let held = runtime
-        .list_job_runs_observed(JobRunListParams {
+    let held = orbit_core::app::run::list_job_runs_observed(
+        &runtime,
+        JobRunListParams {
             states: vec![JobRunState::Held],
             limit: Some(1),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(held[0].job_id, "held");
     // Corrupt an excluded row: client-side filtering would deserialize it and fail.
     let connection = store.connection();
@@ -200,15 +208,17 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         "UPDATE job_runs SET knowledge_metrics_json = '{' WHERE workspace_id = ?1 AND job_id = 'distractor'",
         [&partition],
     ).unwrap();
-    let matched = runtime
-        .list_job_runs_observed(JobRunListParams {
+    let matched = orbit_core::app::run::list_job_runs_observed(
+        &runtime,
+        JobRunListParams {
             task_id: Some(task_id.clone()),
             states: vec![JobRunState::Failed, JobRunState::Held],
             since: Some(since),
             limit: Some(1),
             ..Default::default()
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(matched[0].job_id, "held");
     connection
         .lock()
@@ -229,12 +239,14 @@ fn run_pages_filter_in_sql_and_project_task_ids_without_task_reads() {
         .init();
     for limit in [1, 200] {
         let before = std::fs::read_to_string(&log).unwrap().lines().count();
-        let runs = runtime
-            .list_job_runs_observed(JobRunListParams {
+        let runs = orbit_core::app::run::list_job_runs_observed(
+            &runtime,
+            JobRunListParams {
                 limit: Some(limit),
                 ..Default::default()
-            })
-            .unwrap();
+            },
+        )
+        .unwrap();
         assert_eq!(runs.len(), limit);
         let output = runtime
             .execute_tool_command_with_session_context(

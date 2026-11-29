@@ -9,7 +9,7 @@ use orbit_store::contract::JobRunQuery;
 use orbit_store::maintenance::task_registry::read_workspace_config_optional;
 use orbit_types::workflow::JobRunState;
 
-use crate::application::job::running_run_owner_is_stale;
+use crate::app::run::running_run_owner_is_stale;
 
 /// Run IDs of the workflow runs of one workspace that have not finished:
 /// `pending`, `running` and `retrying` (a retrying run sleeps between

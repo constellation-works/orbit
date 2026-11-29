@@ -4,7 +4,7 @@
 //! the run list, and the CLI keep their existing shapes.
 
 use super::{Command, Operation};
-use crate::application::job::{
+use crate::app::run::{
     RunFailureCause, RunFailureContextProfile, RunFailureContextWarning, RunFailureEvidence,
 };
 use crate::{JobRun, JobRunState, OrbitRuntime, V2AuditEventFilter};
@@ -33,7 +33,8 @@ fn failure_cause(rt: &OrbitRuntime, run: &JobRun) -> Option<RunFailureCause> {
             .any(|text| !text.trim().is_empty())
     });
     chain.or_else(|| {
-        rt.run_failure_cause(
+        crate::app::run::run_failure_cause(
+            rt,
             run,
             RunFailureContextProfile::DeepestObserved,
             &mut log_failure_warning,
@@ -107,20 +108,20 @@ fn failure_root(
     run: &JobRun,
     state: Option<&PipelineState>,
 ) -> Option<RunFailureCause> {
-    runtime
-        .run_failure_context(
-            run,
-            state,
-            RunFailureContextProfile::DeepestObserved,
-            &mut log_failure_warning,
-        )
-        .map_err(|error| {
-            tracing::warn!(run_id = %run.run_id, %error, "failure root unavailable");
-        })
-        .ok()?
-        .causes
-        .into_iter()
-        .next()
+    crate::app::run::run_failure_context(
+        runtime,
+        run,
+        state,
+        RunFailureContextProfile::DeepestObserved,
+        &mut log_failure_warning,
+    )
+    .map_err(|error| {
+        tracing::warn!(run_id = %run.run_id, %error, "failure root unavailable");
+    })
+    .ok()?
+    .causes
+    .into_iter()
+    .next()
 }
 
 /// The diagnostic each skipped supplementary read has always logged.
@@ -146,7 +147,7 @@ fn log_failure_warning(warning: &RunFailureContextWarning) {
 }
 
 fn read_state(runtime: &OrbitRuntime, run_id: &str) -> Option<PipelineState> {
-    runtime.read_run_state(run_id).unwrap_or_else(|error| {
+    crate::app::run::read_run_state(runtime, run_id).unwrap_or_else(|error| {
         tracing::warn!(
             run_id,
             %error,

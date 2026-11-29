@@ -32,7 +32,7 @@ pub(super) fn resolve_reviewer_crew(
     base: &str,
     head: &str,
 ) -> Result<ReviewGateReviewer, OrbitError> {
-    let run = runtime.get_job_run_backend(&context.run_id)?;
+    let run = crate::app::run::get_job_run_backend(runtime, &context.run_id)?;
     let run_input = run.and_then(|run| run.input).unwrap_or(Value::Null);
     let allowlist = runtime.crew_allowlist_from_input(&run_input)?;
     if !admission.crew_pool.is_empty() {
@@ -197,8 +197,7 @@ pub(in crate::app::review::gate) fn reviewer_identity(
     context: &GateContext,
     reviewer: &ReviewGateReviewer,
 ) -> Result<ReviewerIdentity, OrbitError> {
-    let implementer_model = runtime
-        .get_job_run_backend(&context.run_id)?
+    let implementer_model = crate::app::run::get_job_run_backend(runtime, &context.run_id)?
         .and_then(|run| run.crew_model)
         .map(|model| model.trim().to_string())
         .filter(|model| !model.is_empty());

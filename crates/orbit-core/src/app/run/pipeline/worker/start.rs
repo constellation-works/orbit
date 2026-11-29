@@ -13,7 +13,7 @@ use super::*;
 /// unaffected.
 ///
 /// [ORB-12038] The refusal terminalizes the run as `cancelled`, not
-/// `failed`. It reuses [`OrbitRuntime::cancel_job_run`] unchanged — the same
+/// `failed`. It reuses [`crate::app::run::cancel_job_run`] unchanged — the same
 /// request/signal/completion audit trail, reservation release, and
 /// child-cascade settlement that every other cancellation gets — because
 /// nothing about that machinery is wrong here; only the missing
@@ -49,7 +49,7 @@ pub(super) fn verify_routine_dispatch_workspace(
 }
 
 /// [ORB-12038] Persist the guard's own message as a diagnostic step before
-/// [`OrbitRuntime::cancel_job_run`] terminalizes the run.
+/// [`crate::app::run::cancel_job_run`] terminalizes the run.
 ///
 /// The run is still `pending` here (`execute_pipeline_run_worker` has not
 /// reached `execute_pipeline_run_now`, so there is no `running` step to
@@ -69,7 +69,8 @@ pub(super) fn record_routine_dispatch_workspace_mismatch(
     log_best_effort(
         "record workspace mismatch diagnostic",
         &run.run_id,
-        rt.record_pipeline_diagnostic_step(
+        crate::app::run::record_pipeline_diagnostic_step(
+            rt,
             run,
             run.scheduled_at,
             now,
@@ -98,7 +99,7 @@ pub(crate) fn preflight_pipeline_worker_store(rt: &OrbitRuntime) -> Result<(), O
 /// handed it over at an upgrade. The run keeps its start, owner and
 /// checkpoints; only steps that had not completed run again.
 pub(super) fn adopt_pipeline_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), OrbitError> {
-    let run = rt.show_job_run(run_id)?;
+    let run = crate::app::run::show_job_run(rt, run_id)?;
     if run.state != JobRunState::Running || run.pid != Some(std::process::id()) {
         return Err(OrbitError::Execution(format!(
             "pipeline worker cannot adopt run '{run_id}': it is {} and not owned by this \
@@ -106,7 +107,7 @@ pub(super) fn adopt_pipeline_run(rt: &OrbitRuntime, run_id: &str) -> Result<(), 
             run.state
         )));
     }
-    let (yaml_path, _) = rt.resolve_run_definition(&run)?;
+    let (yaml_path, _) = crate::app::run::resolve_run_definition(rt, &run)?;
     tracing::info!(
         target: "orbit.core.job_run",
         run_id,

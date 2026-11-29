@@ -45,7 +45,7 @@ pub(super) fn persist_final_recovery_evidence(
         .get_job_run(run_id)?
         .ok_or_else(|| refused("the run does not exist"))?;
     let running = run.state == JobRunState::Running;
-    let admitted = runtime.read_run_state(run_id)?.is_some_and(|state| {
+    let admitted = crate::app::run::read_run_state(runtime, run_id)?.is_some_and(|state| {
         state.final_recovery.is_some_and(|checkpoint| {
             checkpoint.key.run_id == run_id
                 && checkpoint.task_id == task_id
@@ -66,7 +66,9 @@ pub(super) fn persist_final_recovery_evidence(
     } else {
         let task = runtime.get_task(task_id)?;
         let owns_task = match task.job_run_id.as_deref() {
-            Some(owner) => runtime.recovery_run_descends_from(run.clone(), owner)?,
+            Some(owner) => {
+                crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
+            }
             None => false,
         };
         if task.status.is_terminal() || !owns_task {
@@ -155,7 +157,9 @@ pub(super) fn persist_final_recovery_evidence(
             .with_task_write_lock(task_id, &mut || {
                 let task = runtime.get_task(task_id)?;
                 let owns_task = match task.job_run_id.as_deref() {
-                    Some(owner) => runtime.recovery_run_descends_from(run.clone(), owner)?,
+                    Some(owner) => {
+                        crate::app::run::recovery_run_descends_from(runtime, run.clone(), owner)?
+                    }
                     None => false,
                 };
                 if task.status.is_terminal() || !owns_task {

@@ -29,7 +29,8 @@ pub(crate) fn file_ci_failure_tasks(
             .into_iter()
             .find_map(|key| input.get(key).and_then(Value::as_str));
         if output.get("stage").and_then(Value::as_str) == Some("collection_or_investigation") {
-            runtime.record_run_deferral(
+            crate::app::run::record_run_deferral(
+                runtime,
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred because collection was incomplete due to \
@@ -41,14 +42,16 @@ pub(crate) fn file_ci_failure_tasks(
                 }),
             );
         } else if output["rate_limit"].is_object() {
-            runtime.record_run_deferral(
+            crate::app::run::record_run_deferral(
+                runtime,
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred to GitHub's rate-limit reset",
                 json!({"rate_limit": output["rate_limit"]}),
             );
         } else {
-            runtime.record_run_deferral(
+            crate::app::run::record_run_deferral(
+                runtime,
                 run_id,
                 OUTCOME_DEFERRED,
                 "ci_failure_sweep deferred current failures with incomplete evidence to a later \

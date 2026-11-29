@@ -2,7 +2,7 @@
 
 use super::*;
 use orbit_common::OrbitError;
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::application::task::{
     FinalRecoveryCompletion, FinalRecoveryOutcome, FinalRecoveryRequest,
 };
@@ -56,10 +56,12 @@ fn runtime_with_merge(
 
 fn requeued_publisher() -> Fixture {
     let (mut f, checkout) = completion::fixture_with_auto_fix(false);
-    let mut state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     // The absolute deadline is already elapsed. No sleeping or live CI is needed.
     state.completion_deadlines.insert("17".into(), 1);
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     let failure = execute_deterministic_action(
         &orbit_core::test_support::EngineHost::new(&f.runtime),
         "pr_complete",
@@ -158,8 +160,7 @@ fn final_recovery_publication_settles_through_both_entry_points() {
         let merge = external_merge(&f);
         let runtime = runtime_with_merge(&f, Some(merge.clone()), None);
         let count = || {
-            runtime
-                .list_job_runs(JobRunListParams::default())
+            orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default())
                 .unwrap()
                 .len()
         };

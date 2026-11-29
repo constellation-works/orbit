@@ -93,12 +93,14 @@ fn requeue_discarding_candidate(
 }
 
 fn pilot_runs(fx: &Fixture) -> usize {
-    fx.runtime
-        .list_job_runs(orbit_core::application::job::JobRunListParams::default())
-        .unwrap()
-        .into_iter()
-        .filter(|run| run.job_id == "task_pilot_pipeline")
-        .count()
+    orbit_core::app::run::list_job_runs(
+        &fx.runtime,
+        orbit_core::app::run::JobRunListParams::default(),
+    )
+    .unwrap()
+    .into_iter()
+    .filter(|run| run.job_id == "task_pilot_pipeline")
+    .count()
 }
 
 fn assert_ledgered(reply: &Value, mandate: &str) {

@@ -1,7 +1,7 @@
 //! Regressions for bounded job-run reads and request-scoped reconciliation.
 
 use chrono::Utc;
-use orbit_core::application::job::job_run_to_json;
+use orbit_core::app::run::job_run_to_json;
 use orbit_types::workflow::{
     ChildDispatch, DrainAdmissionsStop, DrainCancelRequest, DrainWindowExtension, DrainWorkerLimit,
     JobRunTrigger, PipelineState,
@@ -329,9 +329,7 @@ fn job_run_list_reconciles_a_worker_that_died_after_server_open() {
             assert_eq!(page["items"][0]["run_id"], run.run_id);
             assert_eq!(page["items"][0]["state"], "interrupted");
             assert_eq!(
-                fixture
-                    .runtime
-                    .show_job_run_observed(&run.run_id)
+                orbit_core::app::run::show_job_run_observed(&fixture.runtime, &run.run_id)
                     .unwrap()
                     .state,
                 JobRunState::Interrupted
@@ -556,10 +554,7 @@ fn run_list_rows_carry_their_pipeline_state() {
             drain.job_id = "workspace_pull_pipeline".into();
             fixture.save_run(&drain);
             let state = drain_state(&drain, &child);
-            fixture
-                .runtime
-                .write_run_state(&drain.run_id, &state)
-                .unwrap();
+            orbit_core::app::run::write_run_state(&fixture.runtime, &drain.run_id, &state).unwrap();
             let expected = job_run_to_json(&drain, Some(&state));
             let server = fixture.server(false);
             let row = |page: &Value, id: &str| {

@@ -7,9 +7,9 @@
 #![cfg(target_os = "macos")]
 
 use orbit_common::OrbitError;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::app::run::SubmissionKind;
 use orbit_core::app::run::{CompletionPolicy, ShipMode};
-use orbit_core::application::job::JobRunListParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::unit::distributed::WorkspacePullRequest;
 use orbit_types::workflow::JobRunTrigger;
@@ -60,31 +60,35 @@ fn admit(runtime: &OrbitRuntime, allowed: &[String]) {
 /// The input of the newest drain run, which an admitted submission persists
 /// even though its worker never starts.
 fn drain_input(runtime: &OrbitRuntime) -> Value {
-    runtime
-        .list_job_runs(JobRunListParams {
+    orbit_core::app::run::list_job_runs(
+        runtime,
+        JobRunListParams {
             job_id: Some("workspace_auto_pipeline".to_string()),
             limit: Some(1),
             ..Default::default()
-        })
-        .unwrap()
-        .into_iter()
-        .next()
-        .expect("the drain was persisted")
-        .input
-        .expect("the drain carries its input")
+        },
+    )
+    .unwrap()
+    .into_iter()
+    .next()
+    .expect("the drain was persisted")
+    .input
+    .expect("the drain carries its input")
 }
 
 /// How many drain runs have been persisted, so a test can tell that an
 /// admission added its own run rather than reading back an earlier one.
 fn drain_run_count(runtime: &OrbitRuntime) -> usize {
-    runtime
-        .list_job_runs(JobRunListParams {
+    orbit_core::app::run::list_job_runs(
+        runtime,
+        JobRunListParams {
             job_id: Some("workspace_auto_pipeline".to_string()),
             limit: Some(100),
             ..Default::default()
-        })
-        .unwrap()
-        .len()
+        },
+    )
+    .unwrap()
+    .len()
 }
 
 fn remedy_warnings(runtime: &OrbitRuntime) -> usize {
@@ -191,8 +195,7 @@ fn an_allow_crew_naming_only_claude_crews_is_refused_with_the_remediation() {
             "{refusal}"
         );
         assert!(
-            runtime
-                .list_job_runs(JobRunListParams::default())
+            orbit_core::app::run::list_job_runs(&runtime, JobRunListParams::default())
                 .unwrap()
                 .is_empty(),
             "a refused window persists no run"

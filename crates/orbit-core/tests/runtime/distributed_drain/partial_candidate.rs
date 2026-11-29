@@ -33,14 +33,16 @@ fn fail_implementation(pair: &Pair, repo: &Path, base: &str) -> (String, Value) 
             "run_id": leaf,
         }),
     );
-    let mut state = pair.follower.read_run_state(&leaf).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&pair.follower, &leaf)
+        .unwrap()
+        .unwrap();
     state.pipeline["worktree"] = steps["worktree"].clone();
     state.record_failure_activity(
         "claim_candidate_carry".into(),
         "implement_bundle".into(),
         carry.clone(),
     );
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     pair.leaf_fails_with(&leaf, error);
     pair.pass_over(&drain, json!({"window_expired": true}));
     (leaf, carry)

@@ -99,7 +99,7 @@ impl ReviewAdmissionHook for JobPort<'_> {
 /// `"scope": "supervisor_local"` on pull supervisors), or null when it
 /// captured no review admission.
 pub fn run_review_layer(rt: &OrbitRuntime, run_id: &str) -> Result<Value, OrbitError> {
-    let Some(run) = rt.get_job_run_backend(run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(Value::Null);
     };
     let admission = run
@@ -393,7 +393,7 @@ fn parent_review_admission(
     runtime: &OrbitRuntime,
     parent_run_id: &str,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
-    let Some(parent) = runtime.get_job_run_backend(parent_run_id)? else {
+    let Some(parent) = crate::app::run::get_job_run_backend(runtime, parent_run_id)? else {
         return Ok(None);
     };
     parent
@@ -683,7 +683,7 @@ pub(crate) fn run_review_admission(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<ReviewAdmission>, OrbitError> {
-    let Some(run) = runtime.get_job_run_backend(run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
         return Ok(None);
     };
     run.input

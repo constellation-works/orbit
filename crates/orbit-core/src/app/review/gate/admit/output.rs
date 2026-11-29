@@ -292,22 +292,22 @@ fn admission_output(
         "outcome": outcome.as_ref().map_or(json!("refused"), |output| json!(output.decision())),
         "recorded_at": Utc::now().to_rfc3339(),
     });
-    runtime
-        .record_pipeline_audit(
-            REVIEW_AUDIT,
-            Some(&context.run_id),
-            Some("system"),
-            match &outcome {
-                Ok(_) => AuditEventStatus::Success,
-                Err(OrbitError::CapabilityDenied(_) | OrbitError::DeliveryRefused { .. }) => {
-                    AuditEventStatus::Denied
-                }
-                Err(_) => AuditEventStatus::Failure,
-            },
-            audit_args,
-            outcome.as_ref().err().map(ToString::to_string),
-        )
-        .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    crate::app::run::record_pipeline_audit(
+        runtime,
+        REVIEW_AUDIT,
+        Some(&context.run_id),
+        Some("system"),
+        match &outcome {
+            Ok(_) => AuditEventStatus::Success,
+            Err(OrbitError::CapabilityDenied(_) | OrbitError::DeliveryRefused { .. }) => {
+                AuditEventStatus::Denied
+            }
+            Err(_) => AuditEventStatus::Failure,
+        },
+        audit_args,
+        outcome.as_ref().err().map(ToString::to_string),
+    )
+    .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     outcome.map_err(|error| match error {
         OrbitError::CapabilityDenied(message) if security_review && !awaiting_evidence => refused(
             format!("{message} (required by `{SECURITY_STATE_REVIEW_TAG}`)"),

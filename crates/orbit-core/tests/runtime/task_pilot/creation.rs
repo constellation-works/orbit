@@ -770,16 +770,15 @@ sys.stdout.write(json.dumps({{
             None,
         )
         .unwrap();
-    workspace
-        .runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &workspace.runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
+    )
+    .unwrap();
     orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &run.run_id)
         .unwrap_or_else(|error| panic!("pilot pipeline must finish: {error}"));
-    let finished = workspace.runtime.show_job_run(&run.run_id).unwrap();
+    let finished = orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id).unwrap();
     assert_eq!(finished.state, JobRunState::Success, "{finished:?}");
     let observed: Value =
         serde_json::from_str(&std::fs::read_to_string(&seen).unwrap()).expect("seen json");

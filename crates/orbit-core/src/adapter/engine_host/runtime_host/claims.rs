@@ -189,7 +189,8 @@ pub(super) fn finalize_job_run(
     finished_at: chrono::DateTime<chrono::Utc>,
     duration_ms: Option<u64>,
 ) -> Result<bool, OrbitError> {
-    runtime.finalize_job_run_with_reservation_cleanup(
+    crate::app::run::finalize_job_run_with_reservation_cleanup(
+        runtime,
         run_id,
         state,
         finished_at,
@@ -202,7 +203,7 @@ pub(super) fn get_job_run(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<orbit_types::workflow::JobRun>, OrbitError> {
-    match runtime.show_job_run(run_id) {
+    match crate::app::run::show_job_run(runtime, run_id) {
         Ok(run) => Ok(Some(run)),
         Err(OrbitError::NotFound {
             kind: orbit_common::NotFoundKind::JobRun,

@@ -144,7 +144,7 @@ pub(crate) fn full_revision(value: &str) -> bool {
 /// owner's `landing_completed` note. A present run, merged or not, stays on
 /// the run-store result.
 pub(crate) fn landed_task_commit(runtime: &OrbitRuntime, task_id: &str) -> Option<String> {
-    match runtime.find_task_delivery(task_id) {
+    match crate::app::run::find_task_delivery(runtime, task_id) {
         Ok(Some(observation)) => {
             return (observation.landing.status == LandingObservationStatus::Merged)
                 .then_some(observation.landing.landed_commit)

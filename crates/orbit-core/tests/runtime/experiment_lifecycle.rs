@@ -591,7 +591,7 @@ fn submit_experiment_capture(
         Some("experiment-lifecycle-test"),
     )
     .unwrap();
-    let run = runtime.show_job_run_observed(&submitted.run_id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(runtime, &submitted.run_id).unwrap();
     run.input.unwrap()["experiment_capture"].clone()
 }
 

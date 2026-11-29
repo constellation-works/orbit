@@ -115,7 +115,7 @@ pub(crate) fn reserve(
 }
 
 fn run_is_live(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
-    match runtime.show_job_run(run_id) {
+    match crate::app::run::show_job_run(runtime, run_id) {
         Ok(run) => Ok(run.job_id == TASK_PILOT_PIPELINE_JOB && !run.state.is_terminal()),
         Err(OrbitError::NotFound { .. }) => Ok(false),
         Err(error) => Err(error),

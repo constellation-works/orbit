@@ -106,8 +106,7 @@ impl Fixture {
     }
 
     fn selected(&self) -> String {
-        self.runtime
-            .observe_task_delivery(&self.task, None)
+        orbit_core::app::run::observe_task_delivery(&self.runtime, &self.task, None)
             .unwrap()
             .run_id
     }
@@ -116,7 +115,7 @@ impl Fixture {
 fn newest_delivery_uses_submitted_task_bindings() {
     let fixture = Fixture::new();
     assert!(matches!(
-        fixture.runtime.observe_task_delivery(&fixture.task, None),
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, None),
         Err(OrbitError::TaskDeliveryUnavailable(_))
     ));
     fixture.run(
@@ -192,25 +191,19 @@ fn newest_delivery_uses_submitted_task_bindings() {
     }
     assert_eq!(fixture.selected(), "newest");
     assert_eq!(
-        fixture
-            .runtime
-            .observe_task_delivery(&fixture.other_task, None)
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.other_task, None)
             .unwrap()
             .run_id,
         "other"
     );
     assert_eq!(
-        fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some("older"))
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, Some("older"))
             .unwrap()
             .run_id,
         "older"
     );
     assert!(
-        fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, Some("other"))
+        orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, Some("other"))
             .is_err()
     );
 
@@ -322,7 +315,9 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
 
     // The commit step is the second step of the pinned definition and the
     // first of the catalog asset.
-    let mut state = fixture.runtime.read_run_state(&run_id).unwrap().unwrap();
+    let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+        .unwrap()
+        .unwrap();
     let output = json!({
         "phase": "commit",
         "task_id": fixture.task,
@@ -335,13 +330,12 @@ fn direct_path_run_is_observed_through_its_pinned_definition() {
     state.step_states.insert(1, JobRunState::Success);
     state.step_outputs.insert(1, output.clone());
     state.pipeline = json!({"commit": output});
-    fixture.runtime.write_run_state(&run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
 
     for run in [Some(run_id.as_str()), None] {
-        let observed = fixture
-            .runtime
-            .observe_task_delivery(&fixture.task, run)
-            .unwrap();
+        let observed =
+            orbit_core::app::run::observe_task_delivery(&fixture.runtime, &fixture.task, run)
+                .unwrap();
         assert_eq!(observed.run_id, run_id);
         assert_eq!(
             observed.commit.status,

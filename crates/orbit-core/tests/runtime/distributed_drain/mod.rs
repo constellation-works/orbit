@@ -890,12 +890,12 @@ impl Pair {
             .follower_jobs
             .insert_job_run("workspace_pull_pipeline", 1, Utc::now(), None, None)
             .expect("drain run");
-        self.follower
-            .write_run_state(
-                &run.run_id,
-                &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-            )
-            .expect("drain state");
+        orbit_core::app::run::write_run_state(
+            &self.follower,
+            &run.run_id,
+            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+        )
+        .expect("drain state");
         run.run_id
     }
 
@@ -942,12 +942,12 @@ impl Pair {
                 None,
             )
             .expect("drain run");
-        self.follower
-            .write_run_state(
-                &run.run_id,
-                &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-            )
-            .expect("drain state");
+        orbit_core::app::run::write_run_state(
+            &self.follower,
+            &run.run_id,
+            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+        )
+        .expect("drain state");
         self.follower_jobs
             .mark_job_run_running(&run.run_id, Utc::now(), worker)
             .expect("drain running");
@@ -961,12 +961,12 @@ impl Pair {
             .follower_jobs
             .insert_job_run("workspace_pull_pipeline", 1, Utc::now(), Some(input), None)
             .expect("drain run");
-        self.follower
-            .write_run_state(
-                &run.run_id,
-                &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-            )
-            .expect("drain state");
+        orbit_core::app::run::write_run_state(
+            &self.follower,
+            &run.run_id,
+            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+        )
+        .expect("drain state");
         self.follower_jobs
             .mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
             .expect("drain running");

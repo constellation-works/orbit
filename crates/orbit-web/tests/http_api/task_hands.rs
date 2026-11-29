@@ -48,7 +48,9 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                     at - Duration::minutes(2),
                     at + Duration::minutes(1),
                 );
-                let mut state = fixture.runtime.read_run_state(&run_id).unwrap().unwrap();
+                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+                    .unwrap()
+                    .unwrap();
                 state.activity_crew_draws.clear();
                 if case != 3 {
                     for (key, crew) in [
@@ -105,7 +107,7 @@ fn task_detail_attributes_the_producing_pilot_activity() {
                     state.pipeline["apply_repairs"] =
                         json!({"tasks": [{"task_id": task.id, "operation_id": repaired}]});
                 }
-                fixture.runtime.write_run_state(&run_id, &state).unwrap();
+                orbit_core::app::run::write_run_state(&fixture.runtime, &run_id, &state).unwrap();
                 let invocations = match case {
                     2 => vec![("pilot", None, vec![task.id.to_string()])],
                     4 => vec![
@@ -286,11 +288,10 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
                 at - Duration::minutes(2),
                 at + Duration::minutes(1),
             );
-            let mut state = fixture
-                .runtime
-                .read_run_state("jrun-task-hands-qualified")
-                .unwrap()
-                .unwrap();
+            let mut state =
+                orbit_core::app::run::read_run_state(&fixture.runtime, "jrun-task-hands-qualified")
+                    .unwrap()
+                    .unwrap();
             state.activity_crew_draws.clear();
             state.activity_crew_draws.insert(
                 "workflow.purpose_crews.task_pilot".into(),
@@ -301,10 +302,12 @@ fn task_detail_names_recorded_crews_for_stored_attribution() {
                     auto_effort: None,
                 },
             );
-            fixture
-                .runtime
-                .write_run_state("jrun-task-hands-qualified", &state)
-                .unwrap();
+            orbit_core::app::run::write_run_state(
+                &fixture.runtime,
+                "jrun-task-hands-qualified",
+                &state,
+            )
+            .unwrap();
             pilot_receipt(
                 &fixture,
                 &mixed.id,

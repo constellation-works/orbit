@@ -2,7 +2,7 @@
 //! [ORB-17179].
 //!
 //! The persisted exit-record format and its readers live with the run
-//! (`job/run/worker_exit/`), which reconciliation reads. This module is the
+//! (`app/run/record/worker_exit/`), which reconciliation reads. This module is the
 //! writing side. Only the worker's parent, the supervisor that launched it,
 //! can reap its exit status. When the supervisor is gone, init or the user
 //! manager reaps the worker and its status is lost. So:
@@ -191,7 +191,7 @@ mod sender_capture {
     }
 }
 
-use crate::application::job::run::audit_record::SupervisedRuns;
+use crate::app::run::SupervisedRuns;
 use std::process::ExitStatus;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -201,11 +201,9 @@ use orbit_common::OrbitError;
 use orbit_store::contract::JobRunStepParams;
 use orbit_types::workflow::JobRunState;
 
-use crate::application::job::run::WORKER_TERMINATED_ERROR_CODE;
-use crate::application::job::run::worker_exit::{
-    NO_EXIT_OBSERVED, ScopeEvidence, SignalSender, WorkerExit,
-};
-use crate::application::job::run::worker_scope::WorkerScopeCgroup;
+use crate::app::run::WORKER_TERMINATED_ERROR_CODE;
+use crate::app::run::WorkerScopeCgroup;
+use crate::app::run::{NO_EXIT_OBSERVED, ScopeEvidence, SignalSender, WorkerExit};
 
 /// Marks a diagnostic a supervisor that reaped after reconciliation amended.
 const OBSERVED_AFTERWARDS: &str = "afterwards its supervisor reaped";

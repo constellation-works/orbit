@@ -315,7 +315,8 @@ impl Fixture {
             state.record_pipeline_output("pr_open", json!({ "pr_number": "17" }));
             self.jobs.write_run_state(&publisher, &state).unwrap();
         }
-        let mut run = self.runtime.show_job_run_observed(&publisher).unwrap();
+        let mut run =
+            orbit_core::app::run::show_job_run_observed(&self.runtime, &publisher).unwrap();
         run.state = JobRunState::Failed;
         run.pid = None;
         run.finished_at = Some(Utc::now());

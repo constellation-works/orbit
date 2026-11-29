@@ -95,7 +95,7 @@ fn seed_access(
             .unwrap(),
         },
     });
-    runtime.write_run_state(&run.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(runtime, &run.run_id, &state).unwrap();
     orbit_core::test_support::EngineHost::new(runtime)
         .mark_job_run_running(&run.run_id, at, std::process::id())
         .unwrap();

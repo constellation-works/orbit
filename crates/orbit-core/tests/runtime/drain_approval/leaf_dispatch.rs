@@ -6,16 +6,14 @@
 //! [ORB-23198].
 
 use chrono::{DateTime, Utc};
-use orbit_core::application::job::DrainAdmissionsStopRequest;
+use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_engine::RunLifecycle;
 use orbit_types::workflow::ChildDispatchPhase;
 
 use super::*;
 
 fn leaf_dispatch(workspace: &Workspace, drain: &str, leaf: &str) -> ChildDispatch {
-    workspace
-        .runtime
-        .read_run_state(drain)
+    orbit_core::app::run::read_run_state(&workspace.runtime, drain)
         .unwrap()
         .unwrap()
         .child_dispatches
@@ -25,9 +23,7 @@ fn leaf_dispatch(workspace: &Workspace, drain: &str, leaf: &str) -> ChildDispatc
 }
 
 fn pass_recorded_at(workspace: &Workspace, drain: &str) -> Option<DateTime<Utc>> {
-    workspace
-        .runtime
-        .read_run_state(drain)
+    orbit_core::app::run::read_run_state(&workspace.runtime, drain)
         .unwrap()
         .and_then(|state| {
             state
@@ -126,22 +122,21 @@ fn a_finished_leaf_is_recorded_terminal_on_the_drain() {
         "the dispatch status is the child's final status: {settled:?}"
     );
 
-    workspace
-        .runtime
-        .stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
+    orbit_core::app::run::stop_workspace_auto_admissions(
+        &workspace.runtime,
+        DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",
             reason: None,
             claim_token: None,
             force: false,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     executor.join().unwrap().unwrap();
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        workspace
-            .runtime
-            .read_run_state(&drain)
+        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
             .unwrap()
             .unwrap()
             .child_dispatches

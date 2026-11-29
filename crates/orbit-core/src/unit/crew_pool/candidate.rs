@@ -212,7 +212,7 @@ pub(crate) fn auto_crew_pools_for_input(
         .get("run_id")
         .and_then(Value::as_str)
         .and_then(non_empty)
-        && let Some(run) = rt.get_job_run_backend(run_id)?
+        && let Some(run) = rt.stores().jobs().get_job_run(run_id)?
     {
         return Ok(refresh_auto_crew_pools(
             rt,

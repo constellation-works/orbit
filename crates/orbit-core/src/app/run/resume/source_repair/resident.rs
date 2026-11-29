@@ -35,7 +35,7 @@ pub(crate) fn record_completion_core_quota_hold(
     step_id: &str,
     quota: &GithubCoreQuotaHold,
 ) -> Result<bool, OrbitError> {
-    let Some(run) = rt.get_job_run_backend(run_id)? else {
+    let Some(run) = crate::app::run::get_job_run_backend(rt, run_id)? else {
         return Ok(false);
     };
     let Some(input) = run.input.as_ref() else {
@@ -64,8 +64,7 @@ pub(crate) fn record_completion_core_quota_hold(
     if pr_completion_has_mutation_provenance(&history) {
         return Ok(false);
     }
-    let state = rt
-        .read_run_state(run_id)?
+    let state = crate::app::run::read_run_state(rt, run_id)?
         .ok_or_else(|| refuse("completion state missing"))?;
     let job = source_repair_definition(rt, &run)?;
     if !is_completion_prefix(&job, &state, step_id) {

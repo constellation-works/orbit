@@ -64,7 +64,7 @@ use orbit_types::workflow::{self, DeliveryRefusal, JobRun, JobRunState};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::runtime::run_input::carried_task_ids;
 
 /// Audit tool name of every adoption decision about an interrupted leaf.
@@ -164,7 +164,9 @@ impl OrbitRuntime {
             return json!({ "adopted": [], "skipped": [], "resource_throttle": throttle });
         }
         // A worker that died since the last pass still reads as running.
-        if let Err(error) = self.reconcile_stale_job_runs(Some(workflow::TASK_PR_PIPELINE_JOB)) {
+        if let Err(error) =
+            crate::app::run::reconcile_stale_job_runs(self, Some(workflow::TASK_PR_PIPELINE_JOB))
+        {
             tracing::warn!(
                 target: "orbit.core.drain",
                 error = %error,
@@ -371,7 +373,7 @@ impl OrbitRuntime {
                 ));
             }
         }
-        let state = match self.read_run_state(&run.run_id) {
+        let state = match crate::app::run::read_run_state(self, &run.run_id) {
             Ok(Some(state)) => state,
             Ok(None) => {
                 return skip(Skip::decided(
@@ -606,7 +608,8 @@ impl OrbitRuntime {
         super::log_best_effort(
             "record orphan adoption audit",
             &run.run_id,
-            self.record_pipeline_audit(
+            crate::app::run::record_pipeline_audit(
+                self,
                 ORPHAN_ADOPTION_AUDIT,
                 Some(&run.run_id),
                 Some(drain_run_id),

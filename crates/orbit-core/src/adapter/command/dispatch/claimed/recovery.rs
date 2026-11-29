@@ -192,7 +192,7 @@ pub(super) fn delivery(
     }
     .map_err(|why| super::owner::denied(&why))?;
     runtime.authorize_tool_operation(TASK_SHOW, &session, CapabilityEnforcement::McpSessionOnly)?;
-    let observation = runtime.observe_claimed_leaf_delivery(&leaf)?;
+    let observation = crate::app::run::observe_claimed_leaf_delivery(runtime, &leaf)?;
     serde_json::to_value(observation)
         .map_err(|error| OrbitError::Execution(format!("serialize task delivery: {error}")))
 }

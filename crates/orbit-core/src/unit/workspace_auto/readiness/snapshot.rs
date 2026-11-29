@@ -172,7 +172,7 @@ pub(super) fn readiness_snapshot_with_detail(
 
     let pull_state = pull_drain
         .as_ref()
-        .map(|drain| runtime.read_run_state(&drain.run_id))
+        .map(|drain| crate::app::run::read_run_state(runtime, &drain.run_id))
         .transpose()?
         .flatten();
 
@@ -438,11 +438,11 @@ pub(super) fn readiness_snapshot_with_detail(
 
     // [ORB-14880] Build budget inspection is advisory: an invalid setting or
     // unreadable slots file must not fail readiness.
-    let (build_budget_warnings, build_budget_error) = match runtime.build_budget_capacity_warnings()
-    {
-        Ok(warnings) => (warnings, None),
-        Err(error) => (Vec::new(), Some(error.to_string())),
-    };
+    let (build_budget_warnings, build_budget_error) =
+        match crate::app::run::build_budget_capacity_warnings(runtime) {
+            Ok(warnings) => (warnings, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
 
     // [ORB-14698] Every live provider usage reading, with whether it keeps
     // its crews out of admission and until when.

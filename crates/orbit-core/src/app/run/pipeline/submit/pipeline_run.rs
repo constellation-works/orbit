@@ -243,7 +243,8 @@ pub(crate) fn submit_pipeline_run_with_trigger(
             .ok()
             .map(|value| value.run_id.as_str())
             .unwrap_or_default(),
-        rt.record_pipeline_audit(
+        crate::app::run::record_pipeline_audit(
+            rt,
             "pipeline.invoke",
             result.as_ref().ok().map(|value| value.run_id.as_str()),
             actor,
@@ -293,7 +294,8 @@ pub(crate) fn submit_child_pipeline_run(
             .ok()
             .and_then(ChildSubmission::run_id)
             .unwrap_or_default(),
-        rt.record_pipeline_audit(
+        crate::app::run::record_pipeline_audit(
+            rt,
             "pipeline.invoke",
             result.as_ref().ok().and_then(ChildSubmission::run_id),
             actor,

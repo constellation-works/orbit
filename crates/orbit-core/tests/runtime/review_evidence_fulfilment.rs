@@ -242,7 +242,9 @@ pub(super) fn fulfil_once(fixture: &Fixture) -> (String, Value) {
     let (task_id, run_id) = tick.dispatched[0].clone();
     assert_eq!(task_id, fixture.task_id);
     execute(fixture, &run_id);
-    let state = fixture.runtime.read_run_state(&run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
+        .unwrap()
+        .unwrap();
     (run_id, state.pipeline["fulfil"].clone())
 }
 
@@ -368,12 +370,12 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
     execute(&fixture, &run_id);
 
     assert_eq!(
-        fixture.runtime.show_job_run(&run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, &run_id)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
-    let output = fixture
-        .runtime
-        .read_run_state(&run_id)
+    let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run_id)
         .unwrap()
         .unwrap()
         .pipeline["fulfil"]
@@ -579,7 +581,9 @@ fn a_codeql_finding_is_attached_and_routes_the_kept_candidate_to_repair() {
             "task_pr_pipeline",
             1,
             Utc::now(),
-            fixture.runtime.show_job_run(&hold.run_id).unwrap().input,
+            orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id)
+                .unwrap()
+                .input,
             None,
         )
         .unwrap();
@@ -672,9 +676,7 @@ fn owner_fulfilment_refuses_reserved_aliases_in_a_persisted_hold_without_overwri
             )
             .unwrap();
             execute(&fixture, &run.run_id);
-            let output = fixture
-                .runtime
-                .read_run_state(&run.run_id)
+            let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
                 .unwrap()
                 .unwrap()
                 .pipeline["fulfil"]
@@ -732,9 +734,7 @@ fn owner_fulfilment_refuses_colliding_persisted_paths_before_running() {
             None, Some("system"),
         ).unwrap();
         execute(&fixture, &run.run_id);
-        let output = &fixture
-            .runtime
-            .read_run_state(&run.run_id)
+        let output = &orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"];
@@ -950,9 +950,7 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
         )
         .unwrap();
         execute(&fixture, &run.run_id);
-        let output = fixture
-            .runtime
-            .read_run_state(&run.run_id)
+        let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"]
@@ -1100,9 +1098,7 @@ fn a_held_host_sandbox_test_outside_its_allowlist_is_refused_without_running() {
         )
         .unwrap();
         execute(&fixture, &run.run_id);
-        let output = fixture
-            .runtime
-            .read_run_state(&run.run_id)
+        let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
             .unwrap()
             .unwrap()
             .pipeline["fulfil"]
@@ -1157,9 +1153,7 @@ fn a_custom_codeql_command_is_refused_with_the_published_script() {
     )
     .unwrap();
     execute(&fixture, &run.run_id);
-    let output = fixture
-        .runtime
-        .read_run_state(&run.run_id)
+    let output = orbit_core::app::run::read_run_state(&fixture.runtime, &run.run_id)
         .unwrap()
         .unwrap()
         .pipeline["fulfil"]

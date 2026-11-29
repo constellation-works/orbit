@@ -412,7 +412,7 @@ pub(crate) fn resumes_owner(
     run_id: &str,
     owner: &str,
 ) -> Result<bool, OrbitError> {
-    let Some(mut current) = runtime.get_job_run_backend(run_id)? else {
+    let Some(mut current) = crate::app::run::get_job_run_backend(runtime, run_id)? else {
         return Ok(false);
     };
     let job_id = current.job_id.clone();
@@ -420,7 +420,7 @@ pub(crate) fn resumes_owner(
         let Some(source) = current.retry_source_run_id.clone() else {
             return Ok(false);
         };
-        let Some(parent) = runtime.get_job_run_backend(&source)? else {
+        let Some(parent) = crate::app::run::get_job_run_backend(runtime, &source)? else {
             return Ok(false);
         };
         if parent.job_id != job_id {

@@ -8,7 +8,7 @@
 //! place. It is additive: the drain's state and every existing field are
 //! unchanged.
 
-use crate::application::job::{job_run_task_ids, run_error_step};
+use crate::app::run::{job_run_task_ids, run_error_step};
 use crate::{JobRun, OrbitRuntime};
 use orbit_types::workflow::{
     DrainAdmissionPass, DrainApprovalReport, DrainCapacity, DrainWaitingTask, JobRunState,

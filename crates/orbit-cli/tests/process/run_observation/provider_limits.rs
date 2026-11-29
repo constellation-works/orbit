@@ -279,7 +279,7 @@ fn every_surface_reads_the_seeded_provider_limit_store() {
         default_crew: Some("sol".into()),
         excluded: vec![],
     });
-    runtime.write_run_state(drain, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, drain, &state).unwrap();
     let shown = fixture.json(&["run", "show", drain, "--no-reconcile", "--json"]);
     let window = &shown["crew_window"];
     let exclusion = window["excluded"]

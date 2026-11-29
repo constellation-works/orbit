@@ -165,7 +165,9 @@ fn agent_written_evidence_neither_reaches_the_reviewer_nor_settles_nor_releases_
     );
     let hold: ReviewEvidenceHold = artifact(&fixture, REVIEW_EVIDENCE_HOLD_ARTIFACT);
     assert_eq!(
-        fixture.runtime.show_job_run(&hold.run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&fixture.runtime, &hold.run_id)
+            .unwrap()
+            .state,
         JobRunState::Held
     );
     assert_eq!(last_event(&fixture), "review_awaiting_evidence");

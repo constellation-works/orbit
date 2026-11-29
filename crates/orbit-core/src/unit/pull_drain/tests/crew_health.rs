@@ -108,13 +108,11 @@ fn same_crew_same_cause_across_drains_keeps_one_open_friction() {
         "ORB-22362: a second drain with the same crew and unchanged cause must not file a second open friction"
     );
 
-    let warnings_a = runtime
-        .read_run_state(&run_a.run_id)
+    let warnings_a = crate::app::run::read_run_state(&runtime, &run_a.run_id)
         .expect("read run a")
         .map(|state| state.pull_drain.pool_crew_exclusion_warnings())
         .unwrap_or_default();
-    let warnings_b = runtime
-        .read_run_state(&run_b.run_id)
+    let warnings_b = crate::app::run::read_run_state(&runtime, &run_b.run_id)
         .expect("read run b")
         .map(|state| state.pull_drain.pool_crew_exclusion_warnings())
         .unwrap_or_default();

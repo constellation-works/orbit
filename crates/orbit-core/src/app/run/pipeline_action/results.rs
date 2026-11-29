@@ -319,7 +319,7 @@ pub(crate) fn pipeline_success_guard(
     }
     if !failures.is_empty() {
         if let (Some(parent), Some(cause)) = (parent_run_id(input), root_causes.first()) {
-            runtime.record_run_root_cause(parent, cause);
+            crate::app::run::record_run_root_cause(runtime, parent, cause);
         }
         return Err(DispatchError::action_failed(
             action,
@@ -356,7 +356,7 @@ fn entry_root_cause(runtime: &OrbitRuntime, entry: &CheckedEntry) -> Option<RunR
         return None;
     }
     let run_id = entry.run_id()?;
-    let recorded = runtime.run_root_cause(run_id).unwrap_or_else(|error| {
+    let recorded = crate::app::run::run_root_cause(runtime, run_id).unwrap_or_else(|error| {
         tracing::warn!(run_id, %error, "could not read a failed child's root cause");
         None
     });

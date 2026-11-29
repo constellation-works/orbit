@@ -652,12 +652,12 @@ fn live_provider_policy_reloads_and_keeps_the_last_good_config() {
             None,
         )
         .unwrap();
-    runtime
-        .write_run_state(
-            &run.run_id,
-            &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
-        )
-        .unwrap();
+    orbit_core::app::run::write_run_state(
+        &runtime,
+        &run.run_id,
+        &PipelineState::new(run.run_id.clone(), run.job_id, json!({})),
+    )
+    .unwrap();
     jobs.mark_job_run_running(&run.run_id, Utc::now(), std::process::id())
         .unwrap();
     let pass = || {

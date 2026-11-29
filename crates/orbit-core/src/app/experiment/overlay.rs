@@ -80,9 +80,8 @@ pub(crate) fn experiment_overlays_for_activity(
     // A run's admitted capture remains authoritative after lifecycle or
     // operator changes. Legacy invocations without a run capture use the
     // current effective policy, never terminal treatment.
-    let run = rt
-        .get_job_run_backend(run_id)
-        .map_err(TagInstructionFailure::Store)?;
+    let run =
+        crate::app::run::get_job_run_backend(rt, run_id).map_err(TagInstructionFailure::Store)?;
     let capture = run
         .as_ref()
         .and_then(|run| run.input.as_ref())

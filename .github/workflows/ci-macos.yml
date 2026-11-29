@@ -250,8 +250,8 @@ jobs:
       - name: Run process identity and job-run owner tests
         run: |
           python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-common -p orbit-cli --locked --lib process::tests::identity -- --nocapture # check-ci-macos: darwin-only
-          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib application::job::run::tests::owner -- --nocapture
-          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib application::job::run::tests::actions -- --nocapture
+          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib app::run::record::tests::owner -- --nocapture
+          python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --lib app::run::record::tests::actions -- --nocapture
 
       - name: Run macOS plugin fetch refusal
         run: python3 scripts/test-qa-full-sweep.py --native-execution-dir .orbit/tmp/macos-native-execution --record-native-command cargo test --no-fail-fast -p orbit-core -p orbit-cli --locked --test runtime a_fetch_phase_is_refused_on_macos -- --nocapture # check-ci-macos: darwin-only

@@ -30,8 +30,7 @@ fn finalize(
 }
 
 fn conflict_step(runtime: &OrbitRuntime, run_id: &str) -> Option<String> {
-    runtime
-        .show_job_run(run_id)
+    orbit_core::app::run::show_job_run(runtime, run_id)
         .expect("show run")
         .steps
         .into_iter()
@@ -63,7 +62,7 @@ fn success_after_a_false_interrupt_is_recorded_not_discarded() {
     let really_finished_at = started_at + Duration::seconds(50);
     finalize(&runtime, &run, JobRunState::Success, really_finished_at);
 
-    let shown = runtime.show_job_run(&run.run_id).expect("show run");
+    let shown = orbit_core::app::run::show_job_run(&runtime, &run.run_id).expect("show run");
     // The recorded terminal state stands: the first terminalization already
     // fired irreversible side effects, and cancellation must not be revocable.
     assert_eq!(shown.state, JobRunState::Interrupted);

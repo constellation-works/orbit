@@ -51,7 +51,7 @@ use super::fact::{Anchor, CodebaseFacts};
 use super::regression::RegressionFilter;
 use super::section::{Params, Rollup};
 use crate::OrbitRuntime;
-use crate::application::job::CodebaseDeliveryScan;
+use crate::app::run::CodebaseDeliveryScan;
 
 /// Revision of the estimator below. Bump it whenever a change alters an
 /// estimate for the same facts. 2: size-based fit in place of the per-file
@@ -489,7 +489,8 @@ fn add_review_candidate_lines(
         if task.status != TaskStatus::Review || diff_lines.contains_key(&task.id) {
             continue;
         }
-        let Ok(delivery) = rt.observe_codebase_task_delivery(&task.id, &scan) else {
+        let Ok(delivery) = crate::app::run::observe_codebase_task_delivery(rt, &task.id, &scan)
+        else {
             continue;
         };
         let (Some(base), Some(head)) = (delivery.commit.base_sha, delivery.commit.head_sha) else {

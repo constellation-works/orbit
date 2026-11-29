@@ -14,8 +14,8 @@ use orbit_types::workspace::{
 };
 
 use super::{HostDependents, PullDrainDependent, PullDrains, ReplicaDependent};
+use crate::app::run::JobRunListParams;
 use crate::application::contracts::PULL_DRAIN_JOB;
-use crate::application::job::JobRunListParams;
 use orbit_types::workflow::JobRunState;
 
 impl HostDependents {
@@ -103,11 +103,14 @@ fn pull_drains_in(
     };
     let mut drains = Vec::new();
     for state in [JobRunState::Running, JobRunState::Pending] {
-        let runs = core.runtime().list_job_runs_observed(JobRunListParams {
-            job_id: Some(PULL_DRAIN_JOB.to_string()),
-            state: Some(state),
-            ..Default::default()
-        });
+        let runs = crate::app::run::list_job_runs_observed(
+            core.runtime(),
+            JobRunListParams {
+                job_id: Some(PULL_DRAIN_JOB.to_string()),
+                state: Some(state),
+                ..Default::default()
+            },
+        );
         match runs {
             Ok(runs) => drains.extend(runs.into_iter().map(|run| PullDrainDependent {
                 workspace_id: workspace.id.clone(),

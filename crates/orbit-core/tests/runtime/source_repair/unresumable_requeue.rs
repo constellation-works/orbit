@@ -27,7 +27,8 @@ fn break_identity(f: &mut Fixture, predicate: &str) {
                     Ok(())
                 })
                 .unwrap();
-            f.source = f.runtime.show_job_run_observed(&f.source.run_id).unwrap();
+            f.source =
+                orbit_core::app::run::show_job_run_observed(&f.runtime, &f.source.run_id).unwrap();
         }
         "task_set" => {
             f.source.input.as_mut().unwrap()["task_ids"] = json!([f.task, "ORB-999999"]);

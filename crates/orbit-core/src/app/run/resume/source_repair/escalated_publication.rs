@@ -63,8 +63,7 @@ pub(crate) fn escalated_publication_local_gate_with(
         }
     };
     require_current_requeue_source(rt, task, &source, &source_id, entries)?;
-    let state = rt
-        .read_run_state(&source_id)?
+    let state = crate::app::run::read_run_state(rt, &source_id)?
         .ok_or_else(|| refuse("source checkpoints missing"))?;
     if source.state == JobRunState::Failed {
         let receipt = state.failure_activity_checkpoint.as_ref().ok_or_else(|| {

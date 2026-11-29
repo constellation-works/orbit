@@ -154,7 +154,7 @@ fn host_labels_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResult {
 }
 
 fn build_budget_rows(runtime: &OrbitRuntime) -> Vec<WorkspaceDoctorResult> {
-    match runtime.build_budget_capacity_warnings() {
+    match crate::app::run::build_budget_capacity_warnings(runtime) {
         Ok(warnings) if warnings.is_empty() => vec![WorkspaceDoctorResult {
             check_name: "build-budget".into(),
             status: WorkspaceDoctorStatus::Ok,

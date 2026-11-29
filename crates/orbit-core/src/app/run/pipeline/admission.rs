@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::gc;
 use crate::app::run::catalog::check_auto_task_job;
-use crate::application::job::run::definition::run_definition_snapshot_path;
+use crate::app::run::run_definition_snapshot_path;
 use crate::application::job::{
     JobAutoConcurrencyPort, JobAutoTaskPort, ReviewAdmissionHook, delivery,
 };
@@ -35,7 +35,8 @@ pub(super) fn record_submission_audit(
             .ok()
             .map(|value| value.run_id.as_str())
             .unwrap_or_default(),
-        rt.record_pipeline_audit(
+        crate::app::run::record_pipeline_audit(
+            rt,
             "pipeline.invoke",
             result.as_ref().ok().map(|value| value.run_id.as_str()),
             actor,
@@ -410,7 +411,7 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
             log_best_effort(
                 "reconcile stale job runs",
                 &run.run_id,
-                rt.reconcile_stale_job_runs(Some(job_name)),
+                crate::app::run::reconcile_stale_job_runs(rt, Some(job_name)),
             );
             let active_runs = rt
                 .stores()
@@ -487,7 +488,8 @@ pub(super) fn submit_persisted_pipeline_run_with_admission(
                 .ok()
                 .and_then(ChildSubmission::run_id)
                 .unwrap_or_default(),
-            rt.record_pipeline_audit(
+            crate::app::run::record_pipeline_audit(
+                rt,
                 "pipeline.resume",
                 result.as_ref().ok().and_then(ChildSubmission::run_id),
                 actor,
@@ -525,7 +527,9 @@ fn freeze_auto_task_submission(
     spec: &JobV2,
     submitted_at: chrono::DateTime<Utc>,
 ) -> Result<(), OrbitError> {
-    if let Some(checkpoint) = rt.read_run_state(run_id)?.and_then(|state| state.auto_task) {
+    if let Some(checkpoint) =
+        crate::app::run::read_run_state(rt, run_id)?.and_then(|state| state.auto_task)
+    {
         return write_run_definition_snapshot(rt, run_id, &checkpoint.frozen_job);
     }
     let yaml = match (definition, catalog_path) {

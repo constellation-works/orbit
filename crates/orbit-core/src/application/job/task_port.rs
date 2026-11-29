@@ -15,9 +15,9 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
-use super::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
 use crate::OrbitRuntime;
 use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
 use crate::application::contracts::{
     AutoEffortSubject, ConflictSourceRepairRoute, CreationCrewAssignment, CrewCandidate,
     CrewPoolDraw, InspectionPool, OwnerSourceIdentityRefusal, RetryKey,
@@ -251,7 +251,7 @@ impl TaskJobPort for OrbitRuntime {
     }
 
     fn observed_job_run(&self, run_id: &str) -> Result<JobRun, OrbitError> {
-        self.show_job_run_observed(run_id)
+        crate::app::run::show_job_run_observed(self, run_id)
     }
 
     fn run_owner_verified(&self, run: &JobRun) -> bool {
@@ -263,11 +263,11 @@ impl TaskJobPort for OrbitRuntime {
     }
 
     fn stored_job_run(&self, run_id: &str) -> Result<Option<JobRun>, OrbitError> {
-        self.get_job_run_backend(run_id)
+        crate::app::run::get_job_run_backend(self, run_id)
     }
 
     fn stored_run_state(&self, run_id: &str) -> Result<Option<PipelineState>, OrbitError> {
-        self.read_run_state(run_id)
+        crate::app::run::read_run_state(self, run_id)
     }
 
     fn published_owner_preservation(
@@ -384,7 +384,7 @@ impl TaskJobPort for OrbitRuntime {
         task_id: &str,
         run_id: Option<&str>,
     ) -> Result<RunDeliveryObservation, OrbitError> {
-        self.observe_task_delivery(task_id, run_id)
+        crate::app::run::observe_task_delivery(self, task_id, run_id)
     }
 
     fn answer_script_grant_decision(
@@ -462,7 +462,7 @@ impl TaskJobPort for OrbitRuntime {
                 return Ok(None);
             }
         }
-        let Some(state) = self.read_run_state_json(run_id)? else {
+        let Some(state) = crate::app::run::read_run_state_json(self, run_id)? else {
             return Ok(None);
         };
         let mut digest = blake3::Hasher::new();
@@ -508,7 +508,7 @@ impl TaskJobPort for OrbitRuntime {
         &self,
         run_ids: &[String],
     ) -> Result<HashMap<String, Option<PipelineState>>, OrbitError> {
-        self.read_run_states_exact(run_ids)
+        crate::app::run::read_run_states_exact(self, run_ids)
     }
 
     fn task_row_delivery_attention(&self, row: &TaskRow) -> Result<Option<Value>, OrbitError> {

@@ -272,7 +272,9 @@ fn application_status_refusal_on_a_live_run_names_no_force() {
         TaskStatus::Proposed
     );
     assert_eq!(
-        runtime.show_job_run(&run.run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&runtime, &run.run_id)
+            .unwrap()
+            .state,
         JobRunState::Running
     );
 }

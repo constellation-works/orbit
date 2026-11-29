@@ -68,7 +68,9 @@ pub(super) fn lost_spawn_reply_reconciles_the_reserved_run_after_older_retries()
         .unwrap();
     assert_eq!(again["run_id"], replay["run_id"]);
     assert_eq!(
-        f.runtime.job_history("task_pr_pipeline").unwrap().len(),
+        orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
+            .unwrap()
+            .len(),
         7,
         "reconciliation must not create another run or spawn the restored worker"
     );

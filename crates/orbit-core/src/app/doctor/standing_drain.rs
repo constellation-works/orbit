@@ -23,7 +23,7 @@ pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResul
         );
     }
     let mut intent_unreadable = false;
-    let intent = match runtime.workspace_drain_intent() {
+    let intent = match crate::app::run::workspace_drain_intent(runtime) {
         Ok(None) => "off".to_string(),
         Ok(Some(record)) => {
             let at = record

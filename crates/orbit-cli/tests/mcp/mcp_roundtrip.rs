@@ -2113,9 +2113,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         state.record_step(index, JobRunState::Success, Some(output.clone()), None);
         state.record_pipeline_output(step_id, output);
     }
-    runtime
-        .write_run_state(RUN_ID, &state)
-        .expect("write run checkpoints");
+    orbit_core::app::run::write_run_state(&runtime, RUN_ID, &state).expect("write run checkpoints");
 
     let delivery = |client: &mut McpClient, run_id: Option<&str>| {
         let mut input = json!({ "id": task_id, "field": "delivery" });
@@ -2203,7 +2201,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     client.update_task(&task_id, json!({ "status": "backlog", "model": "codex" }));
     drop(client);
     let store = runtime.sqlite_store().unwrap();
-    let mut source = runtime.show_job_run_observed(RUN_ID).unwrap();
+    let mut source = orbit_core::app::run::show_job_run_observed(&runtime, RUN_ID).unwrap();
     source.state = JobRunState::Failed;
     store
         .write(|tx| tx.job_run().put(&workspace_id, &source, None))
@@ -2216,7 +2214,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         .as_object_mut()
         .unwrap()
         .remove("complete_pr");
-    runtime.write_run_state(RUN_ID, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, RUN_ID, &state).unwrap();
     let record = |run_id: &str, index: u32, id: &str, at| {
         store
             .write(|tx| {
@@ -2254,8 +2252,11 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
     let resumed_ids = std::slice::from_ref(&submitted.run_id);
     orbit_core::app::run::wait_pipeline_runs(&runtime, resumed_ids, 10, 1, Some("fixture"))
         .unwrap();
-    let mut resumed = runtime.show_job_run_observed(&submitted.run_id).unwrap();
-    let mut inherited = runtime.read_run_state(&resumed.run_id).unwrap().unwrap();
+    let mut resumed =
+        orbit_core::app::run::show_job_run_observed(&runtime, &submitted.run_id).unwrap();
+    let mut inherited = orbit_core::app::run::read_run_state(&runtime, &resumed.run_id)
+        .unwrap()
+        .unwrap();
     let completed = json!({"phase":"complete", "merge":{"merged":true,
         "pr_number":"4242", "landed_commit":LANDED}});
     inherited.record_step(
@@ -2270,9 +2271,7 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
         json!({"head_before":HEAD, "head_after":"4".repeat(40)}),
     );
     inherited.compact_for_terminal(JobRunState::Success);
-    runtime
-        .write_run_state(&resumed.run_id, &inherited)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &resumed.run_id, &inherited).unwrap();
     // This is the first executed step of the resumed tail, not logical step 0.
     record(&resumed.run_id, 0, "complete_pr", resumed.created_at);
     resumed.state = JobRunState::Success;
@@ -2299,7 +2298,12 @@ fn an_unprivileged_session_reads_bounded_delivery_evidence_but_not_the_run() {
             ("/landing/landed_commit", json!(LANDED)),
         ],
     );
-    assert_eq!(runtime.read_run_state(RUN_ID).unwrap().unwrap(), state);
+    assert_eq!(
+        orbit_core::app::run::read_run_state(&runtime, RUN_ID)
+            .unwrap()
+            .unwrap(),
+        state
+    );
     assert!(
         !observed.to_string().contains(SECRET),
         "inherited observation leaked run input"

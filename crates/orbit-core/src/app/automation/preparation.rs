@@ -792,11 +792,11 @@ fn for_each_active_preparation(
                 ..Default::default()
             })?;
         for run in runs {
-            let run = runtime.show_job_run(&run.run_id)?;
+            let run = crate::app::run::show_job_run(runtime, &run.run_id)?;
             if run.state.is_terminal() {
                 continue;
             }
-            let Some(state) = runtime.read_run_state(&run.run_id)? else {
+            let Some(state) = crate::app::run::read_run_state(runtime, &run.run_id)? else {
                 continue;
             };
             let Some((output, task_ids)) =

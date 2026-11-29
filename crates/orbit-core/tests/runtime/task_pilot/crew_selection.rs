@@ -363,11 +363,10 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
             Some("fixture"),
         )
         .unwrap();
-        let run = workspace
-            .runtime
-            .show_job_run_observed(&submitted.run_id)
-            .unwrap();
-        let shown = orbit_core::application::job::job_run_to_json(&run, None);
+        let run =
+            orbit_core::app::run::show_job_run_observed(&workspace.runtime, &submitted.run_id)
+                .unwrap();
+        let shown = orbit_core::app::run::job_run_to_json(&run, None);
         let selection = &run.input.as_ref().unwrap()["crew_selection"];
         assert_eq!(shown["requested_crew"], selection["crew"], "{shown}");
         assert_eq!(

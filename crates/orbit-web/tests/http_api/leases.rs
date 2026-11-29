@@ -197,7 +197,14 @@ fn lease_routes_share_runtime_state_and_gate_writes() {
             assert_eq!(refused["queued"], false);
             assert_eq!(
                 refused,
-                runtime.request_lease(json!({"principal": "bob", "selectors": ["file:held.txt"], "mode": "hard", "wait": false}),
+                orbit_core::app::run::request_lease(
+                    &runtime,
+                    json!({
+                        "principal": "bob",
+                        "selectors": ["file:held.txt"],
+                        "mode": "hard",
+                        "wait": false
+                    }),
                     None,
                     None
                 )

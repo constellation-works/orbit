@@ -413,7 +413,7 @@ impl DoctorCommands for OrbitRuntime {
     }
 
     fn clear_stale_task_reservations(&self) -> Result<usize, OrbitError> {
-        self.release_stale_task_reservations()
+        crate::app::run::release_stale_task_reservations(self)
     }
 
     fn remove_stale_definition_artifacts(&self) -> Result<usize, OrbitError> {

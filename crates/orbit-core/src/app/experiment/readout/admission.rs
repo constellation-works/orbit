@@ -137,7 +137,9 @@ pub(super) fn admitted_experiment_treatment(
         // An unreadable checkpoint leaves this run's state evidence
         // unavailable rather than failing the readout; the run input
         // below is still consulted.
-        let state = rt.read_run_state(&run.run_id).ok().flatten();
+        let state = crate::app::run::read_run_state(rt, &run.run_id)
+            .ok()
+            .flatten();
         let selection = state
             .as_ref()
             .and_then(|state| state.crew_selection.as_ref())

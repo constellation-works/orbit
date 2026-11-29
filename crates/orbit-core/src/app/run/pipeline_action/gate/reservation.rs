@@ -76,8 +76,7 @@ pub(crate) fn context_conflict_check(
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let task_conflicts =
         task_lock_conflicts_indexed(&index, &task_ids, &requested_files, repo_root);
-    runtime
-        .reconcile_stale_owned_reservations_for_files(&requested_files, 32)
+    crate::app::run::reconcile_stale_owned_reservations_for_files(runtime, &requested_files, 32)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let reservation_check = runtime
         .stores()
@@ -159,7 +158,7 @@ pub(crate) fn reserve_locks(
         &lock_index,
         EmptyTaskSurfacePolicy::Admit,
     )
-    .and_then(|prepared| runtime.grant_after_stale_owner_reconcile(prepared))
+    .and_then(|prepared| crate::app::run::grant_after_stale_owner_reconcile(runtime, prepared))
     .map_err(|err| DispatchError::action_failed(action, format!("{err}")))?;
     // A resumed published delivery adopts before it edits, so its
     // gate does not wait on the holders that refused it; the leaf

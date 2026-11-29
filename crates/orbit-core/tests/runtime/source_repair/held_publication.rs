@@ -113,7 +113,7 @@ fn unpublished_held_run_cannot_authorize_repair() {
     let outputs = state.pipeline.as_object_mut().unwrap();
     outputs.remove("push");
     outputs.remove("pr_open");
-    f.runtime.write_run_state(&f.source.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &f.source.run_id, &state).unwrap();
     f.replace_refs(Vec::new());
     let task = f.runtime.get_task(&f.task).unwrap();
     let history = f.runtime.get_task_history(&f.task).unwrap();
@@ -197,7 +197,7 @@ fn setup_fake_codex_implement_pipeline(f: &mut Fixture, captured_prompt: &std::p
 }
 
 fn execute_pending_repair_worker(f: &Fixture, run_id: &str) {
-    let mut run = f.runtime.show_job_run_observed(run_id).unwrap();
+    let mut run = orbit_core::app::run::show_job_run_observed(&f.runtime, run_id).unwrap();
     run.state = JobRunState::Pending;
     run.started_at = None;
     run.finished_at = None;
@@ -266,7 +266,9 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
             "operator".into(),
         )
         .unwrap();
-    let runs_before = f.runtime.job_history("task_pr_pipeline").unwrap().len();
+    let runs_before = orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
+        .unwrap()
+        .len();
     assert_eq!(
         f.runtime.get_task(&f.task).unwrap().status,
         TaskStatus::Review
@@ -311,7 +313,9 @@ fn held_review_task_diagnosis_reaches_agent_prompt_and_spends_budget() {
 
     // Verify PR budget decreased by 1 (and adding 2 auto-fix attempts exhausts it).
     assert_eq!(
-        f.runtime.job_history("task_pr_pipeline").unwrap().len(),
+        orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
+            .unwrap()
+            .len(),
         runs_before + 1
     );
     let mut exhausted_history = history.clone();
@@ -423,9 +427,7 @@ fn insert_held_retry(f: &Fixture, input: Value, code: DeliveryRefusal) -> JobRun
         .unwrap();
     let mut retry_state = f.state.clone();
     retry_state.run_id = retry.run_id.clone();
-    f.runtime
-        .write_run_state(&retry.run_id, &retry_state)
-        .unwrap();
+    orbit_core::app::run::write_run_state(&f.runtime, &retry.run_id, &retry_state).unwrap();
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .complete_job_run_step(
             &retry.run_id,
@@ -566,7 +568,9 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
             .unwrap();
         let binding = f.inspect();
         let history_before = f.runtime.get_task_history(&f.task).unwrap();
-        let runs_before = f.runtime.job_history("task_pr_pipeline").unwrap().len();
+        let runs_before = orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
+            .unwrap()
+            .len();
 
         let error = f
             .runtime
@@ -583,7 +587,9 @@ fn held_review_task_empty_plan_refuses_naming_missing_plan_and_update_call() {
         );
         assert_eq!(f.runtime.get_task_history(&f.task).unwrap(), history_before);
         assert_eq!(
-            f.runtime.job_history("task_pr_pipeline").unwrap().len(),
+            orbit_core::app::run::job_history(&f.runtime, "task_pr_pipeline")
+                .unwrap()
+                .len(),
             runs_before
         );
 
@@ -905,7 +911,7 @@ fn resident_starts_preserved_delivery_on_current_base() {
         key.starts_with(&format!("resident:{mandate}:")),
         "{admitted}"
     );
-    let run = f.runtime.show_job_run_observed(id).unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&f.runtime, id).unwrap();
     let input = run.input.unwrap();
     let reservation: SourceRepairAdmission =
         serde_json::from_value(input[SOURCE_REPAIR_KEY].clone()).unwrap();
@@ -1092,14 +1098,16 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
         promote_input["workspace_path"] = json!(checkout);
         f.action("pr_promote", promote_input);
 
-        let mut leaf_run = f.runtime.show_job_run_observed(&id).unwrap();
+        let mut leaf_run = orbit_core::app::run::show_job_run_observed(&f.runtime, &id).unwrap();
         leaf_run.state = JobRunState::Success;
         leaf_run.finished_at = Some(Utc::now());
         leaf_run.pid = None;
         save_run(&f, &leaf_run);
-        let mut leaf_state = f.runtime.read_run_state(&id).unwrap().unwrap();
+        let mut leaf_state = orbit_core::app::run::read_run_state(&f.runtime, &id)
+            .unwrap()
+            .unwrap();
         leaf_state.compact_for_terminal(JobRunState::Success);
-        f.runtime.write_run_state(&id, &leaf_state).unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &id, &leaf_state).unwrap();
 
         // 1. Desktop native publication proof with multiple PR external_refs bound to the successful resident leaf.
         let mut refs = f.runtime.get_task(&f.task).unwrap().external_refs;
@@ -1136,14 +1144,16 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
         assert_eq!(inspected["binding"]["head_sha"], new_head);
 
         // Reject mismatched repair.failed_step_id on the resident recovery leaf.
-        let original_leaf_state = f.runtime.read_run_state(&id).unwrap().unwrap();
+        let original_leaf_state = orbit_core::app::run::read_run_state(&f.runtime, &id)
+            .unwrap()
+            .unwrap();
         for bad_step in ["operator_source_repair", "unexpected_step"] {
             let mut mutated = original_leaf_state.clone();
             mutated.pipeline["resume_candidate"]["repair"]["failed_step_id"] = json!(bad_step);
             mutated
                 .step_outputs
                 .insert(6, mutated.pipeline["resume_candidate"].clone());
-            f.runtime.write_run_state(&id, &mutated).unwrap();
+            orbit_core::app::run::write_run_state(&f.runtime, &id, &mutated).unwrap();
             let err = f
                 .runtime
                 .run_tool_as_human("orbit.workflow.run.resume", inspect_req.clone())
@@ -1154,9 +1164,7 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
                 "resident leaf must reject {bad_step}: {err}"
             );
         }
-        f.runtime
-            .write_run_state(&id, &original_leaf_state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&f.runtime, &id, &original_leaf_state).unwrap();
     }
 
     // 3. Operator source-repair run still requires `operator_source_repair`
@@ -1177,14 +1185,16 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
             .unwrap();
         assert_eq!(op_inspected["binding"]["head_sha"], op_head);
 
-        let original_op_state = op_f.runtime.read_run_state(&op_id).unwrap().unwrap();
+        let original_op_state = orbit_core::app::run::read_run_state(&op_f.runtime, &op_id)
+            .unwrap()
+            .unwrap();
         for bad_step in ["resident_source_repair", "unexpected_step"] {
             let mut mutated = original_op_state.clone();
             mutated.pipeline["resume_candidate"]["repair"]["failed_step_id"] = json!(bad_step);
             mutated
                 .step_outputs
                 .insert(6, mutated.pipeline["resume_candidate"].clone());
-            op_f.runtime.write_run_state(&op_id, &mutated).unwrap();
+            orbit_core::app::run::write_run_state(&op_f.runtime, &op_id, &mutated).unwrap();
             let err = op_f
                 .runtime
                 .run_tool_as_human("orbit.workflow.run.resume", op_inspect_req.clone())
@@ -1195,9 +1205,7 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
                 "operator repair must reject {bad_step}: {err}"
             );
         }
-        op_f.runtime
-            .write_run_state(&op_id, &original_op_state)
-            .unwrap();
+        orbit_core::app::run::write_run_state(&op_f.runtime, &op_id, &original_op_state).unwrap();
     }
 
     // 4. Subsequent `owner_published_candidate` after final-recovery requeue of a resident leaf.
@@ -1241,14 +1249,16 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
             outcome,
             orbit_core::application::task::FinalRecoveryOutcome::Requeued
         );
-        let mut run2 = f2.runtime.show_job_run_observed(&id2).unwrap();
+        let mut run2 = orbit_core::app::run::show_job_run_observed(&f2.runtime, &id2).unwrap();
         run2.state = JobRunState::Failed;
         run2.finished_at = Some(Utc::now());
         run2.pid = None;
         save_run(&f2, &run2);
-        let mut state2 = f2.runtime.read_run_state(&id2).unwrap().unwrap();
+        let mut state2 = orbit_core::app::run::read_run_state(&f2.runtime, &id2)
+            .unwrap()
+            .unwrap();
         state2.compact_for_terminal(JobRunState::Failed);
-        f2.runtime.write_run_state(&id2, &state2).unwrap();
+        orbit_core::app::run::write_run_state(&f2.runtime, &id2, &state2).unwrap();
 
         let (next_run, setup_next) = super::published_owner::next(&f2);
         let checkout_next = PathBuf::from(setup_next["workspace_path"].as_str().unwrap());

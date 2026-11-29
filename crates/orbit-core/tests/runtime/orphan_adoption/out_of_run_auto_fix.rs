@@ -575,9 +575,11 @@ fn skipped_repairs_are_checkpointed_and_visible_in_readiness() {
     fx.step(&drain, 0, "adopt_orphans", JobRunState::Success, None);
 
     let pass = fx.pass(&drain, "review", true);
-    let stored = fx.runtime.read_run_state(&drain).unwrap().unwrap();
-    let run = fx.runtime.show_job_run_observed(&drain).unwrap();
-    let steps = orbit_core::application::job::run_display_steps(&run, Vec::new);
+    let stored = orbit_core::app::run::read_run_state(&fx.runtime, &drain)
+        .unwrap()
+        .unwrap();
+    let run = orbit_core::app::run::show_job_run_observed(&fx.runtime, &drain).unwrap();
+    let steps = orbit_core::app::run::run_display_steps(&run, Vec::new);
     let output = steps.records[0]
         .output(&stored)
         .expect("run show exposes the completed pass immediately");
@@ -612,7 +614,9 @@ fn skipped_repairs_are_checkpointed_and_visible_in_readiness() {
 
     // The latest pass replaces the old snapshot, including when auto-fix is off.
     let plain = fx.pass(&drain, "review", false);
-    let stored = fx.runtime.read_run_state(&drain).unwrap().unwrap();
+    let stored = orbit_core::app::run::read_run_state(&fx.runtime, &drain)
+        .unwrap()
+        .unwrap();
     assert_eq!(steps.records[0].output(&stored), Some(&plain));
     let readiness = fx.readiness();
     assert!(
@@ -624,7 +628,9 @@ fn skipped_repairs_are_checkpointed_and_visible_in_readiness() {
     fx.jobs
         .finalize_job_run(&drain, JobRunState::Success, Utc::now(), None)
         .unwrap();
-    let stored = fx.runtime.read_run_state(&drain).unwrap().unwrap();
+    let stored = orbit_core::app::run::read_run_state(&fx.runtime, &drain)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         steps.records[0].output(&stored),
         Some(&final_pass),

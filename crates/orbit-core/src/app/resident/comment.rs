@@ -274,7 +274,7 @@ pub(crate) fn record_resident_checkpoint_refusal_if_live(
         Ok(())
     }) {
         Ok(RunStateUpdate::NoState) => {
-            if let Ok(Some(run)) = rt.get_job_run_backend(&live.run_id)
+            if let Ok(Some(run)) = crate::app::run::get_job_run_backend(rt, &live.run_id)
                 && run.job_id == RESIDENT_CYCLE_JOB
             {
                 let mut state = PipelineState::new(

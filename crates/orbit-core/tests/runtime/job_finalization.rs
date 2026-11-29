@@ -93,7 +93,7 @@ fn foreground_replay_setup_failure_finalizes_with_its_original_cause() {
 
     let error = fixture.runtime.replay_job_run(&source.run_id).unwrap_err();
     assert!(error.to_string().contains("removed-crew"), "{error}");
-    let runs = fixture.runtime.list_job_runs(Default::default()).unwrap();
+    let runs = orbit_core::app::run::list_job_runs(&fixture.runtime, Default::default()).unwrap();
     let replay = runs
         .iter()
         .find(|run| run.retry_source_run_id.as_deref() == Some(source.run_id.as_str()))

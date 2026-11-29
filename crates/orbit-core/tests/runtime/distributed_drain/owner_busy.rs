@@ -144,9 +144,7 @@ fn a_busy_owner_release_backs_the_drain_off_and_it_claims_again_in_the_window() 
         pulls,
         "a backed-off drain asks the owner for nothing: {pass}"
     );
-    let recorded = pair
-        .follower
-        .read_run_state(&drain)
+    let recorded = orbit_core::app::run::read_run_state(&pair.follower, &drain)
         .unwrap()
         .and_then(|state| state.pull_drain.drain_last_pass)
         .and_then(|last| last.admission_refusal);

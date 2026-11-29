@@ -87,7 +87,11 @@ model = "fixture-b"
             .unwrap()
             .with_automation_machine_identity(Some(OWNER.into())),
     );
-    assert!(owner.read_run_state(&leaf).unwrap().is_none());
+    assert!(
+        orbit_core::app::run::read_run_state(&owner, &leaf)
+            .unwrap()
+            .is_none()
+    );
     let jobs = orbit_core::runtime::JobRuns::shared(
         owner.sqlite_store().unwrap(),
         owner.workspace_id().unwrap(),
@@ -206,7 +210,9 @@ model = "fixture-b"
         "ORB-14635: recovery must not read the colliding local failure: {prepared}"
     );
     assert!(!Path::new(prepared["workspace_path"].as_str().unwrap()).exists());
-    let state = owner.read_run_state(&recovery.run_id).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&owner, &recovery.run_id)
+        .unwrap()
+        .unwrap();
     let frozen = &state.activity_crew_draws[FINAL_RECOVERY_CREWS_KEY];
     assert_eq!(
         frozen
@@ -239,7 +245,11 @@ model = "fixture-b"
     assert_eq!(record.run_id, recovery.run_id);
     assert_eq!(record.decision, "requeue");
     assert_eq!(record.outcome, "requeued");
-    assert!(owner.read_run_state(&leaf).unwrap().is_none());
+    assert!(
+        orbit_core::app::run::read_run_state(&owner, &leaf)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         jobs.get_job_run(&leaf).unwrap().unwrap().job_id,
         "owner_unrelated_job"
@@ -512,7 +522,7 @@ fn a_claimed_leaf_final_recovery_decision_is_applied_by_the_owner_through_settle
             detail: "recorded for the claim settlement".into(),
         }),
     });
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     // The leaf ran, its final recovery decided, and the run failed.
     pair.leaf_fails_with(&leaf, "implement failed");
     let before = pair.owner_task(&task);
@@ -675,7 +685,7 @@ fn a_friction_the_claimed_recovery_records_leaves_its_requeue_standing() {
             detail: "recorded for the claim settlement".into(),
         }),
     });
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     pair.leaf_fails_with(&leaf, "golden fixtures failed");
     pair.pass(&drain);
 
@@ -800,7 +810,7 @@ fn an_exhausted_claimed_review_requeues_onto_a_new_claim() {
             detail: "recorded for the claim settlement".into(),
         }),
     });
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     pair.leaf_fails_with(
         &leaf,
         "review_budget_exhausted: review_minutes_exhausted for this claim's lineage",
@@ -946,7 +956,7 @@ fn a_claimed_requeue_resumes_only_a_kept_candidate_the_task_still_answers_to() {
     ] {
         state.pipeline[step] = output;
     }
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     pair.leaf_fails_with(&leaf, "pr_open failed after the push");
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");
@@ -1085,7 +1095,7 @@ fn a_later_candidateless_claim_requeues_onto_the_kept_candidate() {
     ] {
         state.pipeline[step] = output;
     }
-    pair.follower.write_run_state(&leaf, &state).unwrap();
+    orbit_core::app::run::write_run_state(&pair.follower, &leaf, &state).unwrap();
     pair.leaf_fails_with(&leaf, "pr_open failed after the push");
     pair.pass_over(&drain, json!({"window_expired": true}));
     assert_eq!(pair.owner_status(&task), "blocked");

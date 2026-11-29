@@ -49,11 +49,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::OrbitRuntime;
+#[cfg(unix)]
+use crate::app::run::CANCELLATION_WORKER_EXIT_AUDIT;
 use crate::app::run::ResumePlan;
 use crate::application::job::exec::V2RunFinalizationOptions;
 use crate::application::job::log_best_effort;
-#[cfg(unix)]
-use crate::application::job::run::CANCELLATION_WORKER_EXIT_AUDIT;
 
 #[cfg(test)]
 pub(crate) use admission::record_run_trigger;
@@ -91,15 +91,6 @@ pub use wait::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
 pub(crate) use wait::{normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout};
 pub(crate) use worker::command::mark_process_as_pipeline_worker_binary;
 pub(crate) use worker::command::workspace_auto_run_input;
-pub use worker::{execute_pipeline_run_worker, read_pipeline_worker_log};
-pub(crate) use worker::{
-    finalize_pipeline_worker_startup_failure, spawn_claimed_leaf_worker,
-    worker_resource_limit_evidence,
-};
-// Shim for the path's old home; retire it once the remaining callers import
-// `job::run::definition` directly (follow-up).
-#[cfg(test)]
-pub(crate) use crate::application::job::run::definition::run_definition_snapshot_path;
 #[cfg(test)]
 pub(crate) use worker::log::configure_pipeline_worker_stdio;
 pub(crate) use worker::log::pipeline_worker_log_path;
@@ -110,6 +101,11 @@ pub(crate) use worker::scope::{
     script_scope_launcher,
 };
 pub(crate) use worker::supervisor::WorkerLaunchError;
+pub use worker::{execute_pipeline_run_worker, read_pipeline_worker_log};
+pub(crate) use worker::{
+    finalize_pipeline_worker_startup_failure, spawn_claimed_leaf_worker,
+    worker_resource_limit_evidence,
+};
 
 #[cfg(feature = "test-support")]
 pub use wait::{pipeline_worker_observer_completed, pipeline_workers_spawned};

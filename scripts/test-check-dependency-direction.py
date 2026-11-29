@@ -975,7 +975,7 @@ class RelativeImportTests(unittest.TestCase):
         }, rejected=True, base=self.app.parent)
 
     def test_run_cannot_reach_pipeline(self):
-        # [ORB-24781] `job::run` sat on top of the pipeline for its audit
+        # [ORB-24781] `app::run::record` sat on top of the pipeline for its audit
         # writer, worker-exit evidence and definition reads, closing a direct
         # two-module cycle; run is the lower module. The pipeline lives in
         # `app::run::pipeline`, reached through what `app/run/mod.rs` re-exports
@@ -991,34 +991,34 @@ class RelativeImportTests(unittest.TestCase):
                 "pub(crate) use catalog::resolved_probe_spec;\n",
         }
         self.check_rows([
-            ("job/run/audit.rs", "use crate::app::run::pipeline::Probe;\n"),
-            ("job/run/audit.rs", "use crate::app::run::Probe;\n"),
-            ("job/run/audit.rs", "use crate::app::run::{resolved_probe_spec, Probe};\n"),
-            ("job/run/audit.rs", "use crate::app::{run::{wake_probe_runs}};\n"),
-            ("job/run/audit.rs", "use crate::app::run::install_probe_worker;\n"),
-            ("job/run/audit.rs", "use crate::app::run::PROBE_PLACEHOLDER;\n"),
-            ("job/run/audit.rs", "use crate::app::run::private_probe;\n"),
-            ("job/run/delivery/observe.rs",
-             "use super::super::super::super::super::app::run::submit_probe_run;\n"),
-            ("job/run/reconcile.rs",
-             "impl OrbitRuntime {\n    fn settle(&self) {\n"
-             "        crate::app::run::submit_probe_run(self);\n    }\n}\n"),
+            ("../app/run/record/audit.rs", "use crate::app::run::pipeline::Probe;\n"),
+            ("../app/run/record/audit.rs", "use crate::app::run::Probe;\n"),
+            ("../app/run/record/audit.rs", "use crate::app::run::{resolved_probe_spec, Probe};\n"),
+            ("../app/run/record/audit.rs", "use crate::app::{run::{wake_probe_runs}};\n"),
+            ("../app/run/record/audit.rs", "use crate::app::run::install_probe_worker;\n"),
+            ("../app/run/record/audit.rs", "use crate::app::run::PROBE_PLACEHOLDER;\n"),
+            ("../app/run/record/audit.rs", "use crate::app::run::private_probe;\n"),
+            ("../app/run/record/delivery/observe.rs",
+             "use super::super::super::submit_probe_run;\n"),
+            ("../app/run/record/reconcile.rs",
+             "fn settle(rt: &OrbitRuntime) {\n"
+             "        crate::app::run::submit_probe_run(rt);\n}\n"),
         ], rejected=True, shared=exports)
         self.check_files({
             **exports,
-            "job/run/audit_record.rs":
-                "impl OrbitRuntime {\n    pub(crate) fn fresh_run_method(&self) {}\n}\n",
-            "job/run/reconcile.rs":
-                "impl OrbitRuntime {\n    fn settle(&self) {\n"
-                "        self.fresh_run_method();\n"
-                "        crate::app::run::resolved_probe_spec(self);\n    }\n}\n",
+            "../app/run/record/audit_record.rs":
+                "pub(crate) fn record_pipeline_audit(rt: &OrbitRuntime) {}\n",
+            "../app/run/record/reconcile.rs":
+                "fn settle(rt: &OrbitRuntime) {\n"
+                "    super::audit_record::record_pipeline_audit(rt);\n"
+                "    crate::app::run::resolved_probe_spec(rt);\n}\n",
             "../app/run/pipeline/worker.rs":
-                "use crate::application::job::run::audit_record;\n"
+                "use crate::app::run::record_pipeline_audit;\n"
                 "fn drive(rt: &OrbitRuntime) {\n"
-                "    rt.fresh_run_method();\n}\n",
-            "job/run/tests/reconcile.rs":
+                "    record_pipeline_audit(rt);\n}\n",
+            "../app/run/record/tests/reconcile.rs":
                 "use crate::app::run::submit_probe_run;\n",
-            "job/run/definition.rs":
+            "../app/run/record/definition.rs":
                 "/// Written by `crate::app::run::submit_probe_run`.\nfn pipeline_note() {}\n",
             "job/exec/entry.rs":
                 "fn enter(rt: &OrbitRuntime) { crate::app::run::submit_probe_run(rt); }\n",
@@ -1029,7 +1029,7 @@ class RelativeImportTests(unittest.TestCase):
         # as they were. The rules that held them under `application::job`
         # follow them: review, automation, auto_task, experiment, landing and
         # the higher units stay behind the job ports.
-        moved = ("app/run/pipeline", "app/run/pipeline_action", "app/run/catalog")
+        moved = ("app/run/pipeline", "app/run/pipeline_action", "app/run/catalog", "app/run/record")
         self.check_rows([
             (f"{module}/probe.rs", f"use crate::{upper}::Probe;\n")
             for module in moved

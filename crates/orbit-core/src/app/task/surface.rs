@@ -240,18 +240,20 @@ fn shown(runtime: &OrbitRuntime, answer: Value) -> Result<Outcome, OrbitError> {
         .filter(|status| matches!(*status, "in-progress" | "in_progress" | "review"))
         .and_then(|_| answer.get("job_run_id").and_then(Value::as_str))
         .filter(|run_id| !run_id.is_empty())
-        .map(|run_id| match runtime.show_job_run_observed(run_id) {
-            Ok(run) => Some(run),
-            Err(error) => {
-                tracing::warn!(
-                    target: "orbit.cli.task",
-                    %run_id,
-                    %error,
-                    "task run state could not be read"
-                );
-                None
-            }
-        });
+        .map(
+            |run_id| match crate::app::run::show_job_run_observed(runtime, run_id) {
+                Ok(run) => Some(run),
+                Err(error) => {
+                    tracing::warn!(
+                        target: "orbit.cli.task",
+                        %run_id,
+                        %error,
+                        "task run state could not be read"
+                    );
+                    None
+                }
+            },
+        );
     Ok(Outcome::Shown(Box::new(Shown {
         answer,
         workspace,

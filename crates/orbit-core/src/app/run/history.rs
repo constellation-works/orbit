@@ -1,6 +1,6 @@
 use super::{Command, Operation, RunRead};
 use crate::OrbitRuntime;
-use crate::application::job::{
+use crate::app::run::{
     JobRunListParams, JobRunListStates, JobRunOrder, fold_run_incidents, job_run_task_ids,
     run_error_step,
 };
@@ -210,7 +210,7 @@ impl Command<'static, RunHistory> {
             move |core| {
                 let rt = core.runtime();
                 let runs = read.list(rt, params)?;
-                let states = rt.read_job_run_list_states(&runs)?;
+                let states = crate::app::run::read_job_run_list_states(rt, &runs)?;
                 let failures =
                     failures.then(|| failure_rows(rt, read, &runs, &states.for_runs(&runs)));
                 Ok(RunHistory {
@@ -339,8 +339,7 @@ fn root_facts(
 }
 
 fn facts_of(runtime: &OrbitRuntime, run: &JobRun) -> FailureFacts {
-    let step = runtime
-        .run_root_cause(&run.run_id)
+    let step = crate::app::run::run_root_cause(runtime, &run.run_id)
         .ok()
         .flatten()
         .and_then(|cause| cause.step)

@@ -333,8 +333,7 @@ fn admitted(output: &Value) -> Vec<String> {
 
 /// The pass's recorded block, which must match what the classifier returned.
 fn recorded(runtime: &OrbitRuntime, drain: &str, output: &Value) -> DrainAdmissionForecast {
-    let record = runtime
-        .read_run_state(drain)
+    let record = orbit_core::app::run::read_run_state(runtime, drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -352,8 +351,7 @@ fn recorded(runtime: &OrbitRuntime, drain: &str, output: &Value) -> DrainAdmissi
 
 /// The drain's admission pass counters.
 fn counters(runtime: &OrbitRuntime, drain: &str) -> DrainPassCounters {
-    runtime
-        .read_run_state(drain)
+    orbit_core::app::run::read_run_state(runtime, drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -407,9 +405,7 @@ fn enforce_skips_a_colliding_candidate_and_admits_a_lighter_one_behind_it() {
     assert_eq!(head.task_id, heavy);
     assert!(!head.protected);
 
-    let pass_record = fixture
-        .runtime
-        .read_run_state(&drain)
+    let pass_record = orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -583,9 +579,7 @@ fn shadow_admits_as_off_and_records_what_enforce_would_do() {
         "{off:#}"
     );
     assert_eq!(off["admission_forecast"], Value::Null, "{off:#}");
-    let off_pass = fixture
-        .runtime
-        .read_run_state(&drain)
+    let off_pass = orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -607,8 +601,7 @@ fn shadow_admits_as_off_and_records_what_enforce_would_do() {
         ids(record.admitted.iter().map(|a| a.task_id.clone())),
         vec![light]
     );
-    let shadow_pass = shadow_runtime
-        .read_run_state(&drain)
+    let shadow_pass = orbit_core::app::run::read_run_state(&shadow_runtime, &drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -641,7 +634,10 @@ fn per_run_mode_overrides_the_host_and_survives_reopen() {
         let other = fixture.drain();
         let config = std::fs::read(fixture.global.join("config.toml")).unwrap();
         let reopened = fixture.with_mode("shadow");
-        let input = reopened.show_job_run(&drain).unwrap().input.unwrap();
+        let input = orbit_core::app::run::show_job_run(&reopened, &drain)
+            .unwrap()
+            .input
+            .unwrap();
         let pass = crate::scenarios::with_immutable_host_load(|| {
             orbit_core::test_support::EngineHost::new(&reopened).run_deterministic(
             "classify_workspace_auto_tasks", &json!({}),
@@ -1325,7 +1321,9 @@ fn a_protected_head_whose_miss_never_improves_is_reported_stuck_once() {
             write_proc(&fixture.proc_root, used_gib);
             if pass == 1 {
                 // Make protection deterministic without waiting on host timing.
-                let mut state = fixture.runtime.read_run_state(&drain).unwrap().unwrap();
+                let mut state = orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
+                    .unwrap()
+                    .unwrap();
                 state
                     .pull_drain
                     .drain_last_pass
@@ -1338,7 +1336,7 @@ fn a_protected_head_whose_miss_never_improves_is_reported_stuck_once() {
                     .as_mut()
                     .unwrap()
                     .failing_since -= Duration::minutes(1);
-                fixture.runtime.write_run_state(&drain, &state).unwrap();
+                orbit_core::app::run::write_run_state(&fixture.runtime, &drain, &state).unwrap();
             }
             let fault = retries.contains(&pass).then(|| {
                 // Fail only after this stall's friction really lands. This hits
@@ -1459,7 +1457,9 @@ fn a_protected_head_whose_miss_never_improves_is_reported_stuck_once() {
                 assert!(stall.friction_id.is_none(), "{case}: {record:#?}");
             }
             if let Some(connection) = fault {
-                let persisted = fixture.runtime.read_run_state(&drain).unwrap().unwrap();
+                let persisted = orbit_core::app::run::read_run_state(&fixture.runtime, &drain)
+                    .unwrap()
+                    .unwrap();
                 let persisted_head = persisted
                     .pull_drain
                     .drain_last_pass

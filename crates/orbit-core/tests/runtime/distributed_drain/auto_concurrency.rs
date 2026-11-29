@@ -172,8 +172,7 @@ fn host_using(proc_root: &Path, used: u64) {
 }
 
 fn admission_fit(pair: &Pair, drain: &str) -> Option<PullAdmissionFit> {
-    pair.follower
-        .read_run_state(drain)
+    orbit_core::app::run::read_run_state(&pair.follower, drain)
         .unwrap()
         .unwrap()
         .pull_drain
@@ -708,9 +707,7 @@ fn pending_pull_capacity_serializes_other_host_admitters_and_recovers_lost_repli
                     "an expired request must reacquire capacity before re-send"
                 );
                 assert!(pair.leaf_runs().is_empty());
-                let counters = pair
-                    .follower
-                    .read_run_state(&drain)
+                let counters = orbit_core::app::run::read_run_state(&pair.follower, &drain)
                     .unwrap()
                     .unwrap()
                     .pull_drain
@@ -1030,9 +1027,15 @@ fn pending_pull_capacity_is_released_when_no_claim_will_execute() {
                 );
                 *pair.wire.unreachable.lock().unwrap() = false;
                 // Exercise the drain's own graceful cancellation path.
-                pair.follower
-                    .cancel_job_run_with_options(&drain, "fixture", "fixture", None, false)
-                    .unwrap();
+                orbit_core::app::run::cancel_job_run_with_options(
+                    &pair.follower,
+                    &drain,
+                    "fixture",
+                    "fixture",
+                    None,
+                    false,
+                )
+                .unwrap();
                 pair.pass(&drain);
             }
             assert!(reservations(&pair.follower).is_empty(), "{outcome}");
@@ -1097,21 +1100,27 @@ fn an_operator_stop_during_pull_reconciliation_is_counted_as_stopped() {
         let operator_drain = drain.clone();
         *pair.wire.before_settle.lock().unwrap() = Some(Box::new(move || {
             if cancel {
-                operator
-                    .cancel_job_run_with_options(&operator_drain, "operator", "cli", None, false)
-                    .unwrap();
+                orbit_core::app::run::cancel_job_run_with_options(
+                    &operator,
+                    &operator_drain,
+                    "operator",
+                    "cli",
+                    None,
+                    false,
+                )
+                .unwrap();
             } else {
-                operator
-                    .stop_workspace_auto_admissions(
-                        orbit_core::application::job::DrainAdmissionsStopRequest {
-                            actor: "operator",
-                            source: "run_auto_stop",
-                            reason: None,
-                            claim_token: None,
-                            force: false,
-                        },
-                    )
-                    .unwrap();
+                orbit_core::app::run::stop_workspace_auto_admissions(
+                    &operator,
+                    orbit_core::app::run::DrainAdmissionsStopRequest {
+                        actor: "operator",
+                        source: "run_auto_stop",
+                        reason: None,
+                        claim_token: None,
+                        force: false,
+                    },
+                )
+                .unwrap();
             }
         }));
         let sends = pair.wire.calls("orbit.task.pull").len();
@@ -1119,9 +1128,7 @@ fn an_operator_stop_during_pull_reconciliation_is_counted_as_stopped() {
         assert!(pass["error"].is_null(), "{pass}");
         assert_eq!(pass["admitted"], 0, "{pass}");
         assert_eq!(pair.wire.calls("orbit.task.pull").len(), sends);
-        let counters = pair
-            .follower
-            .read_run_state(&drain)
+        let counters = orbit_core::app::run::read_run_state(&pair.follower, &drain)
             .unwrap()
             .unwrap()
             .pull_drain

@@ -21,7 +21,7 @@ use crate::app::run::pr_repair::held::{
 use crate::app::run::pr_repair::ledger::{budget_note, ledger_admits};
 use crate::app::run::resume_lineage_run_ids;
 use crate::app::run::shelving_run_id;
-use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::application::task::SYSTEM_ACTOR_LABEL;
 use crate::runtime::task_pr_forge::PullRequestBlockers;
 
@@ -408,7 +408,8 @@ fn observe_pull_request(
     reads: &mut PassReads,
 ) -> Result<ObservedPull, Verdict> {
     let pr_number = leaf.pr_number.as_str();
-    let (number, head, base, published_sha) = match rt.read_run_state(&run.run_id) {
+    let (number, head, base, published_sha) = match crate::app::run::read_run_state(rt, &run.run_id)
+    {
         Ok(Some(state)) => {
             let opened = state.pipeline.get("pr_open").unwrap_or(&Value::Null);
             match (

@@ -53,7 +53,7 @@ enum WorktreeRead {
 
 impl OrbitRuntime {
     fn read_recorded_run_worktree(&self, run_id: &str) -> WorktreeRead {
-        match self.read_run_state(run_id) {
+        match crate::app::run::read_run_state(self, run_id) {
             Ok(Some(state)) => WorktreeRead::Recorded(RecordedRunWorktree::of_state(&state)),
             Ok(None) => WorktreeRead::Absent,
             Err(error) => {
@@ -97,7 +97,7 @@ impl OrbitRuntime {
             return Default::default();
         }
         let run_ids: Vec<String> = runs.iter().map(|(_, run_id)| run_id.clone()).collect();
-        let states = match self.read_run_states(&run_ids) {
+        let states = match crate::app::run::read_run_states(self, &run_ids) {
             Ok(states) => states,
             Err(error) => {
                 tracing::warn!(%error, "run states unreadable for task list branches");

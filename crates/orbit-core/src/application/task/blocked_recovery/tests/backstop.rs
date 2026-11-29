@@ -183,15 +183,15 @@ fn finish_run(runtime: &OrbitRuntime, run_id: &str, state: JobRunState) {
         jobs.mark_job_run_running(run_id, Utc::now(), std::process::id())
             .expect("mark run running");
     }
-    runtime
-        .finalize_job_run_with_reservation_cleanup(
-            run_id,
-            state,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .expect("finalize run");
+    crate::app::run::finalize_job_run_with_reservation_cleanup(
+        runtime,
+        run_id,
+        state,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .expect("finalize run");
 }
 
 /// One tick whose submissions are recorded as queued recovery runs instead of
@@ -1087,8 +1087,7 @@ fn the_backstop_offers_only_its_decisions_and_names_the_retained_candidate() {
     // uncommitted files.
     let task = in_progress_task(&runtime, "Worker lost mid-implementation");
     let failed_run_id = block_by_failed_run(&runtime, &task);
-    let failed_run = runtime
-        .get_job_run_backend(&failed_run_id)
+    let failed_run = crate::app::run::get_job_run_backend(&runtime, &failed_run_id)
         .expect("read failed run")
         .expect("failed run");
     let worktree =

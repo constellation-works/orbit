@@ -79,7 +79,9 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
             git(&checkout, &["commit", "-qm", "admitted local repair"]);
         }
         admit(&f);
-        let state = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+        let state = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+            .unwrap()
+            .unwrap();
         let refusal = orbit_core::test_support::EngineHost::new(&f.runtime)
             .authenticate_completion_tail(&f.source.run_id, &f.task, "complete_pr")
             .unwrap_err();
@@ -91,7 +93,9 @@ pub(crate) fn enabled_completion_refuses_repair_and_mutation_provenance() {
         );
         assert_eq!(
             state,
-            f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap(),
+            orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+                .unwrap()
+                .unwrap(),
             "{case}: authentication never rewrites checkpoints"
         );
         tail_forge(&f, "lost_read");
@@ -120,7 +124,9 @@ pub(crate) fn expired_completion_budget_never_merges() {
     orbit_core::test_support::EngineHost::new(&f.runtime)
         .completion_deadline(&f.source.run_id, "17", 1)
         .unwrap();
-    let before = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let before = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     let input = json!({"job_run_id":f.source.run_id,"completed_task_ids":[f.task],
         "workspace_path":checkout,"pr_number":"17","completion":"done","auto_fix":true,
         "head":f.branch,"published_head_sha":f.head,"base":"main","max_wait_seconds":60});
@@ -140,7 +146,9 @@ pub(crate) fn expired_completion_budget_never_merges() {
             "{failure}"
         );
     }
-    let after = f.runtime.read_run_state(&f.source.run_id).unwrap().unwrap();
+    let after = orbit_core::app::run::read_run_state(&f.runtime, &f.source.run_id)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         after.completion_deadlines, before.completion_deadlines,
         "re-entry never resets the cumulative completion budget"

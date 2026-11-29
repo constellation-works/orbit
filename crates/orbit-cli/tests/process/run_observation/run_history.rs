@@ -2,7 +2,7 @@
 //! are visible through the built CLI without scraping persisted input.
 use super::*;
 use chrono::{Duration, Utc};
-use orbit_core::application::job::job_run_to_json;
+use orbit_core::app::run::job_run_to_json;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::workflow::{ChildDispatch, DrainWorkerLimit, JobRunTrigger, PipelineState};
 use serde_json::json;
@@ -204,7 +204,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
                 step: Some("implement_one".into()),
                 code: Some("provider_limit".into()),
             });
-            runtime.write_run_state(id, &state).unwrap();
+            orbit_core::app::run::write_run_state(&runtime, id, &state).unwrap();
         }
     }
     for (index, body_kind) in ["step_started", "step_finished"].into_iter().enumerate() {
@@ -263,7 +263,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
         .unwrap();
     let mut state = PipelineState::new(ROOT.into(), "task_pr_pipeline".into(), json!({}));
     state.record_failure_activity("failure_handoff".into(), "implement_one".into(), json!({}));
-    runtime.write_run_state(ROOT, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, ROOT, &state).unwrap();
     let root_only = history(&["--job", "task_pr_pipeline"]);
     assert_eq!(
         root_only["failures"][0]["step"], "implement_one",
@@ -273,7 +273,7 @@ fn history_failures_resolves_synthetic_job_diagnostics() {
 
     // Without root step evidence, an echo still supplies the real step.
     state.failure_activity_checkpoint = None;
-    runtime.write_run_state(ROOT, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, ROOT, &state).unwrap();
     assert_step("implement_one");
     let root_only = history(&["--job", "task_pr_pipeline"]);
     assert!(root_only["failures"][0]["step"].is_null(), "{root_only}");
@@ -989,7 +989,7 @@ fn history_rows_carry_pipeline_state_and_fail_when_it_is_unreadable() {
         )
         .unwrap();
     }
-    let drain = runtime.show_job_run("jrun-history-drain").unwrap();
+    let drain = orbit_core::app::run::show_job_run(&runtime, "jrun-history-drain").unwrap();
     let mut state = PipelineState::new(drain.run_id.clone(), drain.job_id.clone(), json!({}));
     state.record_child_dispatch(ChildDispatch::submitted(
         "jrun-history-leaf".into(),
@@ -1009,7 +1009,7 @@ fn history_rows_carry_pipeline_state_and_fail_when_it_is_unreadable() {
         reason: None,
         updated_at: Utc::now(),
     });
-    runtime.write_run_state(&drain.run_id, &state).unwrap();
+    orbit_core::app::run::write_run_state(&runtime, &drain.run_id, &state).unwrap();
     let expected = job_run_to_json(&drain, Some(&state));
 
     let history = fixture.json(&["run", "history", "--no-reconcile", "--json"]);

@@ -4,10 +4,9 @@
 //! its run. The test claims each pilot itself, so a pilot stays running until
 //! the test ends it. Only the pilot's agent output is fixture data.
 
+use orbit_core::app::run::DrainAdmissionsStopRequest;
 use orbit_engine::RunLifecycle;
 use std::time::{Duration, Instant};
-
-use orbit_core::application::job::DrainAdmissionsStopRequest;
 
 use super::*;
 
@@ -29,7 +28,9 @@ impl Workspace {
                 return found;
             }
             if Instant::now() >= deadline {
-                let state = self.runtime.read_run_state(drain).unwrap().unwrap();
+                let state = orbit_core::app::run::read_run_state(&self.runtime, drain)
+                    .unwrap()
+                    .unwrap();
                 let children = state
                     .child_dispatches
                     .iter()
@@ -106,8 +107,7 @@ impl Workspace {
 
     /// The children of `drain` running `job`, oldest first.
     pub(super) fn children(&self, drain: &str, job: &str) -> Vec<String> {
-        self.runtime
-            .read_run_state(drain)
+        orbit_core::app::run::read_run_state(&self.runtime, drain)
             .unwrap()
             .map(|state| {
                 state
@@ -132,7 +132,7 @@ impl Workspace {
     }
 
     pub(super) fn run(&self, run_id: &str) -> orbit_types::workflow::JobRun {
-        self.runtime.show_job_run(run_id).unwrap()
+        orbit_core::app::run::show_job_run(&self.runtime, run_id).unwrap()
     }
 
     pub(super) fn live(&self, run_id: &str) -> bool {
@@ -200,9 +200,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
 
     // The first pass starts the pilot, and admission does not wait for it.
     let pilot = workspace.claimed_pilot(&drain, 0);
-    let initial_input = workspace
-        .runtime
-        .read_run_state(&drain)
+    let initial_input = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
         .unwrap()
         .unwrap()
         .initial_input;
@@ -256,18 +254,19 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
 
     // Admissions close with that pilot still live: the loop ends, and the
     // drain stays open for it.
-    workspace
-        .runtime
-        .stop_workspace_auto_admissions(DrainAdmissionsStopRequest {
+    orbit_core::app::run::stop_workspace_auto_admissions(
+        &workspace.runtime,
+        DrainAdmissionsStopRequest {
             actor: "operator",
             source: "fixture",
             reason: None,
             claim_token: None,
             force: false,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     workspace.wait_for(&drain, "the drain loop to end", || {
-        let state = workspace.runtime.read_run_state(&drain).unwrap()?;
+        let state = orbit_core::app::run::read_run_state(&workspace.runtime, &drain).unwrap()?;
         (state.pipeline["drain"]["broke"] == true).then_some(())
     });
     // approval_join polls live pilots for up to its 3600s bound, so a claimed
@@ -290,9 +289,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     // before the release marker and temporary root are removed.
     let mut expected_workers = vec![drain.clone()];
     expected_workers.extend(
-        workspace
-            .runtime
-            .read_run_state(&drain)
+        orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
             .unwrap()
             .unwrap()
             .child_dispatches
@@ -336,7 +333,9 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
         workspace.run(&drain).input.as_ref().unwrap()["auto_concurrency"],
         "enforce"
     );
-    let state = workspace.runtime.read_run_state(&drain).unwrap().unwrap();
+    let state = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         state
             .pull_drain
@@ -352,9 +351,7 @@ fn backlog_work_is_admitted_while_the_approval_pilot_runs_and_the_drain_waits_fo
     );
 
     assert_eq!(workspace.status(&late), TaskStatus::Backlog);
-    let report = workspace
-        .runtime
-        .read_run_state(&drain)
+    let report = orbit_core::app::run::read_run_state(&workspace.runtime, &drain)
         .unwrap()
         .unwrap()
         .pull_drain

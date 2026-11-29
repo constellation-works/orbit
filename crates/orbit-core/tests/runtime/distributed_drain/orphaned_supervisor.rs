@@ -4,9 +4,10 @@
 //! history` lists, then settles orphaned pull admissions — ends them and
 //! returns their claims to the owner without a cancel.
 
-use super::*;
-use orbit_core::application::job::JobRunListParams;
+use orbit_core::app::run::JobRunListParams;
 use orbit_core::test_support::settle_orphaned_pulls;
+
+use super::*;
 
 /// Old enough that reconciliation's startup grace no longer shields it.
 fn long_ago() -> chrono::DateTime<Utc> {
@@ -39,8 +40,7 @@ impl Pair {
     /// `orbit run history`: the reconciling list, then the settlement of
     /// what it left orphaned.
     fn run_history(&self) -> Vec<orbit_core::application::contracts::PullSettlementEntry> {
-        self.follower
-            .list_job_runs(JobRunListParams::default())
+        orbit_core::app::run::list_job_runs(&self.follower, JobRunListParams::default())
             .expect("reconciling history");
         settle_orphaned_pulls(&self.follower)
     }

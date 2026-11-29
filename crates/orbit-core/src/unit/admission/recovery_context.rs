@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::OrbitRuntime;
+use crate::app::run::{RunOwnerLiveness, run_owner_liveness};
 use crate::application::contracts::EngineHostPort;
-use crate::application::job::{RunOwnerLiveness, run_owner_liveness};
 use crate::application::task::{SYSTEM_ACTOR_LABEL, TaskRecordUpdateParams, TaskRecords};
 
 const RECONCILED: &str = "recovery_context_reconciled";
@@ -128,7 +128,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     {
         return Ok(None);
     }
-    let Some(state) = runtime.read_run_state(&current.run_id)? else {
+    let Some(state) = crate::app::run::read_run_state(runtime, &current.run_id)? else {
         return Ok(None);
     };
     if state.run_id != current.run_id || state.job_id != current.job_id {
@@ -170,7 +170,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     let mut publication_recorded = !numbers.is_empty();
     let mut pushed_branches = BTreeSet::new();
     for run in &runs {
-        if let Some(state) = runtime.read_run_state(&run.run_id)? {
+        if let Some(state) = crate::app::run::read_run_state(runtime, &run.run_id)? {
             if state.run_id != run.run_id || state.job_id != run.job_id {
                 return Ok(None);
             }

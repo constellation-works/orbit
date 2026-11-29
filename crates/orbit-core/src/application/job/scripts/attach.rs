@@ -131,11 +131,9 @@ fn producer_output_set(
     run_id: &str,
     step: &str,
 ) -> Result<ScriptOutputSet, OrbitError> {
-    let state = runtime
-        .read_run_state(run_id)?
+    let state = crate::app::run::read_run_state(runtime, run_id)?
         .ok_or_else(|| refused(format!("run {run_id} has no checkpoint")))?;
-    let (job, _) = runtime
-        .read_run_definition_snapshot(run_id)?
+    let (job, _) = crate::app::run::read_run_definition_snapshot(runtime, run_id)?
         .ok_or_else(|| refused(format!("run {run_id} has no job definition snapshot")))?;
     let matches: Vec<_> = job
         .steps

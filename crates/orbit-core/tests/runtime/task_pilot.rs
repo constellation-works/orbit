@@ -371,9 +371,7 @@ impl Workspace {
     /// Record each output as a successful checkpoint of `run_id`, the way
     /// the engine does: at the step's index and under its id.
     fn record_steps(&self, run_id: &str, steps: &[(&str, &Value)]) {
-        let mut state = self
-            .runtime
-            .read_run_state(run_id)
+        let mut state = orbit_core::app::run::read_run_state(&self.runtime, run_id)
             .unwrap()
             .unwrap_or_else(|| {
                 PipelineState::new(run_id.into(), "task_pilot_pipeline".into(), json!({}))
@@ -383,7 +381,7 @@ impl Workspace {
             state.record_step(index, JobRunState::Success, Some((*output).clone()), None);
             state.record_pipeline_output(id, (*output).clone());
         }
-        self.runtime.write_run_state(run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, run_id, &state).unwrap();
     }
 
     fn task(&self, title: &str) -> Task {
@@ -478,7 +476,7 @@ impl Workspace {
         let run_id = self.live_run();
         let mut state = PipelineState::new(run_id.clone(), "task_pilot_pipeline".into(), json!({}));
         state.record_step(0, JobRunState::Success, Some(prepared), None);
-        self.runtime.write_run_state(&run_id, &state).unwrap();
+        orbit_core::app::run::write_run_state(&self.runtime, &run_id, &state).unwrap();
         run_id
     }
 }
@@ -504,7 +502,9 @@ fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
         .unwrap();
     assert!(run.success, "all-held selections are skips: {run:?}");
     assert_eq!(
-        workspace.runtime.show_job_run(&run.run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
     let prepared = &run.pipeline["prepare"];
@@ -685,7 +685,9 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
         .expect("all-in-progress selection should not fail prepare_task_pilot");
     assert!(run.success, "all-in-progress selections skip: {run:?}");
     assert_eq!(
-        workspace.runtime.show_job_run(&run.run_id).unwrap().state,
+        orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
+            .unwrap()
+            .state,
         JobRunState::Success
     );
     let prepared = &run.pipeline["prepare"];

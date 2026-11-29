@@ -84,15 +84,15 @@ fn insert_running_pipeline_run(runtime: &OrbitRuntime) -> JobRun {
 }
 
 fn finalize_failed(runtime: &OrbitRuntime, run_id: &str) -> bool {
-    runtime
-        .finalize_job_run_with_reservation_cleanup(
-            run_id,
-            JobRunState::Failed,
-            Utc::now(),
-            Some(1),
-            TaskReservationReleaseReason::RunTerminal,
-        )
-        .expect("finalize failed run")
+    crate::app::run::finalize_job_run_with_reservation_cleanup(
+        runtime,
+        run_id,
+        JobRunState::Failed,
+        Utc::now(),
+        Some(1),
+        TaskReservationReleaseReason::RunTerminal,
+    )
+    .expect("finalize failed run")
 }
 
 /// Deterministic interleaving: a task commit held by another participant delays

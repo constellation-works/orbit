@@ -11,9 +11,9 @@ use orbit_types::workflow::{JobRun, JobStage, JobV2};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
+use crate::app::run::run_display_steps;
 use crate::application::contracts::ClaimedLeafStage;
 use crate::application::job::JobDrainPort;
-use crate::application::job::run_display_steps;
 use crate::application::task::{TaskRow, job_run_is_locally_navigable};
 
 impl OrbitRuntime {
@@ -69,7 +69,9 @@ impl OrbitRuntime {
         // Prefer the definition the run recorded; catalog-backed runs
         // resolve to the currently loaded job of the same name. A
         // definition that no longer loads degrades to the raw step.
-        let definition: Option<JobV2> = self.resolve_run_definition(run).ok().map(|(_, spec)| spec);
+        let definition: Option<JobV2> = crate::app::run::resolve_run_definition(self, run)
+            .ok()
+            .map(|(_, spec)| spec);
         let step_stages = definition
             .as_ref()
             .map(|job| job.step_stages())
