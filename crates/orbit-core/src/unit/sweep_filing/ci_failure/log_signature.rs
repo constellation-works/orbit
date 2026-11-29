@@ -21,6 +21,7 @@ use super::fields::{truncate_bytes, value_string};
 pub(super) struct FailedStepExcerpt {
     pub(super) body: String,
     pub(super) has_anchor: bool,
+    pub(super) complete: bool,
 }
 
 /// Distinctive diagnostic lines a manual repair brief can quote without
@@ -399,6 +400,7 @@ pub(super) fn render_failed_step_excerpt(log: &str, max_bytes: usize) -> FailedS
                 .unwrap_or("")
                 .to_string(),
             has_anchor: false,
+            complete: false,
         };
     };
 
@@ -432,6 +434,7 @@ pub(super) fn render_failed_step_excerpt(log: &str, max_bytes: usize) -> FailedS
     FailedStepExcerpt {
         body: cap_bytes_around_line(&joined, anchor_start, lines[anchor_idx].1.len(), max_bytes),
         has_anchor: true,
+        complete: joined.len() <= max_bytes,
     }
 }
 

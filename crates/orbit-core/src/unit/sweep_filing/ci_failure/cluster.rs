@@ -415,8 +415,10 @@ impl FailureCluster {
             .map(|run| super::runner_os::failure_runner_os(run, repo_root))
             .collect()
     }
+}
 
-    /// Render the evidence a remediation agent needs, inline.
+impl FailureCluster {
+    /// Render the evidence a remediation agent needs, returning the retained excerpt too.
     ///
     /// This is the whole point of the sweep: every CI query ran on the host
     /// before this task existed, so the inline evidence below is the
@@ -425,7 +427,11 @@ impl FailureCluster {
     /// the implementer may use them to read more of that run or job.
     /// `runners` is [`Self::runner_os`], the evidence behind the task's `os:`
     /// tags.
-    pub(super) fn description(&self, evidence: &Value, runners: &[RunnerOsEvidence]) -> String {
+    pub(super) fn description(
+        &self,
+        evidence: &Value,
+        runners: &[RunnerOsEvidence],
+    ) -> (String, Option<FailedStepExcerpt>) {
         let mut out = String::new();
         out.push_str(
             "This task was filed automatically from a host-side sweep of this repository's \
@@ -507,7 +513,7 @@ impl FailureCluster {
         }
 
         out.push_str("\n## Failed-step log excerpt\n\n");
-        if self.log_excerpt.trim().is_empty() {
+        let excerpt = if self.log_excerpt.trim().is_empty() {
             out.push_str(
                 "_No log excerpt was captured for this cluster. Reproduce the failing job's \
                  command locally instead of guessing from the step name._\n",
@@ -524,14 +530,16 @@ impl FailureCluster {
                     ));
                 }
             }
+            None
         } else {
-            let excerpt = if let Some(note) = &self.failure_region_note {
+            let mut excerpt = if let Some(note) = &self.failure_region_note {
                 out.push_str(note);
                 // Already capped at 64 KiB by collection and checked again at
                 // filing. Keep every selected failure for the offline worker.
                 FailedStepExcerpt {
                     body: self.log_excerpt.clone(),
                     has_anchor: true,
+                    complete: false,
                 }
             } else {
                 render_failed_step_excerpt(&self.log_excerpt, DESCRIPTION_LOG_BYTES)
@@ -548,6 +556,7 @@ impl FailureCluster {
                 );
             }
             if self.log_truncated {
+                excerpt.complete = false;
                 out.push_str(
                     "\n_The collection display was truncated. Selected evidence is used for diagnosis; \
                      its retention limits are independent of that display._\n",
@@ -559,7 +568,8 @@ impl FailureCluster {
                      evidence from job {job}, read from the job log API._\n"
                 ));
             }
-        }
+            Some(excerpt)
+        };
 
         let stale = self.stale_evidence(evidence);
         if !stale.is_empty() {
@@ -676,7 +686,7 @@ impl FailureCluster {
              - `nit`: wording or doc drift, cosmetic, no behavior impact (a stale sentence in a \
              reference doc).\n",
         );
-        out
+        (out, excerpt)
     }
 
     /// Stale/superseded runs of the same workflow, so the description can say

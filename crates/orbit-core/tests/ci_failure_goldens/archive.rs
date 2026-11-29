@@ -15,6 +15,11 @@ fn incomplete_archive_identity_holds_without_attributing_a_cover() {
     let wrapper = "##[error]Process completed with exit code 1.";
     let first = file(&runtime, vec![failure(wrapper, 0, &commits[0])]);
     let owner = first["filed"][0]["task_id"].as_str().unwrap();
+    let identity = CiFailureIdentity::from_history(&history(&runtime, owner))
+        .unwrap()
+        .unwrap();
+    assert_eq!(identity.signature, None);
+    assert_eq!(identity.excerpt_signature.unwrap().signature, None);
     let cover = add_titled(&runtime, "Unverified cover");
     archive_owner(&runtime, owner, TaskStatus::Archived, Some(&cover.id));
     for (index, commit) in commits.iter().enumerate().skip(1) {
@@ -112,11 +117,19 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
     if !isolated("archive::archived_download_does_not_suppress_a_distinct_code_diagnostic") {
         return;
     }
-    // Recreate the persisted collision from the incident: an older owner has
-    // the new cluster's broad key but retains registry/download evidence.
-    // Creating an old-shape task through the API preserves its original history.
+    #[derive(Debug)]
+    enum ArchiveIdentity {
+        DescriptionOnly,
+        LegacyDecision,
+        TypedExcerpt,
+    }
+    // The archived owner has the new cluster's broad key but retains registry/download evidence.
     for status in [TaskStatus::Archived, TaskStatus::Rejected] {
-        for covered in [false, true] {
+        for shape in [
+            ArchiveIdentity::DescriptionOnly,
+            ArchiveIdentity::LegacyDecision,
+            ArchiveIdentity::TypedExcerpt,
+        ] {
             let (_root, runtime, commits) = operator_fixture("");
             let (_probe_root, probe) = bare_runtime();
             let key = file(&probe, vec![failure(CODE, 1, &commits[1])])["filed"][0]["failure_key"]
@@ -126,32 +139,49 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
             let first = file(&runtime, vec![failure(DOWNLOAD, 0, &commits[0])]);
             let original = first["filed"][0]["task_id"].as_str().unwrap();
             let task = runtime.get_task(original).unwrap();
+            let covered = !matches!(shape, ArchiveIdentity::DescriptionOnly);
+            let description = match shape {
+                ArchiveIdentity::DescriptionOnly => task.description,
+                ArchiveIdentity::LegacyDecision => task
+                    .description
+                    .lines()
+                    .filter(|line| !line.starts_with("- Normalized error signature"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                ArchiveIdentity::TypedExcerpt => {
+                    format!("\n## Failed-step log excerpt\n\n```\n{CODE}\n```\n")
+                }
+            };
             let historical = runtime
                 .add_task(TaskAddParams {
                     title: task.title,
-                    description: if covered {
-                        // Step-fallback owners did not persist a concrete
-                        // signature, even when the excerpt retained a cause.
-                        task.description
-                            .lines()
-                            .filter(|line| !line.starts_with("- Normalized error signature"))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    } else {
-                        task.description
-                    },
+                    description,
                     tags: vec!["ci-failure-sweep".into(), format!("ci-failure:{key}")],
                     creation_decision: covered.then(|| {
-                        orbit_types::task::TaskDecision::CiFailureIdentity(
-                            orbit_types::task::CiFailureIdentity {
-                                failure_key: key.clone(),
-                                compiler_cause_digest: None,
-                                open_compiler_set: None,
-                                signature: None,
-                                tested_commit: commits[0].clone(),
-                                sources: Vec::new(),
-                            },
-                        )
+                        let old_decision = json!({
+                            "kind": "ci_failure_identity",
+                            "failure_key": key,
+                            "compiler_cause_digest": null,
+                            "open_compiler_set": null,
+                            "signature": null,
+                            "tested_commit": commits[0],
+                            "sources": [],
+                        });
+                        let mut decision: TaskDecision =
+                            serde_json::from_value(old_decision.clone()).unwrap();
+                        assert_eq!(serde_json::to_value(&decision).unwrap(), old_decision);
+                        if matches!(shape, ArchiveIdentity::TypedExcerpt)
+                            && let TaskDecision::CiFailureIdentity(identity) = &mut decision
+                        {
+                            let filed =
+                                CiFailureIdentity::from_history(&history(&runtime, original))
+                                    .unwrap()
+                                    .unwrap();
+                            let excerpt = filed.excerpt_signature.unwrap();
+                            assert!(excerpt.complete && excerpt.signature.is_some());
+                            identity.excerpt_signature = Some(excerpt);
+                        }
+                        decision
                     }),
                     system_created: true,
                     ..Default::default()
@@ -187,7 +217,7 @@ fn archived_download_does_not_suppress_a_distinct_code_diagnostic() {
             let observed = file(&runtime, vec![failure(CODE, 1, &commits[1])]);
             assert_eq!(
                 observed["filed_count"], 1,
-                "{status:?}, covered={covered}: {observed}"
+                "{status:?}, {shape:?}: {observed}"
             );
             assert!(
                 observed["withheld"].as_array().unwrap().is_empty(),

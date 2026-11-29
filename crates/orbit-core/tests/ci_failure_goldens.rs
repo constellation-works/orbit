@@ -760,6 +760,9 @@ fn ci_failure_identity_survives_description_rewrite() {
                 && id.signature.is_some()
         );
         assert_eq!(id.tested_commit, c[0]);
+        let excerpt = id.excerpt_signature.unwrap();
+        assert!(excerpt.complete);
+        assert_eq!(excerpt.signature, id.signature);
         let src = CiFailureSource {
             run_id: "10".into(),
             job_id: "910".into(),

@@ -56,6 +56,7 @@ fn sweep_repair(runtime: &OrbitRuntime, title: &str, signature: &str) -> Task {
                 compiler_cause_digest: None,
                 open_compiler_set: None,
                 signature: Some(signature.into()),
+                excerpt_signature: None,
                 tested_commit: BASE.into(),
                 sources: vec![CiFailureSource {
                     run_id: "44086048887".into(),

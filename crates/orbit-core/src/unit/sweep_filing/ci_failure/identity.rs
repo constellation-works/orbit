@@ -1,4 +1,4 @@
-//! Creation identities read once per filing, with one pre-decision reader.
+//! Creation identities read once per filing, with legacy description readers.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -65,10 +65,16 @@ impl<'a> CiTaskIdentities<'a> {
         let history = self.runtime.get_task_history(&task.id)?;
         let identity = match CiFailureIdentity::from_history(&history) {
             Ok(Some(identity)) => {
-                let archive_signature = identity
-                    .signature
-                    .clone()
-                    .or_else(|| retained_archive_signature(task));
+                let archive_signature = match &identity.excerpt_signature {
+                    Some(excerpt) => identity.signature.clone().or_else(|| {
+                        if excerpt.complete {
+                            excerpt.signature.clone()
+                        } else {
+                            None
+                        }
+                    }),
+                    None => retained_archive_signature(task, identity.signature.clone()),
+                };
                 let prior_compiler_cause_digest = identity.compiler_cause_digest.clone();
                 Some(TaskCiIdentity {
                     identity,
@@ -169,6 +175,8 @@ fn ci_identity_from_description_legacy(task: &Task) -> TaskCiIdentity {
             })
             .collect()
     };
+    let signature = identity_line(SIGNATURE_LINE);
+    let archive_signature = retained_archive_signature(task, signature.clone());
     TaskCiIdentity {
         identity: CiFailureIdentity {
             failure_key: task
@@ -179,13 +187,13 @@ fn ci_identity_from_description_legacy(task: &Task) -> TaskCiIdentity {
                 .to_string(),
             compiler_cause_digest,
             open_compiler_set,
-            signature: identity_line(SIGNATURE_LINE),
+            signature,
+            excerpt_signature: None,
             tested_commit: identity_line("- Commit the runner actually checked out: `")
                 .unwrap_or_default(),
             sources: Vec::new(),
         },
-        archive_signature: identity_line(SIGNATURE_LINE)
-            .or_else(|| retained_archive_signature(task)),
+        archive_signature,
         prior_compiler_cause_digest,
         legacy_source_ids: Some([
             labels("run `", "`"),
@@ -195,7 +203,11 @@ fn ci_identity_from_description_legacy(task: &Task) -> TaskCiIdentity {
     }
 }
 
-fn retained_archive_signature(task: &Task) -> Option<String> {
+/// Compatibility reader for tasks filed before typed excerpt evidence.
+fn retained_archive_signature(task: &Task, signature: Option<String>) -> Option<String> {
+    if signature.is_some() {
+        return signature;
+    }
     let section = task
         .description
         .split_once("\n## Failed-step log excerpt\n")?

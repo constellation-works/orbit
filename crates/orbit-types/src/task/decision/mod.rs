@@ -29,7 +29,9 @@ pub use agent_request::{
     AgentDecisionRequestError, agent_decision_answers, decision_answer_line,
     normalize_agent_decision_topic,
 };
-pub use ci_evidence::{CiFailureIdentity, CiFailureIdentityError, CiFailureSource};
+pub use ci_evidence::{
+    CiFailureExcerptSignature, CiFailureIdentity, CiFailureIdentityError, CiFailureSource,
+};
 pub use code_scanning::{CodeScanningAlertEvidence, CodeScanningAlertEvidenceError};
 pub use crew_assignment::{
     CREW_ASSIGNED_EVENT, CREW_REDRAWN_EVENT, CrewAssignmentField, CrewAssignmentState,
