@@ -13,6 +13,7 @@ use orbit_types::task::{
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::JobRun;
 use orbit_types::workflow::ReviewVerdict;
+use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
 use tempfile::tempdir;
 
 use orbit_engine::RunLifecycle;
@@ -48,6 +49,27 @@ impl CommitTestHost {
 
     pub fn with_pr_config(mut self, config: orbit_engine::PrConfig) -> Self {
         self.pr_config = config;
+        self
+    }
+
+    /// Record that `task_id` was settled to `done` from its pull request merged
+    /// outside Orbit or by owner decision, with settlement note `note`.
+    pub fn with_external_merge_settlement(self, task_id: &str, note: &str) -> Self {
+        self.history.lock().unwrap().push((
+            task_id.to_string(),
+            TaskHistoryEntry {
+                at: Utc::now(),
+                by: "system".to_string(),
+                event: EXTERNAL_MERGE_SETTLED_EVENT.to_string(),
+                note: Some(note.to_string()),
+                from_status: None,
+                to_status: Some(TaskStatus::Done),
+                operation_id: None,
+                decision: None,
+                surface: None,
+                caller: None,
+            },
+        ));
         self
     }
 
