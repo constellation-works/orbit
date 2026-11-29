@@ -74,15 +74,16 @@ class GateError(Exception):
 
 
 def git(*args, cwd=ROOT, data=None, text=True, env=None):
+    command = args[2] if args[0] == "-c" else args[0]
     try:
         completed = subprocess.run(
             ["git", *args], cwd=cwd, input=data, check=True, capture_output=True, text=text, env=env
         )
     except subprocess.CalledProcessError as error:
         detail = error.stderr.decode(errors="replace") if isinstance(error.stderr, bytes) else error.stderr
-        raise GateError(f"git {args[0]} failed: {(detail or '').strip()}") from error
+        raise GateError(f"git {command} failed: {(detail or '').strip()}") from error
     except OSError as error:
-        raise GateError(f"git {args[0]} could not run: {error}") from error
+        raise GateError(f"git {command} could not run: {error}") from error
     return completed.stdout
 
 
@@ -150,17 +151,21 @@ def renamed_from(fork):
         env = dict(os.environ, GIT_INDEX_FILE=str(index_path),
                    GIT_OBJECT_DIRECTORY=str(isolated_objects),
                    GIT_ALTERNATE_OBJECT_DIRECTORIES=os.pathsep.join(alternates))
+        # The copied index keeps the real split-index link, and a write under
+        # `core.splitIndex` would add a `sharedindex.*` file to the real Git
+        # directory. Writing a whole index there leaves that directory untouched.
+        whole = ("-c", "core.splitIndex=false")
         # An untracked nested repository without a commit cannot be staged, and its
         # files are not this checkout's sources: stage tracked changes and every
         # untracked file, and leave untracked directories (nested repositories) out.
-        git("add", "-u", "--", env=env)
+        git(*whole, "add", "-u", "--", env=env)
         untracked = [
             path
             for path in git("ls-files", "-z", "--others", "--exclude-standard").split("\0")
             if path and not path.endswith("/")
         ]
         if untracked:
-            git("add", "--pathspec-from-file=-", "--pathspec-file-nul", data="\0".join(untracked), env=env)
+            git(*whole, "add", "--pathspec-from-file=-", "--pathspec-file-nul", data="\0".join(untracked), env=env)
         fields = git("diff", "--cached", "--name-status", "-M", "-z", fork, "--", env=env).split("\0")
     mapping = {}
     index = 0

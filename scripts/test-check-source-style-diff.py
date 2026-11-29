@@ -204,11 +204,14 @@ def gate(root, base):
     env = dict(ENV, CI_TEST_BASE=base)
     index = root / ".git/index"
     before = index.read_bytes()
+    sidecars = sorted(path.name for path in (root / ".git").glob("sharedindex.*"))
     result = subprocess.run(
         [sys.executable, WRAPPER], cwd=root, env=env, capture_output=True, text=True
     )
     if index.read_bytes() != before:
         raise AssertionError("gate modified the real index")
+    if sorted(path.name for path in (root / ".git").glob("sharedindex.*")) != sidecars:
+        raise AssertionError("gate changed the real shared-index sidecars")
     return result
 
 
@@ -666,6 +669,18 @@ class SourceStyleDiffGate(unittest.TestCase):
         run_git(root, "add", "-A")
         staged = gate(root, base)
         self.assertEqual(staged.returncode, result.returncode, staged.stderr)
+
+    def test_untracked_move_with_split_index_leaves_sidecars_unchanged(self):
+        root, base = make_repo(self)
+        run_git(root, "config", "core.splitIndex", "true")
+        run_git(root, "config", "splitIndex.maxPercentChange", "0")
+        run_git(root, "update-index", "--split-index")
+        self.assertTrue(list((root / ".git").glob("sharedindex.*")))
+        (root / "src/debt.rs").rename(root / "src/ledger.rs")
+        write(root, {"notes.txt": "unrelated\n"})
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
 
     def test_untracked_move_with_edited_finding_fails(self):
         root, base = make_repo(self)
