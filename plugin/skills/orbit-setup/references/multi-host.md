@@ -89,8 +89,8 @@ conflict, expanding the replica cell still shows its readiness report, but Fleet
 withholds the pull command and **Start pulling (1h)** until you resolve the owner
 claim. Starting a pull requires the operator session. On success, the report
 shows the run state and selector, with the run ID linked to the run as the
-receipt. The terminal equivalent is
-`orbit run auto --pull '<selector>' --for 1h` on the replica.
+receipt. The terminal equivalent, which scopes itself to the replica from any directory, is
+`orbit --workspace <ws_id> run auto --pull '<selector>' --for 1h` on the replica.
 
 `workspace role` validates or reasserts an existing role; it is not a takeover
 or role-conversion command. A replica must not originate owner-only task

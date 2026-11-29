@@ -865,3 +865,64 @@ fn a_replica_missing_a_store_is_refused_naming_it_and_the_setup_step() {
         fs::rename(&parked, &path).expect("restore the store");
     }
 }
+
+/// [ORB-30627] The pull command the Fleet page copies names the replica
+/// with `--workspace <logical id>`, so it binds that checkout from any
+/// directory: run from another registered checkout on the same host, the bare
+/// command is judged against that checkout (an owner, which refuses a pull),
+/// and the scoped one reaches the replica's own owner check.
+#[test]
+fn the_fleet_pull_command_binds_the_replica_from_another_checkout_on_the_host() {
+    let replica = Fixture::new(
+        Some("https://github.com/example/readiness.git"),
+        &["--role", "replica", "--owner", OWNER_MACHINE],
+    );
+    let workspace = replica.json(&["workspace", "show", "--json"]);
+    let workspace_id = workspace["workspace"]["id"].as_str().unwrap().to_owned();
+    let selector = format!("{OWNER_MACHINE}/{workspace_id}");
+
+    let other = replica
+        .home
+        .parent()
+        .expect("fixture root")
+        .join("second-checkout");
+    crate::git_repo::SeededRepo::new(&other)
+        .readme("fixture\n")
+        .build();
+    assert!(
+        replica
+            .orbit_in(&other, &["workspace", "init", "--name", "second"])
+            .status
+            .success(),
+        "the second checkout registers as an owner"
+    );
+
+    let pull = |args: &[&str]| {
+        let output = replica.orbit_in(&other, args);
+        assert!(!output.status.success(), "{args:?}: no owner is reachable");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    let bare = pull(&["run", "auto", "--pull", &selector, "--for", "1h"]);
+    let scoped = pull(&[
+        "--workspace",
+        &workspace_id,
+        "run",
+        "auto",
+        "--pull",
+        &selector,
+        "--for",
+        "1h",
+    ]);
+    assert!(
+        bare.contains("this checkout is its workspace's owner"),
+        "without `--workspace` the second checkout is judged: {bare}"
+    );
+    assert!(
+        !scoped.contains("this checkout is its workspace's owner"),
+        "the scoped command is not refused as an owner checkout: {scoped}"
+    );
+    assert!(
+        scoped.contains("no route to owner machine"),
+        "the scoped command reaches the replica's own owner check: {scoped}"
+    );
+}
