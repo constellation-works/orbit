@@ -83,7 +83,7 @@ struct DecisionListPlan {
     gates: Vec<DecisionGate>,
     projection: DecisionListProjection,
     limit: Option<usize>,
-    offset: usize,
+    offset: Option<usize>,
 }
 
 impl DecisionListPlan {
@@ -141,7 +141,7 @@ impl DecisionListPlan {
             gates,
             projection,
             limit: query.limit,
-            offset: query.offset.unwrap_or(0),
+            offset: query.offset,
         })
     }
 }
@@ -243,11 +243,12 @@ impl OrbitRuntime {
         let limit = plan
             .limit
             .or(include_closed.then_some(DEFAULT_CLOSED_DECISION_LIMIT));
-        let paged = limit.is_some() || plan.offset > 0;
+        let offset = plan.offset.unwrap_or_default();
+        let paged = limit.is_some() || plan.offset.is_some();
         let page = scanned
             .requests
             .iter()
-            .skip(plan.offset)
+            .skip(offset)
             .take(limit.unwrap_or(usize::MAX));
         let rows = match plan.projection {
             DecisionListProjection::Full => page
@@ -258,7 +259,7 @@ impl OrbitRuntime {
                 .collect::<Vec<_>>(),
         };
         let count = rows.len();
-        let truncated = plan.offset.saturating_add(count) < total;
+        let truncated = offset.saturating_add(count) < total;
         let mut value = match profile {
             DecisionListProfile::Tool => json!({ "requests": rows, "count": count }),
             DecisionListProfile::Dashboard => json!({ "items": rows, "total": total }),

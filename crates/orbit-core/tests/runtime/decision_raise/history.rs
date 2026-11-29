@@ -82,6 +82,17 @@ fn closed_listing_is_bounded_filtered_and_summarised() {
         "{open}"
     );
 
+    // An explicit zero offset is a page even though it skips no matches.
+    let first_open_page = list(&fx, json!({"offset": 0}));
+    assert_eq!(
+        ids(&first_open_page),
+        [train_id.as_str()],
+        "{first_open_page}"
+    );
+    assert_eq!(first_open_page["count"], 1, "{first_open_page}");
+    assert_eq!(first_open_page["total"], 1, "{first_open_page}");
+    assert_eq!(first_open_page["truncated"], false, "{first_open_page}");
+
     // Any closed state: newest first by answer time, else raise time, paged.
     let all = list(&fx, json!({"include_closed": true}));
     assert_eq!(
