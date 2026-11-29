@@ -401,6 +401,22 @@ impl crate::OrbitRuntime {
         mutation_id: &str,
         mutation: &orbit_store::contract::ClaimMutation,
     ) -> Result<orbit_store::contract::ClaimMutationOutcome, OrbitError> {
+        let context_with_limits = match (context, mutation) {
+            (Some(context), orbit_store::contract::ClaimMutation::Release(evidence))
+                if evidence
+                    .failure
+                    .as_ref()
+                    .is_some_and(|failure| failure.required_os().is_some()) =>
+            {
+                Some(
+                    context
+                        .clone()
+                        .with_executor_host_os(self.executor_host_os_limits()?),
+                )
+            }
+            _ => None,
+        };
+        let context = context_with_limits.as_ref().or(context);
         let tasks = self.stored().task().writer()?;
         let outcome = tasks.mutate_execution_claim_outcome(context, mutation_id, mutation)?;
         // A committed claim mutation writes searchable text (evidence

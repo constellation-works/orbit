@@ -110,6 +110,8 @@ pub struct ClaimInvocation {
     pub(crate) handoff_observation: Option<HandoffObservation>,
     pub(crate) provider_hold: Option<orbit_types::workflow::ProviderFailureHold>,
     pub(crate) attribution: ClaimAttribution,
+    pub(crate) executor_host_os:
+        std::collections::BTreeMap<String, orbit_types::task::ExecutorOsLimit>,
 }
 
 /// The crew, model and reasoning effort a claimed leaf ran as, and the branch
@@ -179,6 +181,7 @@ impl ClaimInvocation {
             handoff_observation: None,
             provider_hold: None,
             attribution: ClaimAttribution::default(),
+            executor_host_os: Default::default(),
         }
     }
 
@@ -193,11 +196,21 @@ impl ClaimInvocation {
             handoff_observation: None,
             provider_hold: None,
             attribution: ClaimAttribution::default(),
+            executor_host_os: Default::default(),
         }
     }
 }
 
 impl ClaimInvocation {
+    /// Supply the owner's current crew executor limits for release placement.
+    pub fn with_executor_host_os(
+        mut self,
+        limits: std::collections::BTreeMap<String, orbit_types::task::ExecutorOsLimit>,
+    ) -> Self {
+        self.executor_host_os = limits;
+        self
+    }
+
     /// Trusted owner-domain seam; never fill observations from worker payloads.
     pub fn with_handoff_observation(mut self, observation: HandoffObservation) -> Self {
         self.handoff_observation = Some(observation);
