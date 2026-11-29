@@ -383,6 +383,9 @@ pub(super) fn dispatch_workspace(command: Commands, context: DispatchContext<'_>
             command: WorkspaceSubcommand::Rebind(args),
         }) => args
             .execute_workspace_rebind_without_runtime(context.workspace_selector, context.resolved),
+        Commands::Workspace(WorkspaceCommand {
+            command: WorkspaceSubcommand::Readiness(args),
+        }) => args.execute_with_env(context.core()?, context.env),
         Commands::Workspace(command) => ExecuteCore::execute(command, context.core()?),
         _ => dispatch_mismatch("Workspace"),
     }

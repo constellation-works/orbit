@@ -1,0 +1,372 @@
+//! The replica readiness report behind `orbit workspace readiness` and
+//! `GET /api/workspaces/<id>/replica-readiness` [ORB-30350]: one row for each
+//! thing that must hold before this replica can pull work.
+//!
+//! Every row is read from a check Orbit already has: the registry, doctor's
+//! `hosts`, `forge-remote`, `provider-auth`, `clock-unit` and `pull-*` probes,
+//! the owner preflight `orbit run auto --pull` runs, and the fleet drains
+//! read. The report adds no check of its own; it maps each check's state onto
+//! `pass`, `warn`, `fail` or `skipped` and keeps its message and fix.
+
+use orbit_common::{Env, OrbitError};
+use orbit_types::workspace::WorkspaceCheckoutRole;
+use serde::Serialize;
+
+use crate::Core;
+use crate::app::doctor::{
+    Host, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
+};
+use crate::unit::distributed::resolve_pull_destination;
+use crate::unit::workspace_auto::{fleet_readiness_facts, workspace_fleet_readiness};
+
+/// The report's rows, in order.
+pub const READINESS_ROWS: [&str; 8] = [
+    "registered",
+    "owner-host",
+    "owner-probe",
+    "forge",
+    "providers",
+    "clock",
+    "pull",
+    "drain",
+];
+
+/// Runs doctor's probe named by its argument, or `None` when this build has
+/// no probe of that name.
+type DoctorProbe<'a> = dyn Fn(&str) -> Option<Vec<WorkspaceDoctorResult>> + Sync + 'a;
+
+/// One row's outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadinessState {
+    /// The check passed.
+    Pass,
+    /// The check found something that may stop pulling.
+    Warn,
+    /// The check found something that stops pulling.
+    Fail,
+    /// The check had nothing to judge yet.
+    Skipped,
+}
+
+impl ReadinessState {
+    /// A doctor row's state on this report's scale: an informational row
+    /// reports no problem, so it passes.
+    fn of_doctor(status: WorkspaceDoctorStatus) -> Self {
+        match status {
+            WorkspaceDoctorStatus::Ok | WorkspaceDoctorStatus::Info => Self::Pass,
+            WorkspaceDoctorStatus::Warning => Self::Warn,
+            WorkspaceDoctorStatus::Error => Self::Fail,
+            WorkspaceDoctorStatus::Skipped => Self::Skipped,
+        }
+    }
+
+    /// The wire token.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Warn => "warn",
+            Self::Fail => "fail",
+            Self::Skipped => "skipped",
+        }
+    }
+
+    /// Precedence when one row reads several checks: a failure, then a
+    /// warning, then a check with nothing to judge, then a pass.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Fail => 3,
+            Self::Warn => 2,
+            Self::Skipped => 1,
+            Self::Pass => 0,
+        }
+    }
+}
+
+/// One row of the report.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReadinessRow {
+    /// The row's name, one of [`READINESS_ROWS`].
+    pub name: &'static str,
+    /// The state of the check it reads, or the worst of several.
+    pub state: ReadinessState,
+    /// The check's own message.
+    pub message: String,
+    /// The exact command that fixes it, when the check names one.
+    pub fix: Option<String>,
+    /// The checks the row was read from.
+    pub checks: Vec<String>,
+}
+
+/// The replica readiness report.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplicaReadiness {
+    /// The workspace's id.
+    pub workspace_id: String,
+    /// The owner machine this replica pulls from.
+    pub owner_machine_id: Option<String>,
+    /// The selector `orbit run auto --pull` takes for that owner.
+    pub pull_selector: Option<String>,
+    /// One row per entry of [`READINESS_ROWS`], in that order.
+    pub rows: Vec<ReadinessRow>,
+}
+
+/// Compose the report for the checkout `core` is bound to. A checkout that
+/// is not a registered replica is refused with its role.
+pub(super) fn report(
+    core: &Core,
+    env: &Env,
+    host: &dyn Host,
+) -> Result<ReplicaReadiness, OrbitError> {
+    let Some((workspace, checkout)) = super::registry::bound_registration(core)? else {
+        return Err(OrbitError::NotReplicaCheckout {
+            role: "unregistered".to_string(),
+        });
+    };
+    let role = checkout.role.unwrap_or(WorkspaceCheckoutRole::Owner);
+    if role != WorkspaceCheckoutRole::Replica {
+        return Err(OrbitError::NotReplicaCheckout {
+            role: role.as_str().to_string(),
+        });
+    }
+    let runtime = core.runtime();
+    let workspace_id = runtime.workspace_runtime_binding().map_or_else(
+        || workspace.id.clone(),
+        |binding| binding.logical_workspace_id.clone(),
+    );
+    let owner = checkout
+        .owner_machine_id
+        .clone()
+        .filter(|owner| !owner.trim().is_empty());
+    let selector = owner
+        .as_ref()
+        .map(|owner| format!("{owner}/{workspace_id}"));
+    let registered = registered_row(&workspace_id, owner.as_deref());
+
+    // The host and owner probes reach other machines; run every check at once
+    // so the report takes about as long as the slowest.
+    let probe = |check: &str| {
+        doctor_report_probes()
+            .find(|probe| probe.name == check)
+            .map(|probe| probe.run(runtime, env, false, host))
+    };
+    let probe: &DoctorProbe<'_> = &probe;
+    let rows = std::thread::scope(|scope| {
+        let doctor = |name: &'static str, check: &'static str| {
+            scope.spawn(move || doctor_row(name, &[check], probe))
+        };
+        let owner_host = doctor("owner-host", "hosts");
+        let forge = doctor("forge", "forge-remote");
+        let providers = doctor("providers", "provider-auth");
+        let clock = doctor("clock", "clock-unit");
+        let pull = scope.spawn(|| {
+            doctor_row(
+                "pull",
+                &["pull-gates", "pull-protocol", "pull-settlements"],
+                probe,
+            )
+        });
+        let owner_probe = scope.spawn(|| {
+            owner_probe_row(selector.as_deref(), |selector| {
+                resolve_pull_destination(runtime, selector).map(|_| ())
+            })
+        });
+        let drain = scope.spawn(|| {
+            drain_row(workspace_fleet_readiness(
+                runtime,
+                &fleet_readiness_facts(runtime),
+            ))
+        });
+        [
+            owner_host,
+            owner_probe,
+            forge,
+            providers,
+            clock,
+            pull,
+            drain,
+        ]
+        .map(|handle| {
+            handle.join().unwrap_or_else(|_| ReadinessRow {
+                name: "unknown",
+                state: ReadinessState::Fail,
+                message: "the check panicked".to_string(),
+                fix: None,
+                checks: Vec::new(),
+            })
+        })
+    });
+    Ok(ReplicaReadiness {
+        workspace_id,
+        owner_machine_id: owner,
+        pull_selector: selector,
+        rows: std::iter::once(registered).chain(rows).collect(),
+    })
+}
+
+/// `registered`: the registry's checkout row names a replica, and its owner.
+fn registered_row(workspace_id: &str, owner: Option<&str>) -> ReadinessRow {
+    let (state, message) = match owner {
+        Some(owner) => (
+            ReadinessState::Pass,
+            format!(
+                "this checkout is registered as a replica of '{workspace_id}' owned by {owner}"
+            ),
+        ),
+        None => (
+            ReadinessState::Fail,
+            format!(
+                "this checkout is registered as a replica of '{workspace_id}' but names no owner"
+            ),
+        ),
+    };
+    ReadinessRow {
+        name: "registered",
+        state,
+        message,
+        fix: owner
+            .is_none()
+            .then(|| format!("orbit workspace role {workspace_id} replica --owner <machine-id>")),
+        checks: vec!["registry".to_string()],
+    }
+}
+
+/// A row read from doctor's probes named `checks`, in that order. Several
+/// rows take the worst state; an empty probe (no provider account excluded)
+/// passes.
+fn doctor_row(name: &'static str, checks: &[&str], probe: &DoctorProbe<'_>) -> ReadinessRow {
+    let mut rows: Vec<WorkspaceDoctorResult> = Vec::new();
+    for check in checks {
+        match probe(check) {
+            Some(found) => rows.extend(found),
+            None => {
+                return ReadinessRow {
+                    name,
+                    state: ReadinessState::Fail,
+                    message: format!("this build has no doctor check '{check}'"),
+                    fix: None,
+                    checks: vec![(*check).to_string()],
+                };
+            }
+        }
+    }
+    if rows.is_empty() {
+        return ReadinessRow {
+            name,
+            state: ReadinessState::Pass,
+            message: format!(
+                "`{}` reported nothing: no provider account is excluded from a pull drain (accounts \
+                 are judged only once a drain has run)",
+                checks.join("`, `")
+            ),
+            fix: None,
+            checks: checks.iter().map(|check| (*check).to_string()).collect(),
+        };
+    }
+    let state = rows
+        .iter()
+        .map(|row| ReadinessState::of_doctor(row.status))
+        .max_by_key(|state| state.rank())
+        .unwrap_or(ReadinessState::Pass);
+    let message = if rows.len() == 1 {
+        rows[0].message.clone()
+    } else {
+        rows.iter()
+            .map(|row| format!("{}: {}", row.check_name, row.message))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let fixes = rows
+        .iter()
+        .filter(|row| ReadinessState::of_doctor(row.status) != ReadinessState::Pass)
+        .filter_map(|row| row.remediation.clone())
+        .collect::<Vec<_>>();
+    ReadinessRow {
+        name,
+        state,
+        message,
+        fix: (!fixes.is_empty()).then(|| fixes.join(" ")),
+        checks: rows.into_iter().map(|row| row.check_name).collect(),
+    }
+}
+
+/// `owner-probe`: the owner preflight `orbit run auto --pull` runs before it
+/// submits, submitting nothing.
+fn owner_probe_row(
+    selector: Option<&str>,
+    preflight: impl FnOnce(&str) -> Result<(), OrbitError>,
+) -> ReadinessRow {
+    let checks = vec!["orbit.drain.probe".to_string()];
+    let Some(selector) = selector else {
+        return ReadinessRow {
+            name: "owner-probe",
+            state: ReadinessState::Skipped,
+            message: "the registry names no owner to probe".to_string(),
+            fix: None,
+            checks,
+        };
+    };
+    match preflight(selector) {
+        Ok(()) => ReadinessRow {
+            name: "owner-probe",
+            state: ReadinessState::Pass,
+            message: format!("the owner admits this replica for `{selector}`"),
+            fix: None,
+            checks,
+        },
+        Err(error) => {
+            // The selector is this replica's own, so an unknown one means
+            // this host has no route to its owner.
+            let fix = matches!(error, OrbitError::UnknownSelector(_))
+                .then(|| "orbit host add <ssh-target>".to_string());
+            ReadinessRow {
+                name: "owner-probe",
+                state: ReadinessState::Fail,
+                message: error.to_string(),
+                fix,
+                checks,
+            }
+        }
+    }
+}
+
+/// `drain`: informational, from the fleet drains read: whether a pull window
+/// is live.
+fn drain_row(read: Result<serde_json::Value, OrbitError>) -> ReadinessRow {
+    let checks = vec!["fleet-drains".to_string()];
+    match read {
+        Ok(payload) => {
+            let capacity = &payload["capacity"];
+            match capacity["pull_drain_run_id"].as_str() {
+                Some(run_id) => {
+                    let stopped = capacity["pull_drain_admissions_stopped"] == true;
+                    ReadinessRow {
+                        name: "drain",
+                        state: ReadinessState::Pass,
+                        message: if stopped {
+                            format!("pull drain {run_id} is live with admissions stopped")
+                        } else {
+                            format!("pull drain {run_id} is live")
+                        },
+                        fix: None,
+                        checks,
+                    }
+                }
+                None => ReadinessRow {
+                    name: "drain",
+                    state: ReadinessState::Skipped,
+                    message: "no pull window is live".to_string(),
+                    fix: None,
+                    checks,
+                },
+            }
+        }
+        Err(error) => ReadinessRow {
+            name: "drain",
+            state: ReadinessState::Warn,
+            message: format!("cannot read this workspace's drains: {error}"),
+            fix: None,
+            checks,
+        },
+    }
+}

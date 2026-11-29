@@ -6,6 +6,7 @@ use crate::command::{CommandOut, ExecuteCore};
 use super::init::WorkspaceInitArgs;
 use super::list::WorkspaceListArgs;
 use super::publication::WorkspacePublicationCommand;
+use super::readiness_report::WorkspaceReadinessArgs;
 use super::rebind::WorkspaceRebindArgs;
 use super::remove::WorkspaceRemoveArgs;
 use super::role::WorkspaceRoleArgs;
@@ -34,6 +35,8 @@ pub enum WorkspaceSubcommand {
     List(WorkspaceListArgs),
     /// Show the current workspace
     Show(WorkspaceShowArgs),
+    /// Report whether this replica checkout can pull work from its owner
+    Readiness(WorkspaceReadinessArgs),
     /// Inspect or explicitly rebind the source Git remote
     SourceRemote(WorkspaceSourceRemoteCommand),
     /// Show or rebind how this workspace delivers shipped tasks (pr or local)
@@ -63,6 +66,9 @@ impl ExecuteCore for WorkspaceCommand {
             )),
             WorkspaceSubcommand::List(args) => args.execute(core),
             WorkspaceSubcommand::Show(args) => args.execute(core),
+            WorkspaceSubcommand::Readiness(_) => Err(orbit_common::OrbitError::Execution(
+                "workspace readiness requires dispatch with the caller's environment".into(),
+            )),
             WorkspaceSubcommand::SourceRemote(command) => command.execute(core),
             WorkspaceSubcommand::ShipMode(args) => args.execute(core),
             WorkspaceSubcommand::Role(args) => args.execute(core),

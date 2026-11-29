@@ -96,7 +96,8 @@ pub use follower::{
     WorkspacePullRequest, pull_gate_drift, pull_start_review_refusal, submit_workspace_pull_run,
 };
 pub(crate) use follower::{
-    PullPassRecord, pull_drain_checkout_refusal, record_pull_pass, take_pull_single_pass,
+    PullPassRecord, pull_drain_checkout_refusal, record_pull_pass, resolve_pull_destination,
+    take_pull_single_pass,
 };
 pub(crate) use job_port::JobPort;
 #[cfg_attr(

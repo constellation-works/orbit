@@ -30,21 +30,12 @@ pub(super) fn show(core: &Core) -> Result<Shown, OrbitError> {
     let runtime = core.runtime();
     let data_root = runtime.data_root();
     let global_root = runtime.global_root();
-    let registry_path = workspace_registry::registry_path_for(&global_root);
-    let registry = workspace_registry::load_registry_from(&registry_path)?;
-
-    // The runtime factory resolves the current checkout from cwd (or an
-    // explicit --workspace selector). `orbit_dir` is not checkout identity:
-    // every checkout under an explicit shared root has the same value.
-    let repo_root = runtime
-        .workspace_runtime_binding()
-        .map(|binding| binding.repo_root.as_path());
-    let registered = match registered_workspace_for_repo_root(&registry, repo_root) {
+    let registered = match bound_registration(core)? {
         Some((workspace, checkout)) => {
             let seeding = seeding(&global_root, &checkout.orbit_dir)?;
             Some(Registered {
-                workspace: workspace.clone(),
-                checkout: checkout.clone(),
+                workspace,
+                checkout,
                 seeding,
             })
         }
@@ -54,6 +45,24 @@ pub(super) fn show(core: &Core) -> Result<Shown, OrbitError> {
         data_root,
         registered,
     })
+}
+
+/// The registered workspace and checkout of the checkout this `Core` is
+/// bound to, or `None` when the registry has no checkout at its root.
+pub(super) fn bound_registration(
+    core: &Core,
+) -> Result<Option<(Workspace, WorkspaceCheckout)>, OrbitError> {
+    let runtime = core.runtime();
+    let registry_path = workspace_registry::registry_path_for(&runtime.global_root());
+    let registry = workspace_registry::load_registry_from(&registry_path)?;
+    // The runtime factory resolves the current checkout from cwd (or an
+    // explicit --workspace selector). `orbit_dir` is not checkout identity:
+    // every checkout under an explicit shared root has the same value.
+    let repo_root = runtime
+        .workspace_runtime_binding()
+        .map(|binding| binding.repo_root.as_path());
+    Ok(registered_workspace_for_repo_root(&registry, repo_root)
+        .map(|(workspace, checkout)| (workspace.clone(), checkout.clone())))
 }
 
 fn seeding(global_root: &Path, orbit_dir: &Path) -> Result<Seeding, OrbitError> {

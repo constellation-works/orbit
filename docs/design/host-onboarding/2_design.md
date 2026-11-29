@@ -17,7 +17,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Design
 
-Daniel approved this design [ORB-30319] on 2026-11-29; the membership view is done [ORB-30349] on the integration branch, with readiness and registration to follow. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+Daniel approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349] and the readiness report [ORB-30350] are built; the register action and the pull start remain. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 
@@ -133,7 +133,7 @@ This design makes one narrow exception, inside the register operation only ([dec
 Each step lands alone and is useful without the next.
 
 1. **Membership view — done** [ORB-30349]. The table, the conflict mark, and the command in `not registered` cells.
-2. **Readiness report — in progress** [ORB-30350]. The operation, the route, `orbit workspace readiness`, and the report in replica cells.
+2. **Readiness report — done** [ORB-30350]. The operation, the route, `orbit workspace readiness`, and the report in replica cells.
 3. **Register action** [ORB-30351]. The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form.
 4. **Start pulling** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.
 

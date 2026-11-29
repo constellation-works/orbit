@@ -97,6 +97,8 @@ fn redact_error_with(error: OrbitError, redact: fn(&str) -> String) -> OrbitErro
         OrbitError::StaleRoute(m) => OrbitError::StaleRoute(redact(&m)),
         OrbitError::UnhealthyCheckout(m) => OrbitError::UnhealthyCheckout(redact(&m)),
         OrbitError::ToolNotOnThisHost(m) => OrbitError::ToolNotOnThisHost(redact(&m)),
+        // A role token Orbit wrote, never caller text.
+        refusal @ OrbitError::NotReplicaCheckout { .. } => refusal,
         OrbitError::PluginDisabledInWorkspace { plugin, workspace } => {
             OrbitError::PluginDisabledInWorkspace {
                 plugin: redact(&plugin),

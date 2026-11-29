@@ -97,3 +97,8 @@
 .fleet-membership-table p { margin: var(--space-8) 0; }
 .fleet-membership-table code { white-space: normal; overflow-wrap: anywhere; }
 .fleet-membership-conflict { color: var(--warn-fg); }
+.fleet-membership-table summary { color: var(--accent); cursor: pointer; }
+.fleet-readiness { display: grid; gap: var(--space-8); margin: var(--space-8) 0 0; }
+.fleet-readiness dt { font-weight: 500; }
+.fleet-readiness dd { margin: 0; color: var(--fg-soft); }
+.fleet-readiness dd code { display: block; margin-top: var(--space-4); color: var(--fg); font-family: var(--font-mono); font-size: var(--text-xs); }

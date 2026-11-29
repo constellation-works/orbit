@@ -317,6 +317,20 @@ pub(super) fn map_runtime_error(e: orbit_common::OrbitError) -> Response {
             };
             (status, Json(json!({"error": message, "code": code.as_str()}))).into_response()
         }
+        // A read only a replica answers, asked of another checkout: the body
+        // names the checkout's role.
+        orbit_common::OrbitError::NotReplicaCheckout { role } => {
+            let error = orbit_common::OrbitError::NotReplicaCheckout { role: role.clone() };
+            (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": error.to_string(),
+                    "code": error.wire_code(),
+                    "role": role,
+                })),
+            )
+                .into_response()
+        }
         orbit_common::OrbitError::TaskPilotRefused { code, message } => (
             StatusCode::CONFLICT,
             Json(json!({"error": message, "code": code.as_str()})),

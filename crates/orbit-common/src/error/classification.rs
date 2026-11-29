@@ -59,6 +59,7 @@ impl OrbitError {
             OrbitError::StaleRoute(_) => "stale_route",
             OrbitError::UnhealthyCheckout(_) => "unhealthy_checkout",
             OrbitError::ToolNotOnThisHost(_) => "tool_not_on_this_host",
+            OrbitError::NotReplicaCheckout { .. } => "not_replica_checkout",
             OrbitError::CapabilityRefused(_) => {
                 const { RemoteToolCode::CapabilityRefused.as_str() }
             }

@@ -1,5 +1,5 @@
 // Observe › Fleet presentation. Registry mutation and probe state stay in hosts.js.
-import { el, formatDateTime, pinnedInfoHint, relativeTime } from './common.js';
+import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime } from './common.js';
 import { describeResource, hostVerdict } from './host-resources.js';
 
 export function fleetButton(label, help, click, cls = '') {
@@ -89,6 +89,52 @@ export function fleetHostCards(hosts, health, openHost) {
 // Quote each value as a shell argument, including names supplied by a remote host.
 const shellArg = value => `'${String(value).replaceAll("'", "'\\''")}'`;
 
+// Replica readiness per opened cell, keyed by host and workspace, so a Fleet
+// re-render keeps an open report instead of collapsing and reading it again.
+const readiness = new Map();
+const READINESS_TONES = { pass: 'success', warn: 'warning', fail: 'danger', skipped: 'muted' };
+
+function readinessReport(payload) {
+  const rows = Array.isArray(payload?.rows) ? payload.rows : [];
+  if (!rows.length) return el('p', { class: 'muted', text: 'The host reported no readiness rows.' });
+  return el('dl', { class: 'fleet-readiness' }, rows.map(row => el('div', {}, [
+    el('dt', {}, [row.name, ' ', el('span', { class: 'pill', 'data-tone': READINESS_TONES[row.state] || 'unknown', text: row.state || 'unknown' })]),
+    el('dd', {}, [row.message, row.fix ? el('code', { text: row.fix }) : null]),
+  ])));
+}
+
+// A replica cell opens that host's own report, read through the forward. Each
+// opening reads it again; a re-render restores the open cell and its result.
+function replicaCell(host, workspaceId) {
+  const key = `${host.name}\u0000${workspaceId}`;
+  const state = readiness.get(key) || { open: false };
+  readiness.set(key, state);
+  const body = el('div', { 'aria-live': 'polite' });
+  // The latest render's cell is the one a pending read updates.
+  state.show = () => {
+    if (state.payload) body.replaceChildren(readinessReport(state.payload));
+    else if (state.error) body.replaceChildren(el('p', { class: 'fleet-membership-conflict', text: state.error }));
+    else body.replaceChildren(el('p', { class: 'muted', text: 'Reading readiness…' }));
+  };
+  const details = el('details', {}, [el('summary', { text: 'replica' }), body]);
+  details.open = state.open;
+  details.addEventListener('toggle', () => {
+    // Restoring the open state on a re-render is not a new opening.
+    if (details.open === state.open) return;
+    state.open = details.open;
+    if (!details.open) return;
+    const read = (state.read || 0) + 1;
+    Object.assign(state, { read, payload: null, error: null });
+    state.show();
+    fetchJson(`/api/on/${encodeURIComponent(host.name)}/workspaces/${encodeURIComponent(workspaceId)}/replica-readiness`)
+      .then(payload => { if (state.read === read) state.payload = payload; })
+      .catch(error => { if (state.read === read) state.error = error.message || 'Readiness unavailable'; })
+      .finally(() => { if (state.read === read) state.show(); });
+  });
+  state.show();
+  return el('td', {}, [details]);
+}
+
 export function fleetMembership(hosts) {
   const rows = new Map();
   for (const host of hosts) {
@@ -107,6 +153,7 @@ export function fleetMembership(hosts) {
     const source = owner && row.members.get(owner.machine_id);
     const cells = hosts.map(host => {
       const member = row.members.get(host.machine_id);
+      if (member?.role === 'replica') return replicaCell(host, id);
       if (member) return el('td', { text: member.role });
       if (host.offline || (!host.local && (host.reachable !== true || host.error))) {
         return el('td', {}, [el('span', { text: 'unknown' }), host.offline ? null : el('div', { class: 'muted', text: host.error?.message || (host.checking ? 'Checking connection' : 'Host unavailable') })]);

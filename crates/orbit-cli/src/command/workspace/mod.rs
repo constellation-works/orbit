@@ -2,6 +2,7 @@ mod command;
 mod init;
 mod list;
 mod publication;
+mod readiness_report;
 mod rebind;
 mod remove;
 mod role;

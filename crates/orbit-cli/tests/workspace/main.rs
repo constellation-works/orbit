@@ -58,6 +58,7 @@ mod init_minted_prefix;
 mod init_workspace_seed;
 mod isolated_home;
 mod layout_version;
+mod readiness_report;
 mod replica_routines;
 mod routine_root;
 mod routine_state_seed;
