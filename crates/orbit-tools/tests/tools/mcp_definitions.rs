@@ -317,6 +317,12 @@ fn every_declared_registry_enum_parameter_is_advertised_in_mcp_schema() {
                 });
                 let property = &input_schema["properties"][public_field];
                 let advertised = if is_list {
+                    // A list that kept its legacy single-value form is an
+                    // `anyOf` of the array and one item.
+                    let property = property["anyOf"]
+                        .as_array()
+                        .and_then(|branches| branches.iter().find(|b| b["type"] == "array"))
+                        .unwrap_or(property);
                     assert_eq!(
                         property["type"], "array",
                         "{tool_name}.{public_field} (from {}.{}): EnumList must have type array: {property}",
@@ -689,4 +695,44 @@ fn plugin_tools_advertise_only_the_read_only_fact_their_kind_proves() {
     assert_eq!(annotations.read_only, Some(true));
     assert_eq!(annotations.destructive, None);
     assert_eq!(annotations.open_world, None);
+}
+
+/// `orbit.decision` `gate` was one gate before `list` made it repeatable; the
+/// advertised schema accepts both forms, and other enum lists stay array-only.
+#[test]
+fn decision_list_gate_schema_accepts_one_gate_and_a_list() {
+    let definitions =
+        canonical_builtin_mcp_tool_definitions().expect("builtin MCP definitions are valid");
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.schema.name == "orbit.decision")
+        .expect("orbit.decision must be advertised");
+    let input_schema = definition.input_schema.clone().unwrap_or_else(|| {
+        Value::Object(orbit_common::governance::tool_schema::tool_input_schema(
+            &definition.schema,
+        ))
+    });
+    let validator = jsonschema::JSONSchema::compile(&input_schema).expect("schema compiles");
+    let accepts = |arguments: Value| validator.is_valid(&arguments);
+
+    assert!(accepts(
+        serde_json::json!({"action": "list", "gate": "agent_request"})
+    ));
+    assert!(accepts(
+        serde_json::json!({"action": "list", "gate": ["agent_request", "review_approval"]})
+    ));
+    assert!(accepts(serde_json::json!({"action": "list"})));
+    assert!(!accepts(
+        serde_json::json!({"action": "list", "gate": "not_a_gate"})
+    ));
+    assert!(!accepts(
+        serde_json::json!({"action": "list", "gate": ["not_a_gate"]})
+    ));
+    // `state` is new with the list form and stays array-only.
+    assert!(accepts(
+        serde_json::json!({"action": "list", "state": ["open"]})
+    ));
+    assert!(!accepts(
+        serde_json::json!({"action": "list", "state": "open"})
+    ));
 }

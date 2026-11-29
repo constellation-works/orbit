@@ -50,6 +50,11 @@ pub fn tool_input_schema_for(tool_name: &str, params: &[ToolParam]) -> Map<Strin
                 property.insert("enum".to_string(), json!(param.enum_values));
             }
         }
+        if tool_parameter_accepts_scalar(tool_name, &param.name)
+            && property.get("type").and_then(Value::as_str) == Some("array")
+        {
+            property = scalar_or_list_schema(&param.name, property);
+        }
         if let Some(pattern) = tool_parameter_pattern(tool_name, &param.name) {
             property.insert("pattern".to_string(), json!(pattern));
         }
@@ -146,6 +151,29 @@ pub fn tool_parameter_schema(param_type: &str) -> Map<String, Value> {
         }
     }
     schema
+}
+
+/// Whether a list parameter also advertises the single value it took before
+/// it became repeatable, so callers written against that contract still
+/// validate. The runtime accepts both forms.
+///
+/// `orbit.decision` `gate` was a scalar enum before `list` made it repeatable.
+pub fn tool_parameter_accepts_scalar(tool_name: &str, param_name: &str) -> bool {
+    matches!((tool_name, param_name), ("orbit.decision", "gate"))
+}
+
+/// Widen a list property to accept the array or one item, reusing its item schema.
+fn scalar_or_list_schema(param_name: &str, list: Map<String, Value>) -> Map<String, Value> {
+    let mut widened = Map::new();
+    let property_pointer = param_name.replace('~', "~0").replace('/', "~1");
+    let item_reference = json!({
+        "$ref": format!("#/properties/{property_pointer}/anyOf/0/items")
+    });
+    widened.insert(
+        "anyOf".to_string(),
+        json!([Value::Object(list), item_reference]),
+    );
+    widened
 }
 
 /// JSON Schema `pattern` for a tool parameter, when its accepted set is
