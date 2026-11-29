@@ -1,4 +1,5 @@
-//! Dashboard query duration and timestamp parsers; imports `orbit-common` and `orbit-core` (never `api` or `serve`).
+//! Dashboard query duration and timestamp parsers; imports `chrono` and
+//! `orbit-common` only (never `api` or `serve`).
 
 use chrono::{DateTime, Utc};
 
