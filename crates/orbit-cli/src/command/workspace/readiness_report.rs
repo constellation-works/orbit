@@ -8,8 +8,8 @@ use crate::command::{CommandOut, Payload};
 
 /// The long help: what each row reads.
 const READINESS_HELP: &str = concat!(
-    "Run in a replica checkout. Each row reads a check Orbit already has and reports its state\n",
-    "(pass, warn, fail or skipped), the check's message and, when there is one, the command that\n",
+    "Run in a replica checkout. Each row reports the relevant readiness evidence and its state\n",
+    "(pass, warn, fail or skipped), the message and, when there is one, the command that\n",
     "fixes it:\n",
     "\n",
     "  registered   the registry names this checkout a replica and its owner\n",
@@ -19,7 +19,9 @@ const READINESS_HELP: &str = concat!(
     "  providers    `orbit doctor`'s provider-auth rows: no account excluded after a login failure\n",
     "  clock        `orbit doctor`'s clock-unit row: the scheduler unit is installed and armed\n",
     "  pull         `orbit doctor`'s pull-gates, pull-protocol and pull-settlements rows\n",
-    "  drain        whether a pull window is live (informational)\n",
+    "  drain        whether a pull window is live: the row verifies the recorded worker's process\n",
+    "               identity of each running pull drain. An unverifiable identity warns (`warn`), and\n",
+    "               an exited worker does not count as a live window (informational: never fails).\n",
     "\n",
     "Exits 1 when a row fails. An owner checkout is refused with its role\n",
     "(`not_replica_checkout`). A fresh checkout that was never initialized on this host is\n",
