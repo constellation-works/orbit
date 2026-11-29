@@ -26,6 +26,7 @@
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_tools::github_cli;
+use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
 
 use super::history::{Observed, PERSISTENT_AFTER_SWEEPS, RetryableHistory};
@@ -248,8 +249,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 &mut retryable_errors,
-                "discovery",
-                "repo_view",
+                CiErrorStage::Discovery,
+                CiErrorOperation::RepoView,
                 None,
                 &error.to_string(),
             );
@@ -288,8 +289,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         Err(error) => {
             push_retryable_error(
                 &mut retryable_errors,
-                "discovery",
-                "run_list",
+                CiErrorStage::Discovery,
+                CiErrorOperation::RunList,
                 None,
                 &error.to_string(),
             );
@@ -342,8 +343,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
         if let Some((operation, message)) = probes.unverified.get(run_branch(failure)) {
             push_retryable_error(
                 &mut retryable_errors,
-                "discovery",
-                operation,
+                CiErrorStage::Discovery,
+                operation.clone(),
                 failure.get("run_id"),
                 message,
             );
@@ -372,8 +373,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
             // dropping the run here would turn missing evidence into a clean sweep.
             push_retryable_error(
                 &mut retryable_errors,
-                "registration",
-                "run_identity",
+                CiErrorStage::Registration,
+                CiErrorOperation::RunIdentity,
                 None,
                 "current failure has no numeric run_id",
             );
@@ -444,8 +445,8 @@ fn collect_observed<Q: CiQueries + ?Sized>(
             };
             push_retryable_error(
                 &mut retryable_errors,
-                "investigation",
-                "investigation_budget",
+                CiErrorStage::Investigation,
+                CiErrorOperation::InvestigationBudget,
                 failure.get("run_id"),
                 message,
             );
@@ -814,20 +815,25 @@ pub(super) fn investigation_slots(
     slots
 }
 
+/// Record one retryable gap. Every collection entry is built here, so its
+/// shape is [`CiRetryableError`]'s.
 pub(super) fn push_retryable_error(
     errors: &mut Vec<Value>,
-    stage: &str,
-    operation: &str,
+    stage: CiErrorStage,
+    operation: CiErrorOperation,
     run_id: Option<&Value>,
     message: &str,
 ) {
-    let redacted = redact_all(message);
-    let bounded: String = redacted.chars().take(MAX_RETRYABLE_ERROR_CHARS).collect();
-    errors.push(json!({
-        "stage": stage,
-        "operation": operation,
-        "run_id": run_id.cloned().unwrap_or(Value::Null),
-        "retryable": true,
-        "message": bounded,
-    }));
+    push_typed_retryable_error(
+        errors,
+        CiRetryableError::new(stage, operation, message).with_run_id(run_id),
+    );
+}
+
+/// Record a gap built by the caller, such as one carrying a [`CiErrorGap`],
+/// after redacting and bounding its message.
+pub(super) fn push_typed_retryable_error(errors: &mut Vec<Value>, mut error: CiRetryableError) {
+    let redacted = redact_all(&error.message);
+    error.message = redacted.chars().take(MAX_RETRYABLE_ERROR_CHARS).collect();
+    errors.push(error.to_json());
 }

@@ -6,17 +6,78 @@ use std::collections::{BTreeMap, BTreeSet};
 use orbit_common::OrbitError;
 use orbit_engine::ci_run_event::is_branch_event;
 use orbit_tools::github_cli::strip_ansi_sequences;
+use orbit_types::workflow::{CiErrorGap, CiErrorOperation, CiErrorStage, CiRetryableError};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
 use super::fields::{run_order, value_string};
 use super::log_signature::error_signature;
 use crate::unit::sweep_filing::bounded_error;
 
+/// The reason a current failure with no complete investigation carries.
+pub(super) const NOT_INVESTIGATED_MESSAGE: &str =
+    "a current CI failure has no complete investigation and cannot be filed safely";
+
+/// A failure filing holds back, with the gaps that hold it. `row` is the
+/// failure's identifying fields; `reasons` is emitted after them.
+#[derive(Debug, Clone)]
+pub(super) struct DeferredFailure {
+    pub(super) row: Value,
+    pub(super) reasons: Vec<CiRetryableError>,
+}
+
+impl DeferredFailure {
+    fn to_json(&self) -> Value {
+        let mut entry = self.row.as_object().cloned().unwrap_or_default();
+        entry.insert(
+            "reasons".into(),
+            Value::Array(self.reasons.iter().map(CiRetryableError::to_json).collect()),
+        );
+        Value::Object(entry)
+    }
+}
+
+impl Serialize for DeferredFailure {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.to_json().serialize(serializer)
+    }
+}
+
+/// The snapshot entry fields [`normalize_retryable_error`] reads, including
+/// the version-1 `query_errors` keys `query` and `error`. Each keeps an
+/// explicit `null` apart from an absent key.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SnapshotErrorFields {
+    #[serde(deserialize_with = "present")]
+    stage: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    operation: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    query: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    run_id: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    job_id: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    message: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    error: Option<Value>,
+    #[serde(deserialize_with = "present")]
+    gap: Option<Value>,
+}
+
 /// The run a snapshot entry — a retryable error or a current failure — is
 /// about, as a comparable key. Collection emits a numeric `run_id`; the
 /// version-1 `query_errors` shape used a string.
 pub(super) fn run_id_key(entry: &Value) -> Option<String> {
-    match entry.get("run_id") {
+    run_id_value_key(entry.get("run_id"))
+}
+
+/// [`run_id_key`] for a `run_id` value already read, such as a
+/// [`CiRetryableError`]'s.
+pub(super) fn run_id_value_key(run_id: Option<&Value>) -> Option<String> {
+    match run_id {
         Some(Value::Number(number)) => Some(number.to_string()),
         Some(Value::String(text)) if !text.trim().is_empty() => Some(text.trim().to_string()),
         _ => None,
@@ -31,12 +92,12 @@ pub(super) fn run_id_key(entry: &Value) -> Option<String> {
 /// could be missing the newer run that would have superseded it, so filing
 /// from that snapshot is not safe.
 pub(super) fn partition_retryable_errors(
-    errors: &[Value],
-) -> (usize, BTreeMap<String, Vec<Value>>) {
+    errors: &[CiRetryableError],
+) -> (usize, BTreeMap<String, Vec<CiRetryableError>>) {
     let mut snapshot_wide = 0usize;
-    let mut by_run: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    let mut by_run: BTreeMap<String, Vec<CiRetryableError>> = BTreeMap::new();
     for error in errors {
-        match run_id_key(error) {
+        match run_id_value_key(error.run_id.as_ref()) {
             Some(run_id) => by_run.entry(run_id).or_default().push(error.clone()),
             None => snapshot_wide += 1,
         }
@@ -53,9 +114,9 @@ pub(super) fn partition_retryable_errors(
 /// instead of silently withholding its neighbours.
 pub(super) fn split_deferred_failures(
     failures: &[Value],
-    run_errors: &BTreeMap<String, Vec<Value>>,
+    run_errors: &BTreeMap<String, Vec<CiRetryableError>>,
     schema_version: u64,
-) -> (Vec<Value>, Vec<Value>) {
+) -> (Vec<Value>, Vec<DeferredFailure>) {
     let mut complete = Vec::new();
     let mut deferred = Vec::new();
     for failure in failures {
@@ -64,8 +125,8 @@ pub(super) fn split_deferred_failures(
             .into_iter()
             .flatten()
             .filter(|error| {
-                error.get("job_id").is_none_or(Value::is_null)
-                    || error.get("job_id") == failure.get("job_id")
+                error.job_id.as_ref().is_none_or(Value::is_null)
+                    || error.job_id.as_ref() == failure.get("job_id")
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -73,18 +134,32 @@ pub(super) fn split_deferred_failures(
             && failure.get("investigated").and_then(Value::as_bool) == Some(true)
             && let Some(message) = job_evidence_gap(failure, schema_version)
         {
-            reasons.push(json!({
-                "stage": "registration", "operation": "job_evidence_identity",
-                "run_id": failure.get("run_id"), "job_id": failure.get("job_id"),
-                "retryable": true, "message": message,
-            }));
+            reasons.push(
+                CiRetryableError::new(
+                    CiErrorStage::Registration,
+                    CiErrorOperation::JobEvidenceIdentity,
+                    message,
+                )
+                .with_run_id(failure.get("run_id"))
+                .with_job_id(failure.get("job_id")),
+            );
         }
         let investigated = failure.get("investigated").and_then(Value::as_bool) == Some(true);
         if reasons.is_empty() && investigated {
             complete.push(failure.clone());
             continue;
         }
-        deferred.push(json!({
+        if reasons.is_empty() {
+            reasons.push(
+                CiRetryableError::new(
+                    CiErrorStage::Registration,
+                    CiErrorOperation::CurrentFailureNotInvestigated,
+                    NOT_INVESTIGATED_MESSAGE,
+                )
+                .with_run_id(failure.get("run_id")),
+            );
+        }
+        let row = json!({
             "job_id": failure.get("job_id"),
             "failed_jobs": failure.get("failed_jobs"),
             "run_id": failure.get("run_id"),
@@ -94,18 +169,8 @@ pub(super) fn split_deferred_failures(
             "ref_kind": failure.get("ref_kind"),
             "investigated": investigated,
             "retryable": true,
-            "reasons": if reasons.is_empty() {
-                vec![json!({
-                    "stage": "registration",
-                    "operation": "current_failure_not_investigated",
-                    "run_id": failure.get("run_id"),
-                    "retryable": true,
-                    "message": "a current CI failure has no complete investigation and cannot be filed safely",
-                })]
-            } else {
-                reasons
-            },
-        }));
+        });
+        deferred.push(DeferredFailure { row, reasons });
     }
     (complete, deferred)
 }
@@ -360,11 +425,10 @@ pub(super) fn valid_failure_regions(unit: &Value) -> bool {
 }
 
 /// The deferred entries' reasons, flattened back into the error list shape.
-pub(super) fn deferred_errors(deferred: &[Value]) -> Vec<Value> {
+pub(super) fn deferred_errors(deferred: &[DeferredFailure]) -> Vec<&CiRetryableError> {
     deferred
         .iter()
-        .filter_map(|entry| entry.get("reasons").and_then(Value::as_array))
-        .flat_map(|reasons| reasons.iter().cloned())
+        .flat_map(|entry| entry.reasons.iter())
         .collect()
 }
 
@@ -382,31 +446,25 @@ pub(super) fn deferred_errors(deferred: &[Value]) -> Vec<Value> {
 /// Every other registration gap, including `job_evidence_identity`'s
 /// checkout-identity protections (ambiguous SHAs, a provenance job
 /// mismatch), stays fail-closed.
-pub(super) fn deferral_is_bounded(deferred: &[Value]) -> bool {
+pub(super) fn deferral_is_bounded(deferred: &[DeferredFailure]) -> bool {
     let errors = deferred_errors(deferred);
     !errors.is_empty()
         && errors.iter().all(|error| {
-            let missing_jobs = error["stage"] == "registration"
-                && error["operation"] == "run_view"
-                && error["message"] == "failed run returned no failed jobs";
-            let missing_checkout_identity =
-                error["stage"] == "registration" && error["operation"] == "checkout_evidence";
-            error.get("run_id").is_some_and(|run_id| !run_id.is_null())
-                && (error.get("stage").and_then(Value::as_str) != Some("registration")
-                    || missing_jobs
-                    || missing_checkout_identity)
+            let bounded_registration =
+                error.is_no_failed_jobs() || error.operation == CiErrorOperation::CheckoutEvidence;
+            error.names_run() && (error.stage != CiErrorStage::Registration || bounded_registration)
         })
 }
 
 /// Make partial registration legible: an operator reading the audit must be
 /// able to tell "three findings, three filed" from "three findings filed and
 /// eleven still owed".
-pub(super) fn deferral_audit(mut audit: Value, deferred: &[Value]) -> Value {
+pub(super) fn deferral_audit(mut audit: Value, deferred: &[DeferredFailure]) -> Value {
     audit["deferred_failures"] = json!(deferred.len());
     audit["deferred_failure_run_ids"] = json!(
         deferred
             .iter()
-            .filter_map(|entry| entry.get("run_id").cloned())
+            .filter_map(|entry| entry.row.get("run_id").cloned())
             .collect::<Vec<_>>()
     );
     audit["retryable_errors"] = json!(deferred_errors(deferred).len());
@@ -539,23 +597,32 @@ pub(super) fn single_retryable_error(
     Value::Object(error)
 }
 
-pub(super) fn normalize_retryable_error(error: Value) -> Value {
-    json!({
-        "stage": error.get("stage").and_then(Value::as_str).unwrap_or("collection"),
-        "operation": error
-            .get("operation")
-            .or_else(|| error.get("query"))
-            .and_then(Value::as_str)
-            .unwrap_or("unknown"),
-        "run_id": error.get("run_id").cloned().unwrap_or(Value::Null),
-        "job_id": error.get("job_id").cloned().unwrap_or(Value::Null),
-        "retryable": true,
-        "message": bounded_error(
-            error
-                .get("message")
-                .or_else(|| error.get("error"))
-                .and_then(Value::as_str)
-                .unwrap_or("CI handoff operation failed"),
-        ),
-    })
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+/// Parse one snapshot `retryable_errors[]` or `query_errors[]` entry: the one
+/// place filing reads that shape. A missing or non-string stage reads as
+/// `collection`, a missing operation as `unknown`; `run_id` and `job_id`
+/// default to `null`.
+pub(super) fn normalize_retryable_error(error: Value) -> CiRetryableError {
+    let fields = SnapshotErrorFields::deserialize(&error).unwrap_or_default();
+    let text = |value: &Option<Value>| value.as_ref().and_then(Value::as_str).map(str::to_owned);
+    let message = text(&fields.message.or(fields.error))
+        .unwrap_or_else(|| "CI handoff operation failed".to_string());
+    let mut parsed = CiRetryableError::new(
+        text(&fields.stage).map_or(CiErrorStage::Collection, |stage| {
+            CiErrorStage::from(stage.as_str())
+        }),
+        text(&fields.operation.or(fields.query)).map_or(CiErrorOperation::Unknown, |operation| {
+            CiErrorOperation::from(operation.as_str())
+        }),
+        bounded_error(&message),
+    )
+    .with_run_id(fields.run_id.as_ref())
+    .with_job_id(fields.job_id.as_ref());
+    if let Some(gap) = text(&fields.gap) {
+        parsed = parsed.with_gap(CiErrorGap::from(gap.as_str()));
+    }
+    parsed
 }

@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
@@ -19,9 +20,10 @@ use super::super::cancellation::{
 };
 use super::super::cluster::FailureCluster;
 use super::super::evidence::{
-    audit_summary, deferral_audit, exclude_already_repaired, normalize_retryable_error,
-    partition_retryable_errors, repaired_audit, retryable_pipeline_error, run_id_key,
-    single_retryable_error, split_deferred_failures,
+    DeferredFailure, NOT_INVESTIGATED_MESSAGE, audit_summary, deferral_audit,
+    exclude_already_repaired, normalize_retryable_error, partition_retryable_errors,
+    repaired_audit, retryable_pipeline_error, run_id_key, single_retryable_error,
+    split_deferred_failures,
 };
 use super::super::grouping::cluster_failures;
 use super::super::infrastructure::{infrastructure_audit, split_declared_infrastructure};
@@ -48,7 +50,7 @@ pub(super) struct FilingSnapshot<'a> {
     pub(super) max_tasks: usize,
     pub(super) audit: Value,
     pub(super) complete: Vec<Value>,
-    pub(super) deferred: Vec<Value>,
+    pub(super) deferred: Vec<DeferredFailure>,
     pub(super) incomplete_waiters: Vec<IncompleteWaiter>,
     pub(super) evidence_incomplete: Vec<Value>,
     pub(super) inconclusive: Vec<Value>,
@@ -165,22 +167,13 @@ where
             .unwrap_or_default(),
     );
     let audit = audit_summary(evidence, &failures);
-    let mut retryable_errors = evidence
-        .get("retryable_errors")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
     // Version-1 snapshots emitted `query_errors`. Treat them with the repaired
     // contract when an older collect step is still paired with this filer.
-    retryable_errors.extend(
-        evidence
-            .get("query_errors")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default(),
-    );
-    retryable_errors = retryable_errors
+    let mut retryable_errors: Vec<CiRetryableError> = ["retryable_errors", "query_errors"]
         .into_iter()
+        .filter_map(|key| evidence.get(key).and_then(Value::as_array))
+        .flatten()
+        .cloned()
         .map(normalize_retryable_error)
         .collect();
     retryable_errors = drop_inconclusive_log_errors(retryable_errors, &inconclusive);
@@ -202,14 +195,13 @@ where
         {
             continue;
         }
-        let error = json!({
-            "stage": "registration",
-            "operation": "current_failure_not_investigated",
-            "run_id": failure.get("run_id"),
-            "job_id": failure.get("job_id"),
-            "retryable": true,
-            "message": "a current CI failure has no complete investigation and cannot be filed safely",
-        });
+        let error = CiRetryableError::new(
+            CiErrorStage::Registration,
+            CiErrorOperation::CurrentFailureNotInvestigated,
+            NOT_INVESTIGATED_MESSAGE,
+        )
+        .with_run_id(failure.get("run_id"))
+        .with_job_id(failure.get("job_id"));
         retryable_errors.push(error.clone());
         match run_id {
             Some(run_id) => run_errors.entry(run_id).or_default().push(error),
@@ -307,11 +299,11 @@ where
             .find(|entry| run_id_key(entry).as_deref() == Some(run_id));
         let run_id_value = reasons
             .first()
-            .and_then(|reason| reason.get("run_id"))
-            .cloned()
+            .and_then(|reason| reason.run_id.clone())
             .or_else(|| from_evidence.and_then(|entry| entry.get("run_id")).cloned())
             .unwrap_or(Value::Null);
-        deferred.push(json!({
+        deferred.push(DeferredFailure {
+            row: json!({
             "run_id": run_id_value,
             "url": from_evidence.and_then(|entry| entry.get("url")).cloned().unwrap_or(Value::Null),
             "workflow": from_evidence.and_then(|entry| entry.get("workflow")).cloned().unwrap_or(Value::Null),
@@ -319,8 +311,9 @@ where
             "ref_kind": from_evidence.and_then(|entry| entry.get("ref_kind")).cloned().unwrap_or(Value::Null),
             "investigated": false,
             "retryable": true,
-            "reasons": reasons,
-        }));
+            }),
+            reasons: reasons.clone(),
+        });
     }
     let audit = inconclusive_audit(deferral_audit(audit, &deferred), &inconclusive);
     // Failures collection held back while a descendant's run is in flight.

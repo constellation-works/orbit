@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use orbit_common::OrbitError;
+use orbit_types::workflow::CiRetryableError;
 
 use super::super::branch_observation::BranchRetention;
 use super::super::cluster::FailureCluster;
@@ -51,7 +52,10 @@ pub(super) fn empty_clusters_outcome(
         return Err(retryable_pipeline_error(
             "collection_or_investigation",
             &audit,
-            deferred_errors(&deferred),
+            deferred_errors(&deferred)
+                .into_iter()
+                .map(CiRetryableError::to_json)
+                .collect(),
         ));
     }
     let folded = incomplete_waiter_folded_entries(&incomplete_waiters, &evidence_incomplete);

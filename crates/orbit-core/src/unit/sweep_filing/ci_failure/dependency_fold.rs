@@ -14,10 +14,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbit_engine::ci_log_signature::{LineKind, classify_log_lines, log_payload};
 use orbit_tools::github_cli::strip_ansi_sequences;
+use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
 
 use super::cluster::FailureCluster;
-use super::evidence::{run_id_key, selected_diagnostic};
+use super::evidence::{DeferredFailure, run_id_key, selected_diagnostic};
 use super::fields::value_string;
 use super::log_signature::error_signature;
 
@@ -177,7 +178,7 @@ fn failing_step(failure: &Value) -> String {
 /// leaf`) to a fixpoint.
 pub(super) fn split_waiters_of_deferred_leaves(
     complete: Vec<Value>,
-    deferred: &mut Vec<Value>,
+    deferred: &mut Vec<DeferredFailure>,
     evidence: &Value,
 ) -> (Vec<Value>, Vec<IncompleteWaiter>) {
     let escalated_roots: Vec<&Value> = ["persistently_incomplete", "landing_evidence_incomplete"]
@@ -200,35 +201,38 @@ pub(super) fn split_waiters_of_deferred_leaves(
             let pending_deferred = run_id.as_ref().and_then(|run_id| {
                 dependencies.iter().find(|dependency| {
                     deferred.iter().any(|entry| {
-                        run_id_key(entry).as_ref() == Some(run_id)
-                            && names_deferred_job(dependency, entry)
+                        run_id_key(&entry.row).as_ref() == Some(run_id)
+                            && names_deferred_job(dependency, &entry.row)
                     })
                 })
             });
             if let Some(pending) = pending_deferred {
-                held_deferred.push(json!({
-                    "job_id": failure.get("job_id"),
-                    "failed_jobs": failure.get("failed_jobs"),
-                    "run_id": failure.get("run_id"),
-                    "url": failure.get("url"),
-                    "workflow": failure.get("workflow"),
-                    "head_branch": failure.get("head_branch"),
-                    "ref_kind": failure.get("ref_kind"),
-                    "investigated": true,
-                    "retryable": true,
-                    "reasons": [{
-                        "stage": "investigation",
-                        "operation": "dependency_log_pending",
-                        "run_id": failure.get("run_id"),
+                held_deferred.push(DeferredFailure {
+                    row: json!({
                         "job_id": failure.get("job_id"),
+                        "failed_jobs": failure.get("failed_jobs"),
+                        "run_id": failure.get("run_id"),
+                        "url": failure.get("url"),
+                        "workflow": failure.get("workflow"),
+                        "head_branch": failure.get("head_branch"),
+                        "ref_kind": failure.get("ref_kind"),
+                        "investigated": true,
                         "retryable": true,
-                        "message": format!(
-                            "dependency-only job waits on failed job `{}`, whose log was not \
-                             collected; the waiter is deferred until that job is investigated",
-                            pending.job_name
-                        ),
-                    }],
-                }));
+                    }),
+                    reasons: vec![
+                        CiRetryableError::new(
+                            CiErrorStage::Investigation,
+                            CiErrorOperation::DependencyLogPending,
+                            format!(
+                                "dependency-only job waits on failed job `{}`, whose log was not \
+                                 collected; the waiter is deferred until that job is investigated",
+                                pending.job_name
+                            ),
+                        )
+                        .with_run_id(failure.get("run_id"))
+                        .with_job_id(failure.get("job_id")),
+                    ],
+                });
                 continue;
             }
             let pending_incomplete = run_id.as_ref().and_then(|run_id| {
