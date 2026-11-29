@@ -9,6 +9,7 @@ use super::super::drains::LiveLeafRun;
 use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
 use crate::OrbitRuntime;
 use crate::application::job::crew_pools::CapturedCrewPools;
+use crate::application::task::provider_limit::ProviderLimitWaits;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
@@ -18,6 +19,19 @@ use crate::unit::admission::{
     CPU_LIGHT_BUDGET_FULL, ClaimHolders, DeferralReason, LightBudget, ResourceGate, is_cpu_light,
 };
 use crate::unit::distributed::RESOURCE_THROTTLED;
+
+/// Readiness reasons a provider-limit wait replaces: the owner's own view
+/// says the task could start, or waits only on a crew, a slot or a follower,
+/// while no live executor would take it before a limit resets.
+const PROVIDER_LIMIT_REPLACES: &[&str] = &[
+    "ready",
+    "gap_fit",
+    "capacity_saturated",
+    "outside_candidate_pool",
+    "crew_env_unset",
+    "crew_not_allowed",
+    "follower_admission_pending",
+];
 
 pub(super) struct ReadinessProjection<'a> {
     pub(super) snapshot: &'a BacklogSnapshot,
@@ -514,6 +528,52 @@ pub(super) fn project_readiness_forecasts(
         .and_then(|state| state.pull_drain.drain_last_forecast.as_ref())
         .map(project_forecast);
     (forecast_view, last_forecast_view)
+}
+
+/// Mark each backlog task that waits out a provider limit: `reason`
+/// `provider_limit`, a `detail` naming the reading and its reset, and a
+/// `provider_limit` object with the crew, provider, host and `resets_at`.
+/// An entry the owner's own readings already hold as `provider_limit` gains
+/// the object; any other reason is more specific and stays. Recomputed on
+/// every read, so the wait clears once the task is runnable.
+pub(super) fn annotate_provider_limit_waits(
+    snapshot: &BacklogSnapshot,
+    waits: &ProviderLimitWaits<'_>,
+    tasks: &mut [Value],
+) {
+    for entry in tasks {
+        let Some(task) = entry["task_id"]
+            .as_str()
+            .and_then(|id| snapshot.task_lookup.get(id))
+        else {
+            continue;
+        };
+        let reason = entry["reason"].as_str().unwrap_or_default();
+        let local = reason == "provider_limit";
+        if !local && !PROVIDER_LIMIT_REPLACES.contains(&reason) {
+            continue;
+        }
+        let wait = match waits.wait_for(task) {
+            Ok(Some(wait)) => wait,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(
+                    task_id = %task.id,
+                    "readiness cannot read the provider-limit wait: {error}"
+                );
+                continue;
+            }
+        };
+        if !local {
+            entry["eligible"] = json!(false);
+            entry["reason"] = json!("provider_limit");
+            entry["detail"] = json!(format!(
+                "Crew `{}` is over a provider limit on {}: {}",
+                wait.crew, wait.host, wait.reading
+            ));
+        }
+        entry["provider_limit"] = json!(wait);
+    }
 }
 
 /// Per-task forecast annotation. Shared by the bounded listing and `also_task`,

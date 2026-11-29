@@ -24,7 +24,7 @@ The task-level feed, local scopes, filters, cursor and shared configuration are 
 [attention-cursor](./specs/attention-cursor.md) and
 [attention-federation](./specs/attention-federation.md). Later sources added
 `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open` and `held_ready`; §3 maps their modules. Acknowledge and snooze now have an
+`drain_breaker_open`, `held_ready` and `provider_limit_wait`; §3 maps their modules. Acknowledge and snooze now have an
 accepted follow-up scope in [signal-acknowledgement](../signal-acknowledgement/1_overview.md),
 but its implementation is parked in `someday`; the dashboard reading the same
 feed, notifications and plugin-contributed kinds remain in [3_vision.md](./3_vision.md).
@@ -85,7 +85,7 @@ needed, which the slice verifies before it merges.
 |---|---|
 | `AttentionItem`, `AttentionKind`, `AttentionSeverity`, `AttentionNext`, `AttentionEnvelope`, `AttentionCursorStatus` types | `crates/orbit-types/src/tool/attention.rs`, re-exported by the existing `tool` domain |
 | The operation spec: tool `orbit.attention`, CLI `orbit attention`, filter params, description | `crates/orbit-common/src/governance/attention/registry.rs` (operations-as-data; no clap or runtime types) |
-| Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/app/attention/` (`source/` for task and shared item/subject reads, with `source/held_ready.rs` for `held_ready`; `runtime_source.rs` for runs and claims; `provider_source.rs` for CI; `notice_source.rs` for notices, friction and residents; `routine_source.rs` for breakers; `drain_keeper_source.rs` for standing drain; `host.rs` for host health) |
+| Derivation, folding, severity, local multi-workspace aggregation and the candidate read | `crates/orbit-core/src/app/attention/` (`source/` for task and shared item/subject reads, with `source/held_ready.rs` for `held_ready` and `source/provider_limit_wait.rs` for `provider_limit_wait`; `runtime_source.rs` for runs and claims; `provider_source.rs` for CI; `notice_source.rs` for notices, friction and residents; `routine_source.rs` for breakers; `drain_keeper_source.rs` for standing drain; `host.rs` for host health) |
 | Filters, cursor codec and fingerprint, and the public page (ordering, delta, limit, cursor minting) | `crates/orbit-common/src/governance/attention/` (`filter.rs`, `cursor.rs`, `page.rs`), beside the operation spec, so the local derivation and the federated aggregator apply one implementation |
 | Default `orbit doctor` workspace checks for `host_unhealthy` | `WorkspaceCatalog::attention_doctor_checks` in `orbit-cmd` calls Core's `app::doctor::kernel_workspace_doctor`. The registry catalog supplies the `DoctorHost` adapter and the environment. |
 | Tool registration, MCP read-only annotation, scope | the operation spec's `mcp_scope: WorkspaceRequired` for a bound session; `crates/orbit-tools/src/mcp/annotations.rs` lists `orbit.attention` as `READ_ONLY` |

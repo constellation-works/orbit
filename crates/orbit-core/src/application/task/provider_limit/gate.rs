@@ -221,6 +221,36 @@ impl OrbitRuntime {
         }
     }
 
+    /// The shared reads behind
+    /// [`ProviderLimitWaits::wait_for`](super::ProviderLimitWaits::wait_for)
+    /// at `now`: the live executor census, this host's limits, the crew pools
+    /// and the owner's placement policies.
+    pub(crate) fn provider_limit_waits(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Result<super::ProviderLimitWaits<'_>, OrbitError> {
+        let census = self
+            .stores()
+            .tasks()
+            .recorded_executor_census()?
+            .into_iter()
+            .filter(|row| row.fresh(now) && row.seen_at <= now)
+            .collect();
+        Ok(super::ProviderLimitWaits {
+            runtime: self,
+            census,
+            gate: self.provider_limit_gate(now),
+            pools: TaskJobPort::crew_pools_for_input(self, &serde_json::Value::Null)?,
+            os_limits: self.executor_host_os_limits()?,
+            tag_label_requirements: self.tag_label_requirements().clone(),
+            machine_id: self
+                .automation_machine_identity()
+                .unwrap_or("unregistered")
+                .to_string(),
+            now,
+        })
+    }
+
     /// Whether an operator crew change after a provider-limit reassignment
     /// superseded that reassignment [ORB-17638]: a `crew_assigned` entry
     /// later than the latest reassignment warning. The reassignment's own

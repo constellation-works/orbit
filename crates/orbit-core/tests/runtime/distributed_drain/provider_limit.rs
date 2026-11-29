@@ -389,34 +389,159 @@ fn an_explicit_crew_failing_preflight_waits_under_the_pool_setting() {
 }
 
 /// With every member of the pool limited there is nothing to redraw to, so
-/// the task is not offered.
+/// the task is not offered. ORB-30289: the wait says so with the reading and
+/// the reset, on the follower's pass and in the owner's readiness, and a
+/// wait shorter than an hour raises no attention item.
 fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     let pair = Pair::with_configs(CODEX_POOL_CREWS, CODEX_POOL_CREWS, &[None]);
-    assert_eq!(recorded_crew(&pair, &pair.tasks[0]).0, "sol");
+    let task = pair.tasks[0].clone();
+    assert_eq!(recorded_crew(&pair, &task).0, "sol");
+    let resets_at = (Utc::now() + Duration::hours(2)).trunc_subsecs(6);
     pair.follower
-        .record_provider_limit(&codex_reading(
-            95.0,
-            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
-        ))
+        .record_provider_limit(&codex_reading(95.0, resets_at))
         .expect("seed the follower's reading");
     let drain = pair.run_drain();
 
     let pass = pair.pass(&drain);
 
     assert!(pair.owner_claims().is_empty(), "{pass:#}");
-    let skipped = pair
+    let receipt = pair
         .follower_jobs
         .local_pull_admissions()
         .unwrap()
         .into_iter()
         .rev()
         .find_map(|record| record.receipt)
-        .map(|receipt| receipt.crew_unavailable)
-        .unwrap_or_default();
+        .expect("the owner answered");
     assert!(
-        skipped.iter().any(|entry| entry.task_id == pair.tasks[0]),
-        "{skipped:#?}"
+        receipt
+            .provider_limited
+            .iter()
+            .any(|entry| entry.task_id == task),
+        "{receipt:#?}"
     );
+    assert!(
+        !receipt
+            .crew_unavailable
+            .iter()
+            .any(|entry| entry.task_id == task),
+        "{receipt:#?}"
+    );
+
+    // The follower's pass names the reading and the reset.
+    let recorded = pair
+        .follower
+        .read_run_state(&drain)
+        .unwrap()
+        .unwrap()
+        .pull_drain
+        .drain_last_pass
+        .expect("the pass is recorded");
+    let waiting = recorded
+        .excluded
+        .iter()
+        .find(|waiting| waiting.task_id == task)
+        .unwrap_or_else(|| panic!("the pass lists the task: {recorded:#?}"));
+    assert_eq!(waiting.reason.as_deref(), Some("provider_limit"));
+    let detail = waiting.detail.as_deref().unwrap_or_default();
+    for part in ["codex", "at 95%", "(limit 90%)", &resets_at.to_rfc3339()] {
+        assert!(detail.contains(part), "{part} in {detail}");
+    }
+    assert_eq!(recorded.waiting_by_reason.get("provider_limit"), Some(&1));
+    assert_eq!(recorded.waiting_by_reason.get("crew_unavailable"), None);
+
+    // The owner's readiness reports the wait with its reset.
+    let owner = &pair.wire.owner;
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+            .unwrap();
+    let entry = readiness["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["task_id"] == task.as_str())
+        .unwrap_or_else(|| panic!("readiness lists the task: {readiness:#}"));
+    assert_eq!(entry["eligible"], false, "{entry:#}");
+    assert_eq!(entry["reason"], "provider_limit", "{entry:#}");
+    let wait = &entry["provider_limit"];
+    assert_eq!(wait["crew"], "sol", "{entry:#}");
+    assert_eq!(wait["provider"], "codex", "{entry:#}");
+    assert_eq!(wait["pool_drawn"], true, "{entry:#}");
+    assert_eq!(wait["host"], FOLLOWER, "{entry:#}");
+    let reported: chrono::DateTime<Utc> =
+        serde_json::from_value(wait["resets_at"].clone()).expect("resets_at");
+    assert_eq!(reported, resets_at, "{entry:#}");
+
+    // A task that has waited under an hour raises no attention item.
+    let operator = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let attention = owner
+        .execute_tool_command_dispatch_with_session_context(
+            "orbit.attention",
+            json!({"kind": ["provider_limit_wait"]}),
+            None,
+            None,
+            orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            operator,
+        )
+        .expect("attention")
+        .value;
+    assert_eq!(attention["items"], json!([]), "{attention:#}");
+    assert!(
+        !attention["degraded"]
+            .as_array()
+            .is_some_and(|degraded| degraded
+                .iter()
+                .any(|entry| entry["kind"] == "provider_limit_wait")),
+        "{attention:#}"
+    );
+}
+
+/// A crew the follower cannot run for another reason still waits as
+/// `crew_unavailable`, with no provider-limit wait on the owner.
+fn a_crew_the_follower_lacks_is_still_crew_unavailable() {
+    let follower = CREWS.replacen("[crews.sol]\n", "[crews.sol]\nenabled = false\n", 1);
+    let pair = Pair::with_configs(CREWS, &follower, &[Some("sol")]);
+    let task = pair.tasks[0].clone();
+    let drain = pair.run_drain();
+
+    let pass = pair.pass(&drain);
+
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    let receipt = pair
+        .follower_jobs
+        .local_pull_admissions()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find_map(|record| record.receipt)
+        .expect("the owner answered");
+    assert!(
+        receipt
+            .crew_unavailable
+            .iter()
+            .any(|entry| entry.task_id == task),
+        "{receipt:#?}"
+    );
+    assert!(receipt.provider_limited.is_empty(), "{receipt:#?}");
+    let readiness = orbit_core::unit::workspace_auto::workspace_auto_readiness(
+        &pair.wire.owner,
+        &[],
+        None,
+        50,
+        &[],
+    )
+    .unwrap();
+    let entry = readiness["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["task_id"] == task.as_str())
+        .unwrap_or_else(|| panic!("readiness lists the task: {readiness:#}"));
+    assert_ne!(entry["reason"], "provider_limit", "{entry:#}");
+    assert!(entry.get("provider_limit").is_none(), "{entry:#}");
 }
 
 /// A Linux owner cannot run the pool's macOS-only member, but the macOS
@@ -547,6 +672,7 @@ crate::scenario_table!(
     an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting,
     an_explicit_crew_failing_preflight_waits_under_the_pool_setting,
     a_pool_drawn_task_waits_when_every_pool_member_is_limited,
+    a_crew_the_follower_lacks_is_still_crew_unavailable,
     an_owners_limit_does_not_hold_an_unlimited_executor,
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses,
     an_allowlist_restriction_with_an_unrelated_limited_crew_refuses_the_allowlist,

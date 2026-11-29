@@ -41,6 +41,11 @@ impl DependencyReadiness {
             reference_index,
         }
     }
+
+    /// Whether every dependency of `task` is ready, as admission reads it.
+    pub(super) fn ready(&self, task: &orbit_types::task::Task) -> bool {
+        task_dependencies_ready_with_index(task, &self.status_by_id, &self.reference_index)
+    }
 }
 
 /// The `held_ready` item and its fingerprint state, when one exists.
@@ -54,11 +59,7 @@ pub(super) fn held_ready_item(
     let hold = task.hold.as_ref();
     if task.status != TaskStatus::Backlog
         || no_drain_exclusion(task, hold).is_none()
-        || !task_dependencies_ready_with_index(
-            task,
-            &dependencies.status_by_id,
-            &dependencies.reference_index,
-        )
+        || !dependencies.ready(task)
         || human_crew_exclusion(runtime, task).is_some()
         || scheduled_exclusion_from_history(task, history).is_some()
     {
@@ -93,7 +94,7 @@ pub(super) fn held_ready_item(
 /// `backlog`, its last dependency becoming `done`, its `not_before` and its
 /// hold's `set_at`. A dependency whose record this owner cannot read (an
 /// archived or foreign task) contributes no time.
-fn ready_since(subject: &Subject<'_>, history: &[TaskHistoryEntry]) -> DateTime<Utc> {
+pub(super) fn ready_since(subject: &Subject<'_>, history: &[TaskHistoryEntry]) -> DateTime<Utc> {
     let task = subject.task;
     let entered_backlog = history
         .iter()

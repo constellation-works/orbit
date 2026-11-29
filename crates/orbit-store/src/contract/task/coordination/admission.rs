@@ -374,6 +374,28 @@ impl AdmissionCrewCapability {
         }
     }
 
+    /// The provider-limit exclusion that keeps a task whose own crew is
+    /// `task_crew` off this executor, when that is why it cannot run here:
+    /// the exclusion [`Self::unrunnable_reason`] reports is a timed
+    /// [`ProviderLimit`] one. Its `reason` names the reading against the limit
+    /// and `until` the reset.
+    ///
+    /// [`ProviderLimit`]: orbit_types::workflow::CrewExclusionSource::ProviderLimit
+    #[must_use]
+    pub fn provider_limit_exclusion(
+        &self,
+        task_crew: Option<&str>,
+    ) -> Option<&orbit_types::workflow::CrewExclusion> {
+        let named = task_crew.map(str::trim).filter(|crew| !crew.is_empty());
+        let crew = named.or(self.default_crew.as_deref())?;
+        self.excluded
+            .iter()
+            .find(|exclusion| same_crew_family(&exclusion.crew, crew))
+            .filter(|exclusion| {
+                exclusion.source == orbit_types::workflow::CrewExclusionSource::ProviderLimit
+            })
+    }
+
     /// `crew`'s reported weekly usage pressure in milli-units, or neutral
     /// (1000 = 1.0) when this capability reports none for it [ORB-17773].
     #[must_use]
@@ -604,6 +626,13 @@ pub struct AdmissionReceipt {
     /// Ready candidates skipped because the executor cannot run their crew.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub crew_unavailable: Vec<AdmissionDiagnostic>,
+    /// Ready candidates skipped because the crew they would run as is over
+    /// a provider usage limit on the executor
+    /// ([`AdmissionCrewCapability::provider_limit_exclusion`]). Each reason
+    /// names the reading against the limit and its reset. A receipt from an
+    /// older owner lists these under `crew_unavailable`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provider_limited: Vec<AdmissionDiagnostic>,
     /// Ready candidates skipped because their `os:` tags name no OS the
     /// executor runs. They stay in the backlog for a host that does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

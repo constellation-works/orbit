@@ -6,7 +6,7 @@ use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
 use orbit_types::identity::{AutoEffortChoice, Crew};
 use orbit_types::task::{
-    CrewSource, DecisionRequest, ExecutorOsLimit, Task, TaskComplexity, TaskHistoryEntry,
+    CrewSource, DecisionRequest, ExecutorOsLimit, HostOs, Task, TaskComplexity, TaskHistoryEntry,
 };
 use orbit_types::workflow::{
     self, CrewPurpose, HostValidationGates, JobRun, JobRunTrigger, PipelineState,
@@ -185,6 +185,16 @@ impl TaskJobPort for OrbitRuntime {
 
     fn recorded_crew_source(&self, task: &Task) -> Result<Option<CrewSource>, OrbitError> {
         self.task_crew_source(task)
+    }
+
+    fn executor_pool_redraw(
+        &self,
+        task: &Task,
+        crews: &orbit_store::contract::AdmissionCrewCapability,
+        os: Option<HostOs>,
+        seed: &str,
+    ) -> Result<Option<Task>, OrbitError> {
+        self.redraw_unrunnable_pool_crew(task, crews, os, seed)
     }
 
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError> {

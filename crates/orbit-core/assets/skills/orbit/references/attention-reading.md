@@ -7,7 +7,7 @@
 `review_delivery_stalled`, `run_failed`,
 `run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
 `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
-`drain_breaker_open` and `held_ready`.
+`drain_breaker_open`, `held_ready` and `provider_limit_wait`.
 
 Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
 

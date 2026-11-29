@@ -432,7 +432,8 @@
           "routine_tripped",
           "drain_paused",
           "drain_breaker_open",
-          "held_ready"
+          "held_ready",
+          "provider_limit_wait"
         ]
       },
       {
@@ -459,7 +460,8 @@
           "routine_tripped",
           "drain_paused",
           "drain_breaker_open",
-          "held_ready"
+          "held_ready",
+          "provider_limit_wait"
         ]
       },
       {

@@ -273,13 +273,20 @@ impl Screen<'_> {
             return false;
         }
         // A task the executor cannot run stays for the owner or another
-        // follower; claiming it would only burn the claim [ORB-13941].
-        if let Some(reason) = request
-            .crews
-            .as_ref()
-            .and_then(|crews| crews.unrunnable_reason(task.crew.as_deref()))
+        // follower; claiming it would only burn the claim [ORB-13941]. One
+        // whose crew is over a provider limit there is told apart, so the
+        // executor can say what it waits for and until when.
+        if let Some(crews) = request.crews.as_ref()
+            && let Some(reason) = crews.unrunnable_reason(task.crew.as_deref())
         {
-            receipt.crew_unavailable.push(diagnostic(reason));
+            if crews
+                .provider_limit_exclusion(task.crew.as_deref())
+                .is_some()
+            {
+                receipt.provider_limited.push(diagnostic(reason));
+            } else {
+                receipt.crew_unavailable.push(diagnostic(reason));
+            }
             return false;
         }
         // Nor one whose work the executor's host load forecast has no room
