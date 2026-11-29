@@ -575,6 +575,84 @@ fn an_upgrade_quiesced_leaf_settles_outside_the_failure_count() {
     );
 }
 
+/// A provider-limit release is a designed wait only when the leaf recorded
+/// the typed root cause. Other provider errors and missing evidence fail closed.
+fn provider_limit_settlement_accounting_uses_recorded_root() {
+    let (pair, drain, leaf, task) = claimed_sol();
+    end_leaf_at(
+        &pair,
+        &leaf,
+        (0, "implement_one"),
+        JobRunState::Held,
+        Some("provider_limit"),
+        "held on a provider usage limit".into(),
+    );
+    settle_only(&pair, &drain);
+    assert_eq!(pair.owner_status(&task), "backlog");
+    let records =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
+    let record = &records[0];
+    assert_eq!(record.kind, Some(ClaimSettlementKind::Release));
+    assert_eq!(record.evidence, "provider_unavailable");
+    assert_eq!(record.failure_class, Some(ClaimFailureClass::Provider));
+    assert_eq!(record.run_evidence.root_cause_state, "recorded");
+    assert_eq!(
+        record
+            .run_evidence
+            .root_cause
+            .as_ref()
+            .unwrap()
+            .code
+            .as_deref(),
+        Some("provider_limit")
+    );
+    assert_eq!(
+        serde_json::to_value(record).unwrap()["accounting"],
+        json!({
+            "outcome": "provider_limit_hold", "counts_as_failure": false,
+            "reason": "provider_limit"
+        })
+    );
+
+    // Historical typed settlement records remain readable without newer fields.
+    let historical: orbit_store::contract::ClaimSettlementRecord = serde_json::from_value(json!({
+        "kind": "release", "evidence": "provider_unavailable", "failure_class": "provider",
+        "reason": "usage limit", "settled_at": record.settled_at,
+    }))
+    .unwrap();
+    assert_eq!(historical.kind, ClaimSettlementKind::Release);
+
+    let removed = pair
+        .wire
+        .owner
+        .sqlite_store()
+        .unwrap()
+        .connection()
+        .lock()
+        .unwrap()
+        .execute(
+            "DELETE FROM task_coordination_rows WHERE kind = 'distributed-leaf-run-evidence-v1'",
+            (),
+        )
+        .unwrap();
+    assert_eq!(removed, 1);
+    let records =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
+    assert_eq!(records[0].run_evidence.root_cause_state, "unrecorded");
+    assert_eq!(
+        serde_json::to_value(&records[0]).unwrap()["accounting"],
+        json!({"outcome": "failure", "counts_as_failure": true, "reason": "settlement_failure"})
+    );
+
+    let (pair, _, _) = a_released_failure(UNAUTHORIZED, "provider");
+    let records =
+        orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
+    assert_eq!(
+        serde_json::to_value(&records[0]).unwrap()["accounting"],
+        json!({"outcome": "failure", "counts_as_failure": true, "reason": "settlement_failure"})
+    );
+}
+
 /// [ORB-14439] The owner's run history never holds a follower's leaf, so the
 /// owner keeps what the leaf's settlement said: a failure scan on the owner
 /// reads a follower's provider outage, typed, from the owner's own store.
@@ -2753,5 +2831,6 @@ crate::scenario_table!(
     a_discarded_candidate_is_not_resumed,
     a_lost_owner_route_fails_the_step_as_owner_route,
     a_lost_owner_route_during_envelope_loading_fails_as_owner_route,
-    a_provider_limit_releases_the_claim_outside_the_release_budget
+    a_provider_limit_releases_the_claim_outside_the_release_budget,
+    provider_limit_settlement_accounting_uses_recorded_root
 );
