@@ -329,3 +329,74 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
         },
     );
 }
+
+/// A registered replica whose host audit database was never created is
+/// refused with the store and the setup step, on a cold runtime cache, and the
+/// refusal creates nothing: absence is named, not left as SQLite's bare
+/// "unable to open database file".
+#[test]
+fn replica_readiness_names_a_missing_store_and_creates_nothing() {
+    isolated(
+        "replica_report::replica_readiness_names_a_missing_store_and_creates_nothing",
+        || {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            let global = tmp.path().join("global");
+            std::fs::create_dir_all(&global).unwrap();
+            std::fs::write(
+                global.join("config.toml"),
+                "[machine]\nid = \"hm_0000000000000001\"\nname = \"readiness-host\"\ntask_prefix = \"RDY\"\n",
+            )
+            .unwrap();
+            let replica_repo = checkout(tmp.path(), "replica");
+            let mut registry = WorkspaceRegistry::default();
+            registry
+                .workspaces
+                .push(workspace("replica", Some(OWNER_MACHINE)));
+            let mut replica = WorkspaceCheckout::owner(
+                "ws_replica".to_string(),
+                replica_repo.clone(),
+                replica_repo.join(".orbit"),
+            );
+            replica.role = Some(WorkspaceCheckoutRole::Replica);
+            replica.owner_machine_id = Some(OWNER_MACHINE.to_string());
+            registry.checkouts.push(replica);
+            orbit_registry::workspace_registry::save_registry_to(
+                &registry,
+                &global.join("workspaces.json"),
+            )
+            .expect("save registry");
+            let server = spawn_server(
+                tmp.path(),
+                false,
+                false,
+                false,
+                &tmp.path().join("process.log"),
+                None,
+                &[],
+            );
+            let roots = [global.as_path(), &replica_repo.join(".orbit")];
+            let before = state(&roots);
+
+            let refused = server.get("/api/workspaces/ws_replica/replica-readiness");
+            let status = refused.status();
+            let body = refused.text().unwrap();
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+            assert!(body.contains("host audit database"), "{body}");
+            assert!(body.contains("does not exist"), "{body}");
+            assert!(body.contains("orbit task list"), "{body}");
+            assert!(
+                !body.contains("unable to open database file"),
+                "the refusal names the store, not SQLite's bare text: {body}"
+            );
+            assert!(
+                !global.join("orbit.db").exists(),
+                "the refusal leaves the missing store absent"
+            );
+            assert_eq!(
+                changed(&before, &state(&roots)),
+                Vec::<PathBuf>::new(),
+                "a refused cold-cache GET leaves durable state as found"
+            );
+        },
+    );
+}

@@ -663,3 +663,73 @@ fn a_deregistered_checkout_with_retained_state_is_refused_as_unregistered_not_as
     let error: Value = serde_json::from_slice(&output.stderr).expect("one JSON error");
     assert_eq!(error["code"], "workspace_error", "{error}");
 }
+
+/// The refusal a failed `workspace readiness --json` writes, as one JSON error.
+fn refusal(output: &std::process::Output) -> Value {
+    assert!(!output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stderr)
+        .or_else(|_| serde_json::from_slice(&output.stdout))
+        .unwrap_or_else(|_| {
+            panic!(
+                "one JSON error: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })
+}
+
+#[test]
+fn a_replica_missing_a_store_is_refused_naming_it_and_the_setup_step() {
+    let replica = Fixture::new(
+        Some("https://github.com/example/readiness.git"),
+        &["--role", "replica", "--owner", OWNER_MACHINE],
+    );
+    let global = replica.home.join(".orbit");
+    let stores = [
+        ("host audit database", global.join("orbit.db")),
+        ("task registry", global.join("tasks").join("index.sqlite")),
+    ];
+    for (store, path) in stores {
+        // Put every other store back as it was: a missing registry is only
+        // reached once the audit database opens.
+        let parked = path.with_extension("parked");
+        let sidecars = ["-wal", "-shm"].map(|suffix| {
+            let mut name = path.clone().into_os_string();
+            name.push(suffix);
+            PathBuf::from(name)
+        });
+        fs::rename(&path, &parked).expect("park the store");
+        for sidecar in &sidecars {
+            let _ = fs::remove_file(sidecar);
+        }
+        let before = replica.state();
+        let output = replica.orbit(&["workspace", "readiness", "--json"]);
+        let error = refusal(&output);
+        let text = error["error"].as_str().expect("error text");
+        assert!(text.contains(store), "{store}: {error}");
+        assert!(text.contains("does not exist"), "{store}: {error}");
+        assert!(
+            text.contains("orbit task list"),
+            "the refusal names the setup step: {error}"
+        );
+        assert!(
+            !text.contains("unable to open database file"),
+            "the refusal is not SQLite's bare text: {error}"
+        );
+        assert!(!path.exists(), "{store} stays absent");
+        assert_eq!(changed(&before, &replica.state()), Vec::<PathBuf>::new());
+
+        // An existing store that is not a database is not reported as absent.
+        fs::write(
+            &path,
+            b"this is not a sqlite database, but it is not missing",
+        )
+        .unwrap();
+        let output = replica.orbit(&["workspace", "readiness", "--json"]);
+        let error = refusal(&output);
+        let text = error["error"].as_str().expect("error text");
+        assert!(!text.contains("does not exist"), "{store}: {error}");
+        assert!(!text.contains("orbit task list"), "{store}: {error}");
+        fs::remove_file(&path).unwrap();
+        fs::rename(&parked, &path).expect("restore the store");
+    }
+}

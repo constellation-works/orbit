@@ -78,7 +78,7 @@ Asked of a checkout that is not a replica, the read refuses. A fresh checkout th
 | Active replica, initialized | the report |
 | Active replica, never initialized | 500, with the setup step the open fails with |
 
-The report only observes (STD-01 §R31). Both surfaces open the workspace write-free, as bare `orbit doctor` does: nothing is created, migrated or reconciled, the invocation writes no audit row, and the report answers from a read-only data directory. A store that was never initialized fails the open with its setup step. The dashboard refuses a non-replica from the registry's role before it opens anything, and on a cold runtime cache it reads through a write-free open that it does not cache.
+The report only observes (STD-01 §R31). Both surfaces open the workspace write-free, as bare `orbit doctor` does: nothing is created, migrated or reconciled, the invocation writes no audit row, and the report answers from a read-only data directory. A store that was never initialized fails the open with its setup step. A replica registered but missing its host audit database or the task registry is refused naming that store and `orbit task list`, the writable command that creates it; the refusal creates nothing, and a store that exists but cannot be read keeps its own error. The dashboard refuses a non-replica from the registry's role before it opens anything, and on a cold runtime cache it reads through a write-free open that it does not cache.
 
 Each row carries `state` (`pass`, `warn`, `fail` or `skipped`), the check's own message, and `fix`: the exact command, when one exists. The operator runs fixes that touch credentials or system units ([section 6](#6-credentials-and-what-runs-on-another-host)).
 
