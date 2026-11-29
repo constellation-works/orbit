@@ -15,6 +15,7 @@ use serde_json::json;
 use super::super::Host;
 use crate::OrbitRuntime;
 use crate::application::task::escalation_triage_steps::{PilotWarningCandidacy, triaged_at};
+use crate::unit::crew_pool;
 
 impl MemberHost for Host<'_> {
     fn head(&self, branch: &str) -> Result<(String, SourceRevision), AutomationError> {
@@ -275,7 +276,7 @@ impl Host<'_> {
         {
             return cached.withhold.clone();
         }
-        let withhold = self.runtime.task_pilot_provider_withhold(now);
+        let withhold = crew_pool::task_pilot_provider_withhold(self.runtime, now);
         *self.pilot_hold.borrow_mut() = Some(super::super::PilotHoldCache {
             now,
             withhold: withhold.clone(),

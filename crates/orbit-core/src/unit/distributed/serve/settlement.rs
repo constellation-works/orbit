@@ -8,6 +8,7 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{ClaimFailureClass, ProviderFailureClass, ProviderFailureHold};
 
 use crate::OrbitRuntime;
+use crate::unit::crew_pool;
 use crate::unit::distributed::contract::is_remote;
 use crate::unit::distributed::ensure_distributed_mutation_available;
 
@@ -166,7 +167,8 @@ pub fn serve_claim_settle(
                  revocation and recovery are owner-operator actions",
         )),
     }?;
-    rt.write_back_claimed_leaf_crew(
+    crew_pool::write_back_claimed_leaf_crew(
+        rt,
         &claim.task_id,
         &claim.claim_id,
         leaf_crew.as_deref(),

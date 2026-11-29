@@ -26,6 +26,7 @@ use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::stored::locks::lock_context_files_for_task;
 use crate::unit::admission::auto_admission::PERF_LANE_SELECTOR;
 use crate::unit::admission::claim_holder::{ClaimHolders, claim_detail};
+use crate::unit::crew_pool;
 
 /// The claims currently protecting tasks and their frozen surfaces.
 fn live_execution_claims(
@@ -130,7 +131,7 @@ fn list_backlog_tasks_impl(
         // `install_auto_crew_admission` cannot disagree about which tasks an
         // allowlist permits; a direct call without a run reads the workspace's
         // current pools rather than falling back to the default crew chain.
-        let pools = runtime.auto_crew_pools_for_input(input).map_err(|error| {
+        let pools = crew_pool::auto_crew_pools_for_input(runtime, input).map_err(|error| {
             DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: error.to_string(),
@@ -251,7 +252,7 @@ fn list_backlog_tasks_impl(
                 message: format!("read executor host operating systems: {error}"),
             }
         })?;
-        let pools = runtime.auto_crew_pools_for_input(input).map_err(|error| {
+        let pools = crew_pool::auto_crew_pools_for_input(runtime, input).map_err(|error| {
             DispatchError::DeterministicActionFailed {
                 action: action.to_string(),
                 message: error.to_string(),
@@ -288,12 +289,11 @@ fn list_backlog_tasks_impl(
                 excluded.push(pilot_preparation_exclusion(&task.id));
                 continue;
             }
-            let admitted_crew = runtime
-                .admitted_task_crew_for_input(input, &task.id)
+            let admitted_crew = crew_pool::admitted_task_crew_for_input(runtime, input, &task.id)
                 .map_err(|error| DispatchError::DeterministicActionFailed {
-                    action: action.to_string(),
-                    message: format!("read admitted task crew: {error}"),
-                })?;
+                action: action.to_string(),
+                message: format!("read admitted task crew: {error}"),
+            })?;
             if let Some(exclusion) = host_os_exclusion(
                 runtime,
                 &task,

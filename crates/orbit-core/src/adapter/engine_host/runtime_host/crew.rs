@@ -5,10 +5,10 @@ use orbit_types::workflow::CrewPurpose;
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::job::crew_pools::{
-    complexity_crews_key, complexity_of_crews_key, random_crew_ticket,
-};
 use crate::runtime::engine::crew::BundleCrews;
+use crate::unit::crew_pool::{
+    self, complexity_crews_key, complexity_of_crews_key, random_crew_ticket,
+};
 
 /// The retired `workflow.system_crew` activity route [ORB-15663]. A run
 /// admitted before the lane was retired, or a job or activity a user edited,
@@ -64,46 +64,55 @@ pub(super) fn agent_crew_config_for_input(
                     "explicit activity crew `{crew_name}` cannot be resolved or used: {error}"
                 ))
             })?,
-        (None, Some(orbit_types::workflow::FINAL_RECOVERY_CREWS_KEY)) => runtime
-            .final_recovery_crew(input, &mut random_crew_ticket)
-            .map_err(|error| {
-                DispatchError::JobValidation(format!(
-                    "activity crew drawn from `workflow.purpose_crews.final_recovery` cannot be resolved \
-                     or used: {error}"
-                ))
-            })?,
+        (None, Some(orbit_types::workflow::FINAL_RECOVERY_CREWS_KEY)) => {
+            crew_pool::final_recovery_crew(runtime, input, &mut random_crew_ticket).map_err(
+                |error| {
+                    DispatchError::JobValidation(format!(
+                        "activity crew drawn from `workflow.purpose_crews.final_recovery` cannot \
+                         be resolved or used: {error}"
+                    ))
+                },
+            )?
+        }
         (None, Some(key)) => match CrewPurpose::from_purpose_key(key) {
-            Some(purpose) => runtime
-                .purpose_activity_crew(input, purpose, &mut random_crew_ticket)
-                .map_err(|error| {
+            Some(purpose) => {
+                crew_pool::purpose_activity_crew(runtime, input, purpose, &mut random_crew_ticket)
+                    .map_err(|error| {
                     DispatchError::JobValidation(format!(
                         "activity crew drawn from `{key}` cannot be resolved or used: {error}"
                     ))
-                })?,
+                })?
+            }
             None => {
                 let complexity = complexity_of_crews_key(key).ok_or_else(|| {
                     DispatchError::JobValidation(format!(
                         "activity crew names unsupported configuration key `{key}`"
                     ))
                 })?;
-                runtime
-                    .complexity_pool_activity_crew(input, complexity, &mut random_crew_ticket)
-                    .map_err(|error| {
-                        DispatchError::JobValidation(format!(
-                            "activity crew drawn from `{key}` cannot be resolved or used: {error}"
-                        ))
-                    })?
+                crew_pool::complexity_pool_activity_crew(
+                    runtime,
+                    input,
+                    complexity,
+                    &mut random_crew_ticket,
+                )
+                .map_err(|error| {
+                    DispatchError::JobValidation(format!(
+                        "activity crew drawn from `{key}` cannot be resolved or used: {error}"
+                    ))
+                })?
             }
         },
         // An activity's input is step-shaped, never an authenticated
         // preparation run, so a mixed bundle here always fails closed.
-        (None, None) => runtime
-            .resolve_crew_for_run_input(input, BundleCrews::Unanimous)
-            .map_err(|error| {
-                DispatchError::JobValidation(format!(
-                    "run crew cannot be resolved or used for activity dispatch: {error}"
-                ))
-            })?,
+        (None, None) => {
+            crew_pool::resolve_crew_for_run_input(runtime, input, BundleCrews::Unanimous).map_err(
+                |error| {
+                    DispatchError::JobValidation(format!(
+                        "run crew cannot be resolved or used for activity dispatch: {error}"
+                    ))
+                },
+            )?
+        }
     };
     // [ORB-11242] The last gate before a provider process is launched, and
     // the only one that sees the crew *after* alias and default resolution.

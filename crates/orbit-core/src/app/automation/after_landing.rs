@@ -23,7 +23,7 @@ use super::{AutomationReviewPort, inspect};
 use crate::OrbitRuntime;
 use crate::app::automation::AutomationAutoTaskPort;
 use crate::app::automation::source::{RemoteObservation, Source};
-use crate::application::job::crew_pools::seeded_crew_ticket;
+use crate::unit::crew_pool::seeded_crew_ticket;
 use orbit_types::task::TaskOsRequirement;
 use orbit_types::workflow::ReviewCrewPoolMember;
 use orbit_types::workflow::automation::recovery::{CrewOsHold, ModelRefusedCrew, OsExcludedCrew};

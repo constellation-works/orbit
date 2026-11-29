@@ -18,8 +18,8 @@ use orbit_types::workflow::{
 
 use crate::OrbitRuntime;
 use crate::app::review::crew::{configured_pool_members, pool_source};
-use crate::application::job::crew_pools::seeded_crew_ticket;
 use crate::application::task::HandoffPullRequest;
+use crate::unit::crew_pool::seeded_crew_ticket;
 
 /// A merged foreign delivery whose head differs from its handed-off candidate.
 pub(super) struct Observation {

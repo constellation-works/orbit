@@ -14,7 +14,6 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 
-use super::crew_pools::{CapturedCrewPools, PoolHost, random_crew_ticket, seeded_crew_ticket};
 use super::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
 use super::pipeline::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use super::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
@@ -25,6 +24,9 @@ use crate::application::contracts::{
 };
 use crate::application::task::{
     DeliveryCompletion, NativePublicationIdentity, TaskJobPort, TaskRow,
+};
+use crate::unit::crew_pool::{
+    self, CapturedCrewPools, PoolHost, random_crew_ticket, seeded_crew_ticket,
 };
 
 impl TaskJobPort for OrbitRuntime {
@@ -138,7 +140,8 @@ impl TaskJobPort for OrbitRuntime {
         context_files: &[String],
         mut random: &mut dyn FnMut() -> Result<u64, OrbitError>,
     ) -> Result<Option<CreationCrewAssignment>, OrbitError> {
-        self.creation_crew_assignment(
+        crew_pool::creation_crew_assignment(
+            self,
             complexity,
             explicit,
             tags,
@@ -157,7 +160,7 @@ impl TaskJobPort for OrbitRuntime {
         crew: &Crew,
         subject: &AutoEffortSubject,
     ) -> AutoEffortChoice {
-        self.resolve_auto_effort(crew, Some(subject))
+        crew_pool::resolve_auto_effort(self, crew, Some(subject))
     }
 
     fn seeded_crew_draw_tickets(
@@ -172,7 +175,7 @@ impl TaskJobPort for OrbitRuntime {
         complexity: Option<TaskComplexity>,
         pools: &CapturedCrewPools,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        self.complexity_pool_candidates(complexity, pools, PoolHost::Executing)
+        crew_pool::complexity_pool_candidates(self, complexity, pools, PoolHost::Executing)
     }
 
     fn crew_candidates_before_holds(
@@ -180,11 +183,11 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         pools: &CapturedCrewPools,
     ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
-        self.unheld_task_crew_candidates(task, pools, PoolHost::Executing)
+        crew_pool::unheld_task_crew_candidates(self, task, pools, PoolHost::Executing)
     }
 
     fn recorded_crew_source(&self, task: &Task) -> Result<Option<CrewSource>, OrbitError> {
-        self.task_crew_source(task)
+        crew_pool::task_crew_source(self, task)
     }
 
     fn unbound_publication(&self, task: &Task) -> Result<bool, OrbitError> {
@@ -328,11 +331,11 @@ impl TaskJobPort for OrbitRuntime {
     }
 
     fn inspection_default_crew(&self, tier: TaskComplexity) -> Result<Crew, OrbitError> {
-        self.inspection_capable_default_crew(tier)
+        crew_pool::inspection_capable_default_crew(self, tier)
     }
 
     fn inspection_pool(&self, tier: TaskComplexity) -> Result<Option<InspectionPool>, OrbitError> {
-        self.inspection_capable_pool(tier)
+        crew_pool::inspection_capable_pool(self, tier)
     }
 
     fn rerated_crew(
@@ -340,11 +343,11 @@ impl TaskJobPort for OrbitRuntime {
         task: &mut Task,
         complexity: Option<TaskComplexity>,
     ) -> Result<Option<TaskHistoryEntry>, OrbitError> {
-        self.rerate_task_crew(task, complexity)
+        crew_pool::rerate_task_crew(self, task, complexity)
     }
 
     fn crew_pools_for_input(&self, input: &Value) -> Result<CapturedCrewPools, OrbitError> {
-        self.auto_crew_pools_for_input(input)
+        crew_pool::auto_crew_pools_for_input(self, input)
     }
 
     fn crew_pool_draw(
@@ -353,16 +356,16 @@ impl TaskJobPort for OrbitRuntime {
         source: &str,
         random: &mut dyn FnMut() -> Result<u64, OrbitError>,
     ) -> Result<CrewPoolDraw, OrbitError> {
-        self.draw_crew_pool(candidates, source, &mut || random())
+        crew_pool::draw_crew_pool(self, candidates, source, &mut || random())
     }
 
     fn assigned_pool_candidates(
         &self,
         task: &Task,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        match self.purpose_assignment_candidates(task)? {
+        match crew_pool::purpose_assignment_candidates(self, task)? {
             Some(pool) => Ok(Some(pool)),
-            None => self.type_assignment_candidates(task),
+            None => crew_pool::type_assignment_candidates(self, task),
         }
     }
 
@@ -467,7 +470,7 @@ impl TaskJobPort for OrbitRuntime {
         purpose: CrewPurpose,
         inspection: bool,
     ) -> Result<Option<(Vec<CrewCandidate>, String)>, OrbitError> {
-        self.purpose_pool_candidates(purpose, inspection)
+        crew_pool::purpose_pool_candidates(self, purpose, inspection)
     }
 
     fn resume_failed_run(
@@ -489,7 +492,7 @@ impl TaskJobPort for OrbitRuntime {
         task: &Task,
         pools: &CapturedCrewPools,
     ) -> Result<(Vec<CrewCandidate>, String), OrbitError> {
-        self.unheld_claimed_leaf_crew_candidates(task, pools)
+        crew_pool::unheld_claimed_leaf_crew_candidates(self, task, pools)
     }
 
     fn stored_run_states_exact(
@@ -509,6 +512,6 @@ impl TaskJobPort for OrbitRuntime {
         pools: &CapturedCrewPools,
         limits: &BTreeMap<String, ExecutorOsLimit>,
     ) -> Option<String> {
-        self.task_host_os_wait(task, pools, limits)
+        crew_pool::task_host_os_wait(self, task, pools, limits)
     }
 }

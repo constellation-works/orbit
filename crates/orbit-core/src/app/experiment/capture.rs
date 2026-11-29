@@ -5,6 +5,7 @@ use super::definition::{ExperimentOverlay, overlay_digest};
 use super::overlay::instruction_role;
 use crate::OrbitRuntime;
 use crate::app::crew_memory::memory_key;
+use crate::unit::crew_pool;
 use orbit_common::OrbitError;
 use orbit_types::task::{CrewSource, Task};
 use orbit_types::workflow::{CapturedExperiment, CapturedExperimentMemory, CapturedExperiments};
@@ -50,7 +51,7 @@ fn capture_experiment_assignments(
     rows: Vec<orbit_store::contract::ExperimentAssignment>,
 ) -> Result<CapturedExperiments, OrbitError> {
     let task = rt.get_task(task_id)?;
-    let explicit = rt.task_crew_source(&task)? == Some(CrewSource::Explicit);
+    let explicit = crew_pool::task_crew_source(rt, &task)? == Some(CrewSource::Explicit);
     let explicit_at = if explicit {
         rt.get_task_history(task_id)?
             .into_iter()

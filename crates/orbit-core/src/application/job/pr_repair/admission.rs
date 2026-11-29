@@ -23,8 +23,8 @@ use serde_json::json;
 use crate::OrbitRuntime;
 use crate::application::contracts::EngineHostPort;
 use crate::application::job::JobDrainPort;
-use crate::application::job::crew_pools::{complexity_crews_key, random_crew_ticket};
 use crate::runtime::engine::crew::enforce_crew_allowlist;
+use crate::unit::crew_pool::{self, complexity_crews_key, random_crew_ticket};
 
 impl OrbitRuntime {
     /// Decide one auto-fix repair, recording it when admitted.
@@ -53,14 +53,18 @@ impl OrbitRuntime {
             "job_run_id": request.run_id,
             "allowed_crews": request.allowed_crews,
         });
-        let crew = match self
-            .purpose_activity_crew(&draw_input, CrewPurpose::AutoFix, &mut random_crew_ticket)
-            .and_then(|crew| {
-                let allowlist = self.crew_allowlist_from_input(&draw_input)?;
-                let origin = format!("`{PR_AUTO_FIX_CREWS_KEY}`");
-                enforce_crew_allowlist(allowlist.as_ref(), &crew, &origin)?;
-                Ok(crew)
-            }) {
+        let crew = match crew_pool::purpose_activity_crew(
+            self,
+            &draw_input,
+            CrewPurpose::AutoFix,
+            &mut random_crew_ticket,
+        )
+        .and_then(|crew| {
+            let allowlist = self.crew_allowlist_from_input(&draw_input)?;
+            let origin = format!("`{PR_AUTO_FIX_CREWS_KEY}`");
+            enforce_crew_allowlist(allowlist.as_ref(), &crew, &origin)?;
+            Ok(crew)
+        }) {
             Ok(crew) => crew,
             Err(error) => {
                 return Ok(PrAutoFixAdmission::Refused(format!(

@@ -16,7 +16,7 @@ use orbit_types::workflow::REVIEW_CONTRACT_VERSION;
 use crate::OrbitRuntime;
 use crate::app::review::crew::pre_landing_review_crew_unset;
 use crate::application::contracts::DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED;
-use crate::application::job::crew_pools::random_crew_ticket;
+use crate::unit::crew_pool::random_crew_ticket;
 
 /// The authorization reference an owner-policy completion carries: the config
 /// key that grants it. A claim admitted under `completion: done` pins this

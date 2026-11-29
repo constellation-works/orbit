@@ -403,7 +403,7 @@ impl OrbitRuntime {
     /// none, [`Self::provider_backoff_deferral`] or
     /// [`Self::provider_limit_deferral`] reports why, and the draw stays as
     /// it was, so an operator's explicit ship still runs.
-    pub(in crate::application) fn admissible_crew_candidates(
+    pub(crate) fn admissible_crew_candidates(
         &self,
         task: &Task,
         pools: &CrewPools,
@@ -414,7 +414,7 @@ impl OrbitRuntime {
     /// The owner-issued claim carries the task's assignment. Select from the
     /// follower's normal current pool and local gates without consulting its
     /// experiment assignment store.
-    pub(in crate::application) fn admissible_claimed_leaf_crew_candidates(
+    pub(crate) fn admissible_claimed_leaf_crew_candidates(
         &self,
         task: &Task,
         pools: &CrewPools,

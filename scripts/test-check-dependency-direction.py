@@ -946,10 +946,12 @@ class RelativeImportTests(unittest.TestCase):
                  "fn claim(rt: &OrbitRuntime) { crate::app::experiment::pool(rt); }\n"),
                 (f"{module}/claimed.rs", "use crate::app::{experiment::Probe};\n"),
                 (f"{module}/claimed.rs", "use super::super::super::app::experiment::Probe;\n"),
-                (f"{module}/crew_pools/claims.rs",
-                 "use super::super::super::super::app::{experiment::Probe};\n"),
             )
         ], rejected=True)
+        self.check_files({
+            "unit/crew_pool/claim.rs":
+                "use super::super::super::app::{experiment::Probe};\n",
+        }, rejected=True, base=self.app.parent)
         self.check_files({
             "application/task/experiment_port.rs":
                 "pub(crate) trait TaskExperimentPort {\n"
@@ -970,11 +972,11 @@ class RelativeImportTests(unittest.TestCase):
                 "impl OrbitRuntime {\n    fn gate(&self) {\n"
                 "        crate::app::port::TaskExperiment(self).task_has_experiment_crew_pool();\n"
                 "    }\n}\n",
-            "application/job/crew_pools/admission.rs":
+            "unit/crew_pool/admission.rs":
                 "use crate::application::job::JobExperimentPort;\n"
-                "impl OrbitRuntime {\n    fn admit(&self) {\n"
-                "        crate::app::port::JobExperiment(self).job_experiment_crew_pool();\n"
-                "    }\n}\n",
+                "fn admit(rt: &OrbitRuntime) {\n"
+                "    crate::app::port::JobExperiment(rt).job_experiment_crew_pool();\n"
+                "}\n",
             "app/experiment/assignment.rs":
                 "use crate::application::task::TaskRecords;\n",
         }, rejected=False, base=self.app.parent)

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 
 use crate::OrbitRuntime;
+use crate::unit::crew_pool;
 
 /// Sorted canonically, the pool below is `opus:20, sol:100`: tickets 0..20
 /// draw opus and 20..120 draw sol. Ticket values at or above 16 clear the
@@ -71,9 +72,7 @@ fn persisted_run(runtime: &OrbitRuntime) -> String {
 }
 
 fn draw(runtime: &OrbitRuntime, input: &Value, ticket: u64) -> Result<String, OrbitError> {
-    runtime
-        .final_recovery_crew(input, &mut || Ok(ticket))
-        .map(|crew| crew.name)
+    crew_pool::final_recovery_crew(runtime, input, &mut || Ok(ticket)).map(|crew| crew.name)
 }
 
 #[test]
@@ -93,12 +92,11 @@ fn final_recovery_crew_is_drawn_once_and_frozen_for_the_run() {
         "opus"
     );
     let calls = Cell::new(0);
-    let again = runtime
-        .final_recovery_crew(&input, &mut || {
-            calls.set(calls.get() + 1);
-            Ok(SOL_TICKET)
-        })
-        .expect("frozen draw");
+    let again = crew_pool::final_recovery_crew(&runtime, &input, &mut || {
+        calls.set(calls.get() + 1);
+        Ok(SOL_TICKET)
+    })
+    .expect("frozen draw");
     assert_eq!(
         again.name, "opus",
         "a later dispatch reuses the frozen crew"

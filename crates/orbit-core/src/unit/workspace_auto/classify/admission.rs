@@ -14,6 +14,7 @@ use crate::unit::admission::{
     ClaimHolders, DeferralReason, GapFit, GapFitMode, PassError, ResourceGate,
     allowlist_from_input, backlog_snapshot, record_owner_census, report_stuck_head,
 };
+use crate::unit::crew_pool;
 use crate::unit::distributed::OwnerRepairDrain;
 
 use super::super::drains::{
@@ -234,8 +235,7 @@ fn admission_pass(runtime: &OrbitRuntime, action: &str, input: &Value) -> Result
             .saturating_sub(occupancy.occupied)
     };
 
-    let pools = runtime
-        .auto_crew_pools_for_input(input)
+    let pools = crew_pool::auto_crew_pools_for_input(runtime, input)
         .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let allowlist = allowlist_from_input(runtime, action, input)?;
     // The same snapshot readiness reads, so the two cannot disagree about the

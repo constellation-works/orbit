@@ -1,6 +1,8 @@
-use super::*;
+use orbit_core::unit::crew_pool;
 use orbit_engine::HostEnvironment;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
+
+use super::*;
 
 const SOURCE: &str = "FIXTURE_CREW_READINESS_UNSET_SOURCE";
 
@@ -63,7 +65,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
     let drain = running_run(
         &runtime,
         "workspace_auto_pipeline",
-        json!({"auto_crew_pools": runtime.workspace_complexity_crew_pools().unwrap()}),
+        json!({"auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap()}),
     );
     classify(&runtime, &drain);
     let mut state = runtime.read_run_state(&drain).unwrap().unwrap();
@@ -150,7 +152,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["sol"],
-            "auto_crew_pools": runtime.workspace_complexity_crew_pools().unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
         }),
     );
     classify(&runtime, &restricted);
@@ -626,7 +628,7 @@ model = "fixture-beta"
     let drain = running_run(
         &runtime,
         "workspace_auto_pipeline",
-        json!({"auto_crew_pools": runtime.workspace_complexity_crew_pools().unwrap()}),
+        json!({"auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap()}),
     );
     classify(&runtime, &drain);
     // Backdate the first observation so both streaks are sustained, without sleeping.
@@ -709,7 +711,7 @@ model = "fixture-beta"
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["sol"],
-            "auto_crew_pools": runtime.workspace_complexity_crew_pools().unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
         }),
     );
     classify(&runtime, &drain);
@@ -809,7 +811,7 @@ env = ["OPENAI_API_KEY={SOURCE}"]
         "workspace_auto_pipeline",
         json!({
             "allowed_crews": ["credits"],
-            "auto_crew_pools": runtime.workspace_complexity_crew_pools().unwrap(),
+            "auto_crew_pools": crew_pool::workspace_complexity_crew_pools(&runtime).unwrap(),
         }),
     );
     classify(&runtime, &drain);

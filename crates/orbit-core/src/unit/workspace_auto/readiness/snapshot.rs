@@ -11,6 +11,7 @@ use crate::unit::admission::{
     BacklogSnapshot, ClaimHolders, PassError, ResourceGate, backlog_snapshot_observed,
     occupancy_json, read_leaf_occupancy, sort_tasks_for_automatic_dispatch,
 };
+use crate::unit::crew_pool;
 
 use super::super::approvals::readiness_approvals;
 use super::super::classify::{
@@ -183,7 +184,7 @@ pub(super) fn readiness_snapshot_with_detail(
     let pool_input = active_drain
         .as_ref()
         .map_or_else(|| json!({}), |drain| json!({"run_id": drain.run_id}));
-    let pools = runtime.auto_crew_pools_for_input(&pool_input)?;
+    let pools = crew_pool::auto_crew_pools_for_input(runtime, &pool_input)?;
     // Without an explicit `--allow-crew`, apply the live drain's own crew
     // restriction, so a task it excludes as `crew_not_allowed` never reads as
     // eligible here. A replica's live pull drain applies when no local drain is

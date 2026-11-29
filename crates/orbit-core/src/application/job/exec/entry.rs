@@ -7,7 +7,8 @@ use crate::application::job::resume::ResumePlan;
 use crate::application::job::{
     JobAutoConcurrencyPort, JobAutomationPort, JobDrainPort, ReviewAdmissionHook,
 };
-use crate::application::job::{crew_pools, delivery, log_best_effort, pipeline, resume};
+use crate::application::job::{delivery, log_best_effort, pipeline, resume};
+use crate::unit::crew_pool;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_engine::activity_job::load_job_asset;
 use orbit_engine::{
@@ -82,12 +83,13 @@ impl OrbitRuntime {
             None,
             false,
         )?;
-        let task_writes = self.install_auto_crew_admission(
+        let task_writes = crew_pool::install_auto_crew_admission(
+            self,
             &source.job_id,
             &mut input,
             None,
             false,
-            &mut crew_pools::random_crew_ticket,
+            &mut crew_pool::random_crew_ticket,
         )?;
         let (job_path, _) = self.load_v2_job_asset_by_name(&source.job_id)?;
         self.run_job_v2_from_yaml_with_retry_source(
@@ -140,7 +142,7 @@ impl OrbitRuntime {
         if let Some(object) = input.as_object_mut() {
             object.remove(orbit_types::workflow::REVIEW_ADMISSION_KEY);
         }
-        crew_pools::strip_auto_crew_admission(&source.job_id, &mut input);
+        crew_pool::strip_auto_crew_admission(&source.job_id, &mut input);
         Ok((source, input))
     }
 
@@ -151,7 +153,7 @@ impl OrbitRuntime {
         retry_source_run_id: Option<String>,
         attempt: u32,
         resume: Option<&ResumePlan>,
-        admission_task_writes: Option<crew_pools::AdmissionTaskWrites>,
+        admission_task_writes: Option<crew_pool::AdmissionTaskWrites>,
     ) -> Result<V2JobRunResult, OrbitError> {
         let (job_name, spec) = load_job_definition(yaml_path)?;
         // An auto-task step parks its run and resumes it from the owner
@@ -199,7 +201,7 @@ impl OrbitRuntime {
         // [ORB-19485] The run is durably inserted, so the draw's task writes
         // may land. A failure before this point wrote nothing to the task.
         if let Some(writes) = admission_task_writes {
-            self.apply_admission_task_writes(writes);
+            crew_pool::apply_admission_task_writes(self, writes);
         }
         // [ORB-14524] The run row is committed, so a seed or Start-write
         // failure must terminalize it: no worker exists to ever pick it up, and
@@ -246,7 +248,7 @@ impl OrbitRuntime {
         // the same terminal lifecycle as execution errors in detached workers.
         let outcome = (|| {
             let bundle = crate::app::port::JobAutomation(self).run_bundle_crews(&run, &input);
-            self.record_run_crew_for_job(&run.run_id, &input, yaml_path, bundle)?;
+            crew_pool::record_run_crew_for_job(self, &run.run_id, &input, yaml_path, bundle)?;
             self.record_event(OrbitEvent::JobRunStarted {
                 job_id: run.job_id.clone(),
                 run_id: run.run_id.clone(),

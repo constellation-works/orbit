@@ -95,12 +95,12 @@ pub use crate::application::job::{
     JobRunProjectionEvidence, JobRunProjectionProfile, PipelineInvokeResult, PipelineWaitEntry,
     PipelineWorkerLogSnapshot, ResumeSubmissionProfile, ResumeSubmissionReceipt, RunDisplayStep,
     RunFailureCause, RunStepSource, ShipRunRequest, ShipSubmissionProfile, ShipSubmissionReceipt,
-    TaskAutoFixError, TaskCrewBackfill, agent_invoke_result,
-    display_steps_with_agent_execution_to_json, fold_run_incidents,
-    job_catalog_to_json_with_last_run, job_run_task_ids, project_job_run, run_error_step,
-    run_upgrade_paused,
+    TaskAutoFixError, agent_invoke_result, display_steps_with_agent_execution_to_json,
+    fold_run_incidents, job_catalog_to_json_with_last_run, job_run_task_ids, project_job_run,
+    run_error_step, run_upgrade_paused,
 };
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
+pub use crate::unit::crew_pool::TaskCrewBackfill;
 pub use crate::unit::distributed::{
     FollowerRunObserver, LeafHydrationOutcome, LeafHydrationRequest, PULL_START_CONFLICT_ARG_IDS,
     PULL_START_HOST_REQUIRES_ARG_ID, PullStartOptionsSupplied, WorkspacePullRequest,

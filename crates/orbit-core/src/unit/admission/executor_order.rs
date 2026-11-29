@@ -17,6 +17,7 @@ use orbit_store::contract::{
 use orbit_types::task::{ADMISSION_AFFINITY, ExecutorOsLimit, Task};
 
 use crate::OrbitRuntime;
+use crate::unit::crew_pool;
 
 /// How one requester orders its candidates: the live census, the
 /// [`ADMISSION_AFFINITY`] reach, and the crew `host_os` limits the
@@ -92,7 +93,7 @@ pub(crate) fn owner_dispatch_order(
     DispatchOrder {
         census,
         limits: limits.clone(),
-        pools: rt.dispatch_crew_pools(),
+        pools: crew_pool::dispatch_crew_pools(rt),
     }
 }
 

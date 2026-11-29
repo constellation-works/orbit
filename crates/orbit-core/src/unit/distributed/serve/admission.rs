@@ -17,6 +17,7 @@ use crate::OrbitRuntime;
 use crate::application::host_labels;
 use crate::application::task::{PilotAdmissionHold, standing_baseline_hold_from_history};
 use crate::runtime::run_input::recorded_task_ids;
+use crate::unit::crew_pool;
 use crate::unit::distributed::{
     DistributedAdmissionPort, DistributedAutoTaskPort, DistributedExperimentPort,
     owner_binary_version,
@@ -211,7 +212,7 @@ pub(crate) fn admit_pull_request(
             executor_host_os: rt.executor_host_os_limits()?,
             tag_label_requirements: rt.tag_label_requirements().clone(),
             repairs_only,
-            crew_pools: rt.dispatch_crew_pools(),
+            crew_pools: crew_pool::dispatch_crew_pools(rt),
             honor_owner_local_perf_lane: requester_honors_owner_local_perf_lane(rt, identity),
             owner_local_carriers,
         },
@@ -261,7 +262,7 @@ pub(crate) fn admit_pull_request(
                 _ => Ok(None),
             }
         },
-        effective_task: Some(&|task: &Task| rt.fresh_claim_crew_task(task, request)),
+        effective_task: Some(&|task: &Task| crew_pool::fresh_claim_crew_task(rt, task, request)),
         guidance_capture: Some(&|task: &Task| {
             Ok(AdmissionTaskGuidance {
                 experiments: crate::app::port::DistributedExperiment(rt)

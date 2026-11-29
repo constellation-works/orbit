@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_config::UsagePressurePolicy;
 use orbit_types::identity::Crew;
@@ -8,100 +6,19 @@ use orbit_types::workflow::ActivityCrewPoolMember;
 use orbit_types::workflow::activity_job::Provider;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
+use super::pool::{COMPLEXITIES, CapturedCrewPools, POOLS_KEY};
+use crate::OrbitRuntime;
 use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
 use crate::application::task::UsagePressure;
 use crate::application::task::provider_limit::UsagePressureRead;
 use crate::runtime::engine::crew::{CrewAllowlist, enforce_crew_allowlist};
 use crate::runtime::run_input::singular_task_id_from_input;
 
-use super::types::{COMPLEXITIES, CapturedCrewPools, POOLS_KEY};
-
 /// Tickets per unit of configured weight in a weighted draw, so a
 /// weight-1 member at the `1/8` floor keeps 125 tickets [ORB-17770].
 const PRESSURE_TICKET_SCALE: f64 = 1000.0;
-
-impl crate::OrbitRuntime {
-    /// Draw after the caller's existing membership filters, using the same
-    /// weighting seam as task draws, with usage pressure only. Static mode consumes the same tickets
-    /// over the same weights; explicit choices pass a singleton pool.
-    pub(crate) fn draw_crew_pool(
-        &self,
-        mut candidates: Vec<CrewCandidate>,
-        source: &str,
-        random: &mut impl FnMut() -> Result<u64, OrbitError>,
-    ) -> Result<CrewPoolDraw, OrbitError> {
-        let weighting = weighted_candidates(
-            &mut candidates,
-            None,
-            &self.provider_limit_policy().usage_pressure,
-            || self.usage_pressure_read(chrono::Utc::now()),
-        );
-        let selected = weighted_draw(&candidates, source, random)?;
-        let crew = selected.crew.clone();
-        let auto_effort = selected.auto_effort.clone();
-        Ok(CrewPoolDraw {
-            crew,
-            source: if weighting.as_ref().is_some_and(DrawWeighting::pressured) {
-                format!("{source}; usage pressure")
-            } else {
-                source.to_string()
-            },
-            eligible_pool: candidates
-                .iter()
-                .map(|candidate| {
-                    weighting.as_ref().map_or_else(
-                        || ActivityCrewPoolMember {
-                            name: candidate.crew.name.clone(),
-                            weight: candidate.weight,
-                            pressure: None,
-                            effective_weight: None,
-                        },
-                        |weighting| weighting.pool_member(candidate),
-                    )
-                })
-                .collect(),
-            auto_effort,
-        })
-    }
-}
-
-impl crate::OrbitRuntime {
-    /// Whether `crew` can run a pinned-source inspection activity: its
-    /// provider has a CLI runtime and its executor declares
-    /// `inspection_args`, the arguments that turn on its native file-read
-    /// and shell tools. Nothing here names a provider; the declaration lives
-    /// in executor configuration. A crew that cannot is passed over before
-    /// dispatch rather than launched to fail its observed-revision proof.
-    pub(crate) fn can_inspect(&self, crew: &Crew) -> Result<bool, OrbitError> {
-        let provider = crew.assignment.provider.as_str();
-        if !Provider::parse(provider).is_ok_and(Provider::has_cli_runtime) {
-            return Ok(false);
-        }
-        let installed = self.get_executor_def(provider)?;
-        Ok(
-            crate::application::executor::declared_inspection_args(installed.as_ref(), provider)
-                .is_some(),
-        )
-    }
-
-    /// `candidates` split into the crews that can inspect and the rest.
-    pub(super) fn partition_inspecting(
-        &self,
-        candidates: Vec<CrewCandidate>,
-    ) -> Result<(Vec<CrewCandidate>, Vec<CrewCandidate>), OrbitError> {
-        let mut capable = Vec::new();
-        let mut unable = Vec::new();
-        for candidate in candidates {
-            if self.can_inspect(&candidate.crew)? {
-                capable.push(candidate);
-            } else {
-                unable.push(candidate);
-            }
-        }
-        Ok((capable, unable))
-    }
-}
 
 /// One weighted member: its configured weight and its crew's pressure.
 struct WeightedMember {
@@ -142,6 +59,84 @@ impl DrawWeighting {
             effective_weight: Some(f64::from(candidate.weight) / PRESSURE_TICKET_SCALE),
         }
     }
+}
+
+/// Draw after the caller's existing membership filters, using the same
+/// weighting seam as task draws, with usage pressure only. Static mode consumes the same tickets
+/// over the same weights; explicit choices pass a singleton pool.
+pub(crate) fn draw_crew_pool(
+    rt: &OrbitRuntime,
+    mut candidates: Vec<CrewCandidate>,
+    source: &str,
+    random: &mut impl FnMut() -> Result<u64, OrbitError>,
+) -> Result<CrewPoolDraw, OrbitError> {
+    let weighting = weighted_candidates(
+        &mut candidates,
+        None,
+        &rt.provider_limit_policy().usage_pressure,
+        || rt.usage_pressure_read(chrono::Utc::now()),
+    );
+    let selected = weighted_draw(&candidates, source, random)?;
+    let crew = selected.crew.clone();
+    let auto_effort = selected.auto_effort.clone();
+    Ok(CrewPoolDraw {
+        crew,
+        source: if weighting.as_ref().is_some_and(DrawWeighting::pressured) {
+            format!("{source}; usage pressure")
+        } else {
+            source.to_string()
+        },
+        eligible_pool: candidates
+            .iter()
+            .map(|candidate| {
+                weighting.as_ref().map_or_else(
+                    || ActivityCrewPoolMember {
+                        name: candidate.crew.name.clone(),
+                        weight: candidate.weight,
+                        pressure: None,
+                        effective_weight: None,
+                    },
+                    |weighting| weighting.pool_member(candidate),
+                )
+            })
+            .collect(),
+        auto_effort,
+    })
+}
+
+/// Whether `crew` can run a pinned-source inspection activity: its
+/// provider has a CLI runtime and its executor declares
+/// `inspection_args`, the arguments that turn on its native file-read
+/// and shell tools. Nothing here names a provider; the declaration lives
+/// in executor configuration. A crew that cannot is passed over before
+/// dispatch rather than launched to fail its observed-revision proof.
+pub(crate) fn can_inspect(rt: &OrbitRuntime, crew: &Crew) -> Result<bool, OrbitError> {
+    let provider = crew.assignment.provider.as_str();
+    if !Provider::parse(provider).is_ok_and(Provider::has_cli_runtime) {
+        return Ok(false);
+    }
+    let installed = rt.get_executor_def(provider)?;
+    Ok(
+        crate::application::executor::declared_inspection_args(installed.as_ref(), provider)
+            .is_some(),
+    )
+}
+
+/// `candidates` split into the crews that can inspect and the rest.
+pub(super) fn partition_inspecting(
+    rt: &OrbitRuntime,
+    candidates: Vec<CrewCandidate>,
+) -> Result<(Vec<CrewCandidate>, Vec<CrewCandidate>), OrbitError> {
+    let mut capable = Vec::new();
+    let mut unable = Vec::new();
+    for candidate in candidates {
+        if can_inspect(rt, &candidate.crew)? {
+            capable.push(candidate);
+        } else {
+            unable.push(candidate);
+        }
+    }
+    Ok((capable, unable))
 }
 
 pub(super) fn pools_from_input(input: &Value) -> Result<CapturedCrewPools, OrbitError> {
@@ -229,7 +224,8 @@ pub(super) fn permitted_candidates(
 /// weight of 0 stays 0 and a positive weight keeps at least one ticket.
 /// An exhausted member leaves the draw only while another member that
 /// `allowlist` permits still has quota, so a crew this run may not draw never
-/// stands in as the alternative that empties the pool. `None` leaves the draw as it was: pressure does not apply or there is no
+/// stands in as the alternative that empties the pool. `None` leaves the draw
+/// as it was: pressure does not apply or there is no
 /// choice to weigh.
 pub(crate) fn weighted_candidates(
     candidates: &mut [CrewCandidate],

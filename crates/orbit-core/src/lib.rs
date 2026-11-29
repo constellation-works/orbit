@@ -125,10 +125,6 @@ pub mod test_support {
         with_resident_action_close_failure, with_resident_cycle_admission_checkpoint,
     };
     pub use crate::app::review::fulfilment_test_support::with_review_evidence_completion;
-    pub use crate::application::job::crew_pools::{
-        with_crew_backfill_checkpoint, with_crew_draw_quantile, with_crew_selection_checkpoint,
-        without_auto_effort_exploration,
-    };
     #[cfg(unix)]
     pub use crate::application::job::pipeline::with_pipeline_worker_log_open_hook;
     /// Replaced with the run id in every argv entry of a substitute worker.
@@ -164,6 +160,10 @@ pub mod test_support {
     pub use crate::unit::backlog_forecast::{
         COMPUTE_BUDGET_ENV as BACKLOG_FORECAST_COMPUTE_BUDGET_ENV,
         MAX_GENERATED_ENV as BACKLOG_FORECAST_MAX_GENERATED_ENV,
+    };
+    pub use crate::unit::crew_pool::{
+        with_crew_backfill_checkpoint, with_crew_draw_quantile, with_crew_selection_checkpoint,
+        without_auto_effort_exploration,
     };
     pub use crate::unit::distributed::admission_checkpoint::{
         with_claim_settle_checkpoint, with_pull_admission_checkpoint,
