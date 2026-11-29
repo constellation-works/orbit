@@ -9,6 +9,20 @@ import { $, autoDrainNumber, operationsState, registerOperationsReset, selectedW
 let backlogForecastCache = { revision: null, status: "pending", summary: null };
 let backlogForecastFlight = null;
 
+// Only restore the compact link when the focused node and replacement belong
+// to the same workspace visit and navigate to the same destination.
+export function captureBacklogForecastFocus(container) {
+  const link = container?.querySelector('a.drain-backlog-forecast');
+  if (link !== document.activeElement || link.dataset.workspaceRevision !== String(getWorkspaceRevision())) return null;
+  return { href: link.href, revision: getWorkspaceRevision() };
+}
+
+export function restoreBacklogForecastFocus(container, focus) {
+  if (!focus || focus.revision !== getWorkspaceRevision()) return;
+  const link = container?.querySelector('a.drain-backlog-forecast');
+  if (link?.href === focus.href && link.dataset.workspaceRevision === String(focus.revision)) link.focus();
+}
+
 function asForecast(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
@@ -295,6 +309,7 @@ function clearBacklogForecastCache() {
 // does not shift while the read is in flight.
 function placeBacklogForecast(section) {
   if (!section) return;
+  const focus = captureBacklogForecastFocus(section);
   section.querySelector(":scope > .drain-backlog-forecast")?.remove();
   if (backlogForecastCache.revision !== getWorkspaceRevision() || backlogForecastCache.status === "pending") return;
   const summary = backlogForecastCache.status === "failed" ? backlogForecastFailureSummary()
@@ -305,6 +320,7 @@ function placeBacklogForecast(section) {
   // card showing a follower host, the line names that owner scope, so the
   // owner's backlog is not read as the follower's.
   link.dataset.drainScope = "rail";
+  link.dataset.workspaceRevision = String(getWorkspaceRevision());
   const follower = section.closest("[data-drain-follower]")?.dataset.drainFollower;
   const owner = getHost() || getServingHost()?.name;
   if (follower) {
@@ -313,6 +329,7 @@ function placeBacklogForecast(section) {
     link.title = `${note}\n${link.title}`;
   }
   section.append(link);
+  restoreBacklogForecastFocus(section, focus);
 }
 
 function paintBacklogForecast() {
