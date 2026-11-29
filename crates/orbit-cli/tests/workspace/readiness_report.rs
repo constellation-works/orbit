@@ -523,3 +523,30 @@ fn an_unregistered_checkout_is_refused_and_its_state_left_as_found() {
     tree(&other, &mut after);
     assert_eq!(changed(&before, &after), Vec::<PathBuf>::new());
 }
+
+#[test]
+fn readiness_help_and_shipped_skill_describe_the_refusals_the_fixtures_assert() {
+    // The help and the canonical skill (the plugin copy is checked against it
+    // by `sync-plugin-skills.sh --check`) must claim the outcomes asserted
+    // above: the unregistered checkout's setup step and the owner's role.
+    let host = Fixture::new(None, &[]);
+    let output = host.orbit(&["workspace", "readiness", "--help"]);
+    assert!(output.status.success(), "{output:?}");
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(help.contains("`not_replica_checkout`"), "{help}");
+    assert!(help.contains("`orbit workspace init`"), "{help}");
+    assert!(
+        help.contains("orbit workspace init --role replica --owner <owner-machine-id>"),
+        "{help}"
+    );
+    let skill =
+        include_str!("../../../orbit-core/assets/skills/orbit-setup/references/multi-host.md");
+    assert!(skill.contains("`not_replica_checkout`"), "{skill}");
+    assert!(skill.contains("(`owner`)"), "{skill}");
+    assert!(skill.contains("is not registered"), "{skill}");
+    assert!(
+        skill.contains("orbit workspace init --role replica --owner <owner-machine-id>"),
+        "{skill}"
+    );
+    assert!(skill.contains("unknown ID is a 404"), "{skill}");
+}
