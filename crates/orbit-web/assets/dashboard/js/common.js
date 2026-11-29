@@ -124,7 +124,8 @@ export function getWorkspace() {
 // registered name, or null for the serving host. It is seeded from `?host=`
 // (host-switch.js resolves a remembered choice and the serving host's own
 // name), and every API path below is rewritten for it except the host-file
-// routes, which always answer for the serving host.
+// routes, which always answer for the serving host, and paths already
+// addressed to a host: `/api/on/<host>/…` and `/api/on-id/<machine_id>/…`.
 let currentHost = params.get("host") || null;
 let servingHost = null;
 let registeredHosts = [];
@@ -268,12 +269,19 @@ export function requestHostSwitch(name, options = {}) {
   else setHost(name);
 }
 
+// A path already addressed to a host, by registered name (`/api/on/<host>/`)
+// or by machine ID (`/api/on-id/<machine_id>/`). Both prefixes are forwards
+// the serving host answers, so neither is nested under another host.
+function isHostAddressedPath(path) {
+  return path.startsWith("/api/on/") || path.startsWith("/api/on-id/");
+}
+
 // The host-file routes, `/api/hosts` and `/api/hosts/<host>/connection`,
 // always describe the serving host's own host file, and the forward refuses
 // them. Paths already addressed to a host are left as they are.
 function hostPath(path, host) {
   if (!host || typeof path !== "string" || !path.startsWith("/api/")) return path;
-  if (path.startsWith("/api/on/") || /^\/api\/hosts(?:[/?]|$)/.test(path)) return path;
+  if (isHostAddressedPath(path) || /^\/api\/hosts(?:[/?]|$)/.test(path)) return path;
   return `/api/on/${encodeURIComponent(host)}/${path.slice("/api/".length)}`;
 }
 
@@ -1523,7 +1531,7 @@ export function requestJson(path, method, body, visit) {
     opts.body = JSON.stringify(body);
   }
   const target = visit ? visit.path(path) : withWorkspace(path);
-  const refusal = target.startsWith("/api/on/") && method !== "GET"
+  const refusal = isHostAddressedPath(target) && method !== "GET"
     ? (visit?.writeRefusal ? visit.writeRefusal() : hostWriteRefusal()) : "";
   if (refusal) {
     const error = new Error(refusal);
