@@ -353,9 +353,11 @@ it is listed in `read_roots` and isn't under a credential-deny path. A dedicated
   fails with `script_timeout`.
 - **Linux.** The script is a descendant of the job's worker and inherits its cgroup;
   worker limits apply only when the worker actually has a scope. The default
-  `machine.worker_containment = "warn"` runs a worker in the caller's cgroup with a
-  warning when its scope is unavailable, and `off` runs it without a worker scope
-  (with a warning on Linux).
+  `machine.worker_containment = "warn"` uses a worker scope when its availability
+  check succeeds. If that check fails, it runs the worker in the caller's cgroup
+  with a warning; if the check succeeds but the selected scoped launcher later
+  fails, worker startup fails without an uncontained retry. `off` runs the worker
+  without a scope (with a warning on Linux).
   When systemd can create it, the script also gets its own transient scope,
   `orbit-script-<run>-<step>.scope`, with `MemoryHigh`, `MemoryMax`, `TasksMax` and
   `CPUQuota` from the machine's `machine.worker_*` values, narrowed by the grant: each
@@ -735,7 +737,7 @@ a binary that can't enforce its grant.
 |---|---|---|
 | `machine.script_timeout_max_seconds` | `3600` | Ceiling on any grant's `timeout_max_seconds` on this host |
 | `machine.script_scratch_max_bytes` | `1GiB` | Ceiling on any grant's scratch size |
-| `machine.worker_containment` | (existing; defaults to `warn`) | `warn` permits uncontained worker/script fallbacks, with a Linux warning when a scope is unavailable (on macOS a worker runs an in-worker watchdog instead, [ORB-19251], which is not kernel containment); `off` skips worker scopes with a Linux warning; `strict` refuses a worker or script step whose required scope can't be created, and every script step on macOS (§3) |
+| `machine.worker_containment` | (existing; defaults to `warn`) | On Linux, `warn` falls back to the caller's cgroup with a warning only when the worker-scope availability check fails; a later failure of the selected worker launcher fails startup without an uncontained retry. A script has a separate scope check: `warn` or `off` permits it to continue in the worker's cgroup when that script scope is unavailable. On macOS, `warn` runs an in-worker watchdog instead ([ORB-19251]), which is not kernel containment. `off` skips worker scopes with a Linux warning; `strict` refuses a worker or script step whose required scope can't be created, and every script step on macOS (§3) |
 | `machine.worker_memory_max`, `machine.worker_memory_high`, `machine.worker_tasks_max`, `machine.worker_cpu_quota` | (existing) | The per-script scope's limits, and the ceilings a grant's `memory_max_bytes`, `tasks_max` and `cpu_quota_percent` are capped at when the scope is built (§3 Resources) |
 
 Host keys, not workspace keys, meant as ceilings on every grant's limits. As built, the
