@@ -111,9 +111,9 @@ values into this replica's `.orbit/config.toml`, then start a new pull;
 `orbit config get` on the owner prints them. `orbit doctor` on the replica
 reports the same comparison as its `pull-gates` check for the latest drain. An
 owner on an older build reports no gates, and the warning says to upgrade the
-owner or make the same copy. The terminal equivalent, which scopes itself to
-the replica from any directory, is
-`orbit --workspace <ws_id> run auto --pull '<selector>' --for 1h` on the replica.
+owner or make the same copy. For the terminal equivalent, change to the replica
+checkout on that host and run
+`orbit run auto --pull '<selector>' --for 1h`.
 
 `workspace role` validates or reasserts an existing role; it is not a takeover
 or role-conversion command. A replica must not originate owner-only task

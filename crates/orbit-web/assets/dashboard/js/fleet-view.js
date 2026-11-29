@@ -209,10 +209,8 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
   };
   state.show = () => {
     const nodes = [];
-    // `--workspace` names this replica's logical ID, so the command binds the
-    // replica's checkout on the host even when another checkout is current;
-    // `--pull` alone names only the owner.
-    if (selector) nodes.push(el('p', { text: 'Registering does not start a drain. Run this on the host from any directory, or use Start:' }), el('code', { text: `orbit --workspace ${shellArg(workspaceId)} run auto --pull ${shellArg(selector)} --for ${PULL_WINDOW}` }));
+    // The current checkout selects the replica without a name-or-ID collision.
+    if (selector) nodes.push(el('p', { text: 'Registering does not start a drain. On this host, change to this replica checkout and run, or use Start:' }), el('code', { text: `orbit run auto --pull ${shellArg(selector)} --for ${PULL_WINDOW}` }));
     if (reason) nodes.push(el('p', { class: 'muted', text: reason }));
     if (state.error && state.phase !== 'unknown') nodes.push(el('p', { class: 'fleet-membership-conflict', text: `Not started: ${state.error}` }));
     const runId = state.result?.run_id;
