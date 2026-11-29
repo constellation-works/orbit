@@ -6,7 +6,7 @@ use orbit_types::task::{
     DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest, DecisionRequestState,
     PluginApply, TaskStatus,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
 fn decision_listing_warns_when_a_bundle_has_a_missing_artifact() {
@@ -507,6 +507,56 @@ fn decision_read_route_and_list_parameters_serve_the_shared_contract() {
                 let response = server.get(&format!("/api/decisions?{ws}&{query}"));
                 assert_eq!(response.status().as_u16(), 400, "{query}");
             }
+
+            let comma_states = super::support::json_ok(
+                server.get(&format!("/api/decisions?{ws}&state=answered,open")),
+            );
+            assert_eq!(comma_states["total"], 1, "{comma_states}");
+            assert_eq!(comma_states["items"][0]["id"], request.id.as_str());
+
+            let repeated_gates = super::support::json_ok(server.get(&format!(
+                "/api/decisions?{ws}&gate=script_grant&gate=block_triage"
+            )));
+            assert_eq!(repeated_gates["total"], 1, "{repeated_gates}");
+            assert_eq!(repeated_gates["items"][0]["id"], request.id.as_str());
+
+            let other_states = super::support::json_ok(
+                server.get(&format!("/api/decisions?{ws}&state=answered,superseded")),
+            );
+            assert_eq!(other_states["total"], 0, "{other_states}");
+            assert!(other_states["items"].as_array().unwrap().is_empty());
+
+            let refuse = |query: &str, error: &str| {
+                let response = server.get(&format!("/api/decisions?{ws}&{query}"));
+                let status = response.status().as_u16();
+                let body: Value = response.json().expect("HTTP JSON body");
+                assert_eq!(status, 400, "{query}: {body}");
+                assert_eq!(body["error"], error, "{query}");
+                assert!(
+                    body.get("items").is_none(),
+                    "{query} must not list decisions: {body}"
+                );
+            };
+            refuse("task_id=", "task_id must not be empty");
+            refuse("task_id=%20", "task_id must not be empty");
+            refuse("gate=", "gate must not be empty");
+            refuse("gate=block_triage,", "gate must not be empty");
+            refuse("state=", "state must not be empty");
+            refuse("projection=", "projection must not be empty");
+            refuse("include_closed=", "include_closed must be true or false");
+            refuse(
+                &format!("task_id=other&task_id={}", request.task_id),
+                "task_id must appear once",
+            );
+            refuse(
+                "projection=summary&projection=full",
+                "projection must appear once",
+            );
+            refuse("limit=5&limit=1", "limit must appear once");
+            refuse(
+                "include_closed=true&include_closed=false",
+                "include_closed must appear once",
+            );
         },
     );
 }
