@@ -176,7 +176,9 @@ impl OrbitRuntime {
                         Ok(Some(stalled)) => {
                             read.stalled.insert(row.task.id.clone(), stalled);
                         }
-                        Ok(None) => {}
+                        Ok(None) => {
+                            read.cleared.insert(row.task.id.clone());
+                        }
                         Err(error) => read.errors.push((row.task.id.clone(), error)),
                     }
                 }

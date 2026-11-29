@@ -286,9 +286,37 @@ fn base_holds_are_immediate_and_bound_to_the_current_head() {
     assert_eq!(projection(&runtime, &id), None);
 }
 
+fn failed_delivery_clears_on_repaired_open_head() {
+    let now = Utc::now();
+    let (_root, runtime, id, forge) = fixture(open_head(now, 31));
+    fail_run(&runtime, Some(&id));
+    assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
+    assert_eq!(
+        projection(&runtime, &id).unwrap()["stalled_kind"],
+        "failed_checks"
+    );
+
+    let fresh = ReviewDeliveryHead {
+        head_sha: "a507dfa418a79bf69ec840499e87e1f3a05b8e5d".into(),
+        ..open_head(now, 3)
+    };
+    *forge.0.lock().unwrap() = ReviewDelivery::Open(fresh.clone());
+    assert_eq!(attention(&runtime, &id), json!([]));
+    assert_eq!(projection(&runtime, &id), None);
+
+    *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
+        failed_required_checks: Vec::new(),
+        activity_at: Some(now - Duration::minutes(31)),
+        ..fresh
+    });
+    assert_eq!(attention(&runtime, &id), json!([]));
+    assert_eq!(projection(&runtime, &id), None);
+}
+
 crate::scenario_table!(
     stalled_review_delivery,
     stop_is_immediate_and_repair_or_a_merge_clears_it,
     current_head_must_age_before_a_failing_check_or_conflict_is_reported,
     base_holds_are_immediate_and_bound_to_the_current_head,
+    failed_delivery_clears_on_repaired_open_head,
 );
