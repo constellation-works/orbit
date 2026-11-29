@@ -506,8 +506,11 @@ main.tasks-layout > .controls {
   height: 30px;
   padding: 0 var(--space-10);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: transparent;
+  /* The edge colour is a variable so the phone frame (below) draws each
+     variant's edge the same way the desktop border does. */
+  --task-quick-edge: var(--border-strong);
+  border: 1px solid var(--task-quick-edge);
+  background-color: transparent;
   color: var(--fg);
   font: inherit;
   font-size: var(--text-md);
@@ -515,7 +518,7 @@ main.tasks-layout > .controls {
   cursor: pointer;
   white-space: nowrap;
 }
-.task-quick:hover:not(:disabled) { background: var(--bg-selected); border-color: var(--fg-disabled); }
+.task-quick:hover:not(:disabled) { background-color: var(--bg-selected); --task-quick-edge: var(--fg-disabled); }
 .task-quick.ship::before {
   content: "";
   flex: none;
@@ -525,16 +528,16 @@ main.tasks-layout > .controls {
   clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 /* Ship in the accent when the drain snapshot says nothing holds the task. */
-.task-quick.ship.ready { border-color: var(--accent-line); color: var(--accent); }
-.task-quick.ship.ready:hover:not(:disabled) { border-color: var(--accent); }
+.task-quick.ship.ready { --task-quick-edge: var(--accent-line); color: var(--accent); }
+.task-quick.ship.ready:hover:not(:disabled) { --task-quick-edge: var(--accent); }
 .task-quick.approve {
-  background: color-mix(in srgb, var(--state-success) 7%, var(--bg-elev));
-  border-color: color-mix(in srgb, var(--state-success) 35%, var(--bg-elev));
+  background-color: color-mix(in srgb, var(--state-success) 7%, var(--bg-elev));
+  --task-quick-edge: color-mix(in srgb, var(--state-success) 35%, var(--bg-elev));
   color: var(--state-success);
 }
 .task-quick.approve:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--state-success) 12%, var(--bg-elev));
-  border-color: var(--state-success);
+  background-color: color-mix(in srgb, var(--state-success) 12%, var(--bg-elev));
+  --task-quick-edge: var(--state-success);
 }
 .task-quick:disabled { opacity: 0.6; cursor: not-allowed; }
 /* Pending keeps the idle label and width; the spinner sits in the right
@@ -560,6 +563,29 @@ main.tasks-layout > .controls {
 }
 .task-quick:focus-visible,
 .task-quick-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Phone width (760px and below): the drawn action is 28px, the row controls'
+   height, inside a 44px tap target. An 8px transparent border band surrounds
+   it on every side, as the phone pickers draw theirs (shell.css). Negative
+   margins give the band no layout, so the row keeps its 28px line and the
+   action keeps its column. The frame is an inset shadow in the variant's edge
+   colour; the focus ring sits 2px outside the drawn edge on every side. */
+@media (max-width: 760px) {
+  .task-quick {
+    --task-quick-band: calc((44px - 28px) / 2);
+    height: 44px;
+    margin: calc(-1 * var(--task-quick-band));
+    border-width: var(--task-quick-band);
+    border-color: transparent;
+    border-radius: calc(var(--radius-sm) + var(--task-quick-band));
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--task-quick-edge);
+    font-size: var(--text-sm);
+  }
+  .task-quick:focus-visible { outline-offset: calc(2px - var(--task-quick-band)); }
+  /* The band's lower edge reaches the error and status note under the row;
+     those stack above it so their own text and controls keep their taps. */
+  #tasks-body > .row > :is(.task-quick-error, .task-status-note) { position: relative; }
+}
 .task-quick-link { display: inline-flex; align-items: center; min-height: 30px; font-size: var(--text-md); font-weight: 500; color: var(--accent); white-space: nowrap; text-decoration: none; }
 .task-quick-link:hover { color: var(--accent-hover); }
 /* A run on a machine the host file does not register: the label stays, dimmed,
