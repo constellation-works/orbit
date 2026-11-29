@@ -56,9 +56,10 @@ Diff-producing chores must declare a scope in their YAML template; otherwise
 admission holds them for task-pilot. Older definitions without selectors
 remain readable.
 `doc-duties` declares a bounded template footprint (`dir:docs` plus the
-tracked top-level `README.md` and `CONTRIBUTING.md`). A repository without
-`CONTRIBUTING.md` mints without that selector. Its brief assigns
-batch selection to the executing worker, which drops generated indexes,
+tracked top-level `README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`,
+`ARCHITECTURE.md` and `RELEASING.md`). A file the target checkout lacks loses
+its selector at mint time, so the task mints without that selector. Its brief
+assigns batch selection to the executing worker, which drops generated indexes,
 archives and records the repository identifies as historical, including
 paths on the repository's link-check or doc-index exclusion list. The task
 pilot keeps that template footprint. It does not replace the bound with a
@@ -427,7 +428,8 @@ the definition itself is proven by loading and seeding it through the
 existing loader.
 
 Unlike `doc-duties`, which locks `dir:docs` plus the tracked top-level
-`README.md` and `CONTRIBUTING.md` and keeps that bound through task-pilot
+`README.md`, `CONTRIBUTING.md`, `AGENTS.md`, `SECURITY.md`, `ARCHITECTURE.md`
+and `RELEASING.md` and keeps that bound through task-pilot
 preparation (the worker selects the batch inside it, and the pilot does
 not name a document the brief excludes), `comment-hygiene` declares no
 `context_files` and mints as `proposed`: a selector-free instance is not a
