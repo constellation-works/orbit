@@ -445,7 +445,14 @@ fn a_review_delivery_whose_pull_request_later_conflicts_is_adopted_by_an_auto_fi
 /// Records one successful `pr_refresh` edge from `published` to `refreshed`
 /// on `leaf`'s pull request, the audit a drain pass follows back to the head
 /// the leaf published.
-fn record_audited_refresh(fx: &Fixture, leaf: &Leaf, published: &str, refreshed: &str) {
+fn record_audited_refresh(
+    fx: &Fixture,
+    leaf: &Leaf,
+    published: &str,
+    refreshed: &str,
+    step: &str,
+    actor: &str,
+) {
     orbit_core::app::audit::record_audit_event(
         &fx.runtime,
         &orbit_store::contract::AuditEventInsertParams {
@@ -462,9 +469,9 @@ fn record_audited_refresh(fx: &Fixture, leaf: &Leaf, published: &str, refreshed:
             working_directory: fx.runtime.paths().repo_root.to_string_lossy().into_owned(),
             arguments_json: Some(
                 json!({
-                    "step": "pr_refresh",
+                    "step": step,
                     "task_id": leaf.task,
-                    "actor": "resident",
+                    "actor": actor,
                     "pull_request": leaf.number,
                     "head_branch": leaf.head,
                     "base_branch": "main",
@@ -518,7 +525,7 @@ fn a_review_delivery_on_an_audited_refresh_is_repaired_when_it_later_conflicts()
     fx.assert_not_resumed(&leaf);
 
     let refreshed = "audited-refresh-head";
-    record_audited_refresh(&fx, &leaf, PUBLISHED, refreshed);
+    record_audited_refresh(&fx, &leaf, PUBLISHED, refreshed, "pr_refresh", "resident");
     fx.blocked(&leaf, refreshed, BOT, true, &[]);
     let pass = fx.pass(&drain, "review", true);
     let entry = started_of(&pass, &leaf.task);

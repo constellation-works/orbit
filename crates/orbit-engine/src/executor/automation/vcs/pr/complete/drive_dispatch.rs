@@ -4,10 +4,7 @@
 use std::path::Path;
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{
-    DeliveryRefreshRequest, DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker,
-    PullRequestRefreshOutcome,
-};
+use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker};
 use serde_json::json;
 
 use crate::context::{
@@ -25,8 +22,7 @@ use super::super::auto_fix::{
 };
 use super::super::delivery::{PrMergeState, classify_pr_state};
 use super::base_refresh::{
-    RefreshContext, adopt_refreshed_checkout, merge_refreshed_candidate_for_review,
-    validate_refreshed_candidate, verify_refresh_parents,
+    BaseRefresh, RefreshContext, merge_refreshed_candidate, publish_refreshed_candidate,
 };
 use super::conflict::{
     admit_conflict_repair, completion_conflict_error, has_completion_recovery_checkpoint,
@@ -39,7 +35,7 @@ use super::merge_quota::merge_request_failure;
 use super::mutation::{observation_failure, request_merge, resolved_capabilities};
 use super::reviewed::{ensure_pr_head_is_reviewed, merge_condition_sha};
 use crate::executor::automation::vcs::pr::answers::{
-    PullRequestStatus, ReviewedMergeOutcome, read_pr_status, read_pr_status_before,
+    PullRequestStatus, ReviewedMergeOutcome, read_pr_status_before,
 };
 
 impl<H: ?Sized> PollDriver<'_, H> {
@@ -419,53 +415,10 @@ impl<H: ?Sized> PollDriver<'_, H> {
                         previous_head: from,
                         base_head: expected_base,
                     };
-                    if self.reviewed_head_sha.is_some() {
-                        let Some(rebased) =
-                            merge_refreshed_candidate_for_review(host, &env, input, &refresh)?
-                        else {
-                            return self.dispatch_conflict(status);
-                        };
-                        self.landed_refresh_attempted = true;
-                        return Ok(DispatchFlow::Deliver(Box::new(
-                            Delivery::RebasedForReview {
-                                rebased,
-                                reason: "auto_fix_landed_check_repair",
-                            },
-                        )));
-                    }
-                    let number = pr_number
-                        .parse::<u64>()
-                        .map_err(|_| stopped(pr_number, "invalid pull request number"))?;
-                    let request = DeliveryRefreshRequest {
-                        run_id: auto_fix.run_id.clone(),
-                        task_ids: auto_fix.task_ids.clone(),
-                        pr_number: number,
-                        head_branch: candidate.source_branch.clone(),
-                        base_branch: candidate.base_branch.clone(),
-                        expected_head_sha: from.to_owned(),
-                    };
-                    let reply = match host.refresh_delivery_pull_request(&request) {
-                        Ok(reply) => reply,
-                        Err(error) => {
-                            // The write may have succeeded despite a lost response.
-                            // Only the same base-only verification below can adopt it.
-                            match read_pr_status(host, Path::new(workspace_path), pr_number) {
-                                Ok(observed) if observed.head_sha.as_deref() != Some(from) => {
-                                    let Some(head_sha) = observed.head_sha else {
-                                        return Err(error);
-                                    };
-                                    PullRequestRefreshOutcome::Updated { head_sha }
-                                }
-                                _ => return Err(error),
-                            }
-                        }
-                    };
-                    let to = match reply {
-                        PullRequestRefreshOutcome::Updated { head_sha } => head_sha,
-                        PullRequestRefreshOutcome::Conflicting { .. } => {
-                            return self.dispatch_conflict(status);
-                        }
-                        PullRequestRefreshOutcome::AlreadyUpToDate { .. } => {
+                    let to = match merge_refreshed_candidate(host, &env, input, &refresh)? {
+                        BaseRefresh::Validated(head) => head,
+                        BaseRefresh::Conflicting => return self.dispatch_conflict(status),
+                        BaseRefresh::AlreadyUpToDate => {
                             return match repair_failed_checks(
                                 host,
                                 auto_fix,
@@ -482,23 +435,24 @@ impl<H: ?Sized> PollDriver<'_, H> {
                                 }
                             };
                         }
-                        PullRequestRefreshOutcome::Refused { reason } => {
-                            return Err(stopped(pr_number, &reason));
-                        }
                     };
-                    crate::executor::automation::vcs::checks::verify_refreshed_head_from_base(
+                    if self.reviewed_head_sha.is_some() {
+                        self.landed_refresh_attempted = true;
+                        return Ok(DispatchFlow::Deliver(Box::new(
+                            Delivery::RebasedForReview {
+                                rebased: refresh.review_checkpoint(&to),
+                                reason: "auto_fix_landed_check_repair",
+                            },
+                        )));
+                    }
+                    publish_refreshed_candidate(
+                        host,
                         &env,
-                        workspace,
-                        from,
+                        input,
+                        &refresh,
                         &to,
-                        base_branch,
-                        Some(&candidate.source_branch),
-                        Some(number),
-                    )
-                    .map_err(|why| stopped(pr_number, &why))?;
-                    verify_refresh_parents(&env, &refresh, &to)?;
-                    adopt_refreshed_checkout(&env, &refresh, &to)?;
-                    validate_refreshed_candidate(host, &env, input, &refresh)?;
+                        observation_budget,
+                    )?;
                     record_published_repair(
                         host,
                         auto_fix,

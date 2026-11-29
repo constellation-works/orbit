@@ -244,6 +244,14 @@ pub(super) fn push_batch_changes_inner<
     let push_url = ensure_origin_publishes_elsewhere(&host.process_env(), workspace_path, &branch)?;
 
     let local_sha = commit_sha(&host.process_env(), workspace_path, &branch)?;
+    let expected_local = input_string_field(input, "expected_local_sha");
+    if let Some(expected) = &expected_local
+        && expected != &local_sha
+    {
+        return Err(OrbitError::Execution(format!(
+            "push: local branch '{branch}' moved from validated head {expected} to {local_sha}"
+        )));
+    }
     let probe = pre_push_remote_branch(&host.process_env(), workspace_path, &branch, &push_url)?;
     let remote_sha = &probe.sha;
     let repair_admission =
@@ -404,6 +412,9 @@ pub(super) fn push_batch_changes_inner<
         "branch": branch,
         "force_with_lease": force_with_lease,
     });
+    if let Some(expected) = expected_local {
+        tool_input["expected_local_sha"] = json!(expected);
+    }
     if force_with_lease {
         tool_input["expected_remote_sha"] = json!(remote_sha);
     } else if let Some(lease) = &lease {

@@ -1,4 +1,4 @@
-//! Validating and adopting a green-base merge during PR completion.
+//! Preparing, validating and publishing a green-base merge during PR completion.
 
 use std::path::Path;
 
@@ -8,10 +8,18 @@ use serde_json::{Value, json};
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
-use crate::executor::automation::vcs::git::{git_output, git_run, git_success};
+use crate::executor::automation::vcs::candidate_validate::candidate_validate;
+use crate::executor::automation::vcs::claim::{
+    SKIPPED_NO_REQUIRED_COMMANDS, require_clean_checkout,
+};
+use crate::executor::automation::vcs::freshness::{commit_sha, remote_branch_sha};
+use crate::executor::automation::vcs::git::{git_output, git_run, git_success, is_ancestor};
+use crate::executor::automation::vcs::pr::answers::{read_pr_status, read_pr_status_before};
+use crate::executor::automation::vcs::pr::auto_fix::stopped;
+use crate::executor::automation::vcs::pr_answers::DeliveryPin;
+use crate::executor::automation::vcs::push::push_batch_changes;
 
 use super::mutation::record_completion_mutation;
-use crate::executor::automation::vcs::pr::auto_fix::stopped;
 
 /// The pinned identities and refs for one base refresh.
 pub(super) struct RefreshContext<'a> {
@@ -24,16 +32,39 @@ pub(super) struct RefreshContext<'a> {
     pub(super) base_head: &'a str,
 }
 
-/// Confirm the forge's refreshed head is exactly a clean merge of the
-/// diagnosed base onto the failed candidate.
-pub(super) fn verify_refresh_parents(
+impl RefreshContext<'_> {
+    pub(super) fn review_checkpoint(&self, head: &str) -> Value {
+        json!({
+            "head": self.source_branch,
+            "head_sha": head,
+            "head_sha_before": self.previous_head,
+            "remote_sha_before": self.previous_head,
+            "base": self.base_branch,
+            "base_ref": self.base_ref,
+            "base_sha": self.base_head,
+            "rewritten": false,
+            "auto_fix": true,
+        })
+    }
+}
+
+pub(super) enum BaseRefresh {
+    AlreadyUpToDate,
+    Conflicting,
+    Validated(String),
+}
+
+/// Confirm the prepared head has exactly the two parents and tree we checked.
+fn verify_refresh(
     env: &orbit_common::Env,
     refresh: &RefreshContext<'_>,
     refreshed_head: &str,
+    merged_tree: &str,
 ) -> Result<(), OrbitError> {
+    let workspace = Path::new(refresh.workspace_path);
     let parents = git_output(
         env,
-        Path::new(refresh.workspace_path),
+        workspace,
         &["rev-list", "--parents", "-n", "1", refreshed_head],
     )
     .map_err(|error| stopped(refresh.pr_number, &error.to_string()))?;
@@ -48,15 +79,27 @@ pub(super) fn verify_refresh_parents(
             "the refreshed head does not merge the diagnosed base",
         ));
     }
+    let tree = git_output(
+        env,
+        workspace,
+        &["rev-parse", &format!("{refreshed_head}^{{tree}}")],
+    )?;
+    if tree != merged_tree {
+        return Err(stopped(
+            refresh.pr_number,
+            "the refreshed head does not have the verified merge tree",
+        ));
+    }
     Ok(())
 }
 
 /// Require validation on the exact refreshed candidate and diagnosed base.
-pub(super) fn validate_refreshed_candidate<H>(
+fn validate_refreshed_candidate<H>(
     host: &H,
     env: &orbit_common::Env,
     input: &Value,
     refresh: &RefreshContext<'_>,
+    refreshed_head: &str,
 ) -> Result<(), OrbitError>
 where
     H: RunLifecycle
@@ -67,22 +110,13 @@ where
         + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
-    let observed_base = git_output(
-        env,
-        workspace,
-        &[
-            "rev-parse",
-            "--verify",
-            &format!("{}^{{commit}}", refresh.base_ref),
-        ],
-    )?;
-    if observed_base != refresh.base_head {
+    if commit_sha(env, workspace, refresh.base_ref)? != refresh.base_head {
         return Err(stopped(
             refresh.pr_number,
             "the base advanced after the diagnosed green checks; retry on its current head",
         ));
     }
-    crate::executor::automation::vcs::candidate_validate::candidate_validate(
+    let validation = candidate_validate(
         host,
         &json!({
             "job_run_id": input.get("job_run_id").cloned().unwrap_or_default(),
@@ -92,17 +126,30 @@ where
             "base_ref": refresh.base_ref,
         }),
     )?;
-    Ok(())
+    if validation["tested_head"].as_str() != Some(refreshed_head)
+        && validation["decision"] != SKIPPED_NO_REQUIRED_COMMANDS
+    {
+        return Err(stopped(
+            refresh.pr_number,
+            "validation ran on a different refreshed head",
+        ));
+    }
+    require_clean_checkout(
+        env,
+        workspace,
+        refresh.source_branch,
+        refreshed_head,
+        "the refreshed candidate",
+    )
 }
 
-/// Merge the diagnosed green base locally when the candidate needs a fresh
-/// review. A conflict returns `None` for the ordinary conflict recovery path.
-pub(super) fn merge_refreshed_candidate_for_review<H>(
+/// Prepare and validate the merge locally. Conflicts go to ordinary recovery.
+pub(super) fn merge_refreshed_candidate<H>(
     host: &H,
     env: &orbit_common::Env,
     input: &Value,
     refresh: &RefreshContext<'_>,
-) -> Result<Option<Value>, OrbitError>
+) -> Result<BaseRefresh, OrbitError>
 where
     H: RunLifecycle
         + ReviewGate
@@ -112,25 +159,15 @@ where
         + ?Sized,
 {
     let workspace = Path::new(refresh.workspace_path);
-    let current_branch = git_output(
+    require_clean_checkout(
         env,
         workspace,
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+        refresh.source_branch,
+        refresh.previous_head,
+        "the candidate checkout",
     )?;
-    let current_head = git_output(env, workspace, &["rev-parse", "HEAD"])?;
-    let status = git_output(
-        env,
-        workspace,
-        &["status", "--porcelain=v1", "--untracked-files=all"],
-    )?;
-    if current_branch != refresh.source_branch
-        || current_head != refresh.previous_head
-        || !status.is_empty()
-    {
-        return Err(stopped(
-            refresh.pr_number,
-            "the reviewed candidate checkout moved or has changes; it was left untouched",
-        ));
+    if is_ancestor(env, workspace, refresh.base_head, refresh.previous_head)? {
+        return Ok(BaseRefresh::AlreadyUpToDate);
     }
     let merge = git_run(
         env,
@@ -148,13 +185,14 @@ where
     .map_err(|error| stopped(refresh.pr_number, &error.to_string()))?;
     if !merge.success {
         if merge.exit_code == Some(1) {
-            return Ok(None);
+            return Ok(BaseRefresh::Conflicting);
         }
         return Err(stopped(
             refresh.pr_number,
             &format!("cannot check the base merge: {}", merge.stderr),
         ));
     }
+    let tree = merge.stdout.split('\0').next().unwrap_or_default().trim();
     record_completion_mutation(host, input, "base_refresh_merge")?;
     let merged = git_run(
         env,
@@ -170,7 +208,7 @@ where
                     &format!("cannot abort the conflicted base merge: {error}"),
                 )
             })?;
-            return Ok(None);
+            return Ok(BaseRefresh::Conflicting);
         }
         return Err(stopped(
             refresh.pr_number,
@@ -178,120 +216,61 @@ where
         ));
     }
     let refreshed_head = git_output(env, workspace, &["rev-parse", "HEAD"])?;
+    verify_refresh(env, refresh, &refreshed_head, tree)?;
+    validate_refreshed_candidate(host, env, input, refresh, &refreshed_head)?;
+    Ok(BaseRefresh::Validated(refreshed_head))
+}
+
+/// Publish the exact validated merge after rechecking the PR and its base.
+pub(super) fn publish_refreshed_candidate<H>(
+    host: &H,
+    env: &orbit_common::Env,
+    input: &Value,
+    refresh: &RefreshContext<'_>,
+    refreshed_head: &str,
+    deadline_ms: Option<u64>,
+) -> Result<(), OrbitError>
+where
+    H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
+{
+    let workspace = Path::new(refresh.workspace_path);
     let number = refresh
         .pr_number
         .parse::<u64>()
         .map_err(|_| stopped(refresh.pr_number, "invalid pull request number"))?;
-    crate::executor::automation::vcs::checks::verify_refreshed_head_from_base(
-        env,
-        workspace,
-        refresh.previous_head,
-        &refreshed_head,
+    let status = match deadline_ms {
+        Some(deadline) => read_pr_status_before(host, workspace, refresh.pr_number, deadline),
+        None => read_pr_status(host, workspace, refresh.pr_number),
+    }?;
+    if status.state.as_deref() != Some("OPEN") || status.number != Some(number) {
+        return Err(stopped(
+            refresh.pr_number,
+            "the pull request is no longer the same open delivery",
+        ));
+    }
+    DeliveryPin::pinned(
+        refresh.source_branch,
         refresh.base_branch,
-        Some(refresh.source_branch),
-        Some(number),
+        refresh.previous_head,
     )
-    .map_err(|why| stopped(refresh.pr_number, &why))?;
-    verify_refresh_parents(env, refresh, &refreshed_head)?;
-    validate_refreshed_candidate(host, env, input, refresh)?;
-    Ok(Some(json!({
-        "head": refresh.source_branch,
-        "head_sha": refreshed_head,
-        "head_sha_before": refresh.previous_head,
-        "remote_sha_before": refresh.previous_head,
-        "base": refresh.base_branch,
-        "base_ref": refresh.base_ref,
-        "base_sha": refresh.base_head,
-        "rewritten": false,
-        "auto_fix": true,
-    })))
-}
-
-/// Advance the assigned checkout after the forge refreshes its PR branch.
-/// The API update moves only the remote branch; completion needs that exact
-/// verified head in its task worktree for later validation and repair steps.
-pub(super) fn adopt_refreshed_checkout(
-    env: &orbit_common::Env,
-    refresh: &RefreshContext<'_>,
-    refreshed_head: &str,
-) -> Result<(), OrbitError> {
-    let workspace = Path::new(refresh.workspace_path);
-    let current_branch = git_output(
-        env,
-        workspace,
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
-    )
-    .map_err(|error| {
-        stopped(
-            refresh.pr_number,
-            &format!("cannot read the checkout branch: {error}"),
-        )
-    })?;
-    if current_branch != refresh.source_branch {
+    .ensure_pinned_candidate(&status, refresh.pr_number)?;
+    if remote_branch_sha(env, workspace, refresh.base_branch)?.as_deref() != Some(refresh.base_head)
+    {
         return Err(stopped(
             refresh.pr_number,
-            &format!(
-                "the refreshed pull request branch is not checked out locally ({current_branch})"
-            ),
+            "the base advanced after the diagnosed green checks; retry on its current head",
         ));
     }
-    let current_head = git_output(env, workspace, &["rev-parse", "HEAD"]).map_err(|error| {
-        stopped(
-            refresh.pr_number,
-            &format!("cannot read the checkout head: {error}"),
-        )
-    })?;
-    let status = git_output(
-        env,
-        workspace,
-        &["status", "--porcelain=v1", "--untracked-files=all"],
-    )
-    .map_err(|error| {
-        stopped(
-            refresh.pr_number,
-            &format!("cannot read checkout changes: {error}"),
-        )
-    })?;
-    if !status.is_empty() {
-        return Err(stopped(
-            refresh.pr_number,
-            "the local pull request checkout has changes; it was left untouched",
-        ));
-    }
-    if current_head == refreshed_head {
-        return Ok(());
-    }
-    if current_head != refresh.previous_head {
-        return Err(stopped(
-            refresh.pr_number,
-            &format!(
-                "the local pull request head moved from {} to {current_head}",
-                refresh.previous_head
-            ),
-        ));
-    }
-    git_success(
-        env,
-        workspace,
-        &["merge", "--ff-only", "--no-edit", refreshed_head],
-    )
-    .map_err(|error| {
-        stopped(
-            refresh.pr_number,
-            &format!("cannot advance the checkout to its refreshed head: {error}"),
-        )
-    })?;
-    let adopted = git_output(env, workspace, &["rev-parse", "HEAD"]).map_err(|error| {
-        stopped(
-            refresh.pr_number,
-            &format!("cannot verify the refreshed checkout head: {error}"),
-        )
-    })?;
-    if adopted != refreshed_head {
-        return Err(stopped(
-            refresh.pr_number,
-            "the local checkout did not advance to the refreshed pull request head",
-        ));
-    }
+    push_batch_changes(
+        host,
+        &json!({
+            "job_run_id": input["job_run_id"],
+            "completed_task_ids": input["completed_task_ids"],
+            "workspace_path": refresh.workspace_path,
+            "branch": refresh.source_branch,
+            "expected_local_sha": refreshed_head,
+            "lease_remote_sha": refresh.previous_head,
+        }),
+    )?;
     Ok(())
 }

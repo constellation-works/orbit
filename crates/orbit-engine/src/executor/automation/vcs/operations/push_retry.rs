@@ -209,6 +209,7 @@ pub(super) fn push(process_env: &orbit_common::Env, input: &Value) -> Result<Val
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let expected_remote_sha = optional_string(input, "expected_remote_sha");
+    let expected_local_sha = optional_string(input, "expected_local_sha");
 
     reject_option_like("branch", branch)?;
     if force_with_lease && !valid_expected_remote_sha(expected_remote_sha) {
@@ -224,7 +225,6 @@ pub(super) fn push(process_env: &orbit_common::Env, input: &Value) -> Result<Val
             "--force-with-lease=refs/heads/{branch}:{expected_remote_sha}"
         ));
     }
-    args.extend(["--".to_string(), "origin".to_string(), branch.to_string()]);
     let target_ref = format!("refs/heads/{branch}");
     let local_head = execute(
         process_env,
@@ -234,12 +234,27 @@ pub(super) fn push(process_env: &orbit_common::Env, input: &Value) -> Result<Val
         DEFAULT_TIMEOUT_MS,
         "push local head",
     )?;
+    let local_head = local_head.stdout.trim();
+    let source = match expected_local_sha {
+        Some(expected) if valid_expected_remote_sha(Some(expected)) && expected == local_head => {
+            // Publish the verified commit even if the local ref moves after
+            // the check. The destination still needs its own head lease.
+            format!("{expected}:{target_ref}")
+        }
+        Some(_) => {
+            return Err(OrbitError::Execution(format!(
+                "push: local branch '{branch}' no longer matches its validated head"
+            )));
+        }
+        None => branch.to_string(),
+    };
+    args.extend(["--".to_string(), "origin".to_string(), source]);
     let pushed = execute_push_with_transient_retry(
         process_env,
         &args,
         Path::new(repo_root),
         &target_ref,
-        local_head.stdout.trim(),
+        local_head,
         "push",
         PushBackoff::from_input(input)?,
     )

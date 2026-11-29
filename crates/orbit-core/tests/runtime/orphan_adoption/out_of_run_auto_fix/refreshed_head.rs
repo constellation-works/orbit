@@ -236,6 +236,56 @@ esac
     );
     assert!(!bin.join("merge-request").exists());
 
+    // A legacy pipeline audit also names an exact merge, but can predate a
+    // failed validator. With only the reservation and audit, retry must refuse.
+    let reservation = orbit_types::workflow::PrBaseUpdateReservation {
+        execution: resumed.run_id.clone(),
+        repository: "owner/repository".into(),
+        pr_number: leaf.number.to_string(),
+        head_sha: published.clone(),
+        head_branch: leaf.head.clone(),
+        base_branch: "main".into(),
+        base_sha: base.clone(),
+        deadline_ms: 1,
+        evidence: json!({"cause": "auto_fix_landed"}),
+    };
+    orbit_core::test_support::EngineHost::new(&fx.runtime)
+        .apply_task_automation_update(
+            &leaf.task,
+            TaskAutomationUpdate {
+                append_history: vec![
+                    orbit_types::task::TaskHistoryEntry::new(
+                        chrono::Utc::now(),
+                        "system",
+                        orbit_types::workflow::PR_BASE_UPDATE_RESERVED_EVENT,
+                    )
+                    .with_note(Some(serde_json::to_string(&reservation).unwrap())),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    record_audited_refresh(
+        &fx,
+        &leaf,
+        &published,
+        &unaudited,
+        "pipeline.base_inherited_refresh",
+        &resumed.run_id,
+    );
+    let refused = complete().unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            OrbitError::DeliveryRefused {
+                refusal: DeliveryRefusal::HeadChanged,
+                ..
+            }
+        ),
+        "{refused}"
+    );
+    assert!(!bin.join("merge-request").exists());
+
     let landed = clean_merge(&repo, &base, &refreshed.head_sha, "Land delivery");
     report_completion(&bin, &leaf, &refreshed.head_sha, &landed);
     let output = complete().unwrap();
