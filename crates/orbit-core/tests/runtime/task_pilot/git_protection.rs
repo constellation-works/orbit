@@ -15,7 +15,12 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
     workspace.install_pilot_job();
     let task = workspace.task("inspect README");
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-    let provider = workspace.root.path().join("codex");
+    // The bwrap sandbox mounts a fresh /dev and a private /tmp, and the bulk
+    // write root may be /dev/shm, so the provider lives under the target dir.
+    let provider_parent = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    fs::create_dir_all(provider_parent).unwrap();
+    let provider_root = tempfile::tempdir_in(provider_parent).unwrap();
+    let provider = provider_root.path().join("codex");
     let payload = json!({
         "schemaVersion": 1, "status": "success", "error": null,
         "result": {
