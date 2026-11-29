@@ -16,6 +16,7 @@ tags: [remote-access, host-registry]
 | Route | Meaning |
 |---|---|
 | `GET HEAD POST PUT PATCH DELETE /api/on/:host/*rest` | Forward to `/api/<rest>` on `:host` |
+| `GET HEAD POST PUT PATCH DELETE /api/on-id/:host/*rest` | Forward by exact machine ID only |
 | `GET /api/hosts/:host/connection` | The host's connection state, opening its tunnel if needed |
 
 Axum's `GET` route also serves `HEAD`; only the methods above are routed, so
@@ -23,13 +24,15 @@ Axum's `GET` route also serves `HEAD`; only the methods above are routed, so
 
 `:host` resolves like CLI `<host>` against the serving host's last valid host file: a registered name (case-insensitive) or a `machine_id`. The serving host's own name or `machine_id` is answered by the local router with no tunnel.
 
+The `on-id` route matches only an exact `machine_id`, including for the local host; a removed ID returns `unknown_host` even if another host has that name. Fleet uses it for pull starts and their run polling. Both routes apply the same authorization, path and tunnel checks.
+
 ## Order of checks
 
 Each step runs before the next, and every refusal happens before any SSH process starts:
 
 1. The router's origin guard (Host and Origin, as for every `/api` route).
 2. An unsafe method (`POST`, `PUT`, `PATCH`, `DELETE`) without the operator session: 403 `authorization_denied` naming the governed dashboard operation `host.forward`. Nothing is sent.
-3. Paths that are never forwarded: 400 `invalid_input`. These are an empty path, a `.` or `..` segment, a further `on/<host>/…` hop, and `hosts…` (host-file management stays on the serving host). The check reads the percent-decoded path, so an encoded spelling is refused too. One exception changes what a forward can write, not this check: a forwarded `POST workspaces`, the replica registration ([host onboarding](../../host-onboarding/2_design.md#5-the-owners-host-entry)), may add one host entry on the target for the workspace's owner, kept only when its probe answers as that owner. It never renames or removes an entry.
+3. Paths that are never forwarded: 400 `invalid_input`. These are an empty path, a `.` or `..` segment, a further `on/<host>/…` or `on-id/<host>/…` hop, and `hosts…` (host-file management stays on the serving host). The check reads the percent-decoded path, so an encoded spelling is refused too. One exception changes what a forward can write, not this check: a forwarded `POST workspaces`, the replica registration ([host onboarding](../../host-onboarding/2_design.md#5-the-owners-host-entry)), may add one host entry on the target for the workspace's owner, kept only when its probe answers as that owner. It never renames or removes an entry.
 4. Host resolution: an unregistered host is 404 `unknown_host`. A host file that fails to load is reported with its own code.
 
 ## Forwarding

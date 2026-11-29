@@ -52,6 +52,14 @@ pub(crate) fn router(state: crate::state::DashboardState) -> Router<crate::state
                 .patch(forward::forward)
                 .delete(forward::forward),
         )
+        .route(
+            "/on-id/{host}/{*rest}",
+            get(forward::forward)
+                .post(forward::forward)
+                .put(forward::forward)
+                .patch(forward::forward)
+                .delete(forward::forward),
+        )
         .route("/search", get(search::search))
         .route(
             "/tasks",

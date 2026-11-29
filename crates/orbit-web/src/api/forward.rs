@@ -235,7 +235,12 @@ pub(super) async fn forward(
         .query()
         .map(|query| format!("?{query}"))
         .unwrap_or_default();
-    let target = match resolve(&state, &host).await {
+    let path = request.uri().path();
+    let id_only = path
+        .strip_prefix("/api")
+        .unwrap_or(path)
+        .starts_with("/on-id/");
+    let target = match resolve_selector(&state, &host, id_only).await {
         Ok(Addressed::Local { name, .. }) => {
             return answer_locally(state, request, &name, &raw_rest, &query).await;
         }
@@ -496,7 +501,7 @@ fn validate_rest(rest: &str) -> Result<(), String> {
     if first.is_empty() {
         return Err("name the API path to forward: /api/on/<host>/<path>".to_string());
     }
-    if first.eq_ignore_ascii_case("on") {
+    if first.eq_ignore_ascii_case("on") || first.eq_ignore_ascii_case("on-id") {
         return Err("forwards do not chain: /api/on/<host>/on/… is refused".to_string());
     }
     if first.eq_ignore_ascii_case("hosts") {
@@ -517,13 +522,23 @@ fn validate_rest(rest: &str) -> Result<(), String> {
 /// The still-encoded path after `/on/<host>/`, as the client sent it.
 fn raw_rest(path: &str) -> Option<String> {
     let path = path.strip_prefix("/api").unwrap_or(path);
-    let after_on = path.strip_prefix("/on/")?;
+    let after_on = path
+        .strip_prefix("/on/")
+        .or_else(|| path.strip_prefix("/on-id/"))?;
     let (_, rest) = after_on.split_once('/')?;
     (!rest.is_empty()).then(|| rest.to_string())
 }
 
 /// Resolve `:host` like CLI `<host>` against the last valid host file.
 async fn resolve(state: &DashboardState, host: &str) -> Result<Addressed, ForwardError> {
+    resolve_selector(state, host, false).await
+}
+
+async fn resolve_selector(
+    state: &DashboardState,
+    host: &str,
+    id_only: bool,
+) -> Result<Addressed, ForwardError> {
     let state = state.clone();
     let host = host.to_string();
     let resolved = tokio::task::spawn_blocking(move || {
@@ -540,7 +555,33 @@ async fn resolve(state: &DashboardState, host: &str) -> Result<Addressed, Forwar
             );
             return Err((code, message));
         };
-        match snapshot.registry.resolve(&host) {
+        let resolved = if id_only {
+            let registry = &snapshot.registry;
+            registry
+                .local()
+                .filter(|local| local.id == host)
+                .map(ResolvedHost::Local)
+                .or_else(|| {
+                    registry
+                        .hosts()
+                        .entries()
+                        .iter()
+                        .find(|entry| entry.machine_id == host)
+                        .map(ResolvedHost::Entry)
+                })
+                .ok_or_else(|| {
+                    (
+                        "unknown_host".to_string(),
+                        format!("no host has machine_id '{host}'"),
+                    )
+                })
+        } else {
+            snapshot
+                .registry
+                .resolve(&host)
+                .map_err(|error| (host_error_code(&error).to_string(), error.to_string()))
+        };
+        match resolved {
             Ok(ResolvedHost::Local(identity)) => Ok(Addressed::Local {
                 name: identity.name.clone(),
                 machine_id: identity.id.clone(),
@@ -550,7 +591,7 @@ async fn resolve(state: &DashboardState, host: &str) -> Result<Addressed, Forwar
                 machine_id: entry.machine_id.clone(),
                 ssh: entry.ssh.clone(),
             })),
-            Err(error) => Err((host_error_code(&error).to_string(), error.to_string())),
+            Err(error) => Err(error),
         }
     })
     .await;

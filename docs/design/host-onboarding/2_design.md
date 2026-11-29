@@ -113,7 +113,7 @@ The form opens from a `not registered` cell with the host and the workspace fixe
 1. `POST /api/on/<target>/workspaces` with `dry_run`, and shows what it will write.
 2. The same request without `dry_run`, on the operator's confirmation.
 3. `GET /api/on/<target>/workspaces/<id>/replica-readiness`, and shows the report.
-4. Shows `orbit run auto --pull <owner>/<workspace> --for 1h` and a Start control. Start sends `POST /api/on/<target>/workflows/auto?workspace=<id>` with `pull` and a one-hour `for_duration`, as the Tasks dock does, and links the run it returns. A refusal shows the owner's reason. Registration starts nothing, and Start is disabled with the reason for a session without the operator capability. A replica cell shows the same step under its readiness report.
+4. Shows `orbit run auto --pull <owner>/<workspace> --for 1h` and a Start control. Start sends `POST /api/on-id/<target-machine-id>/workflows/auto?workspace=<id>` with `pull` and a one-hour `for_duration`, as the Tasks dock does, and links the run it returns. The ID-only forward refuses a removed target rather than resolving its ID as another host's name. A refusal shows the owner's reason. Registration starts nothing, and Start is disabled with the reason for a session without the operator capability. A replica cell shows the same step under its readiness report.
 
 When the target is the serving host itself, the same requests go to the local router with no tunnel, as the forward already does.
 

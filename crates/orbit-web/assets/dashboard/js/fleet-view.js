@@ -141,7 +141,7 @@ const PULL_LIVE_STATES = new Set(['pending', 'running', 'retrying']);
 const PULL_POLL_MS = 15000;
 
 async function readPullRun(target, workspaceId, runId) {
-  const detail = await fetchJson(`/api/on/${encodeURIComponent(target.machine_id)}/runs/${encodeURIComponent(runId)}?workspace=${encodeURIComponent(workspaceId)}`);
+  const detail = await fetchJson(`/api/on-id/${encodeURIComponent(target.machine_id)}/runs/${encodeURIComponent(runId)}?workspace=${encodeURIComponent(workspaceId)}`);
   const run = detail?.run || detail;
   return typeof run?.state === 'string' && run.state ? run.state : null;
 }
@@ -198,7 +198,7 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     const attempt = (state.attempt || 0) + 1;
     Object.assign(state, { attempt, phase: 'starting', error: null, result: null, live: null, ended: null });
     state.show();
-    requestJson(`/api/on/${encodeURIComponent(target.machine_id)}/workflows/auto?workspace=${encodeURIComponent(workspaceId)}`, 'POST', { for_duration: PULL_WINDOW, pull: selector })
+    requestJson(`/api/on-id/${encodeURIComponent(target.machine_id)}/workflows/auto?workspace=${encodeURIComponent(workspaceId)}`, 'POST', { for_duration: PULL_WINDOW, pull: selector })
       .then(result => { if (state.attempt === attempt) Object.assign(state, { phase: 'started', result }); })
       .catch(error => {
         if (state.attempt !== attempt) return;
