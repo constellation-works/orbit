@@ -690,6 +690,26 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("src/ledger.rs:1: R1", result.stderr)
 
+    def test_unrelated_nested_repository_without_commits_is_skipped(self):
+        root, base = make_repo(self)
+        run_git(root, "init", "-q", "nested")
+        write(root, {"nested/stray.rs": DEBT})
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+
+    def test_untracked_move_beside_nested_repository_keeps_debt_and_catches_edits(self):
+        root, base = make_repo(self)
+        run_git(root, "init", "-q", "nested")
+        (root / "src/debt.rs").rename(root / "src/ledger.rs")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+        write(root, {"src/ledger.rs": DEBT.replace("fn beta", "fn delta")})
+        edited = gate(root, base)
+        self.assertEqual(edited.returncode, 1, edited.stdout + edited.stderr)
+        self.assertIn("src/ledger.rs:4: R12", edited.stderr)
+
     def test_ignored_file_is_excluded(self):
         root, base = make_repo(self)
         write(root, {".gitignore": ".orbit/\nsrc/ignored.rs\n", "src/ignored.rs": DEBT})
