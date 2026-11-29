@@ -93,15 +93,20 @@ being consulted, and stops 300 s after the last consult.
   envelope remains readable by older binaries, whose resource-only lookups
   start fresh; matching legacy history is carried forward on upgrade.
 
-**Per-task resource accounting.** On Linux, each detached worker runs in its
-own systemd user scope, `orbit-worker-<run_id>-<nonce>.scope`
-(`app/run/pipeline/worker/scope.rs`). `machine.worker_containment`
-defaults to `warn`. Orbit reads the scope's `memory.events` and `pids.events`
-to tell a limit breach from other failures. A worker locates its own scope
+**Per-task resource accounting.** On Linux, a detached worker gets its own
+transient systemd user scope, `orbit-worker-<run_id>-<nonce>.scope`
+(`app/run/pipeline/worker/scope.rs`), when containment is enabled and the
+user manager can create the scope. `machine.worker_containment` defaults to
+`warn`: `off` launches without a scope, and `warn` falls back to an unscoped
+worker with a warning if the manager or scope is unavailable. `strict` (or
+`--strict-worker-containment`) refuses to launch without the scope. Orbit reads
+the scope's `memory.events` and `pids.events` to tell a limit breach from other
+failures. A Linux worker locates its own scope
 (`WorkerScopeCgroup::of_current_process`) and records its CPU and memory per
-minute (§2). Admission reads none of it yet. macOS has no scopes, so its
-workers run uncontained and record the same minutes from the process tree
-(§2).
+minute (§2); without a scope, it starts no sampler and contributes no per-task
+scope samples. Admission reads none of those samples yet. macOS has no worker
+scopes and samples CPU and memory from the worker's process tree instead (§2);
+strict containment refuses its launches because no systemd scope is available.
 
 **No-diff work skips workspace validation.** Owner-run pipelines skip
 validation for a `no-diff-expected` task with a clean tree:
