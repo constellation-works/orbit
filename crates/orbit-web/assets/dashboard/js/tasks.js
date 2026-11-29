@@ -782,8 +782,10 @@ export function renderTasks(tasks, context) {
         const tagBadges = small ? [] : [
           ...buildOsBadges(t),
           ...buildPolicyTagBadges(t),
-          ...prefixes.map((label) => el("span", { class: "badge", text: label, title: `[${label}]` })),
         ];
+        // The title-prefix chips follow the state badges, so the row reads the
+        // state before the provenance it qualifies.
+        const prefixBadges = small ? [] : prefixes.map((label) => el("span", { class: "badge", text: label, title: `[${label}]` }));
         const tags = [
           aggregate && t.workspace_name
             ? buildWorkspaceBadge(t)
@@ -795,6 +797,7 @@ export function renderTasks(tasks, context) {
           ...taskReadiness.buildPilotWarningBadge(t),
           ...taskReadiness.buildActiveTriageBadges(t),
           ...taskReadiness.buildDeliveryAttentionBadge(t),
+          ...prefixBadges,
         ].filter(Boolean);
         // The title is the row's disclosure: the row holds the copy-id button,
         // the crew select and the quick action, so it cannot be a button itself.
