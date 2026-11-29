@@ -124,7 +124,9 @@ pub(super) fn apply(
 /// Apply `candidate` and decide whether it needs the implementer. `claimed`
 /// is a candidate a claim's leaf committed, resumed by a claimed leaf or by
 /// the owner's own run
-/// [ORB-14603].
+/// [ORB-14603]. `completion_ready` is a claimed candidate whose stop came at
+/// completion and whose pull request is open at its head
+/// ([`super::lookup`]'s `completion_ready`): a clean apply of it is carried.
 pub(super) fn resume(
     process_env: &orbit_common::Env,
     task_id: &str,
@@ -132,6 +134,7 @@ pub(super) fn resume(
     workspace_path: &Path,
     base_sha: &str,
     claimed: bool,
+    completion_ready: bool,
 ) -> Result<Outcome, OrbitError> {
     // [ORB-15314] A review stopped mid-way kept its reviewer's repair as a
     // commit on the head; resume that, or the head alone when it is gone.
@@ -261,25 +264,34 @@ pub(super) fn resume(
             ),
         })));
     }
-    // A claimed implementer always runs; the run's own validation judges
-    // what it leaves.
+    // A claimed implementer runs, and the run's own validation judges what
+    // it leaves, unless only the open pull request's completion stopped: the
+    // delivered candidate then resumes at completion.
     if claimed {
-        return Ok(Outcome::Repair(json!({
-            "trigger": "continuation",
-            "failed_step_id": candidate.failed_step_id,
-            "output": format!(
-                "{} committed this candidate and stopped at step '{}' without delivering it. It \
-                 is applied onto the current base: check it against the task, finish what is \
-                 missing, and keep what is already done.",
-                candidate.source(),
-                candidate.failed_step_id
-            ),
-        })));
+        if completion_ready {
+            return Ok(Outcome::Carried);
+        }
+        return Ok(continuation(candidate));
     }
     // A completed owner-local candidate is carried without judging it here.
     // The ordinary delivery gate runs on its committed, synchronized head;
     // that gate owns candidate repair, environment failures and red-base holds.
     Ok(Outcome::Carried)
+}
+
+/// The claimed implementer's repair for a committed candidate it continues.
+pub(super) fn continuation(candidate: &Candidate) -> Outcome {
+    Outcome::Repair(json!({
+        "trigger": "continuation",
+        "failed_step_id": candidate.failed_step_id,
+        "output": format!(
+            "{} committed this candidate and stopped at step '{}' without delivering it. It \
+             is applied onto the current base: check it against the task, finish what is \
+             missing, and keep what is already done.",
+            candidate.source(),
+            candidate.failed_step_id
+        ),
+    }))
 }
 
 /// [ORB-15314] `repair` with the stopped review's record for the

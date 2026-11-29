@@ -43,6 +43,8 @@ mod preflight;
 mod publication;
 #[path = "source_repair/published_owner.rs"]
 mod published_owner;
+#[path = "source_repair/published_pull_hold.rs"]
+mod published_pull_hold;
 #[path = "source_repair/published_settlement.rs"]
 mod published_settlement;
 #[path = "source_repair/reconciliation.rs"]
@@ -139,6 +141,7 @@ use published_owner::{
     stopped_successor_is_explicitly_bound_when_repairing_older_publication,
     unrecorded_publication_move_is_refused,
 };
+use published_pull_hold::a_preserved_publication_is_held_from_claims_for_the_owner_run;
 use replay::lost_spawn_reply_reconciles_the_reserved_run_after_older_retries;
 use unresumable_requeue::{
     candidate_resume_identity_refusals_name_their_predicate,
@@ -963,6 +966,7 @@ crate::scenario_table!(
     failed_requeued_publisher_is_inspected_and_submitted_without_a_successor,
     failed_requeued_direct_publisher_retains_authority_and_drift_refusals,
     published_completion_requeue_adopts_without_reimplementation,
+    a_preserved_publication_is_held_from_claims_for_the_owner_run,
 );
 
 crate::scenario_table!(

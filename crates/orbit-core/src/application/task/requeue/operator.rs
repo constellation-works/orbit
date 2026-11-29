@@ -9,7 +9,10 @@ use orbit_types::task::{
 };
 use serde_json::{Value, json};
 
-use super::{CandidateRequeue, OPERATOR_REQUEUED_EVENT};
+use super::{
+    CandidateRequeue, DISCARDED_SUFFIX, OPERATOR_REQUEUE_LABEL, OPERATOR_REQUEUED_EVENT,
+    RESIDENT_REQUEUE_LABEL,
+};
 use crate::OrbitRuntime;
 use crate::application::task::TaskRecordUpdateParams as StoreTaskUpdateParams;
 use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
@@ -157,7 +160,7 @@ impl OrbitRuntime {
         discard: bool,
         actor: Option<&str>,
     ) -> Result<Value, OrbitError> {
-        self.requeue_blocked_task_by(id, reason, discard, actor, "operator requeue", false)
+        self.requeue_blocked_task_by(id, reason, discard, actor, OPERATOR_REQUEUE_LABEL, false)
     }
 
     /// Discard a stopped task's candidate and return it to the backlog, recording
@@ -168,7 +171,7 @@ impl OrbitRuntime {
         reason: &str,
         actor: &str,
     ) -> Result<Value, OrbitError> {
-        self.requeue_blocked_task_by(id, reason, true, Some(actor), "operator requeue", true)
+        self.requeue_blocked_task_by(id, reason, true, Some(actor), OPERATOR_REQUEUE_LABEL, true)
     }
 
     /// A resident cycle's requeue. `agent_actor` is the trusted agent identity
@@ -187,7 +190,7 @@ impl OrbitRuntime {
             reason,
             discard,
             Some(agent_actor),
-            "resident requeue",
+            RESIDENT_REQUEUE_LABEL,
             false,
         )
     }
@@ -282,7 +285,7 @@ impl OrbitRuntime {
                 by: actor.clone(),
                 message: format!(
                     "{comment_label}{}: {reason}",
-                    if discard { " (candidate discarded)" } else { "" }
+                    if discard { DISCARDED_SUFFIX } else { "" }
                 ),
                 operation_id: None,
             };
