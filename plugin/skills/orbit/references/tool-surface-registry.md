@@ -303,7 +303,16 @@ require operator capability; agent sessions are refused. `show`, `list` and
   too old or was a re-check; `full` forces a full assessment.
 - `orbit.task.recover` action `resume_delivery` (`orbit.task.resume_delivery`)
   continues a stopped delivery through an authenticated cycle with the
-  `recover` right. It has two routes, chosen by the task's state:
+  `recover` right. The supplied `run_id` selects the route, not the task's
+  state. Under the task lock, Orbit first looks for a quota hold recorded for
+  that exact run. If one exists, only the quota route is tried, and its
+  refusals are final: a hold that belongs to another task, a run whose
+  checkpoints no longer match the hold, GitHub core quota that cannot be
+  verified for the held account, or a hold that fails authentication. Source
+  repair is not tried then. Without a hold for that run, source-repair
+  admission runs. Review status does not pick a route. It qualifies a task for both, so
+  a task in `review` can take either one depending on the run supplied. The
+  two routes:
   - Source repair starts a recovery leaf for a blocked task's preserved
     delivery, or for a task in `review` whose stopped published pull request
     conflicts with its base on the recorded head. The leaf continues the
@@ -322,7 +331,9 @@ require operator capability; agent sessions are refused. `show`, `list` and
     It refuses a security task, an open decision (including a `block_triage`
     request), a run whose checkpoints changed, and a run that already has a
     resumed run.
-  - The once-per-cycle limit covers both routes.
+  - The once-per-cycle limit covers both routes. The attempt is ledgered
+    before admission, so a refused call also uses the cycle's one attempt;
+    confirm the run before calling.
 - `orbit.task.recover` action `retry_handoff` (`orbit.task.retry_handoff`)
   retries a stopped or uncertain authorized handoff on its explicit owner
   workspace (operator only; managed runs refused). It compares the exact
