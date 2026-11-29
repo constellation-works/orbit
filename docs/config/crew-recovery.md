@@ -50,10 +50,11 @@ Readiness and host purpose-draw holds also read trusted `provider.invocation.obs
 
 `workflow.purpose_crews.final_recovery` is the final-recovery [purpose pool](crews.md#purpose-crew-pools): the weighted pool the `final_recovery` activity draws one crew from, once per run, when a task fails after step-failure recovery is exhausted; that crew evaluates the failure and attempts a final typed decision and fix.
 
-The activity filters disabled crews and applies the run's crew allowlist, but it does not
-prefilter by provider threshold. With usage pressure enabled, a non-exhausted crew at 95% with
-a 90% threshold remains eligible; an exhausted crew can lose its tickets only when another
-drawable candidate has quota ([usage-pressure draws](crews.md#usage-pressure-draws)).
+The activity filters disabled crews and applies the run's crew allowlist. It then skips crews at
+one of this host's provider limits, and crews under a provider failure hold, while another member
+is left, as the other purpose draws do. When every member is limited or held, it draws from all of
+them and the draw's source names the limit or hold. With usage pressure enabled, the members it
+keeps weigh by [usage pressure](crews.md#usage-pressure-draws).
 
 ```toml
 [workflow.purpose_crews]
