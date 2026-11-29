@@ -86,6 +86,26 @@ fn the_tail_keeps_the_recipe_footer_when_it_is_the_only_diagnostic() {
 }
 
 #[test]
+fn the_tail_keeps_a_colonless_guard_header_ahead_of_the_recipe_footer() {
+    let output = "FAIL manifest verification rejected the digest\n\
+         manifest application\nexpected hash 9\nobserved hash 8\n\
+         remediation regenerate manifest\n\
+         make: *** [colonless_guard.mk:2: all] Error 7\n";
+    assert_eq!(
+        tail(output),
+        [
+            "FAIL manifest verification rejected the digest",
+            "manifest application",
+            "expected hash 9",
+            "observed hash 8",
+            "remediation regenerate manifest",
+        ]
+        .map(String::from)
+        .to_vec()
+    );
+}
+
+#[test]
 fn the_tail_skips_make_waiting_for_unfinished_jobs_notice() {
     let output = "guard: first diagnostic\ndetail 1\ndetail 2\ndetail 3\ndetail 4\n\
          make: *** [Makefile:9: ci-guards] Error 7\n\

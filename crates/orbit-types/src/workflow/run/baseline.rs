@@ -438,7 +438,10 @@ fn is_make_directory_banner(line: &str) -> bool {
 /// the trailing bookkeeping of [`TAIL_BOOKKEEPING_PREFIXES`], color codes
 /// dropped and each line bounded. Make's recipe-exit footer stays when no
 /// other kept line is a diagnostic, so a silent failed recipe still names its
-/// target and exit status. Output made only of bookkeeping keeps its
+/// target and exit status. It never takes a slot from kept lines that already
+/// fill the bound, unless they are only directory banners: a colonless guard
+/// header is not a diagnostic by [`is_tail_diagnostic`] but outranks the
+/// footer. Output made only of bookkeeping keeps its
 /// unfiltered tail.
 fn output_tail(output: &str) -> Vec<String> {
     let all = output
@@ -451,7 +454,10 @@ fn output_tail(output: &str) -> Vec<String> {
         .filter(|line| !is_tail_bookkeeping(line))
         .cloned()
         .collect::<Vec<_>>();
-    if !findings.is_empty() && !findings.iter().any(|line| is_tail_diagnostic(line)) {
+    let footer_fits = findings.len() < BASELINE_RED_TAIL_LINES
+        || findings.iter().all(|line| is_make_directory_banner(line));
+    if !findings.is_empty() && footer_fits && !findings.iter().any(|line| is_tail_diagnostic(line))
+    {
         findings = all
             .iter()
             .filter(|line| {
