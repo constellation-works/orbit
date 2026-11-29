@@ -85,8 +85,25 @@ fn list_bound(expr: &IdedExpr, context: &Context<'_, '_>, locals: &[(String, u64
                 }
             }
         }
-        // Arbitrary operations (such as indexing a list of lists) can
-        // produce a longer list than any direct operand's list length.
+        // Either branch can be taken, so the larger one bounds the result.
+        Expr::Call(call) if call.func_name == "_?_:_" && call.target.is_none() => {
+            match call.args.as_slice() {
+                [_, then, otherwise] => {
+                    list_bound(then, context, locals).max(list_bound(otherwise, context, locals))
+                }
+                _ => MAX_EVALUATION_COST + 1,
+            }
+        }
+        // An index selects one element, so the largest element bounds it. A
+        // list whose elements are not visible stays over budget.
+        Expr::Call(call) if call.func_name == "_[_]" && call.target.is_none() => {
+            match call.args.as_slice() {
+                [list, _] => list_element_bound(list, context, locals),
+                _ => MAX_EVALUATION_COST + 1,
+            }
+        }
+        // Other operations can produce a longer list than any direct
+        // operand's list length.
         _ => MAX_EVALUATION_COST + 1,
     }
 }
@@ -108,6 +125,13 @@ fn list_element_bound(expr: &IdedExpr, context: &Context<'_, '_>, locals: &[(Str
             .map(|arg| list_element_bound(arg, context, locals))
             .max()
             .unwrap_or(0),
+        Expr::Call(call) if call.func_name == "_?_:_" && call.target.is_none() => {
+            match call.args.as_slice() {
+                [_, then, otherwise] => list_element_bound(then, context, locals)
+                    .max(list_element_bound(otherwise, context, locals)),
+                _ => MAX_EVALUATION_COST + 1,
+            }
+        }
         _ => MAX_EVALUATION_COST + 1,
     }
 }
