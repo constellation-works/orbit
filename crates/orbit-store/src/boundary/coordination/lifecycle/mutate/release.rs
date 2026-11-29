@@ -24,6 +24,8 @@ enum ReleaseBlock {
     Class,
     /// The task's release budget is spent; the comment says how.
     BudgetExhausted(String),
+    /// The requested OS conflicts with the assigned crew.
+    PlacementConflict(String),
 }
 
 impl TaskCommitBoundary {
@@ -49,9 +51,18 @@ impl TaskCommitBoundary {
         let os_requeue = failure
             .as_ref()
             .and_then(|failure| OsRequeue::of(failure, &decision.bundle.envelope.tags));
-        let block = match os_requeue {
-            Some(_) => None,
-            None => self.release_block(&decision.claim, failure.as_ref(), released_at)?,
+        let placement_conflict = os_requeue.as_ref().and_then(|requeue| {
+            TaskOsRequirement::for_crew(
+                &requeue.tags,
+                decision.bundle.envelope.crew.as_deref(),
+                &auth.executor_host_os,
+            )
+            .err()
+        });
+        let block = match (&os_requeue, placement_conflict) {
+            (_, Some(reason)) => Some(ReleaseBlock::PlacementConflict(reason)),
+            (Some(_), None) => None,
+            (None, None) => self.release_block(&decision.claim, failure.as_ref(), released_at)?,
         };
         let failed_note =
             self.settle_release(auth, value, failure.as_ref(), &block, released_at, decision)?;
@@ -232,8 +243,14 @@ fn hold_blocked_release(
         params,
         ..
     } = decision;
-    let (exhausted, comment) = match block {
-        ReleaseBlock::BudgetExhausted(comment) => (true, Some(comment)),
+    let (exhausted, comment, placement_note) = match block {
+        ReleaseBlock::BudgetExhausted(comment) => (true, Some(comment), None),
+        ReleaseBlock::PlacementConflict(conflict) => {
+            let note = format!(
+                "Placement conflict: {conflict}. Change the task's crew or required OS before retrying; the candidate is kept."
+            );
+            (false, Some(note.clone()), Some(note))
+        }
         // Older followers may still describe this release as returning to
         // backlog. The owner's hold is authoritative.
         ReleaseBlock::Class if operator_decision => (
@@ -241,8 +258,9 @@ fn hold_blocked_release(
             Some(format!(
                 "Task held for an operator decision before another attempt: {reason}"
             )),
+            None,
         ),
-        ReleaseBlock::Class => (false, value.comment.clone()),
+        ReleaseBlock::Class => (false, value.comment.clone(), None),
     };
     *evidence = ClaimEvidence {
         comment,
@@ -250,10 +268,11 @@ fn hold_blocked_release(
     };
     state.claim.phase = ExecutionClaimPhase::Failed;
     params.status = Some(TaskStatus::Blocked);
-    params.status_note = Some(if exhausted {
+    params.status_note = Some(if let Some(note) = placement_note {
+        note
+    } else if exhausted {
         format!(
-            "release budget exhausted ({RELEASE_BUDGET} in \
-             {RELEASE_BUDGET_WINDOW_HOURS}h): {reason}"
+            "release budget exhausted ({RELEASE_BUDGET} in {RELEASE_BUDGET_WINDOW_HOURS}h): {reason}"
         )
     } else {
         failed_note
