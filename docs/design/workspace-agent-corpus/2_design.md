@@ -183,7 +183,7 @@ and reviewed first. Validate generated indexes before ordinary PR delivery.
 
 The materializer finds a record's destination by directory and slug
 ([ORB-30379]). A record written for `decisions/orbit-requests.md` lands in
-`decisions/0001-orbit-requests.md` when that file has the slug. Records written
+`decisions/0002-orbit-requests.md` when that file has the slug. Records written
 before a rename therefore still land, and their identity markers do not change,
 so replaying an append leaves the file unchanged. The workspace-local
 pilot-block-patterns pass names the next free `NNNN-` number for a new mechanism
@@ -213,7 +213,7 @@ a pilot-block-patterns task. The pilot does not read untracked workspace
 configuration to rediscover the mapping, and it does not warn that the
 mapping is unestablished. With a mapping, a pilot-block-patterns pass is not
 a no-diff deliverable and the pilot does not add `no-diff-expected`. Without
-a mapping, a clean pass may still be tagged `no-diff-expected`. The pilot
+a mapping, a clean pass may still be tagged `no-diff-expected`. The pilot's
 write only appends tags, and a task that already carries `no-diff-expected`
 stays out of later automatic pilots, so a tag written before the mapping
 was set remains until an operator removes it.
@@ -314,11 +314,11 @@ it was removed with decision assistance in [ORB-22808].
 Task tags, comments and result messages cannot write trusted corpus
 text or select an arbitrary revision for injection.
 
-## 7. Open questions
+## 7. Open question: which additional structured append producers are needed?
 
 Numbered names and newest-first issues are implemented in [ORB-30379].
 [ORB-30380] numbered Orbit's own corpus. Additional structured append
-producers require separately scoped work.
+producers remain an open item and require separately scoped work.
 
 ### Verification of numbered names
 
@@ -366,6 +366,6 @@ and the link check.
 - [ORB-25391] — moves new corpus issue documents to specifically scoped follow-up tasks.
 - [ORB-25426] — derives follow-up paths from the mapped corpus directory.
 - [ORB-30379] — numbered names, generator checks, lookup by slug and newest-first issue injection.
-- [ORB-30380] — renames Orbit's own corpus with `first_seen`. Not built.
+- [ORB-30380] — numbered Orbit's own corpus with `first_seen`.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
