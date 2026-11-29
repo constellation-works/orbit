@@ -1,6 +1,7 @@
 //! The audit-store dispatch core: builds the audit row for one tool call,
 //! persists it, and hands the outcome to success finalization.
 
+use std::cell::Cell;
 use std::ffi::OsStr;
 use std::time::Instant;
 
@@ -30,6 +31,14 @@ use crate::adapter::command::dispatch::callback::{
 /// stores. Past it the row keeps only the top-level key names that fit (see
 /// [`refused_key_names_json`]).
 const REFUSED_ARGUMENTS_MAX_BYTES: usize = 4096;
+
+/// Longest mode selector a denial row keeps. Longer text is free text or a
+/// secret and is dropped rather than stored.
+const DENIAL_MODE_MAX_BYTES: usize = 64;
+
+thread_local! {
+    static DENIAL_LIVENESS: Cell<Option<bool>> = const { Cell::new(None) };
+}
 
 /// Outcome of [`crate::OrbitRuntime::execute_tool_command_dispatch`]: the tool's JSON
 /// return value plus a flag indicating whether the runtime persisted an audit
@@ -98,6 +107,32 @@ pub(super) struct AuditedToolCall<'a> {
     pub(super) input: Value,
     pub(super) execution_kind: ToolExecutionKind,
     pub(super) plugin: Option<PluginProvenance>,
+}
+
+/// Record whether the resident-cycle liveness check passed for the denial
+/// the enclosing audited dispatch is about to write. A later stamp replaces
+/// an earlier one: the registered-tool path knows the host's run id, which
+/// is the check admission actually runs.
+pub(crate) fn stamp_registered_tool_denial_liveness(live: bool) {
+    DENIAL_LIVENESS.with(|slot| slot.set(Some(live)));
+}
+
+/// Same as [`stamp_registered_tool_denial_liveness`], but only when the
+/// registered-tool path did not already record its answer.
+pub(crate) fn stamp_registered_tool_denial_liveness_if_absent(live: bool) {
+    DENIAL_LIVENESS.with(|slot| {
+        if slot.get().is_none() {
+            slot.set(Some(live));
+        }
+    });
+}
+
+fn clear_registered_tool_denial_liveness() {
+    DENIAL_LIVENESS.with(|slot| slot.set(None));
+}
+
+fn take_registered_tool_denial_liveness() -> Option<bool> {
+    DENIAL_LIVENESS.with(Cell::take)
 }
 
 pub(super) fn execute_tool_dispatch_with_audit_store<F, S>(
@@ -169,7 +204,10 @@ where
     // `dispatch` consumes the input, and only a refusal records it, so the
     // copy is kept for the refusal row alone.
     let refused_input = input.clone();
+    // A stamp from a panicked earlier call must not land on this row.
+    clear_registered_tool_denial_liveness();
     let result = dispatch(input);
+    let resident_cycle_liveness = take_registered_tool_denial_liveness();
     let application = crate::runtime::host::application_consent::take_application_audit();
     crate::runtime::host::application_consent::finish_application_dispatch();
     let plugin_secrets = take_delivered_plugin_secret_names();
@@ -231,6 +269,14 @@ where
             | OrbitError::InvalidInputDiagnostic { .. }
             | OrbitError::UnknownWorkspaceSelector(_),
         ) => Some(refused_arguments_json(refused_input)),
+        // A denial records the family action and mode the caller sent, and
+        // whether the resident cycle was live. Every other argument stays
+        // out: a secret or free-text field must not reach the row.
+        _ if status == AuditEventStatus::Denied => Some(denied_registered_tool_arguments(
+            name,
+            &refused_input,
+            resident_cycle_liveness.unwrap_or(false),
+        )),
         _ => None,
     };
 
@@ -362,6 +408,58 @@ where
     // (ORB-16383). Finding M1 (SECURITY-REVIEW-2026-07-15) still holds for
     // the silent case: a missing audit row is reported on the success value.
     finalize_successful_dispatch(name, execution_kind, value, audit_write)
+}
+
+/// The `arguments_json` of a denied registered-tool call: the family action
+/// the operation is, the mode the caller sent when it is a short selector,
+/// and whether the resident-cycle liveness check passed. No other field of
+/// `input` is copied.
+fn denied_registered_tool_arguments(
+    name: &str,
+    input: &Value,
+    resident_cycle_liveness: bool,
+) -> String {
+    let (action, mode) = requested_family_action_and_mode(name, input);
+    serde_json::json!({
+        "action": action,
+        "mode": mode,
+        "resident_cycle_liveness": resident_cycle_liveness,
+    })
+    .to_string()
+}
+
+/// Family action from the registry, and the caller's mode when this
+/// operation carries one. A family operation's own `action` travels as
+/// `mode` on the call and is put back into `action` before the audit sees
+/// the input. A mode that is not a short selector is omitted so free text
+/// cannot be stored by stuffing it into that field.
+fn requested_family_action_and_mode(
+    name: &str,
+    input: &Value,
+) -> (Option<&'static str>, Option<String>) {
+    let Some((_, action)) = orbit_types::tool::tool_family_of_operation(name) else {
+        return (None, None);
+    };
+    let mode_value = if action.takes_mode {
+        input.get(orbit_types::tool::TOOL_ACTION_FIELD)
+    } else {
+        input.get(orbit_types::tool::TOOL_MODE_FIELD)
+    };
+    (Some(action.action), bounded_mode_selector(mode_value))
+}
+
+fn bounded_mode_selector(value: Option<&Value>) -> Option<String> {
+    let text = value?.as_str()?.trim();
+    if text.is_empty() || text.len() > DENIAL_MODE_MAX_BYTES {
+        return None;
+    }
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+    {
+        return None;
+    }
+    Some(text.to_string())
 }
 
 /// The `arguments_json` of an invalid-input refusal: the refused call's
