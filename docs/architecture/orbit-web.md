@@ -39,7 +39,7 @@ Design intent: [docs/design/user-interface/](../../docs/design/user-interface/) 
 - `host_tunnels`: Per-host SSH tunnels backing `/api/on/<host>/...` dashboard forwarding; imports `connect`, `ssh_tunnel`, and `orbit-common` (never `api` or `serve`).
 - `lease`: Lease listener and operator-owned Unix-socket intake transport; imports `api::leases`, `state`, `orbit-auth`, `orbit-common`, `orbit-core`, and `orbit-types` (never `serve`).
 - `log_format`: Web log scanning and HTML rendering for `/api/log` and `/api/diagnostics`; imports `parse`, `orbit-cmd`, `orbit-common`, and `orbit-core` (never `api` or `serve`).
-- `parse`: Dashboard query duration and timestamp parsers; imports `orbit-common` only (never `api` or `serve`).
+- `parse`: Dashboard query duration and timestamp parsers; imports `chrono` and `orbit-common` only (never `api` or `serve`).
 - `permalink`: Dashboard task and run permalinks, resolved through the host registry; imports `assets`, `state`, `orbit-registry`, and `orbit-types` (never `api` or `serve`).
 - `plugin_page`: Plugin page documents written under their frame policy (the embedded page kit included), and the in-flight sharing and per-page bound of page tool calls; imports `axum`, `orbit-common`, `orbit-core`, `orbit-types`, `serde_json` and `sha2` only (never `api` or `serve`).
 - `projections`: The audit event JSON the API serves and the cached task riskiness model lent to the task app; imports `runtime_memo`, `state`, `orbit-core`, and `orbit-types` (never `api` or `serve`).
