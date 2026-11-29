@@ -744,12 +744,35 @@ published head; the final candidate and validation are then pinned. The handoff 
 non-approve verdict fails the leaf with the PR open and unmerged; an evidence-only gap after
 publication is not held.
 
-`app::review::accept_task_handoff`, `approve_task_handoff`, `revoke_task_handoff`,
-`accepted_task_handoff` and `landing_start_requests` are internal owner-domain seams, not registered
-distributed tools. Trusted observations must come from provider/Git state and owner validation
+Production acceptance of a claimed leaf is reached from
+`crates/orbit-core/src/unit/distributed/serve/settlement.rs` through
+`app::review::accept_task_handoff_outcome`, re-exported from
+`crates/orbit-core/src/app/review/mod.rs` and implemented in
+`crates/orbit-core/src/app/review/handoff/accept.rs`. That path validates the trusted observation,
+records the acceptance through the task store, then dispatches recorded landing authority through
+`ReviewLandingDispatch`. Trusted observations must come from provider/Git state and owner validation
 policy. No-diff observations additionally require the existing already-landed Git checks; their
 report shape, scope projection, criteria and log requirements are shared with the local verifier.
-The durable pending outbox survives restart without an active drain or sweep.
+
+Owner approval and revocation enter through the dashboard actions in
+`crates/orbit-core/src/app/review/dashboard.rs`, which call
+`approve_handoff_as_operator` and `revoke_handoff_as_operator` in
+`crates/orbit-core/src/app/review/handoff/console.rs`. Those console operations perform the private
+`approve_task_handoff` and `revoke_task_handoff` mutations in `handoff/accept.rs`. The durable
+landing-start outbox is read in production by
+`crates/orbit-core/src/unit/landing/dispatch.rs::dispatch_landing_requests` from
+`rt.stores().tasks().landing_start_requests()`; its task-store query is implemented in
+`crates/orbit-store/src/boundary/coordination/handoff/queries.rs`. The owner console also reads that
+task-store outbox when building its handoff projection. It survives restart without an active drain
+or sweep.
+
+Under `test-support`, `review/mod.rs` publicly re-exports `app::review::accept_task_handoff` and
+`landing_start_requests` as test helpers: the former wraps the production outcome function, and the
+latter exposes the task-store outbox for tests. Test-support builds also publicly re-export the
+owner-console approval and revocation methods for tests. Production dashboard actions reach those
+same implementations through the private review module tree; revocation also has an internal
+`pub(crate)` re-export in non-test-support builds. These are owner-domain APIs, not registered
+distributed tools.
 Generic tool/friction omitted-context fencing and transport propagation are enforced on the owner
 (a claim-scoped write that omits its claim context is refused), and the one source switch,
 `DISTRIBUTED_MUTATION_ENTRY_POINTS_ENABLED`, is now `true`.
