@@ -12,10 +12,9 @@ use orbit_common::OrbitError;
 use orbit_config::{OTHER_TYPE, canonical_crew_pool, type_complexity_crews_key};
 use orbit_types::task::{CrewSource, Task, TaskComplexity};
 
+use super::types::PoolHost;
 use crate::OrbitRuntime;
 use crate::application::contracts::CrewCandidate;
-
-use super::types::PoolHost;
 
 /// The type pool a task routes to: its classified type and its tier.
 #[derive(Debug, Clone, PartialEq, Eq)]

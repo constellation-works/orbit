@@ -12,14 +12,13 @@ use orbit_config::canonical_crew_pool;
 use orbit_types::task::{Task, TaskComplexity};
 use orbit_types::workflow::{CREW_PURPOSE_TAG_PREFIX, CrewPurpose};
 
+use super::types::PoolHost;
 use crate::OrbitRuntime;
 use crate::application::contracts::{
     CI_FAILURE_TAG, CODE_SCANNING_TAG, CrewCandidate, DEPENDABOT_TAG,
     RECONCILIATION_FOLLOW_UP_TAG_PREFIX,
 };
 use crate::application::task::BASELINE_RED_REPAIR_TAG;
-
-use super::types::PoolHost;
 
 impl OrbitRuntime {
     /// The enabled members of `purpose`'s `workflow.purpose_crews` pool, with
