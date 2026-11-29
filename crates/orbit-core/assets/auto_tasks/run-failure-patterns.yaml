@@ -91,10 +91,13 @@ template:
     still blocks the task and its pull request stays open), `evidence_hold`, `operator_cancel`,
     `upgrade_paused` (an Orbit upgrade paused the leaf; its `accounting.reason` is
     `upgrade_quiesce`), `delivery_hold` (a typed delivery hold such as `delivery_stale_branch`
-    kept a retained branch untouched for inspection), and `provider_limit_hold` (a `release`
+    kept a retained branch untouched for inspection), `provider_limit_hold` (a `release`
     with `failure_class: provider`, `evidence: provider_unavailable` and recorded
     `run_evidence.root_cause.code: provider_limit`; its `accounting.reason` is `provider_limit`
-    and `accounting.counts_as_failure` is false) are designed outcomes: count them per outcome
+    and `accounting.counts_as_failure` is false), and `policy_decision_hold` (a failed
+    `candidate` whose recorded `run_evidence.root_cause` is a `task_blocked_by_agent` blocker of
+    kind `unresolved_policy_decision` with nonempty evidence; its `accounting.reason` is
+    `unresolved_policy_decision` and `accounting.counts_as_failure` is false) are designed outcomes: count them per outcome
     in the job's `held_7d` counter, not as failures. Keep the typed
     `accounting.counts_as_failure` boolean as the failure test for all settlements; do not infer
     failure from the outcome or reason. A `failure` whose `accounting.reason` is
