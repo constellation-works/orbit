@@ -202,7 +202,8 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
       option.addEventListener('click', () => openSearchHit(task));
       return option;
     }));
-    const more = Math.max(0, payload.total - matches.length);
+    // `total` counts task matches only; decision hits are listed beside them.
+    const more = Math.max(0, payload.total - payload.items.length);
     status.textContent = more ? `${more} more` : matches.length ? '' : 'No matches';
     status.dataset.kind = '';
     showUnavailable((payload.unavailable || []).map(source => source.workspace_name));
