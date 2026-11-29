@@ -127,7 +127,7 @@ const POLICY_TAG_TITLES = new Map([
 function buildPolicyTagBadges(task) {
   const tags = Array.isArray(task.tags) ? task.tags : [];
   return tags
-    .filter((tag) => POLICY_TAG_TITLES.has(tag))
+    .filter((tag) => POLICY_TAG_TITLES.has(tag) && !(task.status === "backlog" && tag === "no-auto-approve"))
     .map((tag) => el("span", { class: "badge mono", text: tag, title: POLICY_TAG_TITLES.get(tag) }));
 }
 
