@@ -160,7 +160,7 @@ export function fleetMembership(hosts) {
       }
       const cell = el('td', {}, [el('span', { text: 'not registered' })]);
       if (!conflict && owner && source.base_branch && source.ship_mode) {
-        const command = `orbit workspace init --role replica --owner ${shellArg(owner.machine_id)} --base-branch ${shellArg(source.base_branch)} --ship-mode ${shellArg(source.ship_mode)}`;
+        const command = `orbit workspace init --role replica --name ${shellArg(source.name)} --owner ${shellArg(owner.machine_id)} --base-branch ${shellArg(source.base_branch)} --ship-mode ${shellArg(source.ship_mode)}`;
         cell.append(el('p', { text: 'Run in the checkout on this host:' }), el('code', { text: command }));
       } else if (!conflict) {
         cell.append(el('p', { text: 'Owner details unavailable.' }));

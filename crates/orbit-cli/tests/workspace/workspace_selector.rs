@@ -1445,6 +1445,59 @@ fn run_orbit_json(cwd: &Path, home: &Path, args: &[&str]) -> Value {
     serde_json::from_slice(&assert.get_output().stdout).expect("orbit json output")
 }
 
+fn replica_workspace_init_uses_owner_name_when_checkout_differs() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let host_repo = temp.path().join("host");
+    let replica_repo = temp.path().join("orbit-copy");
+    fs::create_dir_all(&home).unwrap();
+    crate::git_repo::SeededRepo::new(&host_repo).build();
+    crate::git_repo::SeededRepo::new(&replica_repo).build();
+
+    run_orbit(
+        &host_repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "replica-host",
+            "--task-prefix",
+            "RP",
+        ],
+    )
+    .success();
+    run_orbit(
+        &replica_repo,
+        &home,
+        &[
+            "workspace",
+            "init",
+            "--name",
+            "constellation",
+            "--role",
+            "replica",
+            "--owner",
+            "hm_fixture_remote",
+            "--base-branch",
+            "agent-main",
+            "--ship-mode",
+            "pr",
+        ],
+    )
+    .success();
+
+    let shown = run_orbit_json(
+        &replica_repo,
+        &home,
+        &["workspace", "show", "--format", "json"],
+    );
+    assert_eq!(shown["workspace"]["id"], "ws_constellation");
+    assert_eq!(shown["workspace"]["name"], "constellation");
+    assert_eq!(shown["checkout"]["role"], "replica");
+    assert_eq!(shown["workspace"]["owner_machine_id"], "hm_fixture_remote");
+}
+
 fn workspace_role_cli_reasserts_owner_and_replica_and_preserves_registry_on_refusal() {
     let temp = tempdir().unwrap();
     let home = temp.path().join("home");
@@ -1639,6 +1692,10 @@ fn workspace_selector_contracts_1() {
 #[test]
 fn workspace_selector_contracts_2() {
     for (name, check) in [
+        (
+            "replica_workspace_init_uses_owner_name_when_checkout_differs",
+            replica_workspace_init_uses_owner_name_when_checkout_differs as fn(),
+        ),
         (
             "task_show_follows_the_global_task_id_and_explicit_workspace_stays_a_filter",
             task_show_follows_the_global_task_id_and_explicit_workspace_stays_a_filter as fn(),
