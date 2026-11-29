@@ -361,6 +361,27 @@ class SourceStyleRules(unittest.TestCase):
             self.assertIn(path + ":1:", result.stderr)
             self.assertIn("not fixed", result.stderr)
 
+    def test_mod_sharing_a_line_with_a_multiline_neighbor_is_left_intact(self):
+        macro = ("mod zeta; macro_rules! make_item {\n    () => { pub fn generated() {} }\n}\n"
+                 "mod alpha;\n")
+        files = {"src/macro_lib.rs": macro, "src/zeta.rs": "", "src/alpha.rs": "make_item!();\n",
+                 "src/pair.rs": "mod zeta; mod alpha;\n"}
+        root = scratch_repo(self, files)
+        def compile_file(path):
+            result = subprocess.run(
+                ["rustc", "--edition=2024", "--crate-type=lib", "--emit=metadata",
+                 "-o", str(root / "fixture.rmeta"), path],
+                cwd=root, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        compile_file("src/macro_lib.rs")
+        result = fix(root, "--mod-block", *files)
+        compile_file("src/macro_lib.rs")
+        for path, original in files.items():
+            self.assertEqual((root / path).read_text(), original)
+        for path in ("src/macro_lib.rs", "src/pair.rs"):
+            self.assertIn(path + ":1: R12: not fixed", result.stderr)
+
     def test_trailing_outer_doc_is_left_with_the_item_it_documents(self):
         trailing = (
             "use std::io; /** Documentation marker for the public re-export. */\n"
