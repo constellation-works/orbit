@@ -520,13 +520,12 @@ fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
     );
 }
 
-/// Different model windows expose the first usable pool member while a pin
-/// continues to wait for its own reset. Both tasks have been ready for hours.
-fn distinct_pool_resets_drive_readiness_and_attention() {
+/// Backlog every fixture task two hours ago, so each qualifies as aged for
+/// the `provider_limit_wait` attention kind.
+fn age_backlog_tasks(pair: &Pair) {
     use orbit_store::contract::TaskHistoryUpdateParams;
     use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 
-    let pair = Pair::with_configs(CODEX_POOL_CREWS, CODEX_POOL_CREWS, &[None, Some("sol")]);
     let owner = &pair.wire.owner;
     for task in &pair.tasks {
         let registry = orbit_store::maintenance::task_registry::TaskRegistryStore::open(
@@ -555,6 +554,14 @@ fn distinct_pool_resets_drive_readiness_and_attention() {
             )
             .unwrap();
     }
+}
+
+/// Different model windows expose the first usable pool member while a pin
+/// continues to wait for its own reset. Both tasks have been ready for hours.
+fn distinct_pool_resets_drive_readiness_and_attention() {
+    let pair = Pair::with_configs(CODEX_POOL_CREWS, CODEX_POOL_CREWS, &[None, Some("sol")]);
+    let owner = &pair.wire.owner;
+    age_backlog_tasks(&pair);
     let long = (Utc::now() + Duration::hours(3)).trunc_subsecs(6);
     let short = (Utc::now() + Duration::minutes(30)).trunc_subsecs(6);
     for (model, reset) in [("gpt-sol", long), ("gpt-luna", short)] {
@@ -602,6 +609,73 @@ fn distinct_pool_resets_drive_readiness_and_attention() {
     assert_eq!(items.len(), 1, "{attention:#}");
     assert!(
         items[0].to_string().contains(&pair.tasks[1]),
+        "{attention:#}"
+    );
+}
+
+/// An executor restricted to `sol` and `opus` never runs `luna`, so a sooner
+/// `luna` reset does not forecast when the pool task can run: readiness shows
+/// `sol` and its later reset, and the aged task still raises attention.
+fn an_allowlisted_member_sets_the_reset_when_a_disallowed_member_resets_sooner() {
+    let pair = Pair::with_configs(CODEX_POOL_CREWS, CODEX_POOL_CREWS, &[None, Some("sol")]);
+    let owner = &pair.wire.owner;
+    age_backlog_tasks(&pair);
+    let long = (Utc::now() + Duration::hours(3)).trunc_subsecs(6);
+    let short = (Utc::now() + Duration::minutes(30)).trunc_subsecs(6);
+    for (model, reset) in [("gpt-sol", long), ("gpt-luna", short)] {
+        let mut reading = codex_reading(95.0, reset);
+        reading.model = Some(model.into());
+        pair.follower.record_provider_limit(&reading).unwrap();
+    }
+    let drain = pair.run_drain_with_input(
+        json!({"destination": pair.destination, "allowed_crews": ["sol", "opus"]}),
+    );
+    let pass = pair.pass(&drain);
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(owner, &[], None, 50, &[])
+            .unwrap();
+    for task in &pair.tasks {
+        let row = readiness["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["task_id"] == *task)
+            .unwrap();
+        let wait = &row["provider_limit"];
+        assert_eq!(wait["crew"], "sol", "{row:#}");
+        assert_eq!(wait["provider"], "codex", "{row:#}");
+        assert_eq!(wait["host"], FOLLOWER, "{row:#}");
+        assert!(
+            wait["reading"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty()),
+            "{row:#}"
+        );
+        assert_eq!(
+            serde_json::from_value::<chrono::DateTime<Utc>>(wait["resets_at"].clone()).unwrap(),
+            long
+        );
+    }
+    let operator = ToolSessionContext {
+        effective_capabilities: [McpCapability::Operator].into(),
+        ..Default::default()
+    };
+    let attention = owner
+        .execute_tool_command_dispatch_with_session_context(
+            "orbit.attention",
+            json!({"kind": ["provider_limit_wait"]}),
+            None,
+            None,
+            orbit_core::adapter::command::ToolEntryPoint::Mcp,
+            operator,
+        )
+        .unwrap()
+        .value;
+    assert!(
+        attention["items"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
         "{attention:#}"
     );
 }
@@ -890,6 +964,7 @@ crate::scenario_table!(
     an_explicit_crew_failing_preflight_waits_under_the_pool_setting,
     a_pool_drawn_task_waits_when_every_pool_member_is_limited,
     distinct_pool_resets_drive_readiness_and_attention,
+    an_allowlisted_member_sets_the_reset_when_a_disallowed_member_resets_sooner,
     distinct_local_pool_resets_select_the_earliest_member,
     a_crew_the_follower_lacks_is_still_crew_unavailable,
     an_owners_limit_does_not_hold_an_unlimited_executor,
