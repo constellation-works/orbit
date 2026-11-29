@@ -386,6 +386,30 @@
           "no-diff-expected"
         ]
       }
+    },
+    {
+      "comments": [
+        "## Linkage gap",
+        "## Measure each enabled definition (last 30 days)",
+        "## Propose retuning (at most 3 tasks)",
+        "## Record and diff",
+        "## Rules and command surfaces"
+      ],
+      "digest": "de61f94e5b60b8e1df3a1d77ca58efa9c8a6c4afc3e13479b148b4824b3421e9",
+      "revision": "60454d1c2c52f8b551146e5807eb7deff4f05953",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "0 9 1 * *"
+        },
+        "tags": [
+          "auto-task-yield-review",
+          "no-diff-expected"
+        ]
+      }
     }
   ],
   "backlog-hygiene": [
