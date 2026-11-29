@@ -277,23 +277,71 @@ pub fn open_observational(path: &Path) -> Result<OpenedConnection, OrbitError> {
 /// Open an existing database for reads that write nothing.
 ///
 /// On storage Orbit can write, this is an ordinary read-only connection,
-/// which stays current with later commits. A plain read-only connection to a
-/// WAL-mode database still creates its `-wal` and `-shm` sidecars, so where
-/// they cannot be created — a read-only filesystem, or a database whose
-/// directory is not writable — it opens through [`open_observational`]
-/// instead, and an inspection report still reads a read-only data directory
-/// (STD-01 §R31).
+/// which stays current with later commits: a long-lived read-only handle must
+/// see what the writing process commits after it opened. A plain read-only
+/// connection to a WAL-mode database still creates its `-wal` and `-shm`
+/// sidecars, so where the executing identity cannot create them — a read-only
+/// filesystem, or a directory it has no write access to — it opens through
+/// [`open_observational`] instead, which writes nothing and fails closed
+/// rather than drop committed WAL frames. An inspection report then reads a
+/// read-only data directory (STD-01 §R31). Access is the identity's effective
+/// access, not the directory's mode bits: a directory with write bits set can
+/// still be read-only to it.
 pub fn open_existing_read_only(path: &Path) -> Result<Connection, OrbitError> {
-    let directory_read_only = path
-        .parent()
-        .and_then(|parent| fs::metadata(parent).ok())
-        .is_some_and(|metadata| metadata.permissions().readonly());
     // A missing database fails the plain open below with SQLite's own error.
-    if path.is_file() && (directory_read_only || filesystem_is_read_only(path)?) {
+    if path.is_file()
+        && (directory_is_effectively_read_only(path) || filesystem_is_read_only(path)?)
+    {
         return open_observational(path).map(|opened| opened.connection);
     }
     Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(super::errors::sqlite_store_error)
+}
+
+/// Whether the executing identity cannot create files beside `path`, which is
+/// what SQLite needs to open a WAL-mode database's sidecars.
+///
+/// The directory's mode bits alone do not say: a mode with write bits set is
+/// still read-only to an identity that is neither the owner nor in the group,
+/// and a read-only mount ignores the bits entirely. Ask the kernel about the
+/// effective identity instead. An unanswerable check is "writable" and lets
+/// SQLite report its own error.
+#[cfg(unix)]
+fn directory_is_effectively_read_only(path: &Path) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let directory = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let Ok(directory) = CString::new(directory.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: `directory` is a live NUL-terminated C string; `faccessat` only
+    // reads it and touches no other memory.
+    let status = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            directory.as_ptr(),
+            libc::W_OK,
+            libc::AT_EACCESS,
+        )
+    };
+    status != 0
+        && matches!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(libc::EACCES | libc::EROFS | libc::EPERM)
+        )
+}
+
+/// Fall back to the directory's mode bits where the platform has no
+/// effective-access check.
+#[cfg(not(unix))]
+fn directory_is_effectively_read_only(path: &Path) -> bool {
+    path.parent()
+        .and_then(|parent| fs::metadata(parent).ok())
+        .is_some_and(|metadata| metadata.permissions().readonly())
 }
 
 /// Decide how `path` can be observed without writing to it, or explain why its
