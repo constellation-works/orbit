@@ -4,8 +4,6 @@
 //! long wait is an item: the task has waited an hour and the limit resets
 //! more than an hour later, so a short five-hour-window wait stays quiet.
 
-use std::time::Instant;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_types::task::{NO_DRAIN_TAG, Task, TaskStatus};
 use orbit_types::tool::{AttentionKind, AttentionNext};
@@ -33,7 +31,7 @@ pub(super) fn read_provider_limit_waits(
         filter,
         now,
     } = *context;
-    let started = Instant::now();
+    let started = std::time::Instant::now();
     let mut degrade = |message: String| {
         result.degraded.push(item::workspace_degraded(
             workspace,

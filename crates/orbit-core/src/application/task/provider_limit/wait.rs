@@ -10,8 +10,6 @@
 //! one more executor. Only the census rows declared within the liveness
 //! window count. This is an observation, never admission authority.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{
@@ -63,7 +61,7 @@ pub(crate) struct ProviderLimitWaits<'a> {
     pub(super) census: Vec<ExecutorCensusEntry>,
     pub(super) gate: ProviderLimitGate,
     pub(super) pools: CrewPools,
-    pub(super) os_limits: BTreeMap<String, ExecutorOsLimit>,
+    pub(super) os_limits: std::collections::BTreeMap<String, ExecutorOsLimit>,
     pub(super) tag_label_requirements: TagLabelRequirements,
     pub(super) machine_id: String,
     pub(super) now: DateTime<Utc>,
