@@ -1154,7 +1154,7 @@ function placePinnedInfoHint(hint) {
   if (!pinnedHintFollowsScroll) {
     pinnedHintFollowsScroll = true;
     document.addEventListener("scroll", () => {
-      const open = document.querySelector(".info-hint-pinned:hover, .info-hint-pinned:focus");
+      const open = document.querySelector(".info-hint-pinned:hover, .info-hint-pinned:focus-within");
       if (open) placePinnedInfoHint(open);
     }, { capture: true, passive: true });
   }
@@ -1190,6 +1190,10 @@ export function pinnedInfoHint(text, { trigger = null, preserveAction = false } 
   hint.addEventListener("focus", place);
   hint.addEventListener("pinned-hint-refresh", place);
   if (!preserveAction) hint.addEventListener("click", (event) => {
+    if (event.target.closest(".info-hint-text")) {
+      event.stopPropagation();
+      return;
+    }
     if (hint.tagName !== "A") event.preventDefault();
     event.stopPropagation();
     hint.focus();
@@ -1198,7 +1202,7 @@ export function pinnedInfoHint(text, { trigger = null, preserveAction = false } 
   if (!preserveAction) hint.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.stopPropagation();
-      hint.blur();
+      document.activeElement?.blur();
     }
   });
   return hint;

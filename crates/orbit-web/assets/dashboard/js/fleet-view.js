@@ -222,7 +222,16 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
     const receipt = children => {
       const lines = submissionNoticeLines(state.result);
       const hint = lines.length ? pinnedInfoHint(lines.join('\n')) : null;
-      hint?.classList.add('warn');
+      if (hint) {
+        hint.classList.add('warn', 'fleet-notice-hint');
+        const bubble = hint.querySelector('.info-hint-text');
+        // Only put the scroll area in the tab order while its notice is open.
+        hint.addEventListener('focus', () => { bubble.tabIndex = 0; });
+        bubble.addEventListener('touchstart', () => { bubble.focus({ preventScroll: true }); }, { passive: true });
+        hint.addEventListener('focusout', event => {
+          if (!hint.contains(event.relatedTarget)) bubble.tabIndex = -1;
+        });
+      }
       return el('p', { class: 'fleet-pull-receipt' }, [...children, hint]);
     };
     const acknowledge = () => {
