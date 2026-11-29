@@ -4,9 +4,10 @@
 //!
 //! Every row is read from a check Orbit already has: the registry, doctor's
 //! `hosts`, `forge-remote`, `provider-auth`, `clock-unit` and `pull-*` probes,
-//! the owner preflight `orbit run auto --pull` runs, and the fleet drains
-//! read. The report adds no check of its own; it maps each check's state onto
-//! `pass`, `warn`, `fail` or `skipped` and keeps its message and fix.
+//! the owner preflight `orbit run auto --pull` runs, and `live_pull_drain`'s
+//! read of the replica workspace's running pull-drain record and stored state.
+//! The report adds no check of its own; it maps each check's state onto `pass`,
+//! `warn`, `fail` or `skipped` and keeps its message and fix.
 
 use orbit_common::{Env, OrbitError};
 use orbit_types::workspace::WorkspaceCheckoutRole;
@@ -375,8 +376,9 @@ fn owner_probe_row(
     }
 }
 
-/// `drain`: informational, from the fleet drains read: whether a pull window
-/// is live.
+/// `drain`: informational, from the replica workspace's running pull-drain
+/// record and stored state read by `live_pull_drain`. The report keeps its
+/// public `fleet-drains` check label.
 fn drain_row(read: Result<Option<(String, bool)>, OrbitError>) -> ReadinessRow {
     let checks = vec!["fleet-drains".to_string()];
     match read {
