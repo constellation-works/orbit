@@ -141,7 +141,7 @@ The mechanisms are in [2_design.md](./2_design.md); standing rules are kept in [
 | Triggers, digest routine and noise control | [2_design.md §7–8](./2_design.md#7-triggers-and-the-digest-routine) | [ORB-17979] |
 | Precedent-answered decisions | [2_design.md §11](./2_design.md#11-precedent-answered-decisions) | [ORB-17979] |
 | Plugin-raised requests: shipped core path and remaining delivery slices | [2_design.md §12](./2_design.md#12-plugin-raised-decision-requests-with-an-apply-callback) | [ORB-22824] |
-| Standing `warn` notices: trigger and `notice_after` built; digest, transport and resident wording not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998] |
+| Standing `warn` notices: trigger, `notice_after`, digest listing and resident wording built; transport not | [2_design.md §13](./2_design.md#13-standing-notices-a-message-that-owes-no-answer) | [ORB-29998], [ORB-29999], [ORB-30000] |
 | Closed requests under Knowledge (built, [ORB-30029]) and in search (proposal) | [specs/decision-history.md](./specs/decision-history.md) | [ORB-30021] |
 | Standing rules | [4_decisions.md](./4_decisions.md) | — |
 
