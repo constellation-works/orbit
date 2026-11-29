@@ -92,6 +92,9 @@
 //! pull request is mergeable, leaving the task in review.
 
 mod absent_check_runs;
+
+mod base_refresh;
+
 mod ci_rerun_hold;
 mod conflict;
 mod drive;

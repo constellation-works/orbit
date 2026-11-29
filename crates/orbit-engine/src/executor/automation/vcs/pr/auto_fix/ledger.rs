@@ -151,7 +151,14 @@ pub(in crate::executor::automation::vcs::pr) fn record_base_red<H: RunLifecycle 
         PR_AUTO_FIX_BASE_RED_EVENT,
         &record.history_note(),
         Some(TaskDecision::PrAutoFixBaseRed(record.clone())),
-        &|entry| PrAutoFixBaseRed::from_entry(entry).is_some_and(|held| held.same_hold(record)),
+        &|entry| {
+            PrAutoFixBaseRed::from_entry(entry).is_some_and(|held| {
+                held.same_hold(record)
+                    || (held.failed_head == record.failed_head
+                        && held.landed_base.is_some()
+                        && held.landed_base == record.landed_base)
+            })
+        },
     )
 }
 

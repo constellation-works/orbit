@@ -4583,7 +4583,7 @@ fn open_moved_base_ci(row: &std::path::Path) {
 fn auto_fix_holds_an_inherited_failure_until_the_base_proves_it() {
     auto_fix_table(
         "auto_fix::auto_fix_holds_an_inherited_failure_until_the_base_proves_it",
-        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
+        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_stays_red pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
         |case, row| {
             let _timer = RowTimer::start(case);
             inherited_failure_case(row, case);
@@ -4631,13 +4631,18 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
                 stage_commit_jobs(&fx, &fork_point, 2, None);
                 stage_commit_jobs(&fx, &fork_point, 3, Some(failing));
             }
-            stage_commit_jobs(
-                &fx,
-                &tip,
-                3,
-                Some(&[("test", "success"), ("lint", "success")]),
-            );
-            green = Some(tip.clone());
+            if case != "pending_tip_stays_red" {
+                stage_commit_jobs(
+                    &fx,
+                    &tip,
+                    3,
+                    Some(&[("test", "success"), ("lint", "success")]),
+                );
+                green = Some(tip.clone());
+            } else {
+                stage_commit_jobs(&fx, &tip, 3, Some(failing));
+                fs::write(fx.forge.join("commit-ci").join(&tip).join("log"), shared).unwrap();
+            }
             tip
         }
     };
@@ -4775,7 +4780,13 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         assert_eq!(
             git(&fx.repo, &["merge-base", &tip, &refreshed]),
             tip,
-            "{case}: the refresh rebases onto the reserved tip"
+            "{case}: the refresh includes the reserved tip"
+        );
+        let parents = git(&fx.repo, &["rev-list", "--parents", "-n", "1", &refreshed]);
+        assert_eq!(
+            parents.split_whitespace().collect::<Vec<_>>(),
+            vec![refreshed.as_str(), fx.candidate.as_str(), tip.as_str()],
+            "{case}: refresh is one merge, preserving the original head"
         );
         for check in refresh["checks"].as_array().unwrap() {
             assert_eq!(
@@ -4785,7 +4796,7 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         }
         if pair {
             assert!(
-                base_red.len() >= 2 && polls >= 4,
+                base_red.len() == 1 && polls >= 4,
                 "{case}: the pending tip held across polls ({polls}) before it passed: {base_red:?}"
             );
         }
@@ -4799,7 +4810,10 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         );
         assert!(!is_check_repair(&error), "{case}: {error}");
         assert!(refresh.is_none(), "{case}: no green base, no refresh");
-        if case == "skipped_tip_red_parent" {
+        if case == "pending_tip_stays_red" {
+            assert_eq!(base_red.len(), 1, "{case}: one hold per base head");
+            assert!(polls >= 3, "{case}: repeated polls retain the hold");
+        } else if case == "skipped_tip_red_parent" {
             assert!(
                 base_red
                     .iter()
@@ -4817,6 +4831,60 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}");
     }
     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+}
+
+/// A conflict remains held while the shared failure is red, then follows the
+/// ordinary conflict recovery after the current base proves green.
+#[test]
+fn held_conflict_recovers_after_base_turns_green() {
+    auto_fix_table(
+        "auto_fix::held_conflict_recovers_after_base_turns_green",
+        "reported_conflict refresh_conflict",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            let shared = "error[E0433]: cannot find module `broken_base`\n";
+            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
+            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
+            fx.commit_on_base(FEATURE, "base conflicts with candidate\n");
+            let tip = fx.remote_tip(BASE);
+            plant_commit_ci(&fx, &tip, 31, "failure", shared);
+            stage_commit_jobs(
+                &fx,
+                &tip,
+                fx.status_reads() + 3,
+                Some(&[("test", "success")]),
+            );
+            fx.script_checks(&[if case == "reported_conflict" {
+                "dirty_failure"
+            } else {
+                "failure"
+            }]);
+            let input = waited_auto_fix_input(&fx, 30, Some(5));
+            let conflict = completion_conflict(super::complete_with_logical_clock(&host, &input));
+            assert_eq!(conflict.target_base_sha, tip);
+            assert_eq!(conflict.conflicting_paths, vec![FEATURE.to_string()]);
+            assert_eq!(
+                host.history(TASK_ID)
+                    .iter()
+                    .filter(|e| e.event == PR_AUTO_FIX_BASE_RED_EVENT)
+                    .count(),
+                1
+            );
+            assert_eq!(repair_attempts(&host).len(), 1);
+            assert_eq!(
+                repair_attempts(&host)[0].blocker,
+                PrAutoFixBlocker::Conflict
+            );
+            let recovered = recover_completion(&fx, &host, &conflict, "resolved\n");
+            let mut checks = vec!["dirty"; fx.status_reads()];
+            checks.extend(["dirty", "success"]);
+            fx.script_checks(&checks);
+            let output = super::complete_with_logical_clock(&host, &input)
+                .expect("recovered conflict is published");
+            assert_eq!(fx.remote_tip(BRANCH), recovered);
+            assert_eq!(output["merge"]["head_sha"], recovered);
+        },
+    );
 }
 
 /// Plants a candidate whose `CI / test` failed on run 11, attempt 1, beside a
@@ -5498,8 +5566,8 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
             );
             fx.script_checks(&["failure"]);
             // The reads up to and including the base-tip comparison settle.
-            // The red-base evaluation and repair admission read after it and
-            // see the changed answer, which repeats.
+            // The current-base recheck, red-base evaluation and repair
+            // admission read after it and see the changed answer, which repeats.
             let settled = REQUIRED_READS_BEFORE_REPAIR_ADMISSION;
             let mut outcomes = vec!["success"; settled];
             outcomes.push(case);
@@ -5538,8 +5606,8 @@ fn auto_fix_holds_required_checks_that_change_between_base_tip_and_repair() {
             );
             assert_eq!(
                 fx.required_check_reads(),
-                settled + 2,
-                "{case}: the red-base read and repair admission's read held"
+                settled + 3,
+                "{case}: the current-base recheck, red-base read and repair admission held"
             );
             assert!(repair_attempts(&host).is_empty(), "{case}");
             assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);

@@ -12,6 +12,8 @@ use orbit_types::workflow::handoff::HandoffCandidate;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed};
 use serde_json::Value;
 
+use crate::executor::automation::input::input_string_field;
+
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
@@ -153,7 +155,7 @@ impl<H: ?Sized> PollDriver<'_, H> {
         let hold = check.evaluate(
             &self.host.process_env(),
             Path::new(self.workspace_path),
-            super::super::super::super::input::input_string_field(self.input, "base").as_deref(),
+            input_string_field(self.input, "base").as_deref(),
             super::super::super::super::input::input_string_field(self.input, "base_sync")
                 .as_deref()
                 == Some("local"),
@@ -222,17 +224,26 @@ impl<H: ?Sized> PollDriver<'_, H> {
         let Some(reason) = reason else {
             return Ok(RedBaseStep::Clear);
         };
-        auto_fix::record_base_red(
-            self.host,
-            auto_fix,
-            &PrAutoFixBaseRed::for_failed_head(
-                status
-                    .head_sha
-                    .clone()
-                    .ok_or_else(|| stopped(self.pr_number, "missing failed head"))?,
-                reason.clone(),
-            ),
-        )?;
+        let mut record = PrAutoFixBaseRed::for_failed_head(
+            status
+                .head_sha
+                .clone()
+                .ok_or_else(|| stopped(self.pr_number, "missing failed head"))?,
+            reason.clone(),
+        );
+        if let Some(base) = input_string_field(self.input, "base")
+            && let Ok((_, branch, tip)) = auto_fix::resolve_base(
+                self.host,
+                Path::new(self.workspace_path),
+                self.input,
+                &base,
+                None,
+            )
+        {
+            record.landed_base = Some(tip);
+            record.base_branch = Some(branch);
+        }
+        auto_fix::record_base_red(self.host, auto_fix, &record)?;
         Ok(RedBaseStep::Red(reason))
     }
 
