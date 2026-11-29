@@ -219,8 +219,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
         ),
     ];
     for (case, worker) in refusals {
-        let refused = worker
-            .execute_pipeline_run_worker(&next)
+        let refused = orbit_core::app::run::execute_pipeline_run_worker(&worker, &next)
             .expect_err(&format!("{case} must be refused"));
         assert!(
             matches!(refused, OrbitError::PolicyDenied(_)),
@@ -244,9 +243,7 @@ fn a_requeued_claimed_review_continues_its_kept_candidate_through_the_bound_work
     // The implementer is the one scripted step: it leaves the applied
     // candidate as it found it.
     implementer_succeeds(&owner.pair);
-    owner
-        .bound(&next)
-        .execute_pipeline_run_worker(&next)
+    orbit_core::app::run::execute_pipeline_run_worker(&owner.bound(&next), &next)
         .expect("the claim's bound worker runs its leaf");
     assert_eq!(owner.pair.run_state(&next), JobRunState::Success);
     let state = owner.pair.follower.read_run_state(&next).unwrap().unwrap();

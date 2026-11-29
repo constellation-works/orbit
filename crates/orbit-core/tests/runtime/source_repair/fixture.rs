@@ -1,8 +1,8 @@
 //! Real-Git host checkpoint fixture for the public source-repair scenarios.
 use crate::fixture_template::TreeTemplate;
 use chrono::Utc;
+use orbit_core::app::run::PipelineWaitStatus;
 use orbit_core::app::run::ShipMode;
-use orbit_core::application::job::PipelineWaitStatus;
 use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::WorkspaceRuntimeBinding;
@@ -664,10 +664,14 @@ impl Fixture {
         input
     }
     pub(super) fn wait(&self, id: &str) {
-        let waited = self
-            .runtime
-            .wait_pipeline_runs(&[id.into()], 10, 1, Some("test"))
-            .unwrap();
+        let waited = orbit_core::app::run::wait_pipeline_runs(
+            &self.runtime,
+            &[id.into()],
+            10,
+            1,
+            Some("test"),
+        )
+        .unwrap();
         assert_eq!(
             waited.results.len(),
             1,

@@ -159,9 +159,7 @@ fn successful_runs_stay_successful_when_final_summary_writes_fail() {
             .unwrap();
 
         let run_id = if let Some((run, _)) = &queued {
-            fixture
-                .runtime
-                .execute_pipeline_run_worker(&run.run_id)
+            orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, &run.run_id)
                 .unwrap();
             run.run_id.clone()
         } else {

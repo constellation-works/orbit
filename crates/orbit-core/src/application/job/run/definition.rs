@@ -1,9 +1,10 @@
 //! The job definition a persisted run executes: where a submission pins its
 //! own copy, and how a later worker, resume or observation reads it back.
 //!
-//! The run owns its definition reads, so `job/run` sits below `job/pipeline`.
-//! Pipeline's submission writes the snapshot ([`OrbitRuntime::write_run_definition_snapshot`])
-//! at the path [`run_definition_snapshot_path`] names.
+//! The run owns its definition reads, so `job/run` sits below the pipeline
+//! (`app::run::pipeline`). Pipeline's submission writes the snapshot
+//! ([`crate::app::run::write_run_definition_snapshot`]) at the path
+//! [`run_definition_snapshot_path`] names.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -69,7 +70,7 @@ impl OrbitRuntime {
         if let Some((spec, _)) = self.read_run_definition_snapshot(&run.run_id)? {
             return Ok((snapshot, spec));
         }
-        self.load_v2_job_asset_by_name(&run.job_id)
+        crate::app::run::load_v2_job_asset_by_name(self, &run.job_id)
     }
 }
 
@@ -79,10 +80,7 @@ impl OrbitRuntime {
 /// an ID from a process argument. Keeping this check at the shared filename
 /// boundary prevents either source from steering pipeline artifacts outside
 /// their owning directory.
-pub(in crate::application::job) fn pipeline_worker_file_name(
-    run_id: &str,
-    suffix: &str,
-) -> Result<String, OrbitError> {
+pub(crate) fn pipeline_worker_file_name(run_id: &str, suffix: &str) -> Result<String, OrbitError> {
     let safe = !run_id.is_empty()
         && run_id != "."
         && run_id != ".."

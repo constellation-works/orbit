@@ -651,9 +651,10 @@ fn stdio_drain_window_matches_the_drain_and_resize_reaches_a_pull_drain() {
             recorded.input.as_ref().unwrap()["auto_concurrency"],
             mode.unwrap_or("off")
         );
-        let waited = runtime.wait_pipeline_runs(&[id], 10, 1, None).unwrap();
+        let waited =
+            orbit_core::app::run::wait_pipeline_runs(&runtime, &[id], 10, 1, None).unwrap();
         assert!(
-            waited.results[0].status == orbit_core::application::job::PipelineWaitStatus::Success,
+            waited.results[0].status == orbit_core::app::run::PipelineWaitStatus::Success,
             "fixture worker must finish before handoff"
         );
         cleanup.armed = false;

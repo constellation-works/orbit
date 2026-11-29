@@ -5,25 +5,22 @@ mod auto_concurrency_port;
 
 mod auto_task_port;
 mod automation_port;
-pub(crate) mod catalog;
 pub(crate) mod claimed;
 pub(crate) mod delivery;
 pub mod delivery_attention;
 mod drain_leaf_port;
 mod drain_port;
-mod exec;
+pub(crate) mod exec;
 mod experiment_port;
 mod final_recovery;
 mod forge_hold_resume;
 mod orphan_adoption;
 mod pilot_submit;
-pub(crate) mod pipeline;
-pub(crate) mod pipeline_actions;
 mod pr_repair;
-mod resume;
+pub(crate) mod resume;
 mod review_hold;
 mod review_hook;
-mod run;
+pub(crate) mod run;
 mod run_stage;
 mod run_worktree;
 pub(crate) mod scripts;
@@ -49,9 +46,6 @@ pub use agent::{AgentInvokeResult, agent_invoke_result};
 pub(crate) use auto_concurrency_port::JobAutoConcurrencyPort;
 pub(crate) use auto_task_port::JobAutoTaskPort;
 pub(crate) use automation_port::JobAutomationPort;
-pub use catalog::CatalogReferenceLayer;
-pub(crate) use catalog::{DEFAULT_JOB_FILES, seed_default_jobs};
-pub use catalog::{JobCatalogEntry, JobCatalogFilter, job_catalog_to_json_with_last_run};
 pub(crate) use drain_leaf_port::JobDrainLeafPort;
 pub(crate) use drain_port::JobDrainPort;
 pub(crate) use drain_port::JobPullSettlementPort;
@@ -60,12 +54,6 @@ pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use orphan_adoption::AdoptionAuthority;
 pub use pilot_submit::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
-};
-pub use pipeline::{
-    AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt,
-    AutoDrainSubmissionSource, PipelineInvokeResult, PipelineWaitEntry, PipelineWaitResult,
-    PipelineWaitStatus, PipelineWorkerLogSnapshot, ShipModeResolutionProfile, ShipRunRequest,
-    ShipSubmissionProfile, ShipSubmissionReceipt, SubmissionKind, SubmissionNotices,
 };
 pub use pr_repair::{TaskAutoFixError, TaskAutoFixRefusal};
 pub(crate) use resume::PublishedResume;

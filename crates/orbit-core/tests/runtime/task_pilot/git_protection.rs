@@ -77,7 +77,7 @@ fn git_object_link_escape_holds_the_pilot_until_the_operator_repairs_it() {
         .unwrap();
 
     let run_worker = |run_id: &str| {
-        let _ = workspace.runtime.execute_pipeline_run_worker(run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, run_id);
         workspace.runtime.show_job_run(run_id).unwrap()
     };
     let run_explicit_pilot = || {
@@ -313,7 +313,7 @@ fn held_pilot_fixture_worker() {
     let workspace = std::env::var_os("ORBIT_TEST_GIT_HOLD_WORKSPACE").unwrap();
     let run_id = std::env::var("ORBIT_TEST_GIT_HOLD_RUN").unwrap();
     let runtime = runtime_at(Path::new(&global), Path::new(&workspace));
-    let _ = runtime.execute_pipeline_run_worker(&run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run_id);
 }
 
 fn pilot_events(workspace: &Workspace, run: &JobRun) -> Vec<V2AuditEventKind> {

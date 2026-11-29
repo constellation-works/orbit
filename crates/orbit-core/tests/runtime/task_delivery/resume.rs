@@ -161,9 +161,14 @@ impl Fixture {
             .runtime
             .submit_resume_run(&source.run_id, Some("test"), None)
             .unwrap();
-        self.runtime
-            .wait_pipeline_runs(std::slice::from_ref(&result.run_id), 10, 1, Some("test"))
-            .unwrap();
+        orbit_core::app::run::wait_pipeline_runs(
+            &self.runtime,
+            std::slice::from_ref(&result.run_id),
+            10,
+            1,
+            Some("test"),
+        )
+        .unwrap();
         self.runtime.show_job_run_observed(&result.run_id).unwrap()
     }
 

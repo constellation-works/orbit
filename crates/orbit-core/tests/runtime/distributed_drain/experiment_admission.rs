@@ -35,7 +35,7 @@ fn execute_empty_claim_worker(pair: &Pair, bound: &OrbitRuntime, run_id: &str) {
                 .put(&pair.follower.workspace_id().unwrap(), &run, None)
         })
         .unwrap();
-    bound.execute_pipeline_run_worker(run_id).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(bound, run_id).unwrap();
 }
 
 fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
@@ -127,16 +127,21 @@ fn ended_experiments_change_fresh_claims_but_not_captured_workers() {
             "--list".into(),
         ]);
         for task in &pair.tasks {
-            let run = owner
-                .submit_job_run(
-                    job.to_str().unwrap(),
-                    json!({"task_id":task}),
-                    Some("fixture"),
-                )
-                .unwrap();
-            owner
-                .wait_pipeline_runs(std::slice::from_ref(&run.run_id), 10, 1, Some("fixture"))
-                .unwrap();
+            let run = orbit_core::app::run::submit_job_run(
+                owner,
+                job.to_str().unwrap(),
+                json!({"task_id":task}),
+                Some("fixture"),
+            )
+            .unwrap();
+            orbit_core::app::run::wait_pipeline_runs(
+                owner,
+                std::slice::from_ref(&run.run_id),
+                10,
+                1,
+                Some("fixture"),
+            )
+            .unwrap();
             assert_eq!(owner.get_task(task).unwrap().crew.as_deref(), Some("luna"));
         }
         let drain = pair.run_drain();
@@ -544,21 +549,21 @@ fn owner_disable_suppresses_claimed_memory_delivery() {
             .into_owned(),
         "--list".into(),
     ]);
-    let owner_run = owner
-        .submit_job_run(
-            job.to_str().unwrap(),
-            json!({"task_id": task}),
-            Some("fixture"),
-        )
-        .unwrap();
-    owner
-        .wait_pipeline_runs(
-            std::slice::from_ref(&owner_run.run_id),
-            10,
-            1,
-            Some("fixture"),
-        )
-        .unwrap();
+    let owner_run = orbit_core::app::run::submit_job_run(
+        owner,
+        job.to_str().unwrap(),
+        json!({"task_id": task}),
+        Some("fixture"),
+    )
+    .unwrap();
+    orbit_core::app::run::wait_pipeline_runs(
+        owner,
+        std::slice::from_ref(&owner_run.run_id),
+        10,
+        1,
+        Some("fixture"),
+    )
+    .unwrap();
     let owner_capture = owner
         .show_job_run(&owner_run.run_id)
         .unwrap()

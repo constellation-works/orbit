@@ -14,15 +14,14 @@ fn admitted_scope_and_complexity_edits_preserve_execution_identity() {
     let task = task(&workspace, false);
     install_delivery_job(&workspace);
     let held_worker = hold_delivery_worker();
-    let admitted = workspace
-        .runtime
-        .submit_pipeline_run(
-            "task_local_pipeline",
-            json!({"task_id": task.id}),
-            None,
-            Some("fixture"),
-        )
-        .unwrap();
+    let admitted = orbit_core::app::run::submit_pipeline_run(
+        &workspace.runtime,
+        "task_local_pipeline",
+        json!({"task_id": task.id}),
+        None,
+        Some("fixture"),
+    )
+    .unwrap();
     held_worker.wait_for_reap();
     let crew = workspace
         .runtime
@@ -176,15 +175,14 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
         assert_eq!(task.crew.as_deref(), Some("hard_lane"));
         install_delivery_job(&workspace);
         let held_worker = hold_delivery_worker();
-        let run = workspace
-            .runtime
-            .submit_pipeline_run(
-                "task_local_pipeline",
-                json!({"task_id": task.id}),
-                None,
-                Some("fixture"),
-            )
-            .unwrap();
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &workspace.runtime,
+            "task_local_pipeline",
+            json!({"task_id": task.id}),
+            None,
+            Some("fixture"),
+        )
+        .unwrap();
         held_worker.wait_for_reap();
         orbit_core::test_support::EngineHost::new(&workspace.runtime)
             .apply_task_automation_update(
@@ -265,15 +263,14 @@ fn admitted_type_edits_keep_crew_until_fresh_admission_and_explicit_correction()
                 },
             )
             .unwrap();
-        let fresh = workspace
-            .runtime
-            .submit_pipeline_run(
-                "task_local_pipeline",
-                json!({"task_id": task.id}),
-                None,
-                Some("fixture"),
-            )
-            .unwrap();
+        let fresh = orbit_core::app::run::submit_pipeline_run(
+            &workspace.runtime,
+            "task_local_pipeline",
+            json!({"task_id": task.id}),
+            None,
+            Some("fixture"),
+        )
+        .unwrap();
         let fresh_input = workspace
             .runtime
             .show_job_run_observed(&fresh.run_id)
@@ -375,7 +372,8 @@ fn admission_serializes_scope_edits_between_selection_and_insertion() {
             assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
         },
         || {
-            workspace.runtime.submit_pipeline_run(
+            orbit_core::app::run::submit_pipeline_run(
+                &workspace.runtime,
                 "task_local_pipeline",
                 json!({"task_id": task.id}),
                 None,

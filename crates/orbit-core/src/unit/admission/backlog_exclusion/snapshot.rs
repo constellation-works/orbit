@@ -544,7 +544,7 @@ pub(super) fn backlog_snapshot_in_mode(
             crew_env_unset: None,
             ..
         }
-        | BacklogReadMode::Admission { .. } => runtime.unset_crew_env(),
+        | BacklogReadMode::Admission { .. } => crate::app::run::unset_crew_env(runtime),
     };
     let has_muse = LazyCell::new(|| {
         runtime

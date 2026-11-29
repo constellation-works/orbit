@@ -47,7 +47,7 @@ pub(crate) fn record_pool_crew_health(
         } else {
             exclusions
         };
-        let unset = runtime.unset_crew_env();
+        let unset = crate::app::run::unset_crew_env(runtime);
         let crew_settings = runtime.admission_crew_settings();
         let crews = &crew_settings.crews;
         let mut excluded = BTreeMap::new();

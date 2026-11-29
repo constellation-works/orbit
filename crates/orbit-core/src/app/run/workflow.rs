@@ -1,11 +1,11 @@
 use super::fields::{parse_optional_string_array_field, parse_string_array_field};
 use super::{Command, Operation, RunListFilter, RunListProfile};
+use crate::app::run::{ShipModeResolutionProfile, ShipSubmissionProfile};
 use crate::app::tool_fields::serialize_error;
 use crate::application::job::{
     ActivityInvocationEvidence, JobRunProjectionEvidence, JobRunProjectionProfile,
-    ResumeSubmissionProfile, ResumeSubmissionReceipt, ShipModeResolutionProfile,
-    ShipSubmissionProfile, project_job_run, pull_drain_detail, run_display_steps,
-    run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
+    ResumeSubmissionProfile, ResumeSubmissionReceipt, project_job_run, pull_drain_detail,
+    run_display_steps, run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
 };
 use crate::runtime::audit::run::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_FETCH_PER_RUN, RunExecutionProgress, RunRecoveryAttempts,
@@ -121,7 +121,11 @@ fn ship(
     let explicit = optional_string(&input, "mode")?
         .map(|raw| ShipMode::parse(&raw))
         .transpose()?;
-    let mode = runtime.resolve_ship_mode(explicit, ShipModeResolutionProfile::BoundRuntimeOnly)?;
+    let mode = crate::app::run::resolve_ship_mode(
+        runtime,
+        explicit,
+        ShipModeResolutionProfile::BoundRuntimeOnly,
+    )?;
     let base = optional_string(&input, "base")?;
     let allowed_crews = parse_optional_string_array_field(&input, "allowed_crews")?;
     let actor = actor(runtime, agent.as_deref(), model.as_deref());

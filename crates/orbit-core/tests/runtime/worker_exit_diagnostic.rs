@@ -129,11 +129,10 @@ fn killed_worker_reconciled_at(phase: WorkerReapPhase) -> String {
                 .display()
         ),
     ]);
-    let run_id = fixture
-        .runtime
-        .submit_job_run(JOB, json!({}), Some("test"))
-        .unwrap()
-        .run_id;
+    let run_id =
+        orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), Some("test"))
+            .unwrap()
+            .run_id;
     let pid: u32 = wait_for("the worker's pid", || {
         std::fs::read_to_string(fixture.pid_file(&run_id))
             .ok()
@@ -264,7 +263,8 @@ fn signalled_worker() {
     ) else {
         return;
     };
-    let _ = runtime_at(Path::new(&root)).execute_pipeline_run_worker(&run_id);
+    let _ =
+        orbit_core::app::run::execute_pipeline_run_worker(&runtime_at(Path::new(&root)), &run_id);
 }
 
 #[cfg(target_os = "linux")]
@@ -288,11 +288,10 @@ fn a_terminated_run_names_who_sent_the_signal() {
         "--nocapture".to_string(),
         "--test-threads=1".to_string(),
     ]);
-    let run_id = fixture
-        .runtime
-        .submit_job_run(JOB, json!({}), Some("test"))
-        .unwrap()
-        .run_id;
+    let run_id =
+        orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), Some("test"))
+            .unwrap()
+            .run_id;
     let pid = fixture.running_pid(&run_id);
 
     // No cancellation request: this process is the unexplained sender.
@@ -484,9 +483,7 @@ fn reconciliation_recovers_a_reaped_status_when_the_exit_audit_is_missing() {
         at_reap.send(()).unwrap();
         let _ = continue_observer.recv_timeout(DEADLINE);
     });
-    let run_id = fixture
-        .runtime
-        .submit_job_run(JOB, json!({}), None)
+    let run_id = orbit_core::app::run::submit_job_run(&fixture.runtime, JOB, json!({}), None)
         .unwrap()
         .run_id;
     let pid = fixture.running_pid(&run_id);

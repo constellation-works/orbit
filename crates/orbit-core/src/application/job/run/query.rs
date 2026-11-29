@@ -17,7 +17,7 @@ impl OrbitRuntime {
     pub fn job_history(&self, job_id: &str) -> Result<Vec<JobRun>, OrbitError> {
         let mut pass = ReconcilePass::default();
         self.reconcile_stale_job_runs_with_pass(Some(job_id), &mut pass)?;
-        match self.load_v2_job_asset_by_name(job_id) {
+        match crate::app::run::load_v2_job_asset_by_name(self, job_id) {
             Ok(_) => self.list_reconciled_job_history_backend(job_id, &mut pass),
             Err(error) => {
                 let runs = self.list_reconciled_job_history_backend(job_id, &mut pass)?;
@@ -141,7 +141,7 @@ impl OrbitRuntime {
     /// A job filter must name a known job or one with recorded runs.
     fn ensure_listable_job(&self, job_id: Option<&str>) -> Result<(), OrbitError> {
         if let Some(job_id) = job_id
-            && let Err(error) = self.load_v2_job_asset_by_name(job_id)
+            && let Err(error) = crate::app::run::load_v2_job_asset_by_name(self, job_id)
             && self.list_job_history_backend(job_id)?.is_empty()
         {
             return Err(error);

@@ -2,8 +2,8 @@
 //!
 //! The shared entry point every submission surface (MCP `orbit.command.exec`,
 //! and any future in-process caller) funnels through, mirroring
-//! `OrbitRuntime::submit_ship_run`'s split between a thin tool-dispatch
-//! wrapper and the runtime method that owns the actual gate. `argv` is spawned
+//! orbit-core's `app::run::submit_ship_run` and its split between a thin tool-dispatch
+//! wrapper and the runtime function that owns the actual gate. `argv` is spawned
 //! directly via [`std::process::Command`] — no shell — so quoting and
 //! operator-precedence bugs cannot occur by construction, not by review.
 //! The child runs through [`orbit_common::process::run_bounded_capped_typed`]:

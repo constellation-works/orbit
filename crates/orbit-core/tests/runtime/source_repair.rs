@@ -926,10 +926,13 @@ fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
         "{error}"
     );
     let forged = json!({"task_ids":[f.task],"__source_repair":{"request_key":"forged"}});
-    let error = f
-        .runtime
-        .submit_job_run("task_pr_pipeline", forged.clone(), Some("operator"))
-        .unwrap_err();
+    let error = orbit_core::app::run::submit_job_run(
+        &f.runtime,
+        "task_pr_pipeline",
+        forged.clone(),
+        Some("operator"),
+    )
+    .unwrap_err();
     assert!(
         error
             .to_string()

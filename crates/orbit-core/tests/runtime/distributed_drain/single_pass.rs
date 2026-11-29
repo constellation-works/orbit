@@ -127,9 +127,11 @@ fn a_credentialless_pull_drain_excludes_claude_provider_aliases_before_claiming(
     assert_eq!(claimed, vec![pair.tasks[1].clone()]);
     assert_eq!(pair.run_state(&drain), JobRunState::Success);
     let (follower, _) = bound_follower(&pair);
-    let warnings = follower
-        .submission_notices(orbit_core::application::job::SubmissionKind::PullDrain)
-        .warnings();
+    let warnings = orbit_core::app::run::submission_notices(
+        &follower,
+        orbit_core::app::run::SubmissionKind::PullDrain,
+    )
+    .warnings();
     assert_eq!(
         warnings
             .iter()
@@ -193,7 +195,7 @@ fn run_single_pass_drain(
         .unwrap();
     std::fs::write(root.join(format!("drain-{run_id}")), "").unwrap();
     std::fs::write(root.join("leaves-exit"), "").unwrap();
-    let executed = follower.execute_pipeline_run_worker(&run_id);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(&follower, &run_id);
     std::fs::write(root.join(format!("started-{run_id}")), "").unwrap();
     executed.expect("the drain runs to its end");
     let state = pair.follower.read_run_state(&run_id).unwrap().unwrap();

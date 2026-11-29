@@ -135,7 +135,7 @@ OVERBROAD_CALLABLE = """extensions:
       extensible: barrierGuardModel
     data:
       - [
-          "orbit_core::application::job::pipeline::*",
+          "orbit_core::app::run::pipeline::*",
           "Argument[0]",
           "true",
           "path-injection",
@@ -149,7 +149,7 @@ OVERBROAD_ACCESS_PATH = """extensions:
       extensible: barrierGuardModel
     data:
       - [
-          "orbit_core::application::job::pipeline::is_safe",
+          "orbit_core::app::run::pipeline::is_safe",
           "Argument[*]",
           "true",
           "path-injection",

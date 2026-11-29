@@ -121,7 +121,8 @@ pub fn land_handoff(rt: &OrbitRuntime, handoff_id: &str) -> Result<LandingDispat
     }
     let attempt =
         attempt::landing_attempt(rt, handoff_id)?.ok_or_else(|| missing_attempt(handoff_id))?;
-    let result = rt.submit_automation_pipeline_run(
+    let result = crate::app::run::submit_automation_pipeline_run(
+        rt,
         LANDING_JOB,
         json!({ "handoff_id": handoff_id, "task_id": attempt.task_id }),
         &format!("landing:{handoff_id}:{}", attempt.attempt),

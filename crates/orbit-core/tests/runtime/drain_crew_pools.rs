@@ -202,28 +202,29 @@ fn running_local_auto_drain_refreshes_config_tiers_and_keeps_run_overrides() {
 
     let task_a = fixture.backlog_task("pool-initial", TaskComplexity::Medium);
 
-    let drain = fixture
-        .runtime
-        .submit_pipeline_run(
-            "workspace_auto_pipeline",
-            json!({
-                "for_seconds": 3600,
-                "max_active_leaf_runs": 1,
-                "completion": "review",
-                "approve_proposed": false,
-                "poll_sleep_seconds": 0,
-                "idle_sleep_seconds": 1,
-                "low_complexity_crews": ["sonnet"],
-            }),
-            None,
-            None,
-        )
-        .unwrap()
-        .run_id;
+    let drain = orbit_core::app::run::submit_pipeline_run(
+        &fixture.runtime,
+        "workspace_auto_pipeline",
+        json!({
+            "for_seconds": 3600,
+            "max_active_leaf_runs": 1,
+            "completion": "review",
+            "approve_proposed": false,
+            "poll_sleep_seconds": 0,
+            "idle_sleep_seconds": 1,
+            "low_complexity_crews": ["sonnet"],
+        }),
+        None,
+        None,
+    )
+    .unwrap()
+    .run_id;
     let executor = {
         let runtime = fixture.runtime.clone();
         let drain = drain.clone();
-        std::thread::spawn(move || runtime.execute_pipeline_run_worker(&drain))
+        std::thread::spawn(move || {
+            orbit_core::app::run::execute_pipeline_run_worker(&runtime, &drain)
+        })
     };
 
     let leaf_a = fixture.wait_for_leaf(&drain, &task_a);

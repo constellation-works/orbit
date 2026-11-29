@@ -21,8 +21,8 @@ use serde_json::{Value, json};
 use super::observe::{contract, observe};
 use super::{RECONCILIATION_AUDIT, next_step};
 use crate::OrbitRuntime;
+use crate::app::run::PipelineSubmission;
 use crate::application::contracts::{EngineHostPort, RetryKey};
-use crate::application::job::pipeline::PipelineSubmission;
 use crate::application::task::TaskUpdateParams;
 
 /// Governed tool name; operator-only.
@@ -297,14 +297,17 @@ fn submit(
         REVIEW_RECONCILIATION_ADMISSION_KEY: serde_json::to_value(&admission)
             .map_err(|error| OrbitError::Execution(format!("encode admission: {error}")))?,
     });
-    let (submitted, _) = runtime.submit_keyed_pipeline_run(PipelineSubmission {
-        retry_key: Some(RetryKey {
-            field: ATTEMPT_FIELD,
-            scan_limit: ATTEMPT_SCAN_LIMIT,
-        }),
-        reconciliation: true,
-        ..PipelineSubmission::catalog(REVIEW_RECONCILIATION_JOB, input, Some(&operator.actor))
-    })?;
+    let (submitted, _) = crate::app::run::submit_keyed_pipeline_run(
+        runtime,
+        PipelineSubmission {
+            retry_key: Some(RetryKey {
+                field: ATTEMPT_FIELD,
+                scan_limit: ATTEMPT_SCAN_LIMIT,
+            }),
+            reconciliation: true,
+            ..PipelineSubmission::catalog(REVIEW_RECONCILIATION_JOB, input, Some(&operator.actor))
+        },
+    )?;
     let record = bind_attempt_run(runtime, &reconciliation_id, attempt, &submitted.run_id)?;
     audit(
         runtime,

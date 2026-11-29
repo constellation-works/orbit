@@ -1366,8 +1366,8 @@ if dependency_matches -n "crate::application::(${contracts_higher})\\b" \
   echo "orbit-core application contracts must not import the application modules"
   fail=1
 fi
-if ! super_chains_into "$app_src" contracts 'crate::app::automation' named-path; then
-  echo "orbit-core application contracts must not name app::automation"
+if ! super_chains_into "$app_src" contracts 'crate::app::automation|crate::app::run' named-path; then
+  echo "orbit-core application contracts must not name app::automation or app::run"
   fail=1
 fi
 # [ORB-22623] Schedule display state keeps contracts below app::auto_task.
@@ -1734,6 +1734,8 @@ fi
 # assignment readout and the provider-limit gate's experiment-pool check go
 # only through `TaskExperimentPort`, bound in `app::port`. `app::agent` reads
 # task data for agent reporting, so task cannot call it directly.
+# The job pipelines, pipeline actions and catalog are functions in `app::run`;
+# a `crate::app::run` path from task is the same upward edge.
 task_upper_modules='job|tag_instructions'
 # Same-named methods on other types are not upper inherent methods; only
 # these exact lines are allowed: store reads through `stores().jobs()` and
@@ -1748,6 +1750,7 @@ if { [[ -n "$task_upper_paths" ]] && printf '%s\n' "$task_upper_paths"; } ||
     "$task_upper_store_allowed" '' ||
   ! inherent_calls_into "$app_src" task app/review \
     "$task_upper_store_allowed" '' "$core_src" ||
+  ! super_chains_into "$app_src" task 'crate::app::run' named-path ||
   ! super_chains_into "$app_src" task "$task_upper_modules"; then
   echo "orbit-core task must reach job, review, distributed, pull_drain, sweep_filing and workspace_auto through its task ports, and must not name tag_instructions"
   fail=1
@@ -1807,11 +1810,14 @@ fi
 # installation and claimed-leaf capture validation reach it through
 # `CrewPoolExperimentPort` and `JobExperimentPort`, and the pool they read is the
 # `contracts::ExperimentCrewPool` value.
-for job_consumer in application/job unit/crew_pool; do
+# The job pipelines, pipeline actions and catalog moved to `app::run` as they
+# were; the job rules below follow them there.
+job_moved=(app/run/pipeline app/run/pipeline_action app/run/catalog)
+for job_consumer in application/job unit/crew_pool "${job_moved[@]}"; do
   if ! inherent_calls_into "$core_src" "$job_consumer" app/review '' '' ||
     ! inherent_calls_into "$core_src" "$job_consumer" app/automation '' '' ||
     ! super_chains_into "$core_src" "$job_consumer" 'crate::app::automation' named-path; then
-    echo "orbit-core ${job_consumer/\//::} must reach review and automation through job ports"
+    echo "orbit-core ${job_consumer//\//::} must reach review and automation through job ports"
     fail=1
   fi
 done
@@ -1819,9 +1825,9 @@ done
 # Lower application modules reach `app::review` only through the ports they
 # own (`TaskReviewPort`, `ReviewAdmissionHook`, `AutomationReviewPort`), which
 # `app::review` implements on adapters bound in app::port.
-for lower_module in application/contracts application/task application/job unit/crew_pool; do
+for lower_module in application/contracts application/task application/job unit/crew_pool "${job_moved[@]}"; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::app::review' named-path; then
-    echo "orbit-core ${lower_module/\//::} must not name app::review; use lower-owned ports bound in app::port"
+    echo "orbit-core ${lower_module//\//::} must not name app::review; use lower-owned ports bound in app::port"
     fail=1
   fi
 done
@@ -1887,16 +1893,16 @@ fi
 
 # Only the lower-owned ports reach the moved units from application code.
 # The drain, pull settlement and admission adapters are bound in app::port.
-for lower_module in application/contracts application/task application/job unit/crew_pool; do
+for lower_module in application/contracts application/task application/job unit/crew_pool "${job_moved[@]}"; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::distributed|crate::unit::pull_drain|crate::unit::admission|crate::unit::workspace_auto|crate::unit::backlog_forecast|crate::unit::sweep_filing' named-path; then
-    echo "orbit-core ${lower_module/\//::} must reach higher units through ports the lower module owns"
+    echo "orbit-core ${lower_module//\//::} must reach higher units through ports the lower module owns"
     fail=1
   fi
 done
 
 # Crew pools are below job; all higher services enter through pool-owned ports.
-if ! super_chains_into "$core_src" unit/crew_pool 'crate::application::job' named-path; then
-  echo "orbit-core unit::crew_pool must not import application::job"
+if ! super_chains_into "$core_src" unit/crew_pool 'crate::application::job|crate::app::run' named-path; then
+  echo "orbit-core unit::crew_pool must not import application::job or app::run"
   fail=1
 fi
 
@@ -1956,9 +1962,9 @@ done
 # reached, is a reintroduced edge. The downward edges from `app::auto_task`
 # stay legal.
 auto_task_path='crate::app::auto_task'
-for job_consumer in application/job unit/crew_pool; do
+for job_consumer in application/job unit/crew_pool "${job_moved[@]}"; do
   if ! super_chains_into "$core_src" "$job_consumer" "$auto_task_path" named-path; then
-    echo "orbit-core ${job_consumer/\//::} must reach app::auto_task through the job auto-task port bound in app::port"
+    echo "orbit-core ${job_consumer//\//::} must reach app::auto_task through the job auto-task port bound in app::port"
     fail=1
   fi
 done
@@ -1980,7 +1986,7 @@ if ! super_chains_into "$core_src/app" experiment 'crate::adapter|crate::bootstr
 fi
 
 experiment_path='crate::app::experiment'
-for experiment_consumer in application/task application/job application/tag_instructions.rs unit/crew_pool unit/distributed; do
+for experiment_consumer in application/task application/job application/tag_instructions.rs unit/crew_pool unit/distributed "${job_moved[@]}"; do
   if ! super_chains_into "$core_src" "$experiment_consumer" "$experiment_path" named-path; then
     echo "orbit-core ${experiment_consumer%.rs} must reach app::experiment through its experiment port bound in app::port"
     fail=1
@@ -2006,7 +2012,7 @@ for review_entry in "$core_src"/app/review/*; do
   [[ -e "$review_entry" && "${review_entry##*/}" != dashboard.rs ]] || continue
   review_landing_scan+=("app/review/${review_entry##*/}")
 done
-for lower_module in application/task application/job unit/crew_pool ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
+for lower_module in application/task application/job unit/crew_pool "${job_moved[@]}" ${review_landing_scan[@]+"${review_landing_scan[@]}"}; do
   if ! super_chains_into "$core_src" "$lower_module" 'crate::unit::landing' named-path; then
     echo "orbit-core ${lower_module} must not name unit::landing; task owns handoff claim resolution, and review dispatches through review::ReviewLandingDispatchPort"
     fail=1
@@ -2145,6 +2151,9 @@ for retired_path in \
   "$repo_root/crates/orbit-core/src/command" \
   "$core_src/application/review" \
   "$core_src/application/automation" \
+  "$core_src/application/job/pipeline" \
+  "$core_src/application/job/pipeline_actions" \
+  "$core_src/application/job/catalog" \
   "$repo_root/crates/orbit-runtime/src/orbit_tool_host" \
   "$repo_root/crates/orbit-runtime/src/engine/runtime_host.rs"; do
   if [[ -e "$retired_path" ]]; then
@@ -2416,26 +2425,37 @@ if ! super_chains_into "$engine_src/activity_job" "" DECLARED_FAILURE_EVIDENCE_K
 fi
 
 # [ORB-24781] `job::run` (a run record's lifecycle: queries, cancellation,
-# reconciliation and drain controls) sits below `job::pipeline` (submission,
-# admission and worker execution). Run owns its audit trail (`audit_record`),
-# worker-exit evidence and scope reads (`worker_exit`, `worker_scope`) and
-# definition reads (`definition`); pipeline imports those and never the
-# reverse. A path, a grouped tree or a `super::` chain from production code
-# under `job/run` into `pipeline`, or a call to an inherent method an `impl
-# OrbitRuntime` block under `job/pipeline` defines (derived, so a new method is
-# covered without being listed), is a reintroduced edge. A grouped tree runs to
-# the `;` ending its `use` item, not to its first `}`, so a nested group ahead of
-# `pipeline` cannot hide it [ORB-24832].
-run_src="$app_src/job/run"
-if dependency_matches -n '\b(crate::application::job|super::super|super)::pipeline\b' \
-  "$run_src" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U '\b(crate::application::job|super::super|super)::\{[^;]*\bpipeline\b' \
-    "$run_src" -g '*.rs' -g '!**/tests/**' ||
-  dependency_matches -n -U 'crate::application::\{[^;]*\bjob::(pipeline\b|\{[^;]*\bpipeline\b)' \
-    "$run_src" -g '*.rs' -g '!**/tests/**' ||
-  ! inherent_calls_into "$app_src" job/run pipeline '' '' "$app_src/job"; then
-  echo "orbit-core job::run must not reach job::pipeline; run owns its audit writer, worker-exit evidence and definition reads"
+# reconciliation and drain controls) sits below the pipeline (submission,
+# admission and worker execution), which lives in `app::run::pipeline` and is
+# reached through the names `app/run/mod.rs` re-exports from it. Run owns its
+# audit trail (`audit_record`), worker-exit evidence and scope reads
+# (`worker_exit`, `worker_scope`) and definition reads (`definition`); pipeline
+# imports those and never the reverse. A path, a grouped tree or a `super::`
+# chain from production code under `job/run` that names `app::run::pipeline` or
+# one of those re-exports (derived, so a new export is covered without being
+# listed) is a reintroduced edge. The catalog re-exports of `app::run` stay
+# legal for run.
+run_app_root="$core_src/app/run"
+if [[ ! -d "$run_app_root/pipeline" || ! -f "$run_app_root/mod.rs" ]]; then
+  echo "dependency scan path missing: $run_app_root/pipeline" >&2
   fail=1
+else
+  run_pipeline_paths="$(python3 - "$run_app_root/mod.rs" <<'PY'
+import pathlib, re, sys
+source = pathlib.Path(sys.argv[1]).read_text()
+names = []
+for tree in re.findall(r"\buse\s+pipeline::([^;]+);", source):
+    for member in re.sub(r"[{}\s]+", " ", tree).split(","):
+        words = member.split()
+        if words:
+            names.append(words[-1].rsplit("::", 1)[-1])
+print("|".join(["crate::app::run::pipeline", *(f"crate::app::run::{name}" for name in sorted(set(names)))]))
+PY
+)"
+  if ! super_chains_into "$app_src" job/run "$run_pipeline_paths" named-path; then
+    echo "orbit-core job::run must not reach app::run::pipeline; run owns its audit writer, worker-exit evidence and definition reads"
+    fail=1
+  fi
 fi
 
 # [ORB-25492] orbit-web: api and serve sit above state, projections, lease and

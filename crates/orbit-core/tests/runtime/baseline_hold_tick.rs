@@ -404,7 +404,7 @@ fn verdicts(fixture: &Fixture) -> Vec<Value> {
 /// substitute.
 fn execute(fixture: &Fixture, workers: &WorkerGuard, run_id: &str) {
     workers.own(run_id);
-    let executed = fixture.runtime.execute_pipeline_run_worker(run_id);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, run_id);
     // Release and reap the substitute even when execution failed, before
     // propagating the failure or checking the run state.
     workers.release(run_id);

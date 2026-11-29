@@ -98,21 +98,24 @@ fn ship(
     runtime: &OrbitRuntime,
     task: &str,
     operator_override: bool,
-) -> Result<orbit_core::application::job::PipelineInvokeResult, OrbitError> {
-    runtime.submit_ship_run(orbit_core::application::job::ShipRunRequest {
-        mode: ShipMode::Local,
-        base_branch: Some("main"),
-        task_ids: &[task.to_string()],
-        completion: CompletionPolicy::Review,
-        allowed_crews: &[],
-        actor: Some("operator:fixture"),
-        claim_token: None,
-        trigger: JobRunTrigger::cli(),
-        strict_containment: false,
-        review: None,
-        operator_override,
-        ignore_dependency_delivery: false,
-    })
+) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
+    orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
+            mode: ShipMode::Local,
+            base_branch: Some("main"),
+            task_ids: &[task.to_string()],
+            completion: CompletionPolicy::Review,
+            allowed_crews: &[],
+            actor: Some("operator:fixture"),
+            claim_token: None,
+            trigger: JobRunTrigger::cli(),
+            strict_containment: false,
+            review: None,
+            operator_override,
+            ignore_dependency_delivery: false,
+        },
+    )
 }
 
 /// `orbit.workflow.ship` as an operator session calls it.

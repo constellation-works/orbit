@@ -37,9 +37,7 @@ use serde_json::Value;
 
 use super::inputs::{ScriptInputSources, admit_script_inputs};
 use crate::OrbitRuntime;
-use crate::application::job::pipeline::{
-    ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher,
-};
+use crate::app::run::{ScriptScopeLauncher, script_containment_is_strict, script_scope_launcher};
 use crate::application::job::script_outputs::keep_declared_outputs;
 
 use super::execution::{

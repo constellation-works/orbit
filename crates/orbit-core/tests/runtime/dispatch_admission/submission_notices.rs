@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use chrono::Utc;
-use orbit_core::application::job::{SubmissionKind, SubmissionNotices};
+use orbit_core::app::run::{SubmissionKind, SubmissionNotices};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::HostOs;
 use orbit_types::workflow::{ChildDispatch, PipelineState};
@@ -69,7 +69,7 @@ fn each_submission_kind_carries_its_notices() {
         .expect("sustained memory pressure throttles")
         .hold_reason();
 
-    let drain = runtime.submission_notices(SubmissionKind::Drain);
+    let drain = orbit_core::app::run::submission_notices(&runtime, SubmissionKind::Drain);
     let warnings = drain.warnings();
     assert_eq!(warnings.len(), 3, "{warnings:#?}");
     assert_eq!(warnings[0], hold);
@@ -97,7 +97,7 @@ fn each_submission_kind_carries_its_notices() {
     assert!(started.get("validation_env_warning").is_none(), "{started}");
 
     // The owner orders a pull drain's work, so this host's backlog is not named.
-    let pull = runtime.submission_notices(SubmissionKind::PullDrain);
+    let pull = orbit_core::app::run::submission_notices(&runtime, SubmissionKind::PullDrain);
     assert_eq!(
         pull.warnings(),
         [warnings[0].clone(), warnings[2].clone()],
@@ -108,7 +108,8 @@ fn each_submission_kind_carries_its_notices() {
     // An explicit ship proceeds under the throttle and says so; discovery is
     // refused while throttled, so it has nothing to warn about. Neither runs
     // a drain, so neither notes the required-validation configuration.
-    let explicit = runtime.submission_notices(SubmissionKind::Ship { explicit: true });
+    let explicit =
+        orbit_core::app::run::submission_notices(&runtime, SubmissionKind::Ship { explicit: true });
     assert_eq!(
         explicit.warnings(),
         [warnings[0].clone(), warnings[2].clone()]
@@ -119,7 +120,10 @@ fn each_submission_kind_carries_its_notices() {
         shipped.get("resource_throttle").is_none() && shipped.get("note").is_none(),
         "a ship receipt carries the throttle only as a warning: {shipped}"
     );
-    let discovery = runtime.submission_notices(SubmissionKind::Ship { explicit: false });
+    let discovery = orbit_core::app::run::submission_notices(
+        &runtime,
+        SubmissionKind::Ship { explicit: false },
+    );
     assert_eq!(discovery.warnings(), [warnings[2].clone()]);
 }
 
@@ -156,7 +160,7 @@ fn a_validation_environment_warning_reaches_every_kind() {
         SubmissionKind::Ship { explicit: true },
         SubmissionKind::Ship { explicit: false },
     ] {
-        let notices = runtime.submission_notices(kind);
+        let notices = orbit_core::app::run::submission_notices(&runtime, kind);
         assert!(
             notices.warnings().contains(&warning),
             "{kind:?}: {notices:#?}"

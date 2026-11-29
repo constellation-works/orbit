@@ -179,9 +179,8 @@ model = "fixture-b"
             .final_recovery_revision(&owner.get_task(&task_id).unwrap())
             .unwrap(),
     };
-    let job = owner
-        .show_job_catalog_entry(BLOCKED_TASK_RECOVERY_JOB)
-        .unwrap();
+    let job =
+        orbit_core::app::run::show_job_catalog_entry(&owner, BLOCKED_TASK_RECOVERY_JOB).unwrap();
     let recovery = owner
         .run_job_v2_from_yaml(&job.path, input.to_json())
         .unwrap();

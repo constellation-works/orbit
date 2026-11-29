@@ -9,7 +9,7 @@ use super::pipeline_actions::{invoke_and_wait, invoke_detached};
 use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::resident;
-use crate::application::job::{pipeline_actions, script_attach};
+use crate::application::job::script_attach;
 use crate::application::task::pilot as task_pilot;
 use crate::application::task::{blocked_recovery, escalation_triage_steps};
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
@@ -140,7 +140,7 @@ pub(crate) fn run_deterministic(
             ))
         }
         CoreDeterministicAction::ContextConflictCheck => {
-            pipeline_actions::context_conflict_check(runtime, action, input)
+            crate::app::run::context_conflict_check(runtime, action, input)
         }
         CoreDeterministicAction::Sleep => {
             let seconds = input
@@ -353,7 +353,7 @@ pub(crate) fn run_deterministic(
         // bundles with a structured error so a misgrouped backlog
         // never silently dispatches.
         CoreDeterministicAction::ValidateBundles => {
-            pipeline_actions::validate_bundles(action, input)
+            crate::app::run::validate_bundles(action, input)
         }
         // Thin passthrough over `orbit.task.locks.reserve`. Exists as a
         // dedicated action (rather than a `orbit_tool_call` config) so a
@@ -362,7 +362,7 @@ pub(crate) fn run_deterministic(
         // generic `{tool_name, args}` envelope into the activity's
         // input_schema.
         CoreDeterministicAction::ReserveLocks => {
-            pipeline_actions::reserve_locks(runtime, action, input, &tool_context)
+            crate::app::run::reserve_locks(runtime, action, input, &tool_context)
         }
         CoreDeterministicAction::ReleaseLocks => {
             // The activity dispatcher adds execution context to core action
@@ -396,8 +396,8 @@ pub(crate) fn run_deterministic(
         // (cancel it when every such child was cancelled), or apply the
         // explicit workspace-sequencer recording policy.
         CoreDeterministicAction::PipelineSuccessGuard => {
-            let output = pipeline_actions::pipeline_success_guard(runtime, action, input)?;
-            pipeline_actions::record_pipeline_results_audit(runtime, action, input, &output)?;
+            let output = crate::app::run::pipeline_success_guard(runtime, action, input)?;
+            crate::app::run::record_pipeline_results_audit(runtime, action, input, &output)?;
             Ok(output)
         }
         // Post-loop gate signal [ORB-15514]: when the admission window never
@@ -405,14 +405,14 @@ pub(crate) fn run_deterministic(
         // blocking tasks and the claims holding them, and returns a deferral
         // that ends the gate without a child, leaving the task in backlog.
         CoreDeterministicAction::GateStarvationDefer => {
-            pipeline_actions::gate_starvation_step(runtime, action, input, tool_context)
+            crate::app::run::gate_starvation_step(runtime, action, input, tool_context)
         }
         // The gate's first step: the job this bundle is delivered by — the
         // default `task_<mode>_pipeline`, or the job its tasks select with a
         // `delivery:<job>` tag. A selection that cannot be served fails here,
         // before any reservation is taken.
         CoreDeterministicAction::ResolveDeliveryJob => {
-            pipeline_actions::resolve_delivery_job(runtime, action, input)
+            crate::app::run::resolve_delivery_job(runtime, action, input)
         }
     }
 }

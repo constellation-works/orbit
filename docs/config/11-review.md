@@ -197,7 +197,7 @@ paths = [
   "crates/orbit-exec/src/credential_paths.rs",
   "crates/orbit-common/src/security/**",
   "crates/orbit-core/src/adapter/engine_host/actions/sandbox/**",
-  "crates/orbit-core/src/application/job/pipeline/claude_credential.rs",
+  "crates/orbit-core/src/app/run/pipeline/claude_credential.rs",
   "crates/orbit-core/src/app/plugin/secret.rs",
   "crates/orbit-runtime/src/git_sandbox.rs",
   "crates/orbit-runtime/src/plugin/sandbox_mask.rs",

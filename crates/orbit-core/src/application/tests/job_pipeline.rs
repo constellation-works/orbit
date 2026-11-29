@@ -3,9 +3,9 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
-use crate::application::job::pipeline::configure_pipeline_worker_stdio;
+use crate::app::run::configure_pipeline_worker_stdio;
 #[cfg(unix)]
-use crate::application::job::pipeline::pipeline_worker_log_test_hook::{self, Phase};
+use crate::app::run::pipeline_worker_log_test_hook::{self, Phase};
 
 #[cfg(unix)]
 struct WorkerLogHook;

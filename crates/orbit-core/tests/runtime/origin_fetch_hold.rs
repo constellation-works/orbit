@@ -79,7 +79,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
                 let runtime = Arc::clone(&runtime);
                 let run_id = run_id.clone();
                 scope.spawn(move || {
-                    let _ = runtime.execute_pipeline_run_worker(&run_id);
+                    let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run_id);
                 })
             })
             .collect();
@@ -117,7 +117,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
 
     std::fs::write(&mode, "available").unwrap();
     let retry = submit_setup_run(&runtime, &admitted[0].0, "recovered", "agent-main");
-    let _ = runtime.execute_pipeline_run_worker(&retry);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &retry);
     assert_eq!(
         runtime.show_job_run(&retry).unwrap().state,
         JobRunState::Success
@@ -130,7 +130,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     std::fs::write(&mode, "offline").unwrap();
     let in_progress_run =
         submit_setup_run(&runtime, &admitted[0].0, "in-progress-outage", "agent-main");
-    let _ = runtime.execute_pipeline_run_worker(&in_progress_run);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &in_progress_run);
     let in_progress_outage = runtime.show_job_run(&in_progress_run).unwrap();
     assert_eq!(
         in_progress_outage.state,
@@ -150,7 +150,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     std::fs::write(&mode, "auth").unwrap();
     let auth_task = add_backlog_task(&runtime, 3);
     let auth_run = submit_setup_run(&runtime, &auth_task, "auth-refused", "agent-main");
-    let _ = runtime.execute_pipeline_run_worker(&auth_run);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &auth_run);
     let auth = runtime.show_job_run(&auth_run).unwrap();
     assert_eq!(auth.state, JobRunState::Failed, "{:?}", auth.steps);
     assert_ne!(
@@ -166,7 +166,7 @@ fn worktree_setup_origin_outage_holds_backlog_and_fails_in_progress() {
     git(&origin, &["update-ref", "-d", "refs/heads/agent-main"]);
     let missing_task = add_backlog_task(&runtime, 4);
     let missing_run = submit_setup_run(&runtime, &missing_task, "missing-base", "agent-main");
-    let _ = runtime.execute_pipeline_run_worker(&missing_run);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&runtime, &missing_run);
     let missing = runtime.show_job_run(&missing_run).unwrap();
     assert_eq!(missing.state, JobRunState::Failed, "{:?}", missing.steps);
     assert_ne!(
@@ -358,7 +358,7 @@ fn run_with_short_fetch_limits(runtime: &OrbitRuntime, run_id: &str) {
     const HOLD_LIMIT: Duration = Duration::from_millis(2_500);
     const LOCK_WAIT: Duration = Duration::from_millis(200);
     orbit_engine::test_support::with_worktree_setup_fetch_limits(HOLD_LIMIT, LOCK_WAIT, || {
-        let _ = runtime.execute_pipeline_run_worker(run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime, run_id);
     });
 }
 

@@ -20,9 +20,9 @@ use std::time::Duration;
 
 use super::super::invoke::invoke_and_wait_with;
 use crate::OrbitRuntime;
-use crate::application::job::DEFAULT_JOB_FILES;
-use crate::application::job::pipeline::PipelineWaitClock;
-use crate::application::job::pipeline_actions::pipeline_success_guard;
+use crate::app::run::DEFAULT_JOB_FILES;
+use crate::app::run::PipelineWaitClock;
+use crate::app::run::pipeline_success_guard;
 use crate::application::task::TaskAddParams;
 use crate::application::test_support::runtime_with_workspace_config;
 
@@ -248,7 +248,8 @@ fn dispatch_child(
         &input,
         |_| Ok(json!({"run_id": child, "queued": false})),
         |_| {
-            let result = runtime.wait_pipeline_runs_with_clock(
+            let result = crate::app::run::wait_pipeline_runs_with_clock(
+                runtime,
                 &[child.to_string()],
                 GATE_TIMEOUT_SECONDS,
                 GATE_POLL_SECONDS,

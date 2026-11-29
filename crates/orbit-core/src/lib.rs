@@ -125,20 +125,18 @@ pub mod test_support {
         with_resident_action_close_failure, with_resident_cycle_admission_checkpoint,
     };
     pub use crate::app::review::fulfilment_test_support::with_review_evidence_completion;
-    #[cfg(unix)]
-    pub use crate::application::job::pipeline::with_pipeline_worker_log_open_hook;
     /// Replaced with the run id in every argv entry of a substitute worker.
-    pub use crate::application::job::pipeline::worker_command_override::RUN_ID_PLACEHOLDER;
+    pub use crate::app::run::RUN_ID_PLACEHOLDER;
     /// Substitute the detached pipeline worker program for this whole test
     /// process. Any test that submits a pipeline run (ship, resume, auto, job)
     /// must install one: a test harness has no production entry-point marker,
     /// so an unsubstituted submission fails.
-    pub use crate::application::job::pipeline::worker_command_override::install_process_wide as install_substitute_pipeline_worker;
+    pub use crate::app::run::install_substitute_pipeline_worker;
+    #[cfg(unix)]
+    pub use crate::app::run::with_pipeline_worker_log_open_hook;
     /// Stop a worker's startup observer around reaping and exit recording.
-    pub use crate::application::job::pipeline::{WorkerReapPhase, install_worker_reap_hook};
-    pub use crate::application::job::pipeline::{
-        pipeline_worker_observer_completed, pipeline_workers_spawned,
-    };
+    pub use crate::app::run::{WorkerReapPhase, install_worker_reap_hook};
+    pub use crate::app::run::{pipeline_worker_observer_completed, pipeline_workers_spawned};
     pub use crate::application::job::with_run_root_cause_write_hook;
     pub use crate::application::task::candidate_checkpoint::install_candidate_selection_checkpoint;
     pub use crate::application::task::{
@@ -300,12 +298,14 @@ pub use composition::Core;
 /// What an app's `exec` returns when a command fails.
 pub use orbit_common::OrbitError as Error;
 // Crate-private shorthands the modules below name as `crate::…`.
+pub(crate) use app::run::{
+    AutoDrainRequest, CatalogReferenceLayer, PipelineInvokeResult, PipelineWaitEntry,
+    PipelineWaitStatus, ShipModeResolutionProfile, ShipRunRequest,
+};
 pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
 pub(crate) use application::contracts::DrainEntryPoint;
 pub(crate) use application::job::{
-    AutoDrainRequest, CatalogReferenceLayer, DrainAdmissionsStopRequest,
-    DrainWindowExtensionRequest, DrainWorkerLimitRequest, PipelineInvokeResult, PipelineWaitEntry,
-    PipelineWaitStatus, ShipModeResolutionProfile, ShipRunRequest,
+    DrainAdmissionsStopRequest, DrainWindowExtensionRequest, DrainWorkerLimitRequest,
 };
 pub(crate) use application::workflow::{
     CompletionPolicy, ShipMode, find_workflow, resolved_ship_mode,

@@ -2,8 +2,8 @@
 //! A miss stays `image_not_seen` when the probe run itself succeeded, and a
 //! returned code stays `seen`. One crew's result does not rewrite the other.
 
-use super::super::job::pipeline::PipelineWaitStatus;
 use super::super::vision_probe::{VisionProbeResult, classify};
+use crate::app::run::PipelineWaitStatus;
 
 #[test]
 fn successful_run_without_the_code_is_image_not_seen_and_a_returned_code_is_seen() {

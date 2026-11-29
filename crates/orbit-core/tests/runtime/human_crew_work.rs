@@ -512,16 +512,17 @@ fn a_task_pilot_run_keeps_an_agent_crew_when_its_task_crew_is_human() {
 fn named_human_work_reports_its_hold_at_submission() {
     let fx = HumanCrewFixture::new();
     let human = fx.task("Renew the domain", Some("dk"));
-    let error = fx
-        .runtime
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    let error = orbit_core::app::run::submit_ship_run(
+        &fx.runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: orbit_core::app::run::ShipMode::Local,
             task_ids: std::slice::from_ref(&human),
             operator_override: true,
             ..Default::default()
-        })
-        .expect_err("a named human task must be reported at submission")
-        .to_string();
+        },
+    )
+    .expect_err("a named human task must be reported at submission")
+    .to_string();
     assert!(
         error.contains(&human) && error.contains("human_crew"),
         "{error}"

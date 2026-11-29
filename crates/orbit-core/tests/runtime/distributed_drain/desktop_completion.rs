@@ -755,7 +755,7 @@ impl Delivery {
     }
 
     fn execute_on(&self, owner: &OrbitRuntime, run_id: &str) {
-        let _ = owner.execute_pipeline_run_worker(run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(owner, run_id);
         std::fs::write(self.pair._root.path().join(format!("started-{run_id}")), "").unwrap();
     }
 
@@ -2156,24 +2156,24 @@ fn a_reconciliation_refuses_a_changed_head_and_forged_runs() {
     let owner = &delivery.owner;
 
     // Ordinary submission cannot carry the reserved admission.
-    let forged = owner
-        .submit_pipeline_run(
-            REVIEW_RECONCILIATION_JOB,
-            json!({
-                "task_id": delivery.task,
+    let forged = orbit_core::app::run::submit_pipeline_run(
+        owner,
+        REVIEW_RECONCILIATION_JOB,
+        json!({
+            "task_id": delivery.task,
+            "reconciliation_id": "rrc-forged",
+            "review_reconciliation_admission": {
                 "reconciliation_id": "rrc-forged",
-                "review_reconciliation_admission": {
-                    "reconciliation_id": "rrc-forged",
-                    "attempt": 1,
-                    "authorized_by": "operator",
-                    "authorizer_provenance": "interactive",
-                    "authorized_at": "2026-10-05T06:50:00Z",
-                },
-            }),
-            None,
-            Some("operator"),
-        )
-        .expect_err("the admission key is reserved");
+                "attempt": 1,
+                "authorized_by": "operator",
+                "authorizer_provenance": "interactive",
+                "authorized_at": "2026-10-05T06:50:00Z",
+            },
+        }),
+        None,
+        Some("operator"),
+    )
+    .expect_err("the admission key is reserved");
     assert_contains(
         &forged.to_string(),
         "review_reconciliation_admission",
@@ -2198,14 +2198,14 @@ fn a_reconciliation_refuses_a_changed_head_and_forged_runs() {
     assert!(settled["record"]["validation"].is_null(), "{settled:#}");
 
     // A run submitted without the admission cannot act on the record.
-    let unadmitted = owner
-        .submit_pipeline_run(
-            REVIEW_RECONCILIATION_JOB,
-            json!({"task_id": delivery.task, "reconciliation_id": reconciliation}),
-            None,
-            Some("operator"),
-        )
-        .expect("an ordinary run is submitted");
+    let unadmitted = orbit_core::app::run::submit_pipeline_run(
+        owner,
+        REVIEW_RECONCILIATION_JOB,
+        json!({"task_id": delivery.task, "reconciliation_id": reconciliation}),
+        None,
+        Some("operator"),
+    )
+    .expect("an ordinary run is submitted");
     delivery.execute(&unadmitted.run_id);
     let untouched = delivery.status(&reconciliation);
     assert_eq!(untouched["record"], settled["record"], "{untouched:#}");

@@ -50,13 +50,13 @@ extensions:
           "manual",
         ]
       - [
-          "orbit_core::application::job::pipeline::worker::log::pipeline_worker_file_name",
+          "orbit_core::app::run::pipeline::worker::log::pipeline_worker_file_name",
           "ReturnValue",
           "path-injection",
           "manual",
         ]
       - [
-          "orbit_core::application::job::pipeline::worker::log::validated_pipeline_worker_log_directory",
+          "orbit_core::app::run::pipeline::worker::log::validated_pipeline_worker_log_directory",
           "ReturnValue",
           "path-injection",
           "manual",
@@ -278,7 +278,7 @@ extensions:
       extensible: barrierGuardModel
     data:
       - [
-          "orbit_core::application::job::pipeline::worker::log::pipeline_worker_log_directory_input_is_valid",
+          "orbit_core::app::run::pipeline::worker::log::pipeline_worker_log_directory_input_is_valid",
           "Argument[0]",
           "true",
           "path-injection",

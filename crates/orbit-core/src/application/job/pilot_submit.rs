@@ -23,9 +23,10 @@ use orbit_types::workflow::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::JobRunListParams;
 use super::automation_port::JobAutomationPort;
-use super::{JobRunListParams, PipelineInvokeResult};
 use crate::OrbitRuntime;
+use crate::app::run::PipelineInvokeResult;
 use crate::application::task::pilot_assessable_status;
 
 /// Bound on the live pilot runs scanned for one task; non-terminal runs are
@@ -243,7 +244,8 @@ impl OrbitRuntime {
             .tasks()
             .with_task_write_lock(task_id, &mut || {
                 submitted = Some(self.check_explicit_task_pilot(task_id).and_then(|()| {
-                    self.submit_catalog_job_run(
+                    crate::app::run::submit_catalog_job_run(
+                        self,
                         TASK_PILOT_PIPELINE_JOB,
                         if full {
                             json!({"task_ids": [task_id], "full_pilot": true})
@@ -319,13 +321,13 @@ impl OrbitRuntime {
             ));
         }
         if let Some(OrbitError::ShipRunInFlight { task_id, run_id }) =
-            self.in_flight_ship_run_for_tasks(std::slice::from_ref(&task.id))?
+            crate::app::run::in_flight_ship_run_for_tasks(self, std::slice::from_ref(&task.id))?
         {
             return Err(TaskPilotSubmitError::Refused(
                 TaskPilotRefusal::DeliveryRunning { task_id, run_id },
             ));
         }
-        self.show_job_catalog_entry(TASK_PILOT_PIPELINE_JOB)?;
+        crate::app::run::show_job_catalog_entry(self, TASK_PILOT_PIPELINE_JOB)?;
         Ok(())
     }
 

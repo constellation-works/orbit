@@ -139,7 +139,7 @@ source scan, enforces the runtime direction.
 | Job-owned drain and pull-settlement ports | `crates/orbit-core/src/application/job/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
 | Crew-pool-owned drain and experiment ports | `crates/orbit-core/src/unit/crew_pool/port.rs` (`CrewPoolDrainPort`, `CrewPoolExperimentPort`), implemented in `distributed/job_port.rs` and `experiment/job_port.rs`, bound in `app/port.rs` | [ORB-30484] |
 | Job-owned automation, admission and auto-concurrency ports | `crates/orbit-core/src/application/job/{automation,admission,auto_concurrency}_port.rs`, implemented in `automation/job_port.rs`, `admission/job_port.rs` and `workspace_auto/job_port.rs` | [ORB-17938] |
-| Run-owned audit writer, worker-exit evidence and definition reads, below `job/pipeline` | `crates/orbit-core/src/application/job/run/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
+| Run-owned audit writer, worker-exit evidence and definition reads, below the pipeline (`app/run/pipeline`) | `crates/orbit-core/src/application/job/run/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
 | Automation-, review- and distributed-owned ports to the modules above them | `crates/orbit-core/src/app/automation/review_port.rs`, `review/distributed_port.rs` and `distributed/admission_port.rs`, implemented in `review/automation_port.rs`, `distributed/review_port.rs` and `admission/distributed_port.rs` | [ORB-17939] |
 | Distributed-owned experiment capture port | `crates/orbit-core/src/unit/distributed/experiment_port.rs` (`DistributedExperimentPort`), implemented in `experiment/distributed_port.rs` over the capture in `experiment/overlay.rs` | [ORB-22416] |
 | Tag-instruction-owned experiment overlay port | `crates/orbit-core/src/application/tag_instructions.rs` (`TagInstructionExperimentPort`), implemented in `experiment/tag_instruction_port.rs` | [ORB-23019] |
@@ -517,18 +517,18 @@ call), the persisted worker-exit record format and its readers
 (`worker_scope.rs`: `WorkerScopeCgroup::from_recorded`, `counters` and
 `unit_result`) and the run-definition reads (`definition.rs`:
 `read_run_definition_snapshot`, `resolve_run_definition`,
-`run_definition_snapshot_path`). `job/pipeline` (submission, admission and
-worker execution) imports those and keeps what writes or changes state: the
-supervisor's exit observation and amendment, signal-sender capture, scope
-creation, placement and teardown, and the definition snapshot writer. The
-guard refuses a path, grouped tree or `super::` chain from production code
-under `job/run` into `job::pipeline`. A grouped tree runs to the semicolon
-that ends its `use` item, so a nested group ahead of `pipeline` cannot hide
-it [ORB-24832]. The guard also refuses any call to an inherent method an
-`impl OrbitRuntime` block under `job/pipeline` defines. Row shapes, audit tool
-names, the exit-record JSON and the snapshot layout are unchanged;
-`job::pipeline::run_definition_snapshot_path` stays as a test-only re-export
-shim until its remaining callers import `job::run::definition`, a follow-up.
+`run_definition_snapshot_path`). The pipeline (submission, admission and
+worker execution; `app/run/pipeline` since [ORB-28440]) imports those and
+keeps what writes or changes state: the supervisor's exit observation and
+amendment, signal-sender capture, scope creation, placement and teardown,
+and the definition snapshot writer. The guard refuses a path, grouped tree
+or `super::` chain from production code under `job/run` that names
+`app::run::pipeline` or a name `app/run/mod.rs` re-exports from it; the
+names are derived from that file, so a new export is covered without being
+listed. Row shapes, audit tool names, the exit-record JSON and the snapshot
+layout are unchanged; `app::run::pipeline::run_definition_snapshot_path`
+stays as a test-only re-export shim until its remaining callers import
+`job::run::definition`, a follow-up.
 This cuts the direct `run` ↔ `pipeline` cycle, not the larger strongly
 connected component both modules still sit in.
 

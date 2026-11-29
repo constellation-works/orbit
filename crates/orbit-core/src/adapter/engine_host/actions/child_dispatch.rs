@@ -26,7 +26,7 @@ use serde_json::Value;
 use std::ffi::OsStr;
 
 use crate::OrbitRuntime;
-use crate::application::job::PipelineWaitStatus;
+use crate::app::run::PipelineWaitStatus;
 
 /// Audit command for a child submission attempt, successful or not.
 const CHILD_DISPATCH_AUDIT: &str = "pipeline.child_dispatch";

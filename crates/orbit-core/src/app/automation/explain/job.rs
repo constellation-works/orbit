@@ -157,7 +157,7 @@ pub(super) fn explain_job_auto_task_steps(
     rt: &OrbitRuntime,
     name: &str,
 ) -> Result<JobStepsExplain, OrbitError> {
-    let entry = rt.show_job_catalog_entry(name)?;
+    let entry = crate::app::run::show_job_catalog_entry(rt, name)?;
     let now = Utc::now();
     let checked = check_job_waits(&entry.spec, now).map_err(|error| {
         OrbitError::InvalidInput(format!(

@@ -228,7 +228,7 @@ pub(super) fn configure_job(fixture: &Fixture, tick_mib: u64, step_mib: Option<u
 
 /// Run a dispatched run's worker in process, then release its substitute.
 pub(super) fn execute(fixture: &Fixture, run_id: &str) {
-    let executed = fixture.runtime.execute_pipeline_run_worker(run_id);
+    let executed = orbit_core::app::run::execute_pipeline_run_worker(&fixture.runtime, run_id);
     std::fs::write(fixture._root.path().join(format!("ran-{run_id}")), "").unwrap();
     executed.unwrap();
 }
@@ -660,18 +660,17 @@ fn owner_fulfilment_refuses_reserved_aliases_in_a_persisted_hold_without_overwri
             // must be refused before any sandbox or CodeQL prerequisite.
             // Unlike a tick, this boundary check also runs on Linux hosts
             // where user namespaces are unavailable.
-            let run = fixture
-                .runtime
-                .submit_pipeline_run(
-                    REVIEW_EVIDENCE_FULFILMENT_JOB,
-                    json!({
-                        "task_id": fixture.task_id,
-                        "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-                    }),
-                    None,
-                    Some("system"),
-                )
-                .unwrap();
+            let run = orbit_core::app::run::submit_pipeline_run(
+                &fixture.runtime,
+                REVIEW_EVIDENCE_FULFILMENT_JOB,
+                json!({
+                    "task_id": fixture.task_id,
+                    "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+                }),
+                None,
+                Some("system"),
+            )
+            .unwrap();
             execute(&fixture, &run.run_id);
             let output = fixture
                 .runtime
@@ -727,7 +726,7 @@ fn owner_fulfilment_refuses_colliding_persisted_paths_before_running() {
         other.artifact = second.into();
         hold.requirements.push(other);
         seed_persisted_hold(&fixture, &hold);
-        let run = fixture.runtime.submit_pipeline_run(
+        let run = orbit_core::app::run::submit_pipeline_run(&fixture.runtime,
             REVIEW_EVIDENCE_FULFILMENT_JOB,
             json!({"task_id": fixture.task_id, "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit)}),
             None, Some("system"),
@@ -939,18 +938,17 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
         // Command admission precedes the host gate. Exercise the actual
         // owner pipeline even here: `-- probe` must reach that gate rather
         // than being refused as an argument, without running a host test.
-        let run = fixture
-            .runtime
-            .submit_pipeline_run(
-                REVIEW_EVIDENCE_FULFILMENT_JOB,
-                json!({
-                    "task_id": fixture.task_id,
-                    "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-                }),
-                None,
-                Some("system"),
-            )
-            .unwrap();
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &fixture.runtime,
+            REVIEW_EVIDENCE_FULFILMENT_JOB,
+            json!({
+                "task_id": fixture.task_id,
+                "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+            }),
+            None,
+            Some("system"),
+        )
+        .unwrap();
         execute(&fixture, &run.run_id);
         let output = fixture
             .runtime
@@ -1090,18 +1088,17 @@ fn a_held_host_sandbox_test_outside_its_allowlist_is_refused_without_running() {
         configure_job(&fixture, 1, None);
         // Submit the owner workflow directly: unlike a tick, it reaches
         // admission on a host without namespaces too.
-        let run = fixture
-            .runtime
-            .submit_pipeline_run(
-                REVIEW_EVIDENCE_FULFILMENT_JOB,
-                json!({
-                    "task_id": fixture.task_id,
-                    "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-                }),
-                None,
-                Some("system"),
-            )
-            .unwrap();
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &fixture.runtime,
+            REVIEW_EVIDENCE_FULFILMENT_JOB,
+            json!({
+                "task_id": fixture.task_id,
+                "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+            }),
+            None,
+            Some("system"),
+        )
+        .unwrap();
         execute(&fixture, &run.run_id);
         let output = fixture
             .runtime
@@ -1148,18 +1145,17 @@ fn a_custom_codeql_command_is_refused_with_the_published_script() {
     let command = "scripts/run-analysis.sh";
     let (fixture, hold) = held(Stub::Clean, command);
     configure_job(&fixture, 1, None);
-    let run = fixture
-        .runtime
-        .submit_pipeline_run(
-            REVIEW_EVIDENCE_FULFILMENT_JOB,
-            json!({
-                "task_id": fixture.task_id,
-                "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-            }),
-            None,
-            Some("system"),
-        )
-        .unwrap();
+    let run = orbit_core::app::run::submit_pipeline_run(
+        &fixture.runtime,
+        REVIEW_EVIDENCE_FULFILMENT_JOB,
+        json!({
+            "task_id": fixture.task_id,
+            "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+        }),
+        None,
+        Some("system"),
+    )
+    .unwrap();
     execute(&fixture, &run.run_id);
     let output = fixture
         .runtime

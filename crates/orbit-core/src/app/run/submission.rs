@@ -1,8 +1,11 @@
 use super::{Command, Operation};
-use crate::application::job::{
+use crate::app::run::{
     AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt, AutoDrainSubmissionSource,
-    DrainAdmissionsStopResult, DrainWindowExtensionChange, DrainWorkerLimitChange, JobCatalogEntry,
-    JobCatalogFilter, JobRunCancelResult, ShipSubmissionProfile, ShipSubmissionReceipt,
+    JobCatalogEntry, JobCatalogFilter, ShipSubmissionProfile, ShipSubmissionReceipt,
+};
+use crate::application::job::{
+    DrainAdmissionsStopResult, DrainWindowExtensionChange, DrainWorkerLimitChange,
+    JobRunCancelResult,
 };
 use crate::{
     AutoDrainRequest, DrainAdmissionsStopRequest, DrainWindowExtensionRequest,
@@ -16,7 +19,9 @@ impl<'a> Command<'a, Vec<(JobCatalogEntry, Option<JobRun>)>> {
     pub fn jobs(all: bool, filter: JobCatalogFilter) -> Self {
         Self::new(
             Operation::command("job", "list").target(Some("job"), None),
-            move |core| core.runtime().list_job_catalog_with_last_run(all, filter),
+            move |core| {
+                crate::app::run::list_job_catalog_with_last_run(core.runtime(), all, filter)
+            },
         )
     }
 }
@@ -26,7 +31,7 @@ impl<'a> Command<'a, JobCatalogEntry> {
     pub fn job(id: &'a str) -> Self {
         Self::new(
             Operation::command("job", "show").target(Some("job"), Some(id.to_owned())),
-            move |core| core.runtime().show_job_catalog_entry(id),
+            move |core| crate::app::run::show_job_catalog_entry(core.runtime(), id),
         )
     }
 }
@@ -115,7 +120,8 @@ impl<'a> Command<'a, AutoDrainSubmissionReceipt> {
                 let selector = request.selector;
                 let invoke =
                     crate::unit::distributed::submit_workspace_pull_run(rt, request, trigger)?;
-                rt.auto_drain_submission_receipt(
+                crate::app::run::auto_drain_submission_receipt(
+                    rt,
                     &invoke,
                     AutoDrainSubmissionSource::Pull { selector },
                     profile,
@@ -141,7 +147,7 @@ impl<'a> Command<'a, ShipSubmissionReceipt> {
                 } else {
                     ShipModeResolutionProfile::BoundRuntimeOnly
                 };
-                let mode = rt.resolve_ship_mode(explicit, mode_profile)?;
+                let mode = crate::app::run::resolve_ship_mode(rt, explicit, mode_profile)?;
                 if profile == ShipSubmissionProfile::Cli {
                     crate::find_workflow("ship").ok_or_else(|| {
                         OrbitError::InvalidInput("unknown workflow 'ship'".into())
@@ -158,8 +164,13 @@ pub(super) fn submit_auto(
     request: AutoDrainRequest<'_>,
     profile: AutoDrainSubmissionProfile,
 ) -> Result<AutoDrainSubmissionReceipt, OrbitError> {
-    let invoke = rt.submit_workspace_auto_run(request)?;
-    rt.auto_drain_submission_receipt(&invoke, AutoDrainSubmissionSource::Local, profile)
+    let invoke = crate::app::run::submit_workspace_auto_run(rt, request)?;
+    crate::app::run::auto_drain_submission_receipt(
+        rt,
+        &invoke,
+        AutoDrainSubmissionSource::Local,
+        profile,
+    )
 }
 
 pub(super) fn submit_ship(
@@ -168,6 +179,6 @@ pub(super) fn submit_ship(
     profile: ShipSubmissionProfile,
 ) -> Result<ShipSubmissionReceipt, OrbitError> {
     let named = !request.task_ids.is_empty();
-    let invoke = runtime.submit_ship_run(request)?;
-    runtime.ship_submission_receipt(&invoke, named, profile)
+    let invoke = crate::app::run::submit_ship_run(runtime, request)?;
+    crate::app::run::ship_submission_receipt(runtime, &invoke, named, profile)
 }

@@ -15,9 +15,9 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use super::delivery::{PrForgeCheck, tags_route_through_pr_pipeline};
-use super::pipeline::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use super::{RunOwnerLiveness, run_owner_liveness, running_run_has_verified_owner};
 use crate::OrbitRuntime;
+use crate::app::run::{PipelineSubmission, ROUTINE_DISPATCH_ORBIT_DIR_FIELD};
 use crate::application::contracts::{
     AutoEffortSubject, ConflictSourceRepairRoute, CreationCrewAssignment, CrewCandidate,
     CrewPoolDraw, InspectionPool, OwnerSourceIdentityRefusal, RetryKey,
@@ -246,7 +246,7 @@ impl TaskJobPort for OrbitRuntime {
             trigger,
             ..PipelineSubmission::catalog(job_name, input, Some(actor))
         };
-        self.submit_keyed_pipeline_run(submission)
+        crate::app::run::submit_keyed_pipeline_run(self, submission)
             .map(|(result, _)| result.run_id)
     }
 

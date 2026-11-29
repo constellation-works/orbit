@@ -552,7 +552,7 @@ impl Drop for Fixture {
 fn execute(runtime: &OrbitRuntime, child: &str) {
     // The worker reports an unsuccessful run as an error; the parent's wait
     // reads the stored outcome.
-    let _ = runtime.execute_pipeline_run_worker(child);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(runtime, child);
 }
 
 fn payload(row: &AuditEvent) -> Value {

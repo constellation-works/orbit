@@ -109,7 +109,7 @@ impl Fixture {
     fn execute(&self, run_id: &str) -> JobRun {
         // The worker reports an unsuccessful run as an error; the stored run
         // is what callers read.
-        let _ = self.runtime.execute_pipeline_run_worker(run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(&self.runtime, run_id);
         self.stored(run_id)
     }
 

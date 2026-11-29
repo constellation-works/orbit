@@ -1,10 +1,9 @@
 //! Desktop auto-drain translation. Authorization remains at the tool chokepoint;
 //! scheduling, claims, stopping and settlement reuse the CLI/dashboard runtime.
 
+use crate::app::run::AutoDrainSubmissionProfile;
 use crate::app::tool_fields::optional_u32;
-use crate::application::job::{
-    AutoDrainSubmissionProfile, DrainWorkerLimitChangeProfile, DrainWorkerLimitRequest,
-};
+use crate::application::job::{DrainWorkerLimitChangeProfile, DrainWorkerLimitRequest};
 use crate::application::workflow::drain_window_input_error;
 use crate::{AutoDrainRequest, CompletionPolicy, DrainAdmissionsStopRequest, OrbitRuntime};
 use orbit_common::OrbitError;

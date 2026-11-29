@@ -368,20 +368,20 @@ impl ConditionHost for Host<'_> {
                         "revision": fire.revision,
                     },
                 });
-                input[crate::application::job::pipeline::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
+                input[crate::app::run::ROUTINE_DISPATCH_ORBIT_DIR_FIELD] =
                     json!(self.runtime.shared_root().to_string_lossy());
-                self.runtime
-                    .submit_automation_pipeline_run(
-                        definition.target.job_name(),
-                        input,
-                        &fire.action_key,
-                        orbit_types::workflow::JobRunTrigger::condition_routine(
-                            &definition.name,
-                            self.consumer,
-                            &fire.fire_id,
-                        ),
-                    )?
-                    .run_id
+                crate::app::run::submit_automation_pipeline_run(
+                    self.runtime,
+                    definition.target.job_name(),
+                    input,
+                    &fire.action_key,
+                    orbit_types::workflow::JobRunTrigger::condition_routine(
+                        &definition.name,
+                        self.consumer,
+                        &fire.fire_id,
+                    ),
+                )?
+                .run_id
             }
         };
         self.mark_subject(fire, &id);

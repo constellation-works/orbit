@@ -44,7 +44,9 @@ SCAN_DIRECTORIES = (
     "crates/orbit-core/src/unit/managed_asset",
     "crates/orbit-core/src/unit/sweep_filing",
     "crates/orbit-core/src/app/routine",
-    f"{CORE_APPLICATION}/job/pipeline",
+    "crates/orbit-core/src/app/run/pipeline",
+    "crates/orbit-core/src/app/run/pipeline_action",
+    "crates/orbit-core/src/app/run/catalog",
     "crates/orbit-core/src/app/notice",
     "crates/orbit-core/src/app/search",
     "crates/orbit-core/src/app/evolution",
@@ -82,6 +84,8 @@ SCAN_DIRECTORIES = (
 # named without the .rs suffix in the upper-module list [ORB-23019].
 SCAN_FILES = (
     f"{CORE_APPLICATION}/tag_instructions.rs",
+    # The run app's re-exports name what `job::run` may not reach [ORB-24781].
+    "crates/orbit-core/src/app/run/mod.rs",
     # The vcs conventions guard scans these engine files directly [ORB-24097].
     f"{VCS}/conventions.rs",
     f"{VCS}/handoff.rs",

@@ -36,13 +36,13 @@
 // and `scripts/check-dependency-direction.sh` refuses the reverse edge.
 mod actions;
 mod admissions_stop;
-pub(super) mod audit_record;
+pub(crate) mod audit_record;
 mod block_on_run_failure;
 mod build_budget;
 mod child_timeout;
 mod conflict;
 mod deferral;
-pub(super) mod definition;
+pub(crate) mod definition;
 mod delivery;
 mod display_steps;
 mod drain_cancel;
@@ -62,9 +62,9 @@ mod state_write;
 mod step_recovery;
 mod types;
 mod window_extension;
-pub(super) mod worker_exit;
+pub(crate) mod worker_exit;
 mod worker_limit;
-pub(super) mod worker_scope;
+pub(crate) mod worker_scope;
 
 #[cfg(feature = "test-support")]
 pub use root_cause::with_run_root_cause_write_hook;

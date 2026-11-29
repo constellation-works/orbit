@@ -253,18 +253,17 @@ fn linux_host_requirements_are_recorded_and_fulfilled_while_the_question_is_open
         )
         .unwrap();
         assert!(deferred.dispatched.is_empty(), "{deferred:?}");
-        let run = fixture
-            .runtime
-            .submit_pipeline_run(
-                REVIEW_EVIDENCE_FULFILMENT_JOB,
-                json!({
-                    "task_id": fixture.task_id,
-                    "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-                }),
-                None,
-                Some("system"),
-            )
-            .unwrap();
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &fixture.runtime,
+            REVIEW_EVIDENCE_FULFILMENT_JOB,
+            json!({
+                "task_id": fixture.task_id,
+                "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+            }),
+            None,
+            Some("system"),
+        )
+        .unwrap();
         execute(&fixture, &run.run_id);
         let output = fixture
             .runtime
@@ -324,18 +323,17 @@ fn an_answered_question_stays_blocked_until_the_host_evidence_is_recorded() {
             "an_answered_question_stays_blocked_until_the_host_evidence_is_recorded",
             &probe.detail,
         );
-        let run = fixture
-            .runtime
-            .submit_pipeline_run(
-                REVIEW_EVIDENCE_FULFILMENT_JOB,
-                json!({
-                    "task_id": fixture.task_id,
-                    "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
-                }),
-                None,
-                Some("system"),
-            )
-            .unwrap();
+        let run = orbit_core::app::run::submit_pipeline_run(
+            &fixture.runtime,
+            REVIEW_EVIDENCE_FULFILMENT_JOB,
+            json!({
+                "task_id": fixture.task_id,
+                "hold_key": format!("{}:{}", hold.attempt_id, hold.candidate.commit),
+            }),
+            None,
+            Some("system"),
+        )
+        .unwrap();
         execute(&fixture, &run.run_id);
         let output = fixture
             .runtime

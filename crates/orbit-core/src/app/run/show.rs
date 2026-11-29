@@ -159,9 +159,8 @@ fn inspect_run(
         }
     }
 
-    let catalog_layers = runtime
-        .catalog_reference_layers(&run.job_id)
-        .unwrap_or_default();
+    let catalog_layers =
+        crate::app::run::catalog_reference_layers(runtime, &run.job_id).unwrap_or_default();
     let pull = pull_drain_detail::read_run_pull_drain_evidence(
         pull_drain_detail::RunPullDrainSource::Registered(runtime),
         &run.run_id,
@@ -209,7 +208,7 @@ fn inspect_run(
     } else {
         WaitingTasks::default()
     };
-    let worker_limit = runtime.worker_resource_limit_evidence(&run.run_id)?;
+    let worker_limit = crate::app::run::worker_resource_limit_evidence(runtime, &run.run_id)?;
     let url = runtime.run_permalink_url(&run);
     Ok(ShownRun::Full(Box::new(RunDetail {
         run,
@@ -239,7 +238,7 @@ fn inspect_run(
 /// Activity step ids whose workflow definition invokes an agent. This only
 /// affects human rendering; `activity_provenance` stays complete in JSON.
 fn agent_activity_ids_for_job(runtime: &OrbitRuntime, job_id: &str) -> HashSet<String> {
-    let job = match runtime.show_job_catalog_entry(job_id) {
+    let job = match crate::app::run::show_job_catalog_entry(runtime, job_id) {
         Ok(entry) => entry.spec,
         Err(error) => {
             tracing::debug!(%job_id, %error, "run show cannot resolve activity provenance definitions");

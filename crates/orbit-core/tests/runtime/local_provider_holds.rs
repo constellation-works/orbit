@@ -35,7 +35,7 @@ fn muse_model_refusal_routes_the_requeued_task_around_its_recorded_pool_assignme
         let global = std::env::var_os("ORBIT_TEST_MUSE_MODEL_ACCESS_GLOBAL").unwrap();
         let workspace = std::env::var_os("ORBIT_TEST_MUSE_MODEL_ACCESS_WORKSPACE").unwrap();
         let runtime = OrbitRuntime::from_roots(global.as_ref(), workspace.as_ref()).unwrap();
-        runtime.execute_pipeline_run_worker(&run).unwrap();
+        orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
         return;
     }
     let fx = fixture(
@@ -331,7 +331,7 @@ fn muse_model_refusal_shares_across_automatic_implementation_tasks() {
         let runtime = OrbitRuntime::from_roots(global.as_ref(), workspace.as_ref())
             .unwrap()
             .with_automation_machine_identity(Some(host));
-        runtime.execute_pipeline_run_worker(&run).unwrap();
+        orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
         return;
     }
     // Runs alone in its isolated child process.
@@ -582,7 +582,8 @@ model = "muse-spark-1.3"
 
     // Public pipeline admission boundary: exhausted fresh task returns a typed hold,
     // alternative-bearing fresh task draws `spark`, and explicit run crew stays `wonder@high`.
-    match fx.runtime.submit_pipeline_run(
+    match orbit_core::app::run::submit_pipeline_run(
+        &fx.runtime,
         TASK_LOCAL_PIPELINE_JOB,
         json!({"task_ids": [task_c.id]}),
         None,
@@ -596,15 +597,14 @@ model = "muse-spark-1.3"
 
     let release = fx.repo.join("release-workers");
     let mut owned_workers = super::worker_fixture::install_owned_workers(&release, fx.repo.clone());
-    let admitted_b = fx
-        .runtime
-        .submit_pipeline_run(
-            TASK_LOCAL_PIPELINE_JOB,
-            json!({"task_ids": [task_b.id]}),
-            None,
-            None,
-        )
-        .unwrap();
+    let admitted_b = orbit_core::app::run::submit_pipeline_run(
+        &fx.runtime,
+        TASK_LOCAL_PIPELINE_JOB,
+        json!({"task_ids": [task_b.id]}),
+        None,
+        None,
+    )
+    .unwrap();
     let run_b = fx.runtime.show_job_run(&admitted_b.run_id).unwrap();
     let input_b = run_b.input.unwrap();
     assert_eq!(input_b["crew"], "spark", "{input_b}");
@@ -614,15 +614,14 @@ model = "muse-spark-1.3"
         "{input_b}"
     );
 
-    let admitted_explicit = fx
-        .runtime
-        .submit_pipeline_run(
-            TASK_LOCAL_PIPELINE_JOB,
-            json!({"task_ids": [task_c.id], "crew": "wonder@high"}),
-            None,
-            None,
-        )
-        .unwrap();
+    let admitted_explicit = orbit_core::app::run::submit_pipeline_run(
+        &fx.runtime,
+        TASK_LOCAL_PIPELINE_JOB,
+        json!({"task_ids": [task_c.id], "crew": "wonder@high"}),
+        None,
+        None,
+    )
+    .unwrap();
     let run_explicit_input = fx.runtime.show_job_run(&admitted_explicit.run_id).unwrap();
     assert_eq!(run_explicit_input.input.unwrap()["crew"], "wonder@high");
 
@@ -786,7 +785,7 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         )
         .unwrap();
 
-    let _ = fx.runtime.execute_pipeline_run_worker(&run.run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
     let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
     let expected = if class.is_some() {
         JobRunState::Held
@@ -844,13 +843,17 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
             "held cleanup is idempotent"
         );
 
-        let waited = fx
-            .runtime
-            .wait_pipeline_runs(std::slice::from_ref(&run.run_id), 1, 1, None)
-            .unwrap();
+        let waited = orbit_core::app::run::wait_pipeline_runs(
+            &fx.runtime,
+            std::slice::from_ref(&run.run_id),
+            1,
+            1,
+            None,
+        )
+        .unwrap();
         assert_eq!(
             waited.results[0].status,
-            orbit_core::application::job::PipelineWaitStatus::Held
+            orbit_core::app::run::PipelineWaitStatus::Held
         );
         assert!(waited.results[0].error.is_none());
         let parent_path = jobs_dir.join("provider_hold_parent.yaml");
@@ -1019,7 +1022,7 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
             },
         )
         .unwrap();
-    let _ = fx.runtime.execute_pipeline_run_worker(&run.run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
     let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
     assert_eq!(fx.status(&task), TaskStatus::Blocked);
     let history = fx.runtime.get_task_history(&task).unwrap();
@@ -1046,10 +1049,14 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
             .unwrap()
             .contains("kind=operator_approval_required")
     );
-    let waited = fx
-        .runtime
-        .wait_pipeline_runs(std::slice::from_ref(&run.run_id), 1, 1, None)
-        .unwrap();
+    let waited = orbit_core::app::run::wait_pipeline_runs(
+        &fx.runtime,
+        std::slice::from_ref(&run.run_id),
+        1,
+        1,
+        None,
+    )
+    .unwrap();
     let parent = jobs.join("blocker_parent.yaml");
     std::fs::write(&parent, json!({"schemaVersion": 2, "kind": "Job", "metadata": {"name": "blocker_parent"}, "spec": {"state": "enabled", "steps": [{"id": "guard", "spec": {"type": "deterministic", "action": "pipeline_success_guard", "config": {}}, "default_input": {"result": "{{ input.result }}"}}]}}).to_string()).unwrap();
     let result = fx
@@ -1066,10 +1073,8 @@ fn declared_blocker_holds_the_local_run_and_passes_parent_guard() {
         .unwrap();
     let leaf_run = fx.runtime.show_job_run(&leaf.run_id).unwrap();
     assert_eq!(leaf_run.state, JobRunState::Held, "{:?}", leaf_run.steps);
-    let waited = fx
-        .runtime
-        .wait_pipeline_runs(&[leaf.run_id], 1, 1, None)
-        .unwrap();
+    let waited =
+        orbit_core::app::run::wait_pipeline_runs(&fx.runtime, &[leaf.run_id], 1, 1, None).unwrap();
     let parent_result = fx
         .runtime
         .run_job_v2_from_yaml(&parent, json!({"result": waited.results[0]}))

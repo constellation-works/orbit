@@ -634,8 +634,7 @@ fn a_repair_pull_routing_failure_fails_durably_and_leaves_the_claim_repair_pendi
     });
     workers.own(&pull).expect("hold repair pull worker");
 
-    let failed = broken_owner
-        .execute_pipeline_run_worker(&pull)
+    let failed = orbit_core::app::run::execute_pipeline_run_worker(&broken_owner, &pull)
         .expect_err("routing failure on single-pass repair pull must fail the run");
     assert!(
         failed.to_string().contains(&format!(

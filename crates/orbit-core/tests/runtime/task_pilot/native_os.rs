@@ -968,7 +968,7 @@ fn a_verified_cfg_gate_on_a_named_test_routes_to_that_os() {
     on(&mut workspace, HostOs::Linux);
     workspace.commit_file(GATE_PATH, GATED_SOURCE, "add cfg-gated test");
     let criterion = format!(
-        "cargo test --list reports exactly one test, application::job::pipeline::worker::tests::usage::tree::{GATED_FN}"
+        "cargo test --list reports exactly one test, app::run::pipeline::worker::tests::usage::tree::{GATED_FN}"
     );
     let task = backlog_task(&workspace, &[&criterion], &[]);
     let evidence = cite(

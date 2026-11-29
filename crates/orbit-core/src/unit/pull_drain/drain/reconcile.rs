@@ -11,7 +11,7 @@ use std::cell::RefCell;
 
 use super::failure::release_evidence;
 use super::{Bind, PullDrain, PullPeer, Reconciled, ReconciliationHold, SettleScope};
-use crate::application::job::pipeline::WorkerLaunchError;
+use crate::app::run::WorkerLaunchError;
 use crate::unit::distributed::{self, is_owner_refusal, is_owner_transport_failure};
 
 /// A [`PullPeer`] that stops calling the owner after its first transport

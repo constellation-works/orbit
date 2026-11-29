@@ -83,18 +83,21 @@ enabled = true
         if let Some(crew) = crew {
             input["crew"] = json!(crew);
         }
-        let submitted = self
-            .runtime
-            .submit_job_run(self.job.to_str().unwrap(), input, Some("fixture"))
-            .unwrap();
-        self.runtime
-            .wait_pipeline_runs(
-                std::slice::from_ref(&submitted.run_id),
-                10,
-                1,
-                Some("fixture"),
-            )
-            .unwrap();
+        let submitted = orbit_core::app::run::submit_job_run(
+            &self.runtime,
+            self.job.to_str().unwrap(),
+            input,
+            Some("fixture"),
+        )
+        .unwrap();
+        orbit_core::app::run::wait_pipeline_runs(
+            &self.runtime,
+            std::slice::from_ref(&submitted.run_id),
+            10,
+            1,
+            Some("fixture"),
+        )
+        .unwrap();
         self.runtime
             .show_job_run_observed(&submitted.run_id)
             .unwrap()
@@ -181,14 +184,14 @@ fn ended_treatments_do_not_authorize_fresh_admission() {
             .runtime
             .submit_resume_run(&first.run_id, Some("fixture"), None)
             .unwrap();
-        f.runtime
-            .wait_pipeline_runs(
-                std::slice::from_ref(&resumed.run_id),
-                10,
-                1,
-                Some("fixture"),
-            )
-            .unwrap();
+        orbit_core::app::run::wait_pipeline_runs(
+            &f.runtime,
+            std::slice::from_ref(&resumed.run_id),
+            10,
+            1,
+            Some("fixture"),
+        )
+        .unwrap();
         let resumed = f
             .runtime
             .show_job_run_observed(&resumed.run_id)

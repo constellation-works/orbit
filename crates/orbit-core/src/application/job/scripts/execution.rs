@@ -18,7 +18,7 @@ use orbit_exec::{
 use orbit_types::workflow::activity_job::{ScriptExecutionRecord, ScriptGrant, script_refusal};
 
 use crate::OrbitRuntime;
-use crate::application::job::pipeline::USER_BUS_LOCATOR_ENV_VARS;
+use crate::app::run::USER_BUS_LOCATOR_ENV_VARS;
 
 use super::step::{Refusal, refuse};
 /// The timeout a step gets when neither the step nor the manifest sets one.

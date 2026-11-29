@@ -6,7 +6,7 @@
 //! `unit::sweep_filing`, `application::task::pilot`,
 //! `application::task::blocked_recovery::steps`, `unit::admission`,
 //! `unit::workspace_auto`, `unit::pull_drain` and
-//! `application::job::pipeline_actions`. What stays here is engine transport:
+//! `app::run::pipeline_action`. What stays here is engine transport:
 //! `pipeline_actions` dispatches child Jobs and waits on them through
 //! `child_dispatch`, and `pull` keeps the pull drain's owner transport and
 //! leaf launcher adapters. The executor helpers resolve what an agent step runs with:

@@ -118,7 +118,7 @@ fn busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
         )
         .unwrap();
 
-    let _ = fx.runtime.execute_pipeline_run_worker(&run.run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
     let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
     assert_eq!(stored.state, JobRunState::Held, "{:?}", stored.steps);
     let diagnostic = stored.steps.last().expect("run diagnostic");
@@ -611,7 +611,7 @@ fn step_recovery_busy_deferred_footprint_holds_the_run_and_requeues_the_task() {
             )
             .unwrap();
 
-        let _ = fx.runtime.execute_pipeline_run_worker(&run.run_id);
+        let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
 
         let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
         assert_eq!(
@@ -829,7 +829,7 @@ fn non_footprint_and_stopped_run_recovery_dispatch_errors_preserve_existing_outc
         )
         .unwrap();
 
-    let _ = fx.runtime.execute_pipeline_run_worker(&run.run_id);
+    let _ = orbit_core::app::run::execute_pipeline_run_worker(&fx.runtime, &run.run_id);
     let stored = fx.runtime.show_job_run(&run.run_id).unwrap();
     assert_eq!(stored.state, JobRunState::Failed, "{:?}", stored.steps);
     let diagnostic = stored.steps.last().expect("run diagnostic");

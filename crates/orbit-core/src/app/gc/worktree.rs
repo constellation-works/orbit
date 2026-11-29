@@ -115,8 +115,7 @@ pub(crate) fn cleanup_delivered_worktree(
     run_id: &str,
 ) -> Result<Option<WorktreeGcResult>, OrbitError> {
     let run = rt.show_job_run(run_id)?;
-    if !rt
-        .load_v2_job_asset_by_name(&run.job_id)?
+    if !crate::app::run::load_v2_job_asset_by_name(rt, &run.job_id)?
         .1
         .owns_task_worktree
     {

@@ -172,8 +172,9 @@ fn running_run(runtime: &OrbitRuntime) -> String {
 }
 
 fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
-    runtime
-        .submit_ship_run(orbit_core::application::job::ShipRunRequest {
+    orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
             mode: ShipMode::Local,
             base_branch: Some("main"),
             task_ids: &[task.to_string()],
@@ -183,8 +184,9 @@ fn ship(runtime: &OrbitRuntime, task: &str) -> OrbitError {
             claim_token: None,
             trigger: JobRunTrigger::cli(),
             ..Default::default()
-        })
-        .expect_err("a fixture without job assets never submits a run")
+        },
+    )
+    .expect_err("a fixture without job assets never submits a run")
 }
 
 /// Linux discovery, the local drain and an explicit ship leave a muse crew
@@ -422,7 +424,7 @@ fn discovery_gate_worker() {
     .with_host_resource_probe(super::dispatch_admission::PressureProbe::calm())
     .with_host_os(Some(HostOs::Linux));
     install_discovery_worker(&runtime);
-    runtime.execute_pipeline_run_worker(&run).unwrap();
+    orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run).unwrap();
 }
 
 /// Exercise the shipped list/validate/fan-out path, rather than an empty job
@@ -467,14 +469,14 @@ fn a_supported_explicit_run_crew_survives_discovery_and_replay() {
     );
     // Ordinary submission captures the explicit selection before discovery.
     // Replay then keeps that choice and exercises the same shipped steps.
-    let submitted = linux
-        .submit_pipeline_run(
-            "task_auto_pipeline",
-            json!({"task_ids": [task.id], "crew": "sol", "mode": "local"}),
-            None,
-            Some("test"),
-        )
-        .unwrap();
+    let submitted = orbit_core::app::run::submit_pipeline_run(
+        &linux,
+        "task_auto_pipeline",
+        json!({"task_ids": [task.id], "crew": "sol", "mode": "local"}),
+        None,
+        Some("test"),
+    )
+    .unwrap();
     let waited = linux
         .run_tool(
             "orbit.pipeline.wait",

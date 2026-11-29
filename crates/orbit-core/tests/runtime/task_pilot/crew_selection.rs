@@ -355,15 +355,14 @@ fn admission_recovers_automatic_history_and_reports_current_tier_selection() {
                 .into_owned(),
             "--list".to_string(),
         ]);
-        let submitted = workspace
-            .runtime
-            .submit_pipeline_run(
-                "task_local_pipeline",
-                json!({"task_id": task.id}),
-                None,
-                Some("fixture"),
-            )
-            .unwrap();
+        let submitted = orbit_core::app::run::submit_pipeline_run(
+            &workspace.runtime,
+            "task_local_pipeline",
+            json!({"task_id": task.id}),
+            None,
+            Some("fixture"),
+        )
+        .unwrap();
         let run = workspace
             .runtime
             .show_job_run_observed(&submitted.run_id)

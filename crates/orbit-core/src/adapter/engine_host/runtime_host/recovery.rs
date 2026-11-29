@@ -24,8 +24,7 @@ pub(super) fn final_recovery_log_tail(
     runtime: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<String>, OrbitError> {
-    Ok(runtime
-        .read_pipeline_worker_log(run_id)?
+    Ok(crate::app::run::read_pipeline_worker_log(runtime, run_id)?
         .and_then(|snapshot| snapshot.content))
 }
 

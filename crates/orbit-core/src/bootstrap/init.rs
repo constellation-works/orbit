@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::app::routine::RoutineSeedIdentity;
+use crate::app::run::seed_default_jobs;
 use crate::app::skill::{
     default_skill_ids, is_default_skill_tree_for_root, seed_default_skills, skill_link_roots,
 };
@@ -18,7 +19,6 @@ use crate::app::workspace::{
     reconcile_workspace_managed_artifacts,
 };
 use crate::application::executor::seed_default_executors;
-use crate::application::job::seed_default_jobs;
 use crate::bootstrap::activity::seed_default_activities;
 use crate::bootstrap::global_defaults::{
     global_defaults_are_current, record_global_defaults_reconciled,

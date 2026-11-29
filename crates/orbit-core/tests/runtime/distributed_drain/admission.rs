@@ -753,10 +753,9 @@ fn same_version_skew_ends_the_pull_job_failed_before_any_pull() {
         .with_coordination_write_owner(Some(OWNER.into()))
         .with_drain_owner_transport(pair.wire.clone()),
     );
-    let job = pair
-        .follower
-        .show_job_catalog_entry("workspace_pull_pipeline")
-        .unwrap();
+    let job =
+        orbit_core::app::run::show_job_catalog_entry(&pair.follower, "workspace_pull_pipeline")
+            .unwrap();
     // No fingerprint covers a legacy owner; a different hash covers wire skew
     // between two builds with the same version and manual revision.
     for fingerprint in [Value::Null, json!("different-request-shape")] {
@@ -2228,7 +2227,8 @@ fn a_wait_on_a_claimed_footprint_names_the_claim_and_a_starved_gate_defers() {
             .unwrap()
             .with_automation_machine_identity(Some(OWNER.into())),
     );
-    let gate_job = owner.show_job_catalog_entry("task_gate_pipeline").unwrap();
+    let gate_job =
+        orbit_core::app::run::show_job_catalog_entry(&owner, "task_gate_pipeline").unwrap();
     let dependent = backlog_task(&owner, &pair.owner_repo, "src/dependent.rs", None);
     owner
         .run_tool(

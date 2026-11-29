@@ -293,14 +293,14 @@ fn before_landing_hosts_capture_landing_review_only_for_listed_machines() {
     .unwrap();
     orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
     let task = backlog_task(owner, &leaf.pair.owner_repo, "src/own.rs", None);
-    let own = owner
-        .submit_pipeline_run(
-            "task_pr_pipeline",
-            json!({"task_ids": [task]}),
-            None,
-            Some("test"),
-        )
-        .expect("the owner submits its own delivery");
+    let own = orbit_core::app::run::submit_pipeline_run(
+        owner,
+        "task_pr_pipeline",
+        json!({"task_ids": [task]}),
+        None,
+        Some("test"),
+    )
+    .expect("the owner submits its own delivery");
     let input = orbit_core::test_support::EngineHost::new(owner)
         .get_job_run(&own.run_id)
         .unwrap()

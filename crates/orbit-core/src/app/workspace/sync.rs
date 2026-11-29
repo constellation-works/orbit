@@ -22,8 +22,8 @@ use crate::app::auto_task::{
 };
 use crate::app::routine::RoutineSeedIdentity;
 use crate::app::routine::reconcile_default_routines_for_policy;
+use crate::app::run::DEFAULT_JOB_FILES;
 use crate::app::skill::{DEFAULT_SKILL_FILES, inject_skill_template_tokens};
-use crate::application::job::DEFAULT_JOB_FILES;
 use crate::application::seeding_policy::{seeded_defaults, workspace_seeding_policies};
 use crate::application::tool_name_migration::heal_workspace_sync_auto_task_catalog;
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;

@@ -9,10 +9,9 @@ use serde_json::Value;
 
 use super::super::child_dispatch;
 use crate::OrbitRuntime;
-use crate::application::job::pipeline_actions::{gate_admission_stop, wait_success_status};
-use crate::application::job::{
-    JobRunCancelOutcome, PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus,
-};
+use crate::app::run::{PipelineWaitEntry, PipelineWaitResult, PipelineWaitStatus};
+use crate::app::run::{gate_admission_stop, wait_success_status};
+use crate::application::job::JobRunCancelOutcome;
 use crate::application::job::{kept_candidate, kept_clause};
 
 /// A child the wait's expiry cancelled, with the candidate it kept.
@@ -349,8 +348,7 @@ fn stop_unfinished_child(
 
 /// The settled child's own wait entry, read without waiting.
 fn observe_settled_child(runtime: &OrbitRuntime, child_run_id: &str) -> Option<PipelineWaitEntry> {
-    runtime
-        .wait_pipeline_runs(&[child_run_id.to_string()], 0, 1, None)
+    crate::app::run::wait_pipeline_runs(runtime, &[child_run_id.to_string()], 0, 1, None)
         .ok()
         .and_then(|result| result.results.into_iter().next())
 }

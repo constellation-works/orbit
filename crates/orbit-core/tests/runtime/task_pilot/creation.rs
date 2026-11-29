@@ -777,9 +777,7 @@ sys.stdout.write(json.dumps({{
             &PipelineState::new(run.run_id.clone(), "task_pilot_pipeline".into(), json!({})),
         )
         .unwrap();
-    workspace
-        .runtime
-        .execute_pipeline_run_worker(&run.run_id)
+    orbit_core::app::run::execute_pipeline_run_worker(&workspace.runtime, &run.run_id)
         .unwrap_or_else(|error| panic!("pilot pipeline must finish: {error}"));
     let finished = workspace.runtime.show_job_run(&run.run_id).unwrap();
     assert_eq!(finished.state, JobRunState::Success, "{finished:?}");

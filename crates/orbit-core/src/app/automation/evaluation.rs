@@ -179,19 +179,18 @@ impl DeliveryHost for Host<'_> {
             Action::Task(definition) => {
                 task::mint(self.runtime, definition, attempt).map_err(Into::into)
             }
-            Action::Job(definition) => self
-                .runtime
-                .submit_automation_pipeline_run(
-                    definition.target.job_name(),
-                    serde_json::json!({"automation":attempt}),
-                    &attempt.action_key,
-                    orbit_types::workflow::JobRunTrigger::state_routine(
-                        &definition.name,
-                        &attempt.batch.consumer,
-                    ),
-                )
-                .map(|run| run.run_id)
-                .map_err(Into::into),
+            Action::Job(definition) => crate::app::run::submit_automation_pipeline_run(
+                self.runtime,
+                definition.target.job_name(),
+                serde_json::json!({"automation":attempt}),
+                &attempt.action_key,
+                orbit_types::workflow::JobRunTrigger::state_routine(
+                    &definition.name,
+                    &attempt.batch.consumer,
+                ),
+            )
+            .map(|run| run.run_id)
+            .map_err(Into::into),
         }
     }
 

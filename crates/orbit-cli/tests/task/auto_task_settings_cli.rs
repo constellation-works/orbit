@@ -1329,8 +1329,7 @@ fn execute_submitted_auto_task_job() {
     let runtime =
         orbit_core::runtime::OrbitRuntime::from_roots(Path::new(&global), Path::new(&workspace))
             .unwrap_or_else(|error| panic!("worker runtime: {error}"));
-    runtime
-        .execute_pipeline_run_worker(&run)
+    orbit_core::app::run::execute_pipeline_run_worker(&runtime, &run)
         .unwrap_or_else(|error| panic!("worker {run}: {error}"));
 }
 
@@ -1365,13 +1364,13 @@ fn submit_auto_task_job<'a>(
     job: &str,
     auto_task: &str,
 ) -> AutoTaskWorkerGuard<'a> {
-    let submitted = runtime
-        .submit_job_run(
-            path.to_str().unwrap_or_else(|| panic!("{job} path")),
-            json!({}),
-            Some("test"),
-        )
-        .unwrap_or_else(|error| panic!("{job} ({auto_task}) submit: {error}"));
+    let submitted = orbit_core::app::run::submit_job_run(
+        runtime,
+        path.to_str().unwrap_or_else(|| panic!("{job} path")),
+        json!({}),
+        Some("test"),
+    )
+    .unwrap_or_else(|error| panic!("{job} ({auto_task}) submit: {error}"));
     let pid_file = auto_task_worker_pid_file(global, &submitted.run_id);
     AutoTaskWorkerGuard {
         runtime,
@@ -1445,7 +1444,7 @@ fn parked_after_worker_exit(
 }
 
 fn worker_log(runtime: &orbit_core::runtime::OrbitRuntime, run_id: &str) -> String {
-    match runtime.read_pipeline_worker_log(run_id) {
+    match orbit_core::app::run::read_pipeline_worker_log(runtime, run_id) {
         Ok(Some(snapshot)) => snapshot
             .content
             .unwrap_or_else(|| "(empty worker log)".to_string()),

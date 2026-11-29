@@ -96,47 +96,51 @@ fn ship(
     runtime: &OrbitRuntime,
     mode: ShipMode,
     review: Option<ReviewLayer>,
-) -> Result<orbit_core::application::job::PipelineInvokeResult, OrbitError> {
-    runtime.submit_ship_run(orbit_core::application::job::ShipRunRequest {
-        mode,
-        base_branch: Some("main"),
-        task_ids: &[],
-        completion: CompletionPolicy::Review,
-        allowed_crews: &[],
-        actor: Some("test"),
-        claim_token: None,
-        trigger: JobRunTrigger::cli(),
-        strict_containment: false,
-        review,
-        operator_override: false,
-        ignore_dependency_delivery: false,
-    })
+) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
+    orbit_core::app::run::submit_ship_run(
+        runtime,
+        orbit_core::app::run::ShipRunRequest {
+            mode,
+            base_branch: Some("main"),
+            task_ids: &[],
+            completion: CompletionPolicy::Review,
+            allowed_crews: &[],
+            actor: Some("test"),
+            claim_token: None,
+            trigger: JobRunTrigger::cli(),
+            strict_containment: false,
+            review,
+            operator_override: false,
+            ignore_dependency_delivery: false,
+        },
+    )
 }
 
 fn drain(
     runtime: &OrbitRuntime,
     review: Option<ReviewLayer>,
-) -> Result<orbit_core::application::job::PipelineInvokeResult, OrbitError> {
-    runtime.submit_workspace_auto_run(orbit_core::application::job::AutoDrainRequest {
-        for_seconds: Some(600),
-        max_active_leaf_runs: Some(1),
-        completion: CompletionPolicy::Review,
-        allowed_crews: &[],
-        complexity_crews: Default::default(),
-        actor: Some("test"),
-        claim_token: None,
-        trigger: JobRunTrigger::cli(),
-        strict_containment: false,
-        approve_proposed: false,
-        auto_fix: false,
-        auto_concurrency: None,
-        review,
-    })
+) -> Result<orbit_core::app::run::PipelineInvokeResult, OrbitError> {
+    orbit_core::app::run::submit_workspace_auto_run(
+        runtime,
+        orbit_core::app::run::AutoDrainRequest {
+            for_seconds: Some(600),
+            max_active_leaf_runs: Some(1),
+            completion: CompletionPolicy::Review,
+            allowed_crews: &[],
+            complexity_crews: Default::default(),
+            actor: Some("test"),
+            claim_token: None,
+            trigger: JobRunTrigger::cli(),
+            strict_containment: false,
+            approve_proposed: false,
+            auto_fix: false,
+            auto_concurrency: None,
+            review,
+        },
+    )
 }
 
-fn refusal(
-    result: Result<orbit_core::application::job::PipelineInvokeResult, OrbitError>,
-) -> String {
+fn refusal(result: Result<orbit_core::app::run::PipelineInvokeResult, OrbitError>) -> String {
     match result {
         Err(OrbitError::InvalidInput(message)) => message,
         other => panic!("expected an invalid-input refusal, got {other:?}"),
@@ -435,12 +439,16 @@ fn conflicting_or_unrunnable_requests_are_refused_before_any_run() {
 /// claims' review, nor a job that captures no admission.
 fn requests_outside_a_delivery_run_are_refused() {
     let (_root, runtime) = open(ShipMode::Pr, CREW, false);
-    let submit =
-        |job: &str, input: Value| match runtime.submit_pipeline_run(job, input, None, Some("test"))
-        {
-            Err(OrbitError::InvalidInput(message)) => message,
-            other => panic!("{job} must be refused, got {other:?}"),
-        };
+    let submit = |job: &str, input: Value| match orbit_core::app::run::submit_pipeline_run(
+        &runtime,
+        job,
+        input,
+        None,
+        Some("test"),
+    ) {
+        Err(OrbitError::InvalidInput(message)) => message,
+        other => panic!("{job} must be refused, got {other:?}"),
+    };
     let reserved = submit(
         "task_auto_pipeline",
         json!({"task_ids": [], "review": {"timing": "before-pr"}}),

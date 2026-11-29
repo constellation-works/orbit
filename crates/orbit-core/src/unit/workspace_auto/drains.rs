@@ -274,8 +274,9 @@ fn queued_drain(runtime: &OrbitRuntime, run: &JobRun) -> Value {
         // `0` is a single pass.
         "for_seconds": field("for_seconds").and_then(json_u32).unwrap_or(0),
         "submitted_at": run.created_at.to_rfc3339_opts(SecondsFormat::Secs, true),
-        "uncredentialed_crews": runtime
-            .claude_crews_without_recorded_credential(&allowed_crews, &env_pass_unset),
+        "uncredentialed_crews": crate::app::run::claude_crews_without_recorded_credential(
+            runtime, &allowed_crews, &env_pass_unset,
+        ),
         "env_pass_unset": env_pass_unset,
     })
 }

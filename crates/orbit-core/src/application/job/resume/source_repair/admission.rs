@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 
 use super::super::plan::ResumePlan;
 use crate::OrbitRuntime;
+use crate::app::run::PipelineSubmission;
 use crate::application::contracts::{ConflictSourceRepairRoute, EngineHostPort};
-use crate::application::job::pipeline::PipelineSubmission;
 use crate::application::job::{ReviewAdmissionHook, RunOwnerLiveness, run_owner_liveness};
 use crate::runtime::run_input::carried_task_ids;
 
@@ -176,9 +176,8 @@ impl OrbitRuntime {
     // policy independent of task selectors allows the host's recorded delivery
     // widening while still refusing configuration changes before source effects.
     fn source_rework_policy(&self, actor: &str, provenance: &str) -> Result<String, OrbitError> {
-        let mut definition = self
-            .load_v2_job_asset_by_name(workflow::TASK_PR_PIPELINE_JOB)?
-            .1;
+        let mut definition =
+            crate::app::run::load_v2_job_asset_by_name(self, workflow::TASK_PR_PIPELINE_JOB)?.1;
         orbit_engine::resolve_job_catalog_refs_for_execution(
             &mut definition,
             &self
@@ -728,10 +727,13 @@ impl OrbitRuntime {
                 ..Default::default()
             })?;
         }
-        let submitted = self.submit_persisted_pipeline_run(PipelineSubmission {
-            resume: Some(&plan),
-            ..PipelineSubmission::catalog(workflow::TASK_PR_PIPELINE_JOB, input, Some(actor))
-        })?;
+        let submitted = crate::app::run::submit_persisted_pipeline_run(
+            self,
+            PipelineSubmission {
+                resume: Some(&plan),
+                ..PipelineSubmission::catalog(workflow::TASK_PR_PIPELINE_JOB, input, Some(actor))
+            },
+        )?;
         self.source_repair_event(
             &task.id,
             SOURCE_REPAIR_LINKED,
@@ -766,7 +768,7 @@ impl OrbitRuntime {
     pub(super) fn source_repair_definition(&self, source: &JobRun) -> Result<JobV2, OrbitError> {
         let mut job = match self.read_run_definition_snapshot(&source.run_id)? {
             Some((job, _)) => job,
-            None => self.load_v2_job_asset_by_name(&source.job_id)?.1,
+            None => crate::app::run::load_v2_job_asset_by_name(self, &source.job_id)?.1,
         };
         if !job.holds_task_delivery() {
             return Err(refuse("source definition is not a task delivery"));
