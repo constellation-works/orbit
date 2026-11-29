@@ -61,7 +61,11 @@ impl PullPeer for FencedPeer<'_> {
     fn bind(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError> {
         self.call(|| self.inner.bind(admission))
     }
-    fn settle(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError> {
+
+    fn settle(
+        &self,
+        admission: &LocalPullAdmission,
+    ) -> Result<Option<orbit_store::contract::ExecutionClaimPhase>, OrbitError> {
         self.call(|| self.inner.settle(admission))
     }
     fn lookup(

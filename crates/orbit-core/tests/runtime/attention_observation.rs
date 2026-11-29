@@ -1098,6 +1098,7 @@ pub(crate) fn seed_local_pull(
         settlement: None,
         refusal: None,
         settlement_refusal: None,
+        settlement_phase: None,
         build_output_reclaim_complete: false,
     };
     let connection = rusqlite::Connection::open(runtime.global_root().join("orbit.db")).unwrap();
