@@ -3,6 +3,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,63 @@ ENTRY = "pub fn entry() -> u32 {\n    6\n}\n"
 MOD_ITEMS = "pub mod items;\n\n"
 OUTER = "pub fn outer() -> u32 {\n    7\n}\n"
 GROUP = "pub fn group() -> u32 {\n    8\n}\n"
+
+# R12 (STD-12@6): consecutive `mod x;` lines form one block.
+G1 = "use std::fmt;\n"
+G2 = "use crate::alpha;\n"
+G3 = "pub use crate::beta;\n"
+G4 = '#[cfg(feature = "test-support")]\npub use crate::gamma;\n'
+GROUPS = {1: G1, 2: G2, 3: G3, 4: G4}
+TAIL = "\npub fn tail() -> u32 {\n    1\n}\n"
+PASSING = {
+    "src/mod_tight.rs": "//! Doc.\n\nmod alpha;\nmod beta;\n\nuse std::fmt;\n" + TAIL,
+    "src/mod_loose.rs": "//! Doc.\n\nmod alpha;\n\nmod beta;\n\nmod gamma;\n" + TAIL,
+    "src/mod_attached.rs": "/// Alpha.\nmod alpha;\n#[cfg(test)]\nmod tests;\n/// Gamma.\n#[cfg(unix)]\nmod gamma;\n"
+    + TAIL,
+    "src/use_all.rs": "mod alpha;\n\n" + "\n".join(GROUPS.values()) + TAIL,
+    "src/use_cfg_private.rs": G1 + "\n" + G2 + "#[cfg(test)]\nuse crate::delta;\n" + TAIL,
+    "src/use_child_module.rs": "mod alpha;\n\nuse std::fmt;\n\nuse alpha::Thing;\n" + TAIL,
+    "src/use_comment.rs": "use std::fmt;\n// Why io is here.\nuse std::io;\n\n" + G2 + TAIL,
+    "src/use_test_support.rs": G3 + "\n" + G4 + TAIL,
+    "src/use_external_crates.rs": "use std::fmt;\nuse alpha_crate::Thing;\n" + TAIL,
+}
+# Each fixture with the line and the start of the message it must report.
+FAILING = {
+    "src/mod_after_doc.rs": ("//! Doc.\nmod alpha;\n" + TAIL, 2, "R12: no blank line after the module"),
+    "src/mod_then_use.rs": ("mod alpha;\nuse std::fmt;\n" + TAIL, 2, "R12: no blank line before this use"),
+    "src/mod_then_fn.rs": ("mod alpha;\npub fn tail() {}\n", 2, "R12: no blank line before this mod"),
+    "src/fn_then_cfg_mod.rs": (
+        "pub fn head() {}\n#[cfg(test)]\nmod tests;\n", 2, "R12: no blank line before this mod"
+    ),
+    "src/fn_then_doc_mod.rs": ("pub fn head() {}\n/// Doc.\nmod alpha;\n", 2, "R12: no blank line before"),
+    "src/use_cfg_in_outside.rs": (
+        G1 + "#[cfg(test)]\nuse crate::delta;\n" + TAIL, 2, "R27: an import from inside the crate runs on"
+    ),
+    "src/use_split.rs": ("use std::fmt;\n\nuse other::Thing;\n" + TAIL, 3, "R27: a blank line splits"),
+}
+for later in range(1, 5):
+    for earlier in range(later + 1, 5):
+        FAILING[f"src/use_order_{earlier}_{later}.rs"] = (
+            GROUPS[earlier] + "\n" + GROUPS[later] + TAIL,
+            GROUPS[earlier].count("\n") + 2,
+            "R27: ",
+        )
+for first in range(1, 4):
+    FAILING[f"src/use_joined_{first}_{first + 1}.rs"] = (
+        GROUPS[first] + GROUPS[first + 1] + TAIL, 2, "R27: "
+    )
+MOD_GAPS = "mod gamma;\n\n/// Alpha.\nmod alpha;\n\n#[cfg(test)]\nmod tests;\n" + TAIL
+MOD_CLOSED = "/// Alpha.\nmod alpha;\nmod gamma;\n#[cfg(test)]\nmod tests;\n" + TAIL
+SCRAMBLED = (
+    "//! Doc.\n\nmod beta;\n\npub use crate::beta::Beta;\nuse crate::alpha;\n"
+    "#[cfg(feature = \"test-support\")]\npub use crate::beta::Seam;\n\n"
+    "use std::io;\n// Why fmt.\nuse other::Thing;\nuse std::fmt;\n\nuse anyhow::Result;\n" + TAIL
+)
+REGROUPED = (
+    "//! Doc.\n\nmod beta;\n\nuse std::io;\n// Why fmt.\nuse anyhow::Result;\nuse other::Thing;\n"
+    "use std::fmt;\n\nuse crate::alpha;\n\npub use crate::beta::Beta;\n\n"
+    "#[cfg(feature = \"test-support\")]\npub use crate::beta::Seam;\n" + TAIL
+)
 
 
 def run_git(root, *args):
@@ -119,6 +177,96 @@ def gate(root, base):
     )
 
 
+def scratch_repo(test, files):
+    """A repository holding `files`, the checker and the formatter profile."""
+    scratch_root = ROOT / ".orbit/tmp"
+    scratch_root.mkdir(parents=True, exist_ok=True)
+    scratch = tempfile.TemporaryDirectory(prefix="source-style-check.", dir=scratch_root)
+    test.addCleanup(scratch.cleanup)
+    root = Path(scratch.name)
+    run_git(root, "init", "-q")
+    write(root, {"Cargo.toml": CARGO, "rustfmt.toml": (ROOT / "rustfmt.toml").read_bytes(), **files})
+    return root
+
+
+def check(root):
+    """The checker's style findings in `root`, as `path:line: rule: message` lines."""
+    completed = subprocess.run(
+        [sys.executable, "-I", str(SCRIPTS / "check-source-style.py"), "style"],
+        cwd=root,
+        env=ENV,
+        capture_output=True,
+        text=True,
+    )
+    return [line for line in completed.stderr.splitlines() if ": R" in line]
+
+
+def fix(root, *args):
+    return subprocess.run(
+        [sys.executable, "-I", str(SCRIPTS / "check-source-style.py"), "--fix", *args],
+        cwd=root,
+        env=ENV,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def rustfmt_check(test, root, path):
+    rustfmt = shutil.which("rustfmt")
+    test.assertIsNotNone(rustfmt, "rustfmt is required to check the fixer's output")
+    text = (root / path).read_text(encoding="utf-8")
+    # Read from stdin, rustfmt formats the file alone and resolves no `mod x;`.
+    completed = subprocess.run(
+        [rustfmt, "--emit", "stdout", "--config-path", str(root / "rustfmt.toml")],
+        input=text,
+        capture_output=True,
+        text=True,
+    )
+    test.assertEqual(completed.returncode, 0, f"{path}: {completed.stderr}")
+    test.assertEqual(completed.stdout, text, f"{path} is not as rustfmt formats it")
+
+
+class SourceStyleRules(unittest.TestCase):
+    """R12's mod block, R27's use groups and the fixer, read by the checker itself."""
+
+    def test_conforming_fixtures_pass(self):
+        root = scratch_repo(self, PASSING)
+        self.assertEqual(check(root), [])
+
+    def test_failing_fixtures_report_their_finding(self):
+        root = scratch_repo(self, {path: text for path, (text, _, _) in FAILING.items()})
+        findings = check(root)
+        for path, (_, row, expected) in FAILING.items():
+            with self.subTest(path=path):
+                mine = [line for line in findings if line.startswith(f"{path}:")]
+                self.assertTrue(
+                    any(line.startswith(f"{path}:{row}: {expected}") for line in mine), findings
+                )
+
+    def test_fix_output_passes_and_is_idempotent(self):
+        # The fixer regroups use blocks and closes mod runs; it adds no R12 separator.
+        files = {path: text for path, (text, _, rule) in FAILING.items() if rule.startswith("R27")}
+        files["src/scrambled.rs"] = SCRAMBLED
+        files["src/mod_gaps.rs"] = MOD_GAPS
+        root = scratch_repo(self, files)
+        fix(root, "--mod-block", *files)
+        self.assertEqual(check(root), [])
+        for path in files:
+            with self.subTest(path=path):
+                rustfmt_check(self, root, path)
+        after = {path: (root / path).read_text(encoding="utf-8") for path in files}
+        self.assertEqual(after["src/scrambled.rs"], REGROUPED)
+        self.assertEqual(after["src/mod_gaps.rs"], MOD_CLOSED)
+        self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
+    def test_fix_changes_nothing_outside_the_use_block(self):
+        root = scratch_repo(self, {"src/scrambled.rs": SCRAMBLED, "src/mod_gaps.rs": MOD_GAPS})
+        fix(root, "src/scrambled.rs", "src/mod_gaps.rs")
+        self.assertEqual((root / "src/mod_gaps.rs").read_text(encoding="utf-8"), MOD_GAPS)
+        self.assertEqual((root / "src/scrambled.rs").read_text(encoding="utf-8"), REGROUPED)
+
+
 class SourceStyleDiffGate(unittest.TestCase):
     def test_change_beside_recorded_debt_passes(self):
         root, base = make_repo(self)
@@ -156,6 +304,16 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertIn("src/clean.rs:", result.stderr)
         self.assertIn("R22", result.stderr)
         commit(root, {"src/clean.rs": CLEAN}, "correct the impl order")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_seeded_use_groups_fail_and_corrected_passes(self):
+        root, base = make_repo(self)
+        commit(root, {"src/clean.rs": "use crate::debt;\nuse std::fmt;\n\n" + CLEAN}, "mix use groups")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("src/clean.rs:2: R27", result.stderr)
+        commit(root, {"src/clean.rs": "use std::fmt;\n\nuse crate::debt;\n\n" + CLEAN}, "regroup")
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stderr)
 

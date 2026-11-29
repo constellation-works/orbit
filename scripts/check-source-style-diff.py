@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fail on STD-12 source-style findings that a change adds.
 
-scripts/check-source-style.py is the shared checker, carried unchanged from
-constellation-works/rust-cli-template at 7539c089. It reads every tracked Rust
-file and has no diff mode, and one run over this repository takes minutes. So
+scripts/check-source-style.py is the shared checker, carried from
+constellation-works/rust-cli-template at 7539c089 and brought ahead of it to
+STD-12@6 here: R12's mod block and R27's four use groups, with a `--fix` mode.
+It reads every tracked Rust file and has no diff mode, and one run over this repository takes minutes. So
 this wrapper runs it on two snapshots: this checkout and the merge base of HEAD
 and the base revision. A snapshot holds every Rust path and Cargo manifest of its
 checkout, so the checker sees the same directories, names and crate roots. The
@@ -36,7 +37,8 @@ check-rust-source-order.py, the compared commit is `git merge-base HEAD <base>`.
 A base that cannot be resolved fails the gate rather than passing it.
 
 The checker and the Rust formatter profile are pinned below by sha256. An edit to
-either fails this gate; re-pin them only when re-syncing from the template.
+either fails this gate; re-pin them only with a reviewed change to the checker or
+a re-sync from the template.
 """
 
 import contextlib
@@ -56,9 +58,9 @@ CHECKER = ROOT / "scripts/check-source-style.py"
 GENERATED = "@generated"
 MODES = ("names", "style")
 BASE_BRANCHES = ("refs/remotes/origin/agent-main", "refs/heads/agent-main")
-# constellation-works/rust-cli-template at 7539c089.
+# rust-cli-template at 7539c089; the checker adds STD-12@6 R12 and R27.
 PINNED = {
-    "scripts/check-source-style.py": "edf6a6e8c838f01cfd3be43420b94766c08e01fafa63330df099794c8b1a3e40",
+    "scripts/check-source-style.py": "4538dc7dbab62a9f1d030c1a6481760d6433b71ab9276d319547079517bc91bd",
     "rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
     "desktop/rustfmt.toml": "a72f230180ccfaf10db0b4e339b9d9066d2a678174b3da29cd9c905ee92f2cc3",
 }
@@ -101,11 +103,11 @@ def verify_pins():
     for relative, digest in PINNED.items():
         path = ROOT / relative
         if not path.is_file():
-            raise GateError(f"{relative} is missing; it is pinned to the rust-cli-template copy")
+            raise GateError(f"{relative} is missing; it is pinned by sha256")
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != digest:
             raise GateError(
-                f"{relative} differs from the pinned rust-cli-template copy "
+                f"{relative} differs from the pinned copy "
                 f"(sha256 {actual}, pinned {digest})"
             )
 
