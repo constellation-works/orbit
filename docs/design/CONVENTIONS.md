@@ -165,10 +165,11 @@ A spec is **prescriptive**. It names invariants ("writes do not fall back"), fai
 
 ## 7. Status Lifecycle (per doc)
 
+`status` records only the doc's approval, as [STD-06@5](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md) §R4 requires. Delivery is not a status: whether the feature is built is the entry doc's `stage` (§2). A shipped feature's docs therefore stay `Accepted`; `stage: shipped` in `1_overview.md` records the delivery. A doc that still reads `status: Implemented` predates this rule; set it to `Accepted` when the doc is next edited.
+
 - **Draft** — pre-first-review. Owner is still shaping it.
-- **Accepted** — reviewed, approved, load-bearing.
-- **Implemented** — accepted and fully shipped; the doc is now reference for the code.
-- **Deprecated** — superseded, retired or parked. The doc is kept for history, is not authoritative, and lives under [`_archived/`](./_archived/README.md).
+- **Accepted** — reviewed, approved, load-bearing. It stays `Accepted` after the feature ships. A feature on hold keeps it too and sets `stage: parked` (STD-06 §R14).
+- **Deprecated** — superseded or retired. The doc is kept for history, is not authoritative, and lives under [`_archived/`](./_archived/README.md).
 
 A feature that is gone for good (nothing worth keeping as reference) may still be deleted outright in the retiring change, with inbound links fixed; git history preserves the old docs. Live docs that must mention a deleted feature name the decision and its task ID in plain text instead of linking to the deleted folder.
 
