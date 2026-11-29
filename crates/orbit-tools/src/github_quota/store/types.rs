@@ -19,13 +19,13 @@ pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 #[serde(rename_all = "snake_case")]
 pub enum GithubCaller {
     /// The private VCS operations behind PR open, completion, landing and merge,
-    /// and every request the task PR forge makes. Runs the quota to zero.
+    /// and the task PR forge's delivery operations. Runs the quota to zero.
     Delivery,
     /// The CI and security-alert sweeps, auto-task sources, and `github.*`
     /// calls a deterministic job step makes.
     Background,
     /// Every `github.*` tool call a deterministic job step does not make,
-    /// attention's CI read included.
+    /// including attention's CI and PR observations.
     Agent,
 }
 

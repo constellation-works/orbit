@@ -1,7 +1,7 @@
 [
   {
     "name": "orbit_attention",
-    "description": "List operator waits and suggested next actions. Details: installed Orbit skill `references/attention-reading.md`.",
+    "description": "List operator waits and next actions, including `review_delivery_stalled`. See the Orbit skill's `references/attention-reading.md`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -33,6 +33,7 @@
               "blocked",
               "decision_open",
               "review_waiting",
+              "review_delivery_stalled",
               "run_failed",
               "run_stuck",
               "claim_stale",
@@ -60,6 +61,7 @@
               "blocked",
               "decision_open",
               "review_waiting",
+              "review_delivery_stalled",
               "run_failed",
               "run_stuck",
               "claim_stale",

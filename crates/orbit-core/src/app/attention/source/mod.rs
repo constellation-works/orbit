@@ -6,6 +6,8 @@ mod item;
 
 mod read;
 
+mod stalled_review;
+
 mod subject;
 
 use std::{cell::OnceCell, collections::BTreeMap};

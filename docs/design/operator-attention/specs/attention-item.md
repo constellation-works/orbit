@@ -31,8 +31,8 @@ trains readers to ignore the list.
 
 The kind set is closed in v1: adding a kind is a schema change to this spec and to the tool's
 enum. Each kind has exactly one source; the tool reads it and decides nothing the source does
-not already record. "Task-level" kinds are derived from one workspace's task, decision and
-review records alone; "runtime" kinds need run, claim, provider or host state.
+not already record. "Task-level" kinds are about a task and use the workspace
+owner's records. "Runtime" kinds report run, claim, provider or host state.
 
 | Kind | Level | Source of truth (reused predicate) | Item exists while | `since` |
 |---|---|---|---|---|
@@ -41,6 +41,7 @@ review records alone; "runtime" kinds need run, claim, provider or host state.
 | `blocked` | task | `triage_candidacy` in `task/blocked_recovery/triage.rs`, over `current_block` and the final-recovery escalation | status is `blocked` and the block episode awaits a human: a claimed leaf needs an external prerequisite (`owner_route` or `environment`, surfaced immediately with its leaf error), final recovery escalated, or its backstop is silent. A block that final recovery is still resolving mechanically is not an item | the time the task moved to `blocked` (`blocked_at`) |
 | `decision_open` | task | `decision_requests_from_history`, effective state `open` (what `orbit.decision` action `list` returns) | an open request exists that no other item folds (see below): gates `agent_request` and `proposed_approval`, or any gate whose subject has no other item | `raised_at` |
 | `review_waiting` | task | the newest single-task delivery run and `current_completion_hold`, else the review gate record (`crates/orbit-core/src/app/review/`) and the `review_approval` decision gate | status is `review`, and either the newest delivery run ended `held` on a `delivery_*` code (`detail.waiting_on`: `delivery_hold`), a completion hold is current (`completion_hold`), or no review run is active and the task waits on an approval or an exhausted review budget (`approval` or `review_budget`). A live delivery run suppresses the hold item | the hold's finish or record time, else the time the review settled |
+| `review_delivery_stalled` | task | owner task history, active deliveries and the PR's current head, checks and ref activity | status is `review` with an open delivery PR and no active run or repair. The latest landing event stopped or held on the base, or the current head conflicts or has failed required checks after 30 minutes | the recorded stop time or the later of the head ref update and the last completed check on that head |
 | `run_failed` | runtime | the job-run store (`JobRun`, `orbit.run` action `list`) | the newest submitted run of a job (per task when it has one) is `failed`, `timeout` or `interrupted`, falls inside the 48-hour run window, and nothing newer superseded it. On the workspace owner, its referenced task is not terminal and the run is not already an item that names it. A replica keeps a task-naming run visible because it cannot read the owner's task status (see below) | `finished_at` |
 | `run_stuck` | runtime | the job-run store: state `running` or `pending` | the run's owner process is gone (`pid` and `pid_start_time` no longer match a live process on the run's host) before reconcile records the existing `Interrupted` state (an orphaned-run disposition, not a separate state), or it has run past its bound: a run that declares a deadline (a drain's stamped/extended window from its pipeline state, or an explicit `deadline`/`for_seconds`/`timeout_seconds`/`ttl_seconds` in its input) is past that deadline plus the 120-minute grace, or its last progress (pipeline `updated_at` or recorded step activity) has stalled for 120 minutes; a run that declares no bound has run past 120 minutes | `started_at` (or `scheduled_at` when pending) |
 | `claim_stale` | runtime | the claim inspection behind `orbit.drain.claims` (`ClaimInspection`, `crates/orbit-store/src/contract/task/coordination/settlement.rs`) | an unsettled claim has an expired reservation, a host-local bound run that is absent or terminal, an unresolved merge intent or an invalidated landing. These are diagnostics, not proof the worker died, so `reason` says "possibly stale" | the claim's last event time |
@@ -125,6 +126,17 @@ Notes that bind implementations:
 
 `delivery_stale_base` observes recorded owner-base refusals and local refs without fetching or modifying the checkout. It reports one item per workspace, with `detail.base`, `ahead`, `behind`, `owner_only_commits` (up to 20 entries with SHA, summary and task marker if known), and `tracked_changes`. The `ahead` count preserves the total number of owner-only commits. It clears when the observed base is admissible or a later setup admits the same base. When the recorded checkout cannot be read, a diverged base (owner-only commits, behind origin) still reports: `tracked_changes` is `null`, `tracked_status` is `unavailable`, and a `source_unavailable` degraded entry names the checkout. A behind-only base whose checkout cannot be read has no ref-proven alert and stays degraded only. Missing or stale remote-tracking refs limit the observation; setup remains authoritative.
 
+`review_delivery_stalled` and the dashboard's `delivery_attention` share
+one owner-side projection. The timed condition requires an exact match between
+the PR head, the check rollup and the latest update of the head ref. If that
+clock is unavailable the timed source reports `source_unavailable`. The
+stored stop reason remains available when timing evidence alone is missing.
+PR observations can be cached for 20 seconds. The dashboard projection
+carries the blocker, head and time of the provider observation.
+[GitHub check runs](https://docs.github.com/en/graphql/reference/checks#checkrun)
+and [repository activity](https://docs.github.com/en/rest/repos/repos#list-repository-activities)
+provide the timestamps.
+
 ### Runtime liveness and locality
 
 `run_stuck` reuses `run_owner_liveness`, without reconciliation or signalling. On Linux the
@@ -188,6 +200,7 @@ The task-level implementation returns at most 32 warning findings in `detail.fin
 | `blocked` | `orbit decision answer` on the folded request; else `orbit.task.recover` action `requeue`; `also`: `orbit.task.show` |
 | `decision_open` | `orbit.decision` action `show` (read the options); `also`: one `orbit decision answer` per allowed answer |
 | `review_waiting` | merge the pull request and `orbit --workspace '<ws>' task update <id> --approve` for `completion_hold`; for `delivery_hold`, `orbit.run` action `resume` with `orbit --workspace '<ws>' job resume <run>` only for `delivery_forge_observation_unavailable`, otherwise `orbit.run` action `show` with `orbit --workspace '<ws>' run show <run>`, each with `input {id: <run>, workspace: <ws>}`; `orbit --workspace '<ws>' task update <id> --approve` for `approval`; `orbit.task.recover` action `review_reset` (needs `lineage`, `reason`) for `review_budget` |
+| `review_delivery_stalled` | re-dispatch stopped landing on the owner when the base is green. Inspect and repair the PR for a red or unknown base, a conflict or a failed required check |
 | `run_failed` | `orbit.run` action `resume` when the run is resumable, else `orbit.run` action `show`; `also`: run logs. A superseded PR watcher (`detail.superseded`, condition in the `run_failed` and the owner's task note above) instead gets `orbit.task.show` on its task (`input {id, workspace}`); `also`: run logs |
 | `run_stuck` | `orbit.run` action `show`; `also`: `orbit run cancel` |
 | `delivery_stale_base` | inspect owner-only commits and preserve them and tracked changes before reconciling the base with origin, then retry delivery |
@@ -237,6 +250,7 @@ and are not waiting on a single task.
 | `blocked` | high | high | none |
 | `decision_open` | medium; low for gate `plugin_request` | high | request `risk_tier` `irreversible`, `authority` or `spend`, except for gate `plugin_request` (see below); and one level when `expires_at` is within 6 hours |
 | `review_waiting` | low for `approval` and `completion_hold`; medium for `delivery_hold` and `review_budget` | high | `review_budget` and `delivery_hold` start at medium |
+| `review_delivery_stalled` | medium | high | 30 minutes qualifies a PR condition. Severity follows the regular age thresholds |
 | `run_failed` | medium | high | high when `detail.held_claim` is true (a live claim; a settled claim does not raise severity) |
 | `run_stuck` | medium | high | high when the run holds a claim |
 | `claim_stale` | high | high | none |

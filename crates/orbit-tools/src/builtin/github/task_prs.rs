@@ -4,6 +4,7 @@
 //! Core decides which PRs qualify; this module only owns what each invocation
 //! looks like.
 
+use orbit_common::OrbitError;
 use orbit_exec::ExecRequest;
 
 use crate::{TIMEOUT_DEFAULT_MS, TIMEOUT_SLOW_MS};
@@ -130,6 +131,65 @@ pub fn pull_request_blockers(number: u64) -> ExecRequest {
         None,
         TIMEOUT_DEFAULT_MS,
     )
+}
+
+/// The current review PR and both exact-head check rollups. The base rollup
+/// lets an operator distinguish a cleared base hold from a PR that needs repair.
+pub fn review_delivery(number: u64) -> ExecRequest {
+    let query = "query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){\
+        pullRequest(number:$pr){state headRefOid headRefName headRepository{nameWithOwner} mergeable \
+        baseRef{branchProtectionRule{requiredStatusChecks{context}} target{... on Commit{\
+        statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename \
+        ... on CheckRun{name status conclusion isRequired(pullRequestNumber:$pr)} \
+        ... on StatusContext{context state isRequired(pullRequestNumber:$pr)}}}}}}} \
+        commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){\
+        pageInfo{hasNextPage} nodes{__typename \
+        ... on CheckRun{name status conclusion completedAt isRequired(pullRequestNumber:$pr)} \
+        ... on StatusContext{context state createdAt isRequired(pullRequestNumber:$pr)}}}}}}}}}}";
+    super::gh_exec_request(
+        vec![
+            "api".into(),
+            "graphql".into(),
+            "-F".into(),
+            "owner={owner}".into(),
+            "-F".into(),
+            "repo={repo}".into(),
+            "-F".into(),
+            format!("pr={number}"),
+            "-f".into(),
+            format!("query={query}"),
+        ],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    )
+}
+
+/// The newest ref update, including branch creation and force pushes.
+pub fn review_delivery_head_activity(
+    repository: &str,
+    branch: &str,
+) -> Result<ExecRequest, OrbitError> {
+    if !super::is_repository_path(repository) {
+        return Err(OrbitError::InvalidInput(
+            "Invalid pull request head repository".into(),
+        ));
+    }
+    Ok(super::gh_exec_request(
+        vec![
+            "api".into(),
+            format!("repos/{repository}/activity"),
+            "--method".into(),
+            "GET".into(),
+            "-f".into(),
+            format!("ref=refs/heads/{branch}"),
+            "-f".into(),
+            "direction=desc".into(),
+            "-f".into(),
+            "per_page=1".into(),
+        ],
+        None,
+        TIMEOUT_DEFAULT_MS,
+    ))
 }
 
 /// Effective repository and organization rules targeting `base_branch`.

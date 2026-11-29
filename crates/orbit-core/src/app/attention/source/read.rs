@@ -12,8 +12,9 @@ use orbit_types::{
 use serde_json::json;
 
 use super::held_ready::{DependencyReadiness, held_ready_item};
+use super::stalled_review::read_stalled_reviews;
 use super::subject::{self, Subject};
-use super::{AttentionCandidates, SharedOpenTasks, item};
+use super::{AttentionCandidates, AttentionSourceContext, SharedOpenTasks, item};
 use crate::OrbitRuntime;
 use crate::app::attention::notice_source::{
     friction_attention_items, notice_attention_items, resident_stalled_items,
@@ -276,6 +277,16 @@ pub(in super::super) fn read_attention_sources(
     result
         .timings
         .insert("task_index".into(), started.elapsed().as_micros());
+    if filter.selected(K::ReviewDeliveryStalled) {
+        let context = AttentionSourceContext {
+            runtime,
+            workspace,
+            host,
+            filter,
+            now,
+        };
+        read_stalled_reviews(&context, tasks, &mut result);
+    }
     let wants_decisions = filter.selected(K::DecisionOpen);
     // `held_ready` reads the dependency projection admission reads, once.
     let dependencies = if filter.selected(K::HeldReady) {

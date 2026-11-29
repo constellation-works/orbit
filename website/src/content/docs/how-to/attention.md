@@ -17,7 +17,7 @@ suggested command. Federated results also show the host. To act on an item,
 run the command or open the workspace in the [dashboard](/how-to/dashboard/).
 
 The kinds are `pilot_warning`, `pilot_hold`, `blocked`, `decision_open`,
-`review_waiting`, `run_failed`, `run_stuck`, `claim_stale`,
+`review_waiting`, `review_delivery_stalled`, `run_failed`, `run_stuck`, `claim_stale`,
 `delivery_stale_base`, `ci_red`,
 `friction_untriaged`, `notice_open`, `resident_stalled`, `routine_tripped`
 (a routine whose circuit breaker is open after repeated failures),
@@ -30,6 +30,11 @@ task that only its `no-drain` tag has kept out of every drain for two hours;
 low when the hold states a reason, medium and rising with age when it does
 not). An open decision may be
 folded into its hold, block or review.
+
+`review_delivery_stalled` names a review task's PR when owner landing
+stopped or when its current head conflicts or fails a required check for
+30 minutes without a delivery run or repair. The same warning appears on the
+task board row and in the detail view.
 
 :::caution
 An empty list does not prove that nothing waits. Check `degraded` in the JSON

@@ -20,6 +20,9 @@ pub const TASK_CLAIMED_PR_PIPELINE_JOB: &str = "task_claimed_pr_pipeline";
 /// Claimed delivery leaf a pull drain runs to land on the local base branch.
 pub const TASK_CLAIMED_LOCAL_PIPELINE_JOB: &str = "task_claimed_local_pipeline";
 
+/// Owner-local job that lands an authorized handoff.
+pub const TASK_LANDING_PIPELINE_JOB: &str = "task_landing_pipeline";
+
 /// Shipped workspace auto drain job. Run records persist this string.
 pub const WORKSPACE_AUTO_PIPELINE_JOB: &str = "workspace_auto_pipeline";
 

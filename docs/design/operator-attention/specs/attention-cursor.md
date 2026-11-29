@@ -39,6 +39,7 @@ sorted keys and no insignificant whitespace.
 | `blocked` | `blocked_at`, `basis`, the escalation comment's time, the folded decision request id |
 | `decision_open` | request id (a re-raised request is a new item) |
 | `review_waiting` | `waiting_on` and the settling review's id, or for a hold the run id, the delivery code or completion rule, and the matched value |
+| `review_delivery_stalled` | PR number, current head, blocker and reason, and whether the base is green |
 | `run_failed` | run id and state |
 | `run_stuck` | run id and whether the cause is a dead owner or the wall-clock bound |
 | `claim_stale` | claim id, phase and the set of diagnostics that hold |
