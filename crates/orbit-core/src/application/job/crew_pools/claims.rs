@@ -13,6 +13,7 @@ use crate::runtime::engine::crew::{
     task_ids_for_crew_resolution,
 };
 use orbit_common::OrbitError;
+use orbit_config::ProviderLimitExplicitCrews;
 use orbit_types::identity::Crew;
 use orbit_types::task::{CrewSource, Task, is_valid_orb_task_id};
 use serde_json::Value;
@@ -21,24 +22,32 @@ impl OrbitRuntime {
     /// Resolve a fresh claim through the same candidates as local admission.
     /// This transient view is screened and frozen by the owner, so a stale
     /// delivery write-back cannot become a follower's new standing pin.
+    ///
+    /// Two things reroute a task the system drew: a historical crew
+    /// enrollment takes the fresh-authority projection, and a drawn crew the
+    /// executor cannot run (its window excludes it, such as for a provider
+    /// usage limit) is drawn again from the members of its pool the executor
+    /// can.
     pub(crate) fn fresh_claim_crew_task(
         &self,
         task: &Task,
         request: &orbit_store::contract::AdmissionRequest,
     ) -> Result<Task, OrbitError> {
         // Preserve unrelated routing, including human work and standing
-        // purpose/type assignments. Only historical crew enrollment needs
-        // the fresh-authority projection.
+        // purpose/type assignments.
+        if self.is_human_crew(task.crew.as_deref()) {
+            return Ok(task.clone());
+        }
         let capture =
             crate::app::port::JobExperiment(self).job_existing_experiment_capture(&task.id)?;
-        if self.is_human_crew(task.crew.as_deref())
-            || !capture.assignments.iter().any(|entry| {
-                serde_json::from_str::<Value>(&entry.overlay_json)
-                    .ok()
-                    .is_some_and(|overlay| !overlay["crew"].is_null())
-            })
-        {
-            return Ok(task.clone());
+        if !capture.assignments.iter().any(|entry| {
+            serde_json::from_str::<Value>(&entry.overlay_json)
+                .ok()
+                .is_some_and(|overlay| !overlay["crew"].is_null())
+        }) {
+            return Ok(self
+                .redraw_unrunnable_pool_crew(task, request)?
+                .unwrap_or_else(|| task.clone()));
         }
         let pools = self.auto_crew_pools_for_input(&Value::Null)?;
         // The claim's executor owns its provider context.
@@ -71,6 +80,86 @@ impl OrbitRuntime {
             view.crew_source = Some(CrewSource::parse(&source));
         }
         Ok(view)
+    }
+
+    /// `task` on a member of its pool the executor can run, when the crew
+    /// drawn or named for it cannot run there; `None` when the task keeps its
+    /// crew.
+    ///
+    /// An automatic assignment (a complexity, type or purpose pool, or the
+    /// default) is drawn again from its own pool. An explicit crew or a legacy
+    /// pin is drawn again, from its complexity pool, only under
+    /// `workflow.provider_limit_explicit_crews = "pool"`; under `wait` it
+    /// keeps waiting. The pool is the configured one, narrowed by the
+    /// executor's own window alone: this host's readings and holds belong to
+    /// its own work, and the executor has already folded its provider limits
+    /// into `request.crews`. A pool with no member the executor can run
+    /// leaves the task unchanged, so the owner reports the skip as
+    /// `crew_unavailable`. The task record is not written: the leaf reports
+    /// the crew it ran and settlement records it.
+    fn redraw_unrunnable_pool_crew(
+        &self,
+        task: &Task,
+        request: &orbit_store::contract::AdmissionRequest,
+    ) -> Result<Option<Task>, OrbitError> {
+        let Some(crews) = request.crews.as_ref() else {
+            return Ok(None);
+        };
+        let Some(drawn) = task
+            .crew
+            .as_deref()
+            .map(str::trim)
+            .filter(|crew| !crew.is_empty())
+        else {
+            return Ok(None);
+        };
+        if crews.unrunnable_reason(Some(drawn)).is_none() {
+            return Ok(None);
+        }
+        let pools = self.auto_crew_pools_for_input(&Value::Null)?;
+        let automatic = self
+            .task_crew_source(task)?
+            .filter(CrewSource::is_automatic);
+        let (candidates, draw_source) = match &automatic {
+            Some(source) => {
+                // The view names no member, so the draw covers the source's
+                // whole pool.
+                let mut view = task.clone();
+                view.crew = None;
+                view.crew_source = Some(source.clone());
+                self.unheld_task_crew_candidates(&view, &pools)?
+            }
+            None if self.provider_limit_policy().explicit_crews
+                == ProviderLimitExplicitCrews::Pool =>
+            {
+                match self.complexity_pool_candidates(task.complexity, &pools)? {
+                    Some(pool) => pool,
+                    None => return Ok(None),
+                }
+            }
+            None => return Ok(None),
+        };
+        let runnable = candidates
+            .into_iter()
+            .filter(|candidate| {
+                candidate.weight > 0
+                    && crews
+                        .unrunnable_reason(Some(&candidate.crew.name))
+                        .is_none()
+            })
+            .collect::<Vec<_>>();
+        if runnable.is_empty() {
+            return Ok(None);
+        }
+        let mut ticket =
+            super::draw::seeded_crew_ticket(format!("claim:{}:{}", request.request_id, task.id));
+        let selected = weighted_draw(&runnable, &draw_source, &mut ticket)?;
+        let mut redrawn = task.clone();
+        redrawn.crew = Some(selected.crew.name.clone());
+        if automatic.is_some() {
+            redrawn.crew_source = automatic;
+        }
+        Ok(Some(redrawn))
     }
 }
 
