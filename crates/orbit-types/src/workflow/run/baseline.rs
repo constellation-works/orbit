@@ -65,6 +65,11 @@ const MAX_BASELINE_RED_LINE_BYTES: usize = 240;
 /// Failures the one-line description names before counting the rest.
 const DESCRIBED_FAILURES: usize = 5;
 
+/// Line prefixes of the bookkeeping a guard runner prints after its findings:
+/// the `ci-guardrails-phase:` timing records and make's own failure line.
+/// The tail skips them so it ends on the failing guard's output [ORB-30432].
+const TAIL_BOOKKEEPING_PREFIXES: [&str; 2] = ["ci-guardrails-phase:", "make: ***"];
+
 /// Which base a required command failed on, and the command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaselineRedHold {
@@ -110,8 +115,9 @@ pub struct BaselineRedFailures {
     /// Identities the run named beyond those kept.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The last non-blank lines of the output, at most 5, kept only when it
-    /// names no failure.
+    /// The last non-blank lines of the output, at most 5 and without trailing
+    /// guard phase records or make's error line, kept only when it names no
+    /// failure.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tail: Vec<String>,
 }
@@ -380,14 +386,29 @@ fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
-/// The last [`BASELINE_RED_TAIL_LINES`] non-blank lines of `output`, color
-/// codes dropped and each line bounded.
+/// Whether `line` is trailing bookkeeping, not a finding.
+fn is_tail_bookkeeping(line: &str) -> bool {
+    TAIL_BOOKKEEPING_PREFIXES
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+}
+
+/// The last [`BASELINE_RED_TAIL_LINES`] non-blank lines of `output` without
+/// the trailing bookkeeping of [`TAIL_BOOKKEEPING_PREFIXES`], color codes
+/// dropped and each line bounded. Output made only of bookkeeping keeps its
+/// unfiltered tail.
 fn output_tail(output: &str) -> Vec<String> {
-    let lines = output
+    let all = output
         .lines()
         .map(|line| strip_ansi(line).trim().to_string())
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
+    let findings = all
+        .iter()
+        .filter(|line| !is_tail_bookkeeping(line))
+        .cloned()
+        .collect::<Vec<_>>();
+    let lines = if findings.is_empty() { all } else { findings };
     lines[lines.len().saturating_sub(BASELINE_RED_TAIL_LINES)..]
         .iter()
         .map(|line| bounded_line(&diagnostic::neutralize_control_plane_markers(line)))

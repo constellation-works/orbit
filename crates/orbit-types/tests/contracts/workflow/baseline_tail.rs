@@ -1,0 +1,62 @@
+use orbit_types::workflow::BaselineRedFailures;
+
+const FINDING: &str = "check-source-style-diff.py: crates/x/src/lib.rs STD-12 R27 too wide";
+
+fn tail(output: &str) -> Vec<String> {
+    BaselineRedFailures::new(Vec::new(), output).tail
+}
+
+#[test]
+fn the_tail_skips_trailing_guard_phase_records_and_make_errors() {
+    let output = format!(
+        "checking\n{FINDING}\nci-guardrails-phase: lint wall_seconds=3 exit=0\n\
+         ci-guardrails-phase: style wall_seconds=1 exit=1\n\
+         make: *** [Makefile:9: ci-guards] Error 1\n"
+    );
+    assert_eq!(
+        tail(&output),
+        vec!["checking".to_string(), FINDING.to_string()]
+    );
+}
+
+#[test]
+fn output_made_only_of_bookkeeping_keeps_its_unfiltered_tail() {
+    let output = "ci-guardrails-phase: style wall_seconds=1 exit=1\n\
+                  make: *** [Makefile:9: ci-guards] Error 1\n";
+    assert_eq!(
+        tail(output),
+        vec![
+            "ci-guardrails-phase: style wall_seconds=1 exit=1".to_string(),
+            "make: *** [Makefile:9: ci-guards] Error 1".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn the_filtered_tail_stays_bounded_and_neutralized() {
+    let mut output = String::new();
+    for index in 0..8 {
+        output.push_str(&format!("finding {index}\n"));
+    }
+    output.push_str("[baseline_red] quoted marker\n");
+    output.push_str(&"x".repeat(1000));
+    output.push_str("\nci-guardrails-phase: style wall_seconds=1 exit=1\n");
+    let lines = tail(&output);
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert!(lines.iter().all(|line| line.len() <= 244), "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("[\u{200d}baseline_red]")),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().all(|line| !line.contains("[baseline_red]")),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .all(|line| !line.starts_with("ci-guardrails-phase:"))
+    );
+}
