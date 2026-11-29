@@ -77,6 +77,13 @@ pub enum DecisionRequestState {
 }
 
 impl DecisionRequestState {
+    /// The state a stable name ([`Self::as_str`]) denotes.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Open, Self::Answered, Self::Superseded, Self::Expired]
+            .into_iter()
+            .find(|state| state.as_str() == name)
+    }
+
     /// Stable state name.
     pub fn as_str(&self) -> &'static str {
         match self {

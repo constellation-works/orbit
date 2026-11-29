@@ -188,7 +188,7 @@ const ROOT_SETUP: &[GroupedRow] = &[
 const ROOT_WORK: &[GroupedRow] = &[
     ("task", "Create, update, and manage tasks"),
     ("friction", "Report, list, and triage friction records"),
-    ("search", "Search tasks and frictions"),
+    ("search", "Search tasks, frictions and decision requests"),
 ];
 
 const ROOT_OPERATE: &[GroupedRow] = &[

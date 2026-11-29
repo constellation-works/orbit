@@ -139,6 +139,18 @@ impl DecisionHistoryProjection {
             .all(|term| text.contains(&term.to_lowercase()))
     }
 
+    /// The first line of the searchable text that holds a term of `query`,
+    /// cut to a short excerpt. `None` when no line does.
+    pub fn snippet(&self, query: &str) -> Option<String> {
+        const SNIPPET_CHARS: usize = 200;
+        let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let line = self.search_text.lines().find(|line| {
+            let line = line.to_lowercase();
+            terms.iter().any(|term| line.contains(term))
+        })?;
+        Some(line.chars().take(SNIPPET_CHARS).collect())
+    }
+
     /// The sort time of a history listing: the answer time, else the raise
     /// time.
     pub fn closed_at(&self) -> chrono::DateTime<chrono::Utc> {

@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "Spec (approved; read contract and Knowledge › Decisions view built): closed decision requests listed under the dashboard's Knowledge tab, the bounded read contract that serves them, and a `decision` kind in `orbit.search`"
+summary: "Spec (approved; read contract, Knowledge › Decisions view, and search kind built): closed decision requests listed under the dashboard's Knowledge tab, the bounded read contract that serves them, and a `decision` kind in `orbit.search`"
 last_validated: 2026-11-28
 title: Spec — Decision history
 owner: claude
@@ -8,20 +8,20 @@ status: Draft
 feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
 related_features: [human-decision-channel, user-interface, orbit-search, workspace-agent-corpus]
-related_artifacts: [ORB-30021, ORB-30028, ORB-30029]
+related_artifacts: [ORB-30021, ORB-30028, ORB-30029, ORB-30030]
 last_updated: 2026-11-28
 ---
 
 # Spec: Decision history
 
-Status: approved ([ORB-30021]). The read contract of §2 is built ([ORB-30028]) and the
-Knowledge › Decisions view (§3) is built ([ORB-30029]); the search kind (§4) is not.
+Status: approved ([ORB-30021]). The read contract of §2 ([ORB-30028]), the Knowledge ›
+Decisions view of §3 ([ORB-30029]), and the search kind of §4 ([ORB-30030]) are built.
 
 Before ORB-30028, a closed decision request was readable by its id and in the closed listing,
 but no dashboard view browsed closed requests across tasks, and no surface searched or paged
 them. The bounded read contract of §2 is now built and serves the closed listing and one
-request over HTTP. The dashboard would list closed requests under **Knowledge › Decisions**,
-and `orbit.search` would find them with kind `decision`; both would read through that
+request over HTTP. The dashboard lists closed requests under **Knowledge › Decisions**,
+and `orbit.search` finds them with kind `decision`; both read through that
 contract. Every surface here is read-only: it shows what was asked and what was answered, and
 gives that answer no authority over a later request.
 
@@ -238,7 +238,8 @@ copy buttons:
 - **Federation.** Workspace fan-out and its per-workspace report apply to this kind as to
   the others.
 - **Dashboard.** A decision hit in global search opens `#knowledge/decisions/<id>` in the
-  hit's workspace.
+  hit's workspace. Until §3 is built the router normalises that address to the Frictions
+  sub-tab.
 
 The Orbit skill's search reference gains one instruction: before raising a question, an
 agent searches decisions for the subject, and when it finds an earlier answer it cites the
@@ -257,7 +258,7 @@ question.
 
 ## 6. Implementation slices
 
-Each is a ws_orbit task. Slices 1 and 2 are built ([ORB-30028], [ORB-30029]).
+Each is a ws_orbit task. Slices 1, 2 and 3 are built ([ORB-30028], [ORB-30029], [ORB-30030]).
 
 1. **Read contract.** The `decision.list` parameters and invariants of §2, the summary
    row, the searchable text in the closed projection, and `GET /api/decisions/{id}`. CLI
@@ -298,6 +299,7 @@ Each is a ws_orbit task. Slices 1 and 2 are built ([ORB-30028], [ORB-30029]).
 - [ORB-30021] — proposes the decision history view, its read contract and the search kind.
 - [ORB-30028] — builds the read contract (slice 1).
 - [ORB-30029] — builds Knowledge › Decisions (slice 2).
+- [ORB-30030] — builds the search kind (slice 3).
 - [ORB-10726] — retired the design-decision store and its dashboard and search surfaces.
 - [ORB-10736] — removed the native learning curation surface.
 
