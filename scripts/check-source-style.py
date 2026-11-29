@@ -624,6 +624,19 @@ def parted(lines, earlier, later):
     return any(line.is_blank() for line in lines[earlier[2] + 1 : later[0]])
 
 
+def shared_use_follows(lines, row, rest):
+    """True when `rest`, the code after a `;` on `lines[row]`, opens with attributes and a `use`.
+
+    An attribute that stays open at the end of the row runs on into the rows after it.
+    """
+    while True:
+        stripped = strip_attributes(rest)
+        if stripped or not rest.lstrip().startswith("#") or row + 1 >= len(lines):
+            return bool(USE_HEAD.match(stripped))
+        row += 1
+        rest += "\n" + lines[row].code_text
+
+
 def split_shared_use_lines(lines):
     """Make shared-line use items visible to R27, retaining their original row numbers."""
     expanded = []
@@ -637,7 +650,7 @@ def split_shared_use_lines(lines):
                 depth += 1
             elif char in "})]":
                 depth -= 1
-            elif char == ";" and depth == 0 and USE_HEAD.match(strip_attributes(code[index + 1:])):
+            elif char == ";" and depth == 0 and shared_use_follows(lines, row, code[index + 1:]):
                 expanded.append(line.text[start:index + 1])
                 origins.append(row + 1)
                 start = index + 1
