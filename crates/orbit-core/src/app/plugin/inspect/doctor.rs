@@ -14,7 +14,7 @@ use orbit_types::plugin::{
     format_plugin_build_argv, parse_archive_digest, remote_archive_source,
 };
 
-use super::summary::{PluginSummary, list_plugins};
+use super::summary::{PluginSummary, list_plugins_with_pins, pinned_names};
 
 use crate::OrbitRuntime;
 use crate::app::plugin::lifecycle::build_pin_drift;
@@ -39,16 +39,19 @@ pub struct PluginDoctorResult {
 /// One row per plugin, naming the step that would make it active, or the
 /// finding an active plugin carries (an unsandboxed backend).
 pub fn plugin_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, OrbitError> {
-    let summaries = list_plugins(runtime)?;
-    let invalid_pin_file =
-        read_pin_file(&runtime.shared_root())
-            .err()
-            .map(|error| PluginDoctorResult {
+    let (pins, invalid_pin_file) = match pinned_names(&runtime.shared_root()) {
+        Ok(pins) => (pins, None),
+        Err(error) => (
+            Vec::new(),
+            Some(PluginDoctorResult {
                 plugin: "pin file".to_string(),
                 status: PluginStatus::Inactive,
                 message: error.to_string(),
                 intentional: false,
-            });
+            }),
+        ),
+    };
+    let summaries = list_plugins_with_pins(runtime, pins)?;
     let stale_seeded = stale_seeded_definition_rows(runtime, &summaries)?;
     let archive_drift = archive_digest_drift_rows(runtime, &summaries)?;
     let builds = build_rows(runtime, &summaries)?;
@@ -381,7 +384,15 @@ fn archive_digest_drift_rows(
 /// The source-built plugin rows alone, for the plugin section of
 /// `orbit doctor`.
 pub fn plugin_build_doctor(runtime: &OrbitRuntime) -> Result<Vec<PluginDoctorResult>, OrbitError> {
-    build_rows(runtime, &list_plugins(runtime)?)
+    // The general plugin doctor reports pin-file errors; retain host build
+    // findings here even when workspace pins cannot be read.
+    build_rows(
+        runtime,
+        &list_plugins_with_pins(
+            runtime,
+            pinned_names(&runtime.shared_root()).unwrap_or_default(),
+        )?,
+    )
 }
 
 /// One informational row per plugin built on this host, and the findings
