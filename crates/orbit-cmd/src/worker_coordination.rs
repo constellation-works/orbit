@@ -14,6 +14,7 @@ use orbit_types::tool::{McpToolDefinition, ToolSessionContext, tool_operation_na
 use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 struct WorkerOwner {
     runtime: Opening,
@@ -87,7 +88,7 @@ struct FederatedDrainOwner {
 }
 
 impl FederatedDrainOwner {
-    fn host(&self) -> Result<FederatedMcpHost, OrbitError> {
+    fn host(&self, probe_deadline: Option<Instant>) -> Result<FederatedMcpHost, OrbitError> {
         let identity = orbit_mcp::mcp_server_identity(
             &self.global_root,
             None,
@@ -95,11 +96,27 @@ impl FederatedDrainOwner {
             &orbit_common::Env::default(),
         )?;
         let remotes = federated::load_destinations(&self.global_root)?;
-        let destinations = federated::federated_membership(
+        let mut destinations = federated::federated_membership(
             &self.machine_id,
             &identity.process_machine_name,
             remotes,
         );
+        let ssh = SshDestinationProbe::new(
+            self.machine_id.clone(),
+            federated::DEFAULT_PROBE_TIMEOUT,
+            federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,
+            None,
+            McpSessionAuthority::Agent,
+        );
+        if let Some(deadline) = probe_deadline {
+            // A replica's owner is remote. The bounded readiness route must
+            // never dispatch into a local runtime with no transport deadline.
+            destinations.retain(|destination| !destination.is_local());
+            return Ok(FederatedMcpHost::new(
+                destinations,
+                Arc::new(ssh.with_internal_drain_deadline(deadline)),
+            ));
+        }
         let local_host = Arc::new(LocalDrainMcpHost {
             global_root: self.global_root.clone(),
             process_machine_id: identity.process_machine_id,
@@ -110,32 +127,45 @@ impl FederatedDrainOwner {
                 local_host,
                 identity.session_context,
             )),
-            Arc::new(SshDestinationProbe::new(
-                self.machine_id.clone(),
-                federated::DEFAULT_PROBE_TIMEOUT,
-                federated::DEFAULT_ROUTED_DELIVERY_TIMEOUT,
-                None,
-                McpSessionAuthority::Agent,
-            )),
+            Arc::new(ssh),
         );
         Ok(FederatedMcpHost::new(destinations, Arc::new(probe)))
+    }
+
+    fn call_internal(
+        &self,
+        selector: &str,
+        name: &str,
+        mut input: Value,
+        probe_deadline: Option<Instant>,
+    ) -> Result<Value, OrbitError> {
+        if let Some(object) = input.as_object_mut() {
+            object.insert("workspace".into(), Value::String(selector.to_string()));
+        }
+        self.host(probe_deadline)?
+            .call_internal_drain(name, input, ToolSessionContext::default())
     }
 }
 
 impl DrainOwnerTransport for FederatedDrainOwner {
-    fn call(&self, selector: &str, name: &str, mut input: Value) -> Result<Value, OrbitError> {
-        if let Some(object) = input.as_object_mut() {
-            object.insert("workspace".into(), Value::String(selector.to_string()));
-        }
-        self.host()?
-            .call_internal_drain(name, input, ToolSessionContext::default())
+    fn call(&self, selector: &str, name: &str, input: Value) -> Result<Value, OrbitError> {
+        self.call_internal(selector, name, input, None)
+    }
+
+    fn probe_before(
+        &self,
+        selector: &str,
+        input: Value,
+        deadline: Instant,
+    ) -> Result<Value, OrbitError> {
+        self.call_internal(selector, "orbit.drain.probe", input, Some(deadline))
     }
 
     fn show_task(&self, selector: &str, mut input: Value) -> Result<Value, OrbitError> {
         if let Some(object) = input.as_object_mut() {
             object.insert("workspace".into(), Value::String(selector.to_string()));
         }
-        self.host()?
+        self.host(None)?
             .call_tool("orbit.task.show", input, ToolSessionContext::default())
     }
 
@@ -319,7 +349,7 @@ impl OwnerCoordinator for FederatedWorkerRoute {
         input: Value,
         session: ToolSessionContext,
     ) -> Result<Value, OrbitError> {
-        OwnerCoordinator::call(&self.owner.host()?, name, input, session)
+        OwnerCoordinator::call(&self.owner.host(None)?, name, input, session)
     }
 }
 

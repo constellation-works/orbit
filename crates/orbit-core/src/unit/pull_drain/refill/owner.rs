@@ -30,6 +30,7 @@ pub(super) fn probe(
         transport.as_ref(),
         &destination.selector,
         captured_before_pr(runtime, run_id)?,
+        None,
     )?;
     if report.get("owner_machine_id").and_then(Value::as_str)
         != Some(destination.owner_machine_id.as_str())

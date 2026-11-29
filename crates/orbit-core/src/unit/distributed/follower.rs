@@ -50,6 +50,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use super::pull_waiting::{OwnerAnswer, PullWaiting};
 use super::{ensure_distributed_mutation_available, probe_pull_contract};
@@ -393,7 +394,7 @@ pub fn submit_workspace_pull_run(
         rt.drain_crews_runnable_here(rt.canonical_allowed_crews(request.allowed_crews)?)?;
     // A host that would refuse every leaf claims nothing: no run exists yet.
     super::entry::preflight_git_protection(rt)?;
-    let (destination, owner_gates) = resolve_pull_destination(rt, request.selector)?;
+    let (destination, owner_gates) = resolve_pull_destination(rt, request.selector, None)?;
     let mut input = json!({
         "for_seconds": request.for_seconds.unwrap_or(0),
         "destination": serde_json::to_value(&destination)
@@ -465,10 +466,11 @@ fn gate_drift(rt: &OrbitRuntime, recorded: Option<&Value>) -> Option<String> {
 /// The owner this replica pulls from, checked against the replica's own
 /// registration and the owner's live answer, with the validation gates
 /// that answer reported (`None` from an older owner). Submits nothing; the
-/// replica readiness report calls it for its `owner-probe` row.
+/// replica readiness report calls it with a deadline for its `owner-probe` row.
 pub(crate) fn resolve_pull_destination(
     rt: &OrbitRuntime,
     selector: &str,
+    deadline: Option<Instant>,
 ) -> Result<(PullDestination, Option<ValidationGates>), OrbitError> {
     let selector = selector.trim();
     let owner_machine = rt
@@ -518,6 +520,7 @@ pub(crate) fn resolve_pull_destination(
         transport.as_ref(),
         selector,
         super::contract::local_review_before_pr(rt),
+        deadline,
     )
     .map_err(|error| match error {
         // The selector parsed and names this replica's own owner, so

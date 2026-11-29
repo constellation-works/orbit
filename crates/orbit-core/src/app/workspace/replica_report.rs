@@ -11,6 +11,7 @@
 use orbit_common::{Env, OrbitError};
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde::Serialize;
+use std::time::{Duration, Instant};
 
 use crate::Core;
 use crate::app::doctor::{
@@ -33,6 +34,10 @@ pub const READINESS_ROWS: [&str; 8] = [
 
 /// Doctor's check behind the `owner-host` row.
 const HOSTS_CHECK: &str = "hosts";
+
+/// One budget for the entire owner preflight, leaving room for the other
+/// readiness checks before Fleet's 30-second request deadline.
+const OWNER_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs doctor's probe named by its argument, or `None` when this build has
 /// no probe of that name.
@@ -181,8 +186,8 @@ pub(super) fn report(
             )
         });
         let owner_probe = scope.spawn(|| {
-            owner_probe_row(selector.as_deref(), |selector| {
-                resolve_pull_destination(runtime, selector).map(|_| ())
+            owner_probe_row(selector.as_deref(), |selector, deadline| {
+                resolve_pull_destination(runtime, selector, Some(deadline)).map(|_| ())
             })
         });
         let drain = scope.spawn(|| {
@@ -315,10 +320,10 @@ fn doctor_row(name: &'static str, checks: &[&str], probe: &DoctorProbe<'_>) -> R
 }
 
 /// `owner-probe`: the owner preflight `orbit run auto --pull` runs before it
-/// submits, submitting nothing.
+/// submits, with a shorter budget for this read.
 fn owner_probe_row(
     selector: Option<&str>,
-    preflight: impl FnOnce(&str) -> Result<(), OrbitError>,
+    preflight: impl FnOnce(&str, Instant) -> Result<(), OrbitError>,
 ) -> ReadinessRow {
     let checks = vec!["orbit.drain.probe".to_string()];
     let Some(selector) = selector else {
@@ -330,7 +335,23 @@ fn owner_probe_row(
             checks,
         };
     };
-    match preflight(selector) {
+    let deadline = Instant::now() + OWNER_PREFLIGHT_TIMEOUT;
+    match preflight(selector, deadline) {
+        _ if Instant::now() >= deadline => {
+            let owner = selector
+                .split_once('/')
+                .map_or(selector, |(owner, _)| owner);
+            ReadinessRow {
+                name: "owner-probe",
+                state: ReadinessState::Fail,
+                message: format!(
+                    "the owner preflight for `{selector}` timed out after {} seconds. Check the owner's SSH route and drain service, then retry readiness.",
+                    OWNER_PREFLIGHT_TIMEOUT.as_secs()
+                ),
+                fix: Some(format!("orbit host show {owner}")),
+                checks,
+            }
+        }
         Ok(()) => ReadinessRow {
             name: "owner-probe",
             state: ReadinessState::Pass,

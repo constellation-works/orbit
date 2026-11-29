@@ -80,7 +80,7 @@ pub fn serve_mcp_remote_proxy(args: RemoteProxyArgs) -> Result<(), OrbitError> {
 /// control bytes, corrupting the MCP JSON-RPC stream. Explicit inherited stdio
 /// keeps this process out of the protocol entirely.
 fn ssh_command(args: &RemoteProxyArgs, caller_machine_id: &str) -> Result<Command, OrbitError> {
-    let mut command = super::ssh_command(&args.ssh_host)?;
+    let mut command = super::ssh_command(&args.ssh_host, super::SshConnection::Shared)?;
     let mut remote = remote_serve_command(
         caller_machine_id,
         args.orchestrator.as_deref(),
