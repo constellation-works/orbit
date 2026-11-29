@@ -29,9 +29,9 @@ A host joins a workspace only by hand today.
 |---|---|
 | Two macOS-only tasks in one workspace could not run, because the one macOS host was not a replica of that workspace | Nothing shows which workspaces a host has not joined |
 | Joining took a terminal on the host: `orbit workspace init --role replica --owner <id> --base-branch <b> --ship-mode <m>`, with the owner's id, base branch and ship mode copied by hand | The dashboard has no route that registers a checkout. `/api/workspaces` is read-only |
-| Checking the result took three more commands: `orbit doctor`, `orbit host show` and a routed task read | No single read says whether a replica is ready to pull |
+| Checking the result took three more commands: `orbit doctor`, `orbit host show` and a routed task read. That is the former workflow | No single read said whether a replica was ready to pull. The shipped replica readiness report now gives one, `orbit workspace readiness` (ORB-30350), which replaces those commands |
 
-The dashboard already holds most of what a flow needs. The Fleet view lists each host with its workspaces and their roles, and `/api/on/<host>/…` forwards a request to another host's dashboard with the operator session. The view across hosts and the readiness read are built; one registration operation both surfaces can call remains.
+The dashboard already holds most of what a flow needs. The Fleet view lists each host with its workspaces and their roles, and `/api/on/<host>/…` forwards a request to another host's dashboard with the operator session. The view across hosts and the readiness read are built; the readiness read is served by `orbit workspace readiness` and `/api/workspaces/<id>/replica-readiness`. One registration operation both surfaces can call remains.
 
 ## 2. Core Concepts
 
