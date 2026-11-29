@@ -5,6 +5,9 @@
 //! repository.
 
 mod admission;
+
+mod corpus_mapping;
+
 mod artifact_attachment;
 // The provider fixture is an executable script.
 #[cfg(unix)]

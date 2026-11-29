@@ -11,8 +11,9 @@ use super::super::auto_effort::{AUTO_EFFORT_ESCALATION, PILOT_ROUND, REPAIR_ROUN
 use super::super::recheck::{RECHECK, RECHECKS};
 use super::super::source::SourceSnapshot;
 use super::super::{
-    COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES, CONTEXT_CREATION_SELECTORS,
-    OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS, member_ready,
+    AGENT_CORPUS_MAPPING, AGENT_CORPUS_MAPPINGS, COMMENT_HYGIENE_BATCH, COMMENT_HYGIENE_BATCHES,
+    CONTEXT_CREATION_SELECTORS, OPERATOR_TOOL_CANDIDATES, REQUIRED_EXISTING_SELECTORS,
+    member_ready,
 };
 use super::input::{PreparedEcho, PreparedTask, Record};
 use super::{Applied, detail, settled};
@@ -226,6 +227,12 @@ impl Report<'_> {
                     prepared_task.and_then(|task| task.raw.get(COMMENT_HYGIENE_BATCH))
                 {
                     partition[COMMENT_HYGIENE_BATCHES] = json!({ task_id.as_str(): batch });
+                }
+                // The repair pilot sees the same effective corpus mapping.
+                if let Some(mapping) =
+                    prepared_task.and_then(|task| task.raw.get(AGENT_CORPUS_MAPPING))
+                {
+                    partition[AGENT_CORPUS_MAPPINGS] = json!({ task_id.as_str(): mapping });
                 }
                 // The repair pilot keeps the task's resolved creation selectors.
                 if let Some(selectors) = prepared_task

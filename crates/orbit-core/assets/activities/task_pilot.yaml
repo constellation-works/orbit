@@ -118,6 +118,29 @@ spec:
               type: array
               items:
                 type: string
+          agent_corpus_mappings:
+            description: >
+              Maps each task whose template depends on the agent corpus to the
+              effective `[workflow.agent_corpus]` mapping the host read from
+              workspace configuration. `set: false` means none is set.
+              `set: true` names the shared `index` and every mapped activity
+              under `activities`. Absent when no task in the partition depends
+              on the corpus. This object is authoritative: do not read
+              `.orbit/config.toml` or a home config to rediscover it, and do
+              not warn that the mapping is not established, unreadable, or
+              outside the pinned tree.
+            type: object
+            additionalProperties:
+              type: object
+              properties:
+                set:
+                  type: boolean
+                index:
+                  type: string
+                activities:
+                  type: object
+                  additionalProperties:
+                    type: string
           rechecks:
             type: object
             additionalProperties:
@@ -863,7 +886,23 @@ spec:
       artifacts belongs here, for example a parity audit that files each gap as
       a task and attaches `surface-parity.json`. Apply tags such a task
       `no-diff-expected` itself, so do not return `context_files_after` to
-      satisfy the readiness gap. Work that already landed, duplicates another
+      satisfy the readiness gap. When `partition.agent_corpus_mappings`
+      includes this task, that object is the effective
+      `[workflow.agent_corpus]` mapping. `set: false` means none is set.
+      `set: true` names the shared index and every mapped activity. The
+      mapping lives in workspace configuration the pinned tree does not
+      contain. Do not read `.orbit/config.toml` or a home config to
+      rediscover it, and do not return a `utility_warnings` finding that the
+      mapping is not established, unreadable, or outside the pinned tree.
+      A pilot-block-patterns task (tag `pilot-block-patterns` or
+      `auto-task:pilot-block-patterns`) with `set: true` may edit the mapped
+      corpus, so it is not a `verified_no_diff` deliverable: return selectors
+      for the corpus paths the pass would change, or the paths the brief
+      names. Apply does not add `no-diff-expected` while a mapping is set.
+      A tag already on the task stays until an operator removes it. With
+      `set: false`, a clean no-diff handoff may
+      be `verified_no_diff`, and apply may add `no-diff-expected`. Work that
+      already landed, duplicates another
       task, needs an operator release action or rests on an invalid finding
       keeps its typed `already_landed`, `duplicate_of`,
       `release_action_required` or `finding_invalid` finding, and a task you

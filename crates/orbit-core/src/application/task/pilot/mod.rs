@@ -33,13 +33,18 @@
 //! `user_facing_ui` finding adds the `ui` tag to a task that lacks it; apply
 //! never removes one. A `verified_no_diff` assessment that is a no-diff
 //! deliverable rather than an already-fixed finding adds `no-diff-expected`
-//! the same way [ORB-26836]; see `no_diff`.
+//! the same way [ORB-26836]; see `no_diff`. A pilot-block-patterns task whose
+//! prepared corpus mapping is set is not that deliverable, so apply does not
+//! add the tag. See `corpus_mapping`.
 //!
 //! An applied assessment also holds or gates the task: backlog holds from
 //! applied findings (`admission`), prerequisite resolution (`blockers`) and
 //! verified-no-diff holds (`no_diff`).
 
 mod admission;
+
+mod corpus_mapping;
+
 mod apply;
 mod assessment;
 mod attachment_budget;
@@ -137,6 +142,15 @@ pub(super) const COMMENT_HYGIENE_BATCH: &str = "comment_hygiene_batch";
 /// Partition field mapping each qualifying `comment-hygiene` task ID to its
 /// deterministic batch preparation payload [ORB-26787].
 pub(super) const COMMENT_HYGIENE_BATCHES: &str = "comment_hygiene_batches";
+
+/// Prepared-snapshot field carrying the effective `[workflow.agent_corpus]`
+/// mapping for a task whose template depends on the corpus. Written whether
+/// or not a mapping is set, and omitted for every other task.
+pub(super) const AGENT_CORPUS_MAPPING: &str = "agent_corpus_mapping";
+
+/// Partition field mapping each corpus-dependent task ID to the effective
+/// `[workflow.agent_corpus]` mapping prepare stated for it.
+pub(super) const AGENT_CORPUS_MAPPINGS: &str = "agent_corpus_mappings";
 
 /// Prepared-snapshot fields carrying the task's durable context creation
 /// grant: the exact selectors it authorizes and the identity of the record.

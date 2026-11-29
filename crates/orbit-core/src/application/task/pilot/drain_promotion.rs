@@ -905,6 +905,7 @@ fn certified_snapshot(task: &Task) -> PreparedTaskSnapshot {
         required_existing_selectors: Vec::new(),
         pilot_mode: Default::default(),
         comment_hygiene_batch: None,
+        agent_corpus_mapping: None,
     }
 }
 

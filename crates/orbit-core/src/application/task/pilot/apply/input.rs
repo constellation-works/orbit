@@ -289,6 +289,7 @@ pub(super) struct PreparedTask {
     prior_assessment_id: Field<Option<String>>,
     recheck: Field<Option<Value>>,
     comment_hygiene_batch: Field<Option<Value>>,
+    agent_corpus_mapping: Field<Option<Value>>,
 }
 
 impl PreparedTask {
@@ -353,6 +354,20 @@ impl PreparedTask {
                 )));
             }
         };
+        let agent_corpus_mapping = match &self.agent_corpus_mapping {
+            Field::Absent | Field::Present(None) => None,
+            Field::Present(Some(value))
+                if crate::application::task::pilot::corpus_mapping::accepted_mapping(value) =>
+            {
+                Some(value.clone())
+            }
+            _ => {
+                return Err(refuse(format!(
+                    "prepared task {} must state whether the corpus mapping is set",
+                    crate::application::task::pilot::AGENT_CORPUS_MAPPING
+                )));
+            }
+        };
         let snapshot = PreparedTaskSnapshot {
             context_files,
             status,
@@ -373,6 +388,7 @@ impl PreparedTask {
             required_existing_selectors,
             pilot_mode: self.pilot_mode(action)?,
             comment_hygiene_batch,
+            agent_corpus_mapping,
         };
         Ok((task_id.to_string(), snapshot))
     }
