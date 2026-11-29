@@ -1,10 +1,9 @@
 //! Generic comparison of complete diagnostics when no failure identities exist.
 
-use std::path::Path;
-use std::sync::OnceLock;
-
 use orbit_common::security::release::sha256_hex;
 use regex::Regex;
+use std::path::Path;
+use std::sync::OnceLock;
 
 use super::super::base::claim::normalize_output;
 use super::super::required::command::VALIDATION_PATH_LINE;

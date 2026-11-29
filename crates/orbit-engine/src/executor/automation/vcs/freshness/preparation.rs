@@ -2,6 +2,10 @@
 //!
 //! A preparation is immutable. Only this host boundary observes a new base,
 //! issues a different certificate, and retries with materially different inputs.
+use orbit_common::OrbitError;
+use orbit_types::workflow::DeliveryRefusal;
+use serde_json::{Value, json};
+
 use super::super::super::input::required_input_string;
 use super::super::completion_deadline::now_ms;
 use super::super::git::{GitDeadlineGuard, git_output};
@@ -16,9 +20,6 @@ use super::rebase_recovery::{RecoveredRewrite, ensure_clean_for_rewrite, recover
 use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
-use orbit_common::OrbitError;
-use orbit_types::workflow::DeliveryRefusal;
-use serde_json::{Value, json};
 
 const PREPARE: &str = "prepare_branch";
 const REFRESH: &str = "sync_base_preparation";

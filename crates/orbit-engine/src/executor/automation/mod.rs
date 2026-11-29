@@ -8,6 +8,14 @@ mod shell;
 mod task_update;
 pub(crate) mod vcs;
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::{DeterministicAction, EngineDeterministicAction};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use crate::context::RuntimeHost;
+
 pub(crate) use shell::dispatch_local_shell;
 
 #[cfg(feature = "test-support")]
@@ -18,15 +26,6 @@ pub use shell::local_shell;
 pub use task_update::task_complete;
 #[cfg(feature = "test-support")]
 pub use vcs::{git_commit, handoff_land, push_batch_changes};
-
-use std::collections::HashMap;
-use std::path::PathBuf;
-
-use orbit_common::OrbitError;
-use orbit_types::workflow::{DeterministicAction, EngineDeterministicAction};
-use serde_json::{Value, json};
-
-use crate::context::RuntimeHost;
 
 #[derive(Debug, Clone, Default)]
 pub struct StateExecutionContext {

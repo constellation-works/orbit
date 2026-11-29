@@ -1,21 +1,12 @@
-use std::cell::{Cell, RefCell};
-use std::sync::Arc;
-use std::time::Duration;
-
 use orbit_common::process::build_budget::{BuildBudgetWaits, read_waits};
 use orbit_common::process::identity::process_start_identity_token;
 use orbit_common::process::stopped_descendants::{StoppedDescendant, stopped_descendant_threshold};
 use orbit_common::security::redaction::PatternRedactor;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
 use serde_json::Value;
-
-use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
-use crate::activity_job::cli_runner::supervisor::CapturedOutput;
-use crate::activity_job::dispatcher::{ResolvedCliExecutor, ResolvedSandbox};
-use crate::activity_job::workspace::WorktreeBoundaryGuard;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+use std::time::Duration;
 
 use super::super::super::super::dispatcher::DispatchError;
 use super::super::super::envelope::task_id_from_input;
@@ -33,6 +24,13 @@ use super::super::evidence::emit_build_waits;
 use super::super::grok_usage::GrokUsageRequest;
 use super::super::limit::UsageWindowContext;
 use super::CliDispatchContext;
+use crate::activity_job::cli_runner::plugin_broker::RunPluginBroker;
+use crate::activity_job::cli_runner::supervisor::CapturedOutput;
+use crate::activity_job::dispatcher::{ResolvedCliExecutor, ResolvedSandbox};
+use crate::activity_job::workspace::WorktreeBoundaryGuard;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 /// How often a running provider's stdout is sampled for progress. Bounds the
 /// staleness of `last_activity_at` and the progress rows one invocation writes.

@@ -1,11 +1,7 @@
 //! Published replay checkpoints authenticate host commits and interrupted rebases.
-use super::*;
-use orbit_engine::test_support::impl_test_host;
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-
 use orbit_engine::RunLifecycle;
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     ClaimExecutionContext, DispatchError, FinalRecoveryAdmission, FinalRecoveryAdmissionRequest,
     FinalRecoveryApplication, FinalRecoveryApplied, V2AuditWriter, execute_job_with_resume,
@@ -16,6 +12,10 @@ use orbit_types::workflow::{
     FinalRecoveryCheckpoint, FinalRecoveryCheckpointOutcome, FinalRecoveryKey, JobRunState,
     PipelineState,
 };
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use super::*;
 
 const TASK_ID: &str = "ORB-1";
 

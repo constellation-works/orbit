@@ -1,9 +1,10 @@
 //! Finite supported REST-read commands and their trusted runner bindings.
 
-use super::prerequisite::unreadable;
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use serde_json::Value;
+
+use super::prerequisite::unreadable;
 
 const STATE_PROJECTION: &str = "if .merged == true then \"state=merged\"\n  elif .state == \"open\" or .state == \"closed\" then \"state=\" + .state\n  else error(\"Unexpected pull request state\") end";
 

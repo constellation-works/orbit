@@ -2,10 +2,9 @@
 //! the owner's branch, index, or working tree. Origin is best effort; a dirty
 //! or diverged owner behind origin is refused for operator inspection.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
+use std::path::Path;
 
 use super::super::git::{
     fetch_remote_base, git_command_success, git_output, git_output_raw, is_ancestor,

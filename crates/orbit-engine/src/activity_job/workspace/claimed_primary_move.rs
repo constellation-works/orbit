@@ -1,7 +1,6 @@
-use std::path::{Path, PathBuf};
-
 use orbit_common::fs::selector::anchor_path;
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 use super::WorktreeBoundaryGuard;
 use super::fingerprint::{GitWorktreeFingerprint, git_stdout_bytes, nul_paths};

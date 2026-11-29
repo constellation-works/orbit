@@ -1,6 +1,10 @@
 //! Failure sets whose conclusions or failed-step names are the
 //! classification, read without the failed jobs' logs.
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::CiRerunRoot;
+use std::{collections::BTreeSet, path::Path};
+
 use super::super::super::operations::{CiCommitJobEvidence, CiJobConclusion};
 use super::super::rerun_diagnostic::{CiRerunDiagnostic, CiRerunStage};
 use super::super::{
@@ -9,9 +13,6 @@ use super::super::{
     recovery::CheckFailureClass,
 };
 use crate::context::HostEnvironment;
-use orbit_common::OrbitError;
-use orbit_types::workflow::CiRerunRoot;
-use std::{collections::BTreeSet, path::Path};
 
 /// Jobs in `runs` whose conclusions alone are a transient stop, including a
 /// failure job that only reports awaiting that stop. `None` keeps today's

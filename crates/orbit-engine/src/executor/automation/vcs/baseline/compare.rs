@@ -1,12 +1,3 @@
-use super::super::base::claim::{failing_tests_selection, replay_coverage};
-use super::super::required::command::{
-    MAX_VALIDATION_MESSAGE_BYTES, RequiredCommandRun, VALIDATION_PATH_LINE, VALIDATION_TIMEOUT_MS,
-    ValidationSummary, bounded_validation_text,
-};
-use super::cache::{
-    CACHE_SCHEMA_VERSION, cache_paths, cached_base_check, read_cached, run_on_base,
-};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::file_lock::{FileLockOptions, acquire_exclusive_file_lock};
@@ -17,6 +8,16 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use super::super::base::claim::{failing_tests_selection, replay_coverage};
+use super::super::required::command::{
+    MAX_VALIDATION_MESSAGE_BYTES, RequiredCommandRun, VALIDATION_PATH_LINE, VALIDATION_TIMEOUT_MS,
+    ValidationSummary, bounded_validation_text,
+};
+use super::cache::{
+    CACHE_SCHEMA_VERSION, cache_paths, cached_base_check, read_cached, run_on_base,
+};
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Longest a candidate waits for another candidate's run of the same base
 /// command: one validation timeout, plus slack for worktree setup.

@@ -49,9 +49,6 @@ mod template;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-pub use context::{Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RunSettings};
-pub use executor::automation::vcs::claim::CandidateCheckout;
-
 pub use activity_job::{
     DispatchError, DispatchInvocationTrace, DispatchOutcome, JobOutcome,
     LinuxRuntimeWriteAuthority, ResolvedCliExecutor, ResolvedSandbox, ResolvedShellExecutor,
@@ -80,13 +77,18 @@ pub use context::{
     blocked_workflow_failure_update, blocked_workflow_interruption_update,
     blocked_workflow_owner_signoff_update,
 };
+pub use context::{Dispatch, HostEnvironment, Recovery, ReviewGate, RunLifecycle, RunSettings};
 pub use executor::automation::ci::log_signature as ci_log_signature;
 pub use executor::automation::ci::run_event as ci_run_event;
 pub use executor::automation::execute_action as execute_deterministic_action;
 pub use executor::automation::review::normalize_review_decision;
+pub use executor::automation::vcs::claim::CandidateCheckout;
 pub use executor::automation::vcs::claim::{
     observe_accepted_published_handoff, observe_candidate, observe_no_diff_candidate,
     observe_published_candidate, verify_handoff_pull_request_head,
+};
+pub use executor::automation::vcs::completion_hold::{
+    candidate_commit_completion_hold, candidate_completion_hold,
 };
 pub use executor::automation::vcs::git::BaseSyncMode;
 pub use executor::automation::vcs::landing_wait_gate_cleared;
@@ -106,10 +108,6 @@ pub use executor::automation::vcs::{MergedBaseRefresh, verify_merged_base_refres
 pub use executor::automation::vcs::{PR_MERGE_ATTRIBUTION_FIELD, PRIVATE_VCS_PR_MERGE};
 pub use executor::automation::vcs::{bind_completion_core_hold, completion_core_capacity_restored};
 pub use orbit_agent::provider_supports_continuity;
-
-pub use executor::automation::vcs::completion_hold::{
-    candidate_commit_completion_hold, candidate_completion_hold,
-};
 
 #[cfg(test)]
 #[path = "../tests/support/git.rs"]

@@ -1,13 +1,6 @@
+use serde_json::Value;
 use std::fs;
 use std::path::Path;
-
-use serde_json::Value;
-
-use crate::context::{
-    RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
-};
-use crate::executor::automation::vcs::absorbed::task_scope_digest;
-use crate::executor::automation::vcs::recovery_published_head;
 
 use super::super::fingerprint::{GitWorktreeFingerprint, git_is_ancestor, git_stdout};
 use super::super::{DispatchError, WorktreeBoundaryGuard};
@@ -18,6 +11,11 @@ use super::git::{
 };
 use super::intent::ResolutionIntentSlot;
 use super::metadata::RecoveryMetadata;
+use crate::context::{
+    RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
+};
+use crate::executor::automation::vcs::absorbed::task_scope_digest;
+use crate::executor::automation::vcs::recovery_published_head;
 
 impl WorktreeBoundaryGuard {
     /// Admit file repair for the already stopped, checkpoint-matching rebase.

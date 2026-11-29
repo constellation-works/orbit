@@ -17,17 +17,16 @@
 //! call fails the same way. A leased-out pool and git or filesystem IO stay
 //! retryable.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use orbit_common::fs::git::{
     GIT_BULK_COPY_TIMEOUT, GIT_CHECKOUT_TIMEOUT, GIT_LOCAL_TIMEOUT, GitCommandOutput, run_git,
     run_git_within,
 };
 use orbit_common::fs::io::atomic_write_text;
 use serde_json::Value;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::super::super::dispatcher::DispatchError;
 

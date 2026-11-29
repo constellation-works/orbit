@@ -1,10 +1,11 @@
 #![allow(missing_docs)]
-use super::support::*;
 use orbit_engine::{WorktreeGcOptions, collect_worktrees};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use std::fs;
 use tempfile::tempdir;
+
+use super::support::*;
 
 /// A directory whose `.git` link still resolves may be a moved worktree that
 /// `git worktree repair` brings back, so GC leaves it for an operator.

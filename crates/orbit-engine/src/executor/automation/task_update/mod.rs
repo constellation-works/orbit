@@ -4,10 +4,9 @@ use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
 
-use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
-
 use super::StateExecutionContext;
 use super::input::{input_string_field, required_input_string};
+use crate::context::{HostEnvironment, RunLifecycle, TaskActivityUpdate};
 
 pub use complete::task_complete;
 pub(in crate::executor::automation) use complete::{authorization_note, complete_tasks};

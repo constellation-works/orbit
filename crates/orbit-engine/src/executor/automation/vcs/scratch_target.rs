@@ -18,12 +18,6 @@
 //! A target name neither record derives is never inferred to be scratch
 //! output.
 
-use std::path::Path;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::path::PathBuf;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::file_lock::FileLockGuard;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -31,6 +25,11 @@ use orbit_common::fs::file_lock::{FileLockOptions, acquire_exclusive_file_lock};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use orbit_common::fs::io::atomic_write_bytes;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::path::PathBuf;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::time::Duration;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::build_output::{host_validation_source, host_validation_target_key};

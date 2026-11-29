@@ -1,10 +1,10 @@
 //! Preparing, validating and publishing a green-base merge during PR completion.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::path::Path;
 
+use super::mutation::record_completion_mutation;
 use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
 };
@@ -18,8 +18,6 @@ use crate::executor::automation::vcs::pr::answers::{read_pr_status, read_pr_stat
 use crate::executor::automation::vcs::pr::auto_fix::stopped;
 use crate::executor::automation::vcs::pr_answers::DeliveryPin;
 use crate::executor::automation::vcs::push::push_batch_changes;
-
-use super::mutation::record_completion_mutation;
 
 /// The pinned identities and refs for one base refresh.
 pub(super) struct RefreshContext<'a> {

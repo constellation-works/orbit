@@ -1,11 +1,8 @@
 //! Workflow job matching, transient-log evidence and stop excerpts.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::json;
-
-use crate::context::HostEnvironment;
+use std::path::Path;
 
 use super::super::super::ci::log_signature::{
     LineKind, classify_log_lines, declared_infrastructure_signature, diagnostic_excerpt,
@@ -14,8 +11,8 @@ use super::super::super::ci::log_signature::{
 use super::super::baseline::network_inconclusive;
 use super::super::operations;
 use super::super::operations::{CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion};
-
 use super::recovery::{CheckFailureClass, FailedJob};
+use crate::context::HostEnvironment;
 
 /// Largest log excerpt a stop's evidence carries per failed job.
 const MAX_EXCERPT_BYTES: usize = 2 * 1024;

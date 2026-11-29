@@ -1,16 +1,7 @@
-use std::time::Duration;
-
 use orbit_common::process::build_budget::read_waits;
 use orbit_common::security::redaction::PatternRedactor;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
-
-use crate::activity_job::cli_runner::image_input::StagedImages;
-use crate::activity_job::cli_runner::inspection::SourceInspection;
-use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
-use crate::activity_job::workspace::WorktreeBoundaryGuard;
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use std::time::Duration;
 
 use super::super::super::super::dispatcher::DispatchError;
 use super::super::completion::{ProviderExit, project_completion};
@@ -18,6 +9,13 @@ use super::super::evidence::{
     emit_build_waits, record_scratch_removals, step_error_after_provider_evidence,
 };
 use super::{CliDispatchContext, subprocess};
+use crate::activity_job::cli_runner::image_input::StagedImages;
+use crate::activity_job::cli_runner::inspection::SourceInspection;
+use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
+use crate::activity_job::workspace::WorktreeBoundaryGuard;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 /// Attempts for a post-run store refresh that loses only to SQLite lock
 /// contention, and the pause before each retry. Each attempt already waits out

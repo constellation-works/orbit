@@ -4,18 +4,10 @@
 //! step hands its plugin broker and tool policy, and the deferral probe Orbit
 //! runs in an implementer's lane.
 
-use orbit_engine::test_support::impl_test_host;
-use std::collections::HashMap;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
 use orbit_common::OrbitError;
 use orbit_engine::Dispatch;
 use orbit_engine::activity_job::{V2ActivityCatalog, load_job_asset};
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, PluginBrokerHandle, PluginBrokerRun, ResolvedActivityTools, ResolvedCliExecutor,
     ResolvedSandbox, V2AuditWriter, V2DispatchInput, dispatch_v2_activity, execute_job_with_resume,
@@ -28,6 +20,13 @@ use orbit_types::workflow::activity_job::{
     ActivityV2, ActivityV2Spec, AgentLoopSpec, V2AuditEventKind,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 struct RecordingHost {
     command: PathBuf,

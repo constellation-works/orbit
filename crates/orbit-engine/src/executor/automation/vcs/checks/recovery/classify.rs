@@ -2,20 +2,14 @@
 //! job, and each failed required check no job answers, on the pull request's
 //! head.
 
+use orbit_common::OrbitError;
+use orbit_types::task::TaskHistoryEntry;
+use orbit_types::workflow::{CiBaseSuspectLegacy, CiBaseSuspectRecord};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
-use orbit_common::OrbitError;
-use orbit_types::task::TaskHistoryEntry;
-use orbit_types::workflow::{CiBaseSuspectLegacy, CiBaseSuspectRecord};
-
-use crate::context::{
-    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
-
 use super::super::super::operations::{CiCommitJobEvidence, CiJobEvent};
-
 use super::super::annotations::unanswered_required;
 use super::super::jobs::{
     answers, commit_jobs, dependency_only_log, excerpt, job_label, unsuccessful,
@@ -24,6 +18,9 @@ use super::super::log::job_log;
 use super::super::read_wait::ThrottledRead;
 use super::dependency::{DependencyAuthScope, fold_dependency_waiters};
 use super::{CheckFailureClass, CheckRecovery, CheckRecoveryStep, FailedJob, unreadable_job_text};
+use crate::context::{
+    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 use crate::executor::automation::vcs::checks::head::{BaseComparison, classify_logged_job};
 
 /// The failed jobs the first phase classified, for the second phase to act on.

@@ -11,15 +11,15 @@ mod lifecycle;
 mod recovery;
 mod review;
 
+use std::sync::Arc;
+
+use crate::context::RunSettings;
+
 pub use dispatch::Dispatch;
 pub use environment::HostEnvironment;
 pub use lifecycle::RunLifecycle;
 pub use recovery::Recovery;
 pub use review::ReviewGate;
-
-use std::sync::Arc;
-
-use crate::context::RunSettings;
 
 /// The single capability boundary between the job executor and its runtime.
 ///

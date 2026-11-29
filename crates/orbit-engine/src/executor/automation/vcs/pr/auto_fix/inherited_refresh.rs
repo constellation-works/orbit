@@ -10,16 +10,13 @@
 //! adopts the refreshed head only after verifying it carries base commits
 //! alone, and the forge reruns the required checks on it.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     DeliveryRefreshRequest, PR_BASE_INHERITED_REFRESH_CAUSE, PrBaseUpdateAdmission,
     PrBaseUpdateRefusal, PrBaseUpdateReservation, PullRequestRefreshOutcome,
 };
 use serde_json::json;
-
-use crate::context::{HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::checks::{
@@ -27,6 +24,7 @@ use super::super::super::checks::{
 };
 use super::super::super::git::{self, git_output};
 use super::checks::{AutoFixPull, required_failures};
+use crate::context::{HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment};
 use crate::executor::automation::vcs::pr::answers::read_pr_status;
 
 /// What the base-inherited refresh step decided for one failed head.

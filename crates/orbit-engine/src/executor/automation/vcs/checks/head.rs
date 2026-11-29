@@ -1,17 +1,13 @@
 //! Head-check evidence for an auto-fix watcher, base inheritance and an unmoved red base.
 
-use std::path::Path;
-
 use orbit_common::{OrbitError, ProviderReadThrottle};
 use orbit_types::workflow::{CiRerunRoot, PrAutoFixFailedCheck};
 use serde_json::Value;
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::super::ci::log_signature::error_signature;
 use super::super::operations::{CiCommitJobEvidence, CiJobConclusion};
 use super::super::pr_answers::RequiredChecks;
-
 use super::annotations::source_annotations;
 use super::base_update::contains;
 use super::jobs::{
@@ -20,6 +16,7 @@ use super::jobs::{
 };
 use super::log::job_log;
 use super::recovery::{CheckFailureClass, FailedJob};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// What the failed checks on a pull request's head show an `--auto-fix`
 /// watcher, read with the same job and log answers the landing uses.

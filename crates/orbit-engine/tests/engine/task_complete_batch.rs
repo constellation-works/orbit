@@ -4,16 +4,15 @@
 //! the review task to `done` before refusing the proposed task, leaving a
 //! partial completion behind a failed result.
 
-use orbit_engine::test_support::impl_test_host;
-use orbit_engine::test_support::task_complete;
-use std::collections::BTreeMap;
-use std::sync::Mutex;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_engine::TaskActivityUpdate;
+use orbit_engine::test_support::impl_test_host;
+use orbit_engine::test_support::task_complete;
 use orbit_types::task::{Task, TaskPriority, TaskStatus, TaskType};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 const RUN_ID: &str = "task-complete-batch-run";
 

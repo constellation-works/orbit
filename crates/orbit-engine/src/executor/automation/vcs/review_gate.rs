@@ -6,17 +6,11 @@
 //! identity. Whether a gate applies, who may review, what the verdict means
 //! and where the evidence is persisted are Core decisions.
 
-use std::path::Path;
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 use orbit_common::OrbitError;
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{CommitIdentity, RequiredValidationFailureKind};
+use std::path::Path;
 
-pub use super::base::claim::{
-    BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
-};
-pub use super::claim::implementer_summary;
 use super::commit::{
     commit_reviewer_repairs_in, reviewer_repair_identities, stage_everything, staged_paths,
 };
@@ -24,6 +18,13 @@ use super::git::{
     BaseSyncMode, git_failure_error, git_output, git_output_raw, git_run_bytes, git_success,
     git_timeout_error, resolve_worktree_start_point,
 };
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+
+pub use super::base::claim::{
+    BaseFailureCheck, BaseFailureVerdict, BaseReplay, ReplayBudget, verify_base_failure,
+};
+pub use super::claim::implementer_summary;
+pub use super::commit::reviewer_repair_message;
 pub use super::host_evidence::{HostEvidenceRun, run_host_sandbox_test};
 pub use super::interrupted_review::{
     INTERRUPTED_REVIEW_KEY, PreservedRescueCandidate, PreservedReviewRepair, RESCUE_CANDIDATE_KEY,
@@ -33,8 +34,6 @@ pub use super::interrupted_review::{
 pub use super::scratch_target::{
     ScratchHostTarget, ScratchHostTargetLease, lease_scratch_host_target,
 };
-
-pub use super::commit::reviewer_repair_message;
 
 /// Commit-message trailer naming the review attempt a repair commit belongs to.
 pub const REVIEW_ATTEMPT_TRAILER: &str = "Orbit-Review-Attempt";

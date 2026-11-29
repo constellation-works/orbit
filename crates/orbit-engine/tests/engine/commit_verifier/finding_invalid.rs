@@ -2,9 +2,10 @@
 //! through the host and lands nothing; a report whose citations do not check
 //! out at the tested HEAD, or one a claimed leaf hands off, records nothing.
 
-use super::*;
 use orbit_types::task::ExecutionLocation;
 use orbit_types::tool::WorkerInvocation;
+
+use super::*;
 
 fn report(head: &str, location: &str) -> Value {
     json!({

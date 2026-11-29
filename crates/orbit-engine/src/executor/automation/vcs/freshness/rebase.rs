@@ -1,4 +1,8 @@
 //! PR handoff preparation and deterministic branch rebasing.
+use orbit_common::OrbitError;
+use serde_json::{Value, json};
+use std::path::Path;
+
 use super::super::super::input::{input_string_field, required_input_string};
 use super::super::absorbed::{AbsorbedReason, AbsorbedRefusal, verify_absorbed_candidate};
 use super::super::git::{
@@ -20,9 +24,6 @@ use crate::context::{
     HostEnvironment, Recovery, ReviewGate, RunLifecycle,
     RuntimeHostProcessEnvironment as ProcessEnvironment, RuntimeHostProcessEnvironment,
 };
-use orbit_common::OrbitError;
-use serde_json::{Value, json};
-use std::path::Path;
 
 pub(in crate::executor::automation) fn prepare_pr_handoff<
     H: RunLifecycle + ReviewGate + Recovery + RuntimeHostProcessEnvironment + ?Sized,

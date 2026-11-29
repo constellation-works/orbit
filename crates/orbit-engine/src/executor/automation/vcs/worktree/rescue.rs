@@ -20,12 +20,11 @@
 //! untracked path Git does not ignore, as one tree over `HEAD`. Ignored
 //! output is rebuildable and is not part of it, as for a clean removal.
 
+use orbit_common::OrbitError;
+use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-
-use orbit_common::OrbitError;
-use serde::Serialize;
 
 use super::super::git::{git_output, git_output_with_env, git_run_bytes, git_success};
 use super::super::operations::CANDIDATE_REF_PREFIX;

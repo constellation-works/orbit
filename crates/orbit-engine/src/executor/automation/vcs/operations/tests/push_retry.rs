@@ -6,6 +6,11 @@
 //! push timeout. The fixture repository is SHA-1: the wrapper reads the new
 //! commit at a fixed offset in the receive-pack command.
 
+use orbit_common::OrbitError;
+use orbit_common::test_env::{
+    SupervisorSeam, canonical_temp_dir, with_supervision_clock, with_supervisor_seam,
+};
+use serde_json::{Value, json};
 use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -13,12 +18,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
-use orbit_common::test_env::{
-    SupervisorSeam, canonical_temp_dir, with_supervision_clock, with_supervisor_seam,
-};
-use serde_json::{Value, json};
 
 use super::super::{CANDIDATE_REF_PUSH, EVIDENCE_REF_PUSH};
 

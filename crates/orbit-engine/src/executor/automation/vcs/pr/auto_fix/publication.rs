@@ -1,13 +1,7 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts, pr_base_update_reservations};
 use serde_json::{Value, json};
-
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::candidate_validate::candidate_validate;
@@ -18,6 +12,10 @@ use super::super::super::git::{
 use super::super::super::push::push_batch_changes;
 use super::super::delivery::DeliveryPin;
 use super::{admission, ledger, verdict};
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 /// What completion found on the branch before it read the pull request.
 pub(in crate::executor::automation::vcs::pr) enum LocalRepair {

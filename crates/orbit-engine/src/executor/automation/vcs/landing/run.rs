@@ -1,17 +1,12 @@
 //! Running one handoff landing: bounded transport passes and failure settlement.
 
-use std::cell::Cell;
-use std::ops::Deref;
-use std::time::Duration;
-
 use orbit_common::{OrbitError, PrivateVcsFailureClass};
 use orbit_types::workflow::DeliveryRefusal;
 use orbit_types::workflow::handoff::HandoffDelivery;
 use serde_json::{Value, json};
-
-use crate::context::{
-    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use std::cell::Cell;
+use std::ops::Deref;
+use std::time::Duration;
 
 use super::super::super::ci::bounded_u64;
 use super::super::super::input::input_string_field;
@@ -20,6 +15,9 @@ use super::intent::{LandingView, reconcile_intent};
 use super::local::{land_already_landed, land_local_candidate, land_no_diff};
 use super::pull_request::land_pull_request;
 use super::record::{hold_pr, record_stop, stop};
+use crate::context::{
+    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 /// Budget for waiting out required checks on a pull request before the attempt
 /// stops. The same shape `pr_complete` uses, so operators tune one thing.

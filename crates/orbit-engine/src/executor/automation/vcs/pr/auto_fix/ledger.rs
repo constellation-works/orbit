@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_types::task::TaskDecision;
 use orbit_types::workflow::{
@@ -7,12 +5,12 @@ use orbit_types::workflow::{
     PrAutoFixBaseRed, PrAutoFixBlocker, PrAutoFixHeadFailure, PrAutoFixReadDeferral,
 };
 use serde_json::{Value, json};
-
-use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
+use std::collections::BTreeSet;
 
 use super::super::super::push::record_published_pr_head;
 use super::super::super::retry_lineage::{LineageStep, LineageStop, RetryLineage};
 use super::{admission, verdict};
+use crate::context::{ReviewGate, RunLifecycle, TaskAutomationUpdate};
 
 /// A resume has a new execution identity while successful push checkpoints
 /// retain the source head. Only the host's durable, same-job retry ancestry

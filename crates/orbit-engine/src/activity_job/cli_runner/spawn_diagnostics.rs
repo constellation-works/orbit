@@ -1,9 +1,6 @@
 //! Operator-facing diagnostics for provider failures caused by the spawn
 //! sandbox or the provider's own configuration.
 
-use std::ffi::OsStr;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_exec::{
     MacosLoginKeychainAccess, linux_bwrap_write_grant_diagnostic, macos_login_keychain_access,
@@ -11,6 +8,8 @@ use orbit_exec::{
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::workflow::ExecutorSandboxKind;
 use orbit_types::workflow::activity_job::Provider;
+use std::ffi::OsStr;
+use std::path::Path;
 
 use super::super::dispatcher::ResolvedSandbox;
 

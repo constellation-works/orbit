@@ -17,6 +17,11 @@ mod review;
 // Macro expansions use these paths so a fixture's crate need not declare
 // dependencies solely for signatures of the default methods.
 pub use chrono;
+pub use error::{unsupported_dispatch_capability, unsupported_runtime_capability};
+pub use execution::{
+    baseline_activity_tools, overlay_crew_env, refuse_script_step, unavailable_deferral_probe,
+    validate_input_crew,
+};
 pub use orbit_common;
 pub use orbit_common::OrbitError;
 pub use orbit_exec;
@@ -25,12 +30,6 @@ pub use orbit_tools;
 pub use orbit_types;
 pub use serde_json::Value;
 pub use std::sync::Arc;
-
-pub use error::{unsupported_dispatch_capability, unsupported_runtime_capability};
-pub use execution::{
-    baseline_activity_tools, overlay_crew_env, refuse_script_step, unavailable_deferral_probe,
-    validate_input_crew,
-};
 
 #[doc(hidden)]
 #[macro_export]

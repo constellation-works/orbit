@@ -11,9 +11,8 @@ mod classify;
 
 mod dependency;
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::pr_answers::{CheckState, PullRequestStatus};
 

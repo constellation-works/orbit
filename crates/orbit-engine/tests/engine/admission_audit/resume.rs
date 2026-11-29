@@ -5,18 +5,9 @@
 //! `execute_job_with_resume` skips checkpointed steps while feeding their
 //! recorded outputs into the pipeline for later steps.
 
-use orbit_engine::test_support::impl_test_host;
-use std::collections::BTreeMap;
-use std::sync::Mutex as StdMutex;
-
 use chrono::{Duration, Utc};
-use orbit_types::workflow::{
-    AUTO_TASK_CHECKPOINT_VERSION, AutoTaskReceipt, AutoTaskRunCheckpoint, AutoTaskStepRecord,
-    JobRunState, PipelineState,
-};
-
-use super::job_support::*;
 use orbit_engine::Dispatch;
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness, AutoTaskStepRequest, DispatchError,
     JobOutcome, execute_job_with_resume,
@@ -25,7 +16,15 @@ use orbit_types::workflow::activity_job::{
     FanInSpec, FanOutBlock, JobV2, JobV2Step, JobV2StepBody, JoinMode, LoopBlock, ParallelBlock,
     TargetRef,
 };
+use orbit_types::workflow::{
+    AUTO_TASK_CHECKPOINT_VERSION, AutoTaskReceipt, AutoTaskRunCheckpoint, AutoTaskStepRecord,
+    JobRunState, PipelineState,
+};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Mutex as StdMutex;
+
+use super::job_support::*;
 
 /// One `checkpoint_step` call: step index, step id, output.
 type Checkpoint = (u32, String, Value);

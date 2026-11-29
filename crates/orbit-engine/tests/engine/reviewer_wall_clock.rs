@@ -4,11 +4,8 @@
 //! Other activities, and hosts that do not bound reviews, keep the wall clock
 //! the activity declares.
 
-use orbit_engine::test_support::impl_test_host;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
 use orbit_common::OrbitError;
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, ResolvedCliExecutor, ReviewerInvocationRequest, execute_job_with_resume,
 };
@@ -18,6 +15,8 @@ use orbit_types::workflow::activity_job::{
     ActivityV2Spec, JobKind, JobV2, JobV2Step, JobV2StepBody, TargetStep, V2AuditEventKind,
 };
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use super::v2_cli_agent::{build_writer, cli_agent_loop_spec, events_snapshot, fake_cli};
 

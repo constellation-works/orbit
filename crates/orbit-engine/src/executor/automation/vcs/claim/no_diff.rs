@@ -7,8 +7,6 @@
 //! deferred replay or already-resolved replay. A review, audit or sweep proves
 //! no build, and the owner exempts exactly that checkpoint from required
 //! validation, as its own pipelines skip `validate` for the tag [ORB-15764].
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::HostSandboxCommand;
@@ -16,10 +14,7 @@ use orbit_types::workflow::handoff::{
     HandoffArtifactRef, HandoffCandidate, HandoffDelivery, TaskHandoff,
 };
 use serde_json::{Value, json};
-
-use crate::context::{
-    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use std::path::Path;
 
 use super::super::deferred_sandbox::{claimed_deferred_replays, with_replays};
 use super::super::git::{BaseSyncMode, git_output, resolve_worktree_start_point};
@@ -29,6 +24,9 @@ use super::delivery::repository;
 use super::input::refused;
 use super::observe::{observe_with, require_clean_candidate};
 use super::validation::{attach_handoff_logs, passed_output, run_claimed_commands};
+use crate::context::{
+    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 use crate::executor::automation::vcs::commit::{
     NO_DIFF_EXPECTED_SKIP, claimed_clean_base_checkpoint, verify_clean_tree_handoff,
     verify_clean_tree_handoff_at_revision,

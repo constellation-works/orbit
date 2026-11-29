@@ -16,12 +16,11 @@
 //! injected by the CLI runner or forwarded from the parent when present.
 
 use orbit_common::env_vars;
-use std::path::Path;
-
 use orbit_common::security::child_env::{
     ACTIVE_TASK_ENV, AGENT_TASK_ENV, MCP_MANAGED_CONTEXT_ENV, MCP_MANAGED_RUN_ID_ENV,
     MCP_MANAGED_SESSION_ID_ENV,
 };
+use std::path::Path;
 
 #[derive(Debug, Default)]
 pub(crate) struct ProvenanceEnv<'a> {

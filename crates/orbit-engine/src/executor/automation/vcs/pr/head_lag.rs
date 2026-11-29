@@ -9,10 +9,9 @@
 //! of re-reads and waiting. Completion then applies its unchanged delivery and
 //! review checks, so waiting never authorizes another head.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
+use std::path::Path;
 
 use super::super::remote_probe::{exact_remote_ref_sha, remote_ref_output};
 use super::answers::PullRequestStatus;

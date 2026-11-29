@@ -15,14 +15,12 @@
 //! `validation_scope`, naming the scope, why it was chosen, and the trees it
 //! compared, so review and landing can audit it.
 
-use std::path::Path;
-
 use orbit_common::fs::path_glob::RelativePathGlob;
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, ValidatedTree};
+use std::path::Path;
 
 use super::git::git_output_raw;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, ValidatedTree};
 
 /// The most changed paths a scope record lists; the count is always exact.
 const MAX_RECORDED_PATHS: usize = 50;

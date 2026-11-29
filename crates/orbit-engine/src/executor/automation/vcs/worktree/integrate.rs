@@ -1,6 +1,5 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use super::super::git::{git_failure_error, git_run, git_success, git_timeout_error};
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};

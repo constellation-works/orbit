@@ -21,13 +21,12 @@ use std::sync::Arc;
 
 use super::audit_writer::V2AuditWriter;
 use super::dispatcher::DispatchError;
+use fingerprint::GitWorktreeFingerprint;
+use rebase_recovery::RebaseRecoveryCheckpoint;
 
 pub(crate) use cwd::canonicalize_dir;
 pub use cwd::resolve_subprocess_cwd;
 pub(crate) use declared_pair::validate_declared_worktree_pair;
-
-use fingerprint::GitWorktreeFingerprint;
-use rebase_recovery::RebaseRecoveryCheckpoint;
 pub(crate) use rebase_recovery::allocate_resolution_intent;
 
 /// A pipeline-declared linked-worktree assignment that has been validated

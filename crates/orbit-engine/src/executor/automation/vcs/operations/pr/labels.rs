@@ -1,10 +1,9 @@
 //! Best-effort, idempotent task-derived labels, separate from PR creation.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::super::DEFAULT_TIMEOUT_MS;
 use super::super::input::{reject_option_like, required_string};

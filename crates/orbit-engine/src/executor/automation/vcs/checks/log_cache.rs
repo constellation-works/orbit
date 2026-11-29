@@ -14,12 +14,11 @@
 //! and pruned. It is best effort: an unreadable or unwritable cache reads
 //! the provider exactly as before.
 
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
-
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use super::super::operations::{CiCommitJobEvidence, CiJobLogAnswer, CiJobStatus};
 

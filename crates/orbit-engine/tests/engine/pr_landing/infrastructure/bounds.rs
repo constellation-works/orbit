@@ -1,6 +1,7 @@
 //! Public completion regressions for rerun scope, DAG work and absolute budgets.
-use super::*;
 use orbit_engine::test_support::impl_test_host;
+
+use super::*;
 
 const PR_READ: &str = "workflow prerequisite read repos/{owner}/{repo}/pulls/42";
 

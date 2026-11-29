@@ -1,18 +1,13 @@
 //! A stale base result cannot attribute an untouched-file failure to a PR.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
-use serde_json::json;
-
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
 use orbit_types::workflow::{
     CI_BASE_SUSPECT_EVENT, CI_CHECK_RERUN_EVENT, CiBaseSuspectLegacy, CiBaseSuspectRecord,
     CiCheckRerunRecord,
 };
+use serde_json::json;
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::super::super::ci::log_signature;
 use super::super::operations::{
@@ -24,6 +19,9 @@ use super::super::{
     operations,
 };
 use super::{annotations, jobs};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 /// Whether an untouched-path failure needs same-check base and PR-rerun evidence.
 pub(super) enum UntouchedBaseEvidence {

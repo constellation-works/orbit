@@ -5,12 +5,11 @@
 //! query durable stores, or whose answer can change during a run stay on
 //! [`crate::HostEnvironment`].
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::{CompletionHoldRule, EvidenceHostOs};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
-
-use orbit_common::OrbitError;
-use orbit_types::workflow::{CompletionHoldRule, EvidenceHostOs};
 
 use crate::context::{AGENT_STALL_MINUTES, GeneratedPath, PrConfig, UnlockedPathValidation};
 

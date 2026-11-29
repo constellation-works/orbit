@@ -1,19 +1,17 @@
 //! Resolve `regression_from` targets' landed commits for commit-message
 //! trailers, from recorded delivery or landing evidence only.
 
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
 use orbit_types::workflow::handoff::{
     EXTERNAL_MERGE_SETTLED_EVENT, LANDING_COMPLETED_EVENT, LandingCompletedNote,
 };
-
-use crate::context::{PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::super::delivery_marker::commits_matching;
 use super::super::git::git_output;
 use super::message::{RegressionLandedCommit, RegressionLandedCommits};
+use crate::context::{PrConfig, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// Best-effort: a target that cannot be resolved is simply absent, which
 /// omits its `Fixes:` line and never fails the commit.

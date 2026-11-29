@@ -1,6 +1,7 @@
 //! The shipped workflow, with deterministic reservation and time boundaries.
-use super::*;
 use orbit_engine::test_support::impl_test_host;
+
+use super::*;
 
 #[derive(Default)]
 struct State {

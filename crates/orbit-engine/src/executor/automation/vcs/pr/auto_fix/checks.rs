@@ -1,13 +1,10 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker, PrAutoFixHeadFailure,
     pr_auto_fix_no_edit_reruns,
 };
 use serde_json::Value;
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
 use super::super::super::checks::{
@@ -18,6 +15,7 @@ use super::super::super::git::{self, git_output};
 use super::super::RequiredChecks;
 use super::super::answers::{CheckState, PullRequestStatus, read_required_checks};
 use super::{admission, ledger, verdict};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// The pinned pull request an `--auto-fix` watcher reads: its admission,
 /// step input, checkout, number and observed status.

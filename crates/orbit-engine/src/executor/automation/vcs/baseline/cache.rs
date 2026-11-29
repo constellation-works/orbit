@@ -1,15 +1,16 @@
-use super::super::git::git_run;
-use super::super::required::command::RequiredCommandRun;
-use super::super::worktree::scratch_checkout_path;
-use super::command::run_validation_command_until;
-use super::compare::{BaseCommandResult, BaselineCheck, not_comparable};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 use orbit_common::OrbitError;
 use orbit_common::fs::git::git_common_dir;
 use orbit_common::security::release::sha256_hex;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+use super::super::git::git_run;
+use super::super::required::command::RequiredCommandRun;
+use super::super::worktree::scratch_checkout_path;
+use super::command::run_validation_command_until;
+use super::compare::{BaseCommandResult, BaselineCheck, not_comparable};
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Directory under the Git common directory holding base results.
 const CACHE_DIR: &str = "orbit-baseline";

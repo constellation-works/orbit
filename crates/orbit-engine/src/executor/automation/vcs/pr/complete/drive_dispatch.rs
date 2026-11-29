@@ -1,18 +1,12 @@
 //! Dispatch sub-phases of the PR completion poll: blocked, conflict,
 //! mergeable and pending states.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed, PrAutoFixBlocker};
 use serde_json::json;
-
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use std::path::Path;
 
 use super::super::super::super::input::input_string_field;
-
 use super::super::super::checks::CheckReadGap;
 use super::super::super::operations::BASE_MODIFIED_MERGE_ATTEMPTS;
 use super::super::auto_fix::{
@@ -34,6 +28,9 @@ use super::drive_phases::{DispatchFlow, ObservedPoll, PollDriver, RedBaseStep};
 use super::merge_quota::merge_request_failure;
 use super::mutation::{observation_failure, request_merge, resolved_capabilities};
 use super::reviewed::{ensure_pr_head_is_reviewed, merge_condition_sha};
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 use crate::executor::automation::vcs::pr::answers::{
     PullRequestStatus, ReviewedMergeOutcome, read_pr_status_before,
 };

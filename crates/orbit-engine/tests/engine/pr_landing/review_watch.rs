@@ -2,11 +2,12 @@
 //! ship, `orbit run ship`) has no handoff, so the landing never watched its
 //! pull request: a red one sat in review with nothing on the task. The
 //! review watch reads its checks and records the landing's classification.
-use super::*;
 use orbit_types::workflow::handoff::{
     HistoricalLandingChecksObservation, LANDING_CHECKS_OBSERVED_EVENT,
     LandingChecksObservationState,
 };
+
+use super::*;
 
 const GRAPHQL_OUTAGE: &str = "GraphQL: Something went wrong while executing your query";
 

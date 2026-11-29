@@ -39,17 +39,15 @@ mod rate_limit;
 mod refs;
 pub mod run_event;
 
-pub(in crate::executor::automation) use query::AuthStatus;
-
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
-
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::collections::BTreeSet;
 
 use super::github_host::{OUTCOME_CAPABILITY_UNAVAILABLE, query_root};
 use super::input::input_string_field;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+
+pub(in crate::executor::automation) use query::AuthStatus;
 
 /// The queries ran and found no current, non-superseded failure.
 pub(super) const OUTCOME_NO_CURRENT_FAILURE: &str = "no_current_failure";

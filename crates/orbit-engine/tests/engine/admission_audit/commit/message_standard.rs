@@ -4,15 +4,14 @@
 
 #![cfg(unix)]
 
-use std::fs;
-use std::path::Path;
-
 use orbit_types::task::{
     DefectSeverity, RegressionClassification, RegressionEscape, RegressionNature, SeveritySource,
     TaskRelation, TaskRelationType, TaskType,
 };
 use orbit_types::workflow::{CommitType, compose_subject, validate, validate_subject};
 use serde_json::json;
+use std::fs;
+use std::path::Path;
 
 use super::git_commit;
 use super::git_output;

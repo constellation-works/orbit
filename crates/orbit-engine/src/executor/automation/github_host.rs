@@ -4,19 +4,17 @@
 //! `NoSandbox`; only bounded, redacted evidence leaves the sweep boundary.
 //! Request construction remains owned by `orbit_tools::github_cli`.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::{redact_all, redact_all_error};
 use orbit_exec::{EnvironmentMode, ExecRequest};
 use orbit_tools::{github_cli, github_quota};
 use serde_json::Value;
-
-use crate::context::HostEnvironment;
+use std::path::{Path, PathBuf};
 
 use super::ci::AuthStatus;
 use super::input::{canonicalize_existing_dir, input_string_field};
 use super::vcs::git::gh_environment;
+use crate::context::HostEnvironment;
 
 /// A GitHub client was absent or unauthenticated on this host, so no
 /// evidence was gathered. Never a clean bill of health.

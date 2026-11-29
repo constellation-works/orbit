@@ -1,9 +1,8 @@
 //! Observed-state diagnostics for a batch commit that has nothing to stage or
 //! finds HEAD moved off its pinned checkpoint.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use super::super::git::{git_output, git_output_raw};
 

@@ -9,8 +9,6 @@
 //! task's history; a claimed leaf cannot write history, so its owner records
 //! the decision when it accepts the handoff.
 
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::path_filter::PathFilter;
@@ -18,16 +16,16 @@ use orbit_types::task::{
     GuardOutcome, LIGHT_DELIVERY_PATHS_KEY, LightDeliveryDecision, LightDeliveryJudgement,
     RecordedLightDeliveryDecision, ReviewSkipProfile,
 };
-
-use crate::context::{
-    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
+use std::path::Path;
 
 use super::baseline::in_detached_worktree;
 use super::git::{git_output_paths, git_run_bytes};
 use super::required::command::run_required_command;
 use super::scratch_target::{ScratchHostTarget, lease_scratch_host_target};
 use super::worktree::scratch_checkout_path;
+use crate::context::{
+    HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
 
 /// Ceiling for one review-skip guard run.
 const GUARD_TIMEOUT_MS: u64 = 5 * 60 * 1000;

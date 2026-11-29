@@ -1,9 +1,8 @@
 //! Verifying a provider branch update that merged the base into the candidate.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::plugin::is_full_commit_id;
+use std::path::Path;
 
 use super::super::git::{git_command_success, git_output};
 use super::super::pr_answers::PullRequestStatus;

@@ -1,5 +1,16 @@
 //! Planning and admitting the unchanged-head failed-jobs retry.
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::{
+    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CiBaseSuspectLegacy, CiBaseSuspectRecord,
+    CiInfrastructureRetryBackoffRecord, CiRerunAdmission, CiRerunRefusal, CiRerunRoot,
+    PrAutoFixBaseRed,
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
 use super::super::super::pr_answers::PullRequestStatus;
 use super::super::rerun_diagnostic::{self, CiRerunDiagnostic, CiRerunStage};
 use super::super::{
@@ -21,16 +32,6 @@ use super::{
     CiRerunStep, PlanMismatch, RerunPlanRequest, authenticated_plan, is_no_authenticated_plan_error,
 };
 use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
-use orbit_common::OrbitError;
-use orbit_types::workflow::{
-    CI_INFRASTRUCTURE_RETRY_BACKOFF_EVENT, CiBaseSuspectLegacy, CiBaseSuspectRecord,
-    CiInfrastructureRetryBackoffRecord, CiRerunAdmission, CiRerunRefusal, CiRerunRoot,
-    PrAutoFixBaseRed,
-};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
 
 /// What one unchanged-head retry plan reads: the owner tasks or handoff,
 /// the pull status and its failed checks, the candidate's base, the base

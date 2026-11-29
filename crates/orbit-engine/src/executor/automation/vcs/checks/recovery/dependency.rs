@@ -1,15 +1,12 @@
 //! Dependency waiters: failed jobs whose only diagnostic is an authenticated
 //! dependency record take the class of the jobs they name.
 
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
-
-use crate::context::{HandoffLandingContext, HostEnvironment};
-
 use super::super::super::operations;
-
 use super::{CheckFailureClass, FailedJob};
+use crate::context::{HandoffLandingContext, HostEnvironment};
 
 /// What authenticating a waiter's dependency record reads through the
 /// provider adapter: the landing's host, checkout, candidate, PR, head and

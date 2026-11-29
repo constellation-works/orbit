@@ -20,18 +20,16 @@
 //! one re-trigger and the hold apply only when the adapter reports no
 //! workflow run for the head at all.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::TaskHistoryEntry;
 use orbit_types::workflow::DeliveryRefusal;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-
-use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
+use std::path::Path;
 
 use super::super::super::operations;
 use super::super::answers::PullRequestStatus;
+use crate::context::{HostEnvironment, RunLifecycle, TaskAutomationUpdate};
 
 /// How long a published head may report no run of any required check
 /// before completion re-requests its checks.

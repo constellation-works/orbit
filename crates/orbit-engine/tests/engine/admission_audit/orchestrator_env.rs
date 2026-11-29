@@ -1,6 +1,3 @@
-use super::cli_support::{
-    TestHost, persisted_blobs, persisted_writer, test_agent_loop_spec_for, write_executable,
-};
 use orbit_agent::loop_engine::audit::NullSink;
 use orbit_engine::activity_job::cli_runner::run_cli_backend;
 use orbit_engine::{DispatchError, V2AuditWriter};
@@ -15,6 +12,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tempfile::tempdir;
+
+use super::cli_support::{
+    TestHost, persisted_blobs, persisted_writer, test_agent_loop_spec_for, write_executable,
+};
 const STDOUT_MARKER: &str = "provider-stdout-marker";
 const STDERR_MARKER: &str = "provider-stderr-marker";
 

@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::{LightDeliveryDecision, SKIP_VALIDATION_TAG};
@@ -12,11 +10,7 @@ use orbit_types::workflow::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-
-use crate::context::{
-    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
-use crate::executor::automation::input::input_string_field;
+use std::path::Path;
 
 use super::super::baseline::{
     baseline_red_failure, candidate_failure, compare_candidate_with_base, run_validation_command,
@@ -30,6 +24,10 @@ use super::super::validation_log::{FailureLog, rerun_log};
 use super::input::{refused, required_workspace};
 use super::observe::{claimed_base_sync, observe, observe_with, require_clean_candidate};
 use super::{already_resolved, no_diff};
+use crate::context::{
+    ClaimExecutionContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
+use crate::executor::automation::input::input_string_field;
 
 /// The decision a validation step records when the workspace requires no
 /// command, on the owner's delivery path and a claimed leaf alike.

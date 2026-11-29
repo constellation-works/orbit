@@ -1,10 +1,10 @@
 //! Provider launcher lookup refuses parent-directory traversal in the
 //! configured program while explicit and bare launchers still resolve.
 
+use orbit_engine::activity_job::cli_runner::{locate_provider_launcher, run_cli_backend};
 use tempfile::tempdir;
 
 use super::cli_support::{TestHost, test_agent_loop_spec_for, write_executable};
-use orbit_engine::activity_job::cli_runner::{locate_provider_launcher, run_cli_backend};
 
 #[test]
 fn launcher_lookup_refuses_parent_directory_traversal() {

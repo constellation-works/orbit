@@ -1,10 +1,3 @@
-use super::super::base::claim::failing_tests_selection;
-use super::super::git::{fetch_remote_base, git_output};
-use super::cache::{cache_paths, cached_base_check, read_cached};
-use super::compare::{
-    BaseCommandResult, BaselineCheck, compare_with_base, hold_failures, not_comparable,
-};
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_bytes;
@@ -15,6 +8,14 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+use super::super::base::claim::failing_tests_selection;
+use super::super::git::{fetch_remote_base, git_output};
+use super::cache::{cache_paths, cached_base_check, read_cached};
+use super::compare::{
+    BaseCommandResult, BaselineCheck, compare_with_base, hold_failures, not_comparable,
+};
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// How often one process may refresh a held base from `origin`.
 const HOLD_FETCH_INTERVAL: Duration = Duration::from_secs(120);

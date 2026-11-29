@@ -1,5 +1,9 @@
 //! Interrupted rebase recovery and certified rewrite classification.
 
+use orbit_common::{OrbitError, RecoverableVcsConflict};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
 use super::super::super::input::{input_string_field, required_input_string};
 use super::super::absorbed::{
     ABSORBING_STEP, AbsorbedReason, AbsorbedRefusal, covering_commit, task_scope_digest,
@@ -13,9 +17,6 @@ use super::divergence::original_base_sha;
 use crate::context::{
     RebaseRecoveryAttemptScope, Recovery, RunLifecycle, RuntimeHostProcessEnvironment,
 };
-use orbit_common::{OrbitError, RecoverableVcsConflict};
-use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
 
 /// How the current HEAD relates to the certified recovery of the prepared
 /// rewrite; see [`recovered_rewrite`].

@@ -7,16 +7,15 @@
 //! truncated for every snapshot. The retry waits are captured through the
 //! fixed-wait fixture and added to the prerequisite clock, so no check sleeps.
 
+use orbit_common::OrbitError;
+use orbit_engine::run_private_vcs_operation;
+use orbit_engine::test_support::{with_prerequisite_clock, with_vcs_retry_wait};
+use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::rc::Rc;
-
-use orbit_common::OrbitError;
-use orbit_engine::run_private_vcs_operation;
-use orbit_engine::test_support::{with_prerequisite_clock, with_vcs_retry_wait};
-use serde_json::{Value, json};
 
 use super::git_fixture;
 

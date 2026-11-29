@@ -1,18 +1,12 @@
 //! The `git_commit` scopes (per-task, per-task finalize, single-task batch)
 //! and the failure-handoff candidate commit.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::task::{ContextWideningStep, NO_DIFF_EXPECTED_TAG};
 use orbit_types::workflow::CommitType;
 use serde_json::{Value, json};
-
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use super::super::super::input::{
     canonicalize_existing_dir, input_string_field, required_job_run_id,
@@ -43,6 +37,10 @@ use super::scope::{
 };
 use super::summary::ensure_durable_execution_summary;
 use super::tagged_no_diff;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 /// Commit the candidate or its task artifacts according to the requested scope.
 pub fn git_commit<H>(host: &H, input: &Value) -> Result<Value, OrbitError>

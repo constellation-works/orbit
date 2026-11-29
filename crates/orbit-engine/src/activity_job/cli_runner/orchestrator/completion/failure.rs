@@ -1,17 +1,5 @@
 //! Ordered completion failure diagnostics.
 
-use super::super::super::response_diagnostics::{
-    bounded_diagnostic, declared_failure_code, declared_failure_diagnostic,
-    with_sandbox_write_attribution,
-};
-use super::super::super::spawn_diagnostics::{
-    copilot_model_unavailable_diagnostic, macos_keychain_auth_diagnostic,
-    macos_sandbox_apply_failure_diagnostic,
-};
-use super::super::super::supervisor::CapturedOutput;
-use super::super::limit::reported_limit;
-use super::frames;
-use crate::activity_job::dispatcher::ResolvedSandbox;
 use orbit_agent::{
     DeclaredResponseFailure, antigravity_background_task_diagnostic,
     antigravity_print_timeout_diagnostic, antigravity_terminal_error_diagnostic,
@@ -27,6 +15,19 @@ use orbit_types::workflow::{
 };
 use serde_json::Value;
 use std::time::Duration;
+
+use super::super::super::response_diagnostics::{
+    bounded_diagnostic, declared_failure_code, declared_failure_diagnostic,
+    with_sandbox_write_attribution,
+};
+use super::super::super::spawn_diagnostics::{
+    copilot_model_unavailable_diagnostic, macos_keychain_auth_diagnostic,
+    macos_sandbox_apply_failure_diagnostic,
+};
+use super::super::super::supervisor::CapturedOutput;
+use super::super::limit::reported_limit;
+use super::frames;
+use crate::activity_job::dispatcher::ResolvedSandbox;
 
 pub(super) struct CompletionFailureInput<'a> {
     pub(super) home: Option<&'a std::ffi::OsStr>,

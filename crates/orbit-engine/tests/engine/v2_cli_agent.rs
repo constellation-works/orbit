@@ -48,19 +48,11 @@ mod task_identity;
 #[cfg(unix)]
 mod truncated_envelope;
 
-use orbit_engine::test_support::impl_test_host;
-use std::fs;
-use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
 use orbit_common::security::child_env::MCP_MANAGED_BINDING_ENV_VARS;
 use orbit_engine::activity_job::{
     AssetLoadError, CatalogError, V2ActivityCatalog, load_activity_asset, load_job_asset,
 };
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, ResolvedCliExecutor, V2AuditWriter, V2DispatchInput, dispatch_v2_activity,
     execute_job_with_resume, resolve_job_catalog_refs_for_execution,
@@ -71,6 +63,13 @@ use orbit_types::workflow::activity_job::{
     ToolAllowlistError, V2AuditEvent,
 };
 use serde_json::Value;
+use std::fs;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 const CLAUDE_REVOKED_TOKEN: &str = r#"{"is_error":true,"api_error_status":401,"result":"Failed to authenticate: OAuth token revoked. Please log in again or contact your administrator."}"#;

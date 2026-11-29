@@ -1,9 +1,8 @@
 //! Bounded walk over a run's durable `retry_source_run_id` ancestry.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::JobRun;
+use std::collections::BTreeSet;
 
 use crate::context::RunLifecycle;
 

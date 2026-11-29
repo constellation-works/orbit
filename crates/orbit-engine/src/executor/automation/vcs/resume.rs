@@ -1,21 +1,19 @@
 //! Authentication and bounded checkpoint refresh for resumed PR delivery.
 
-use std::collections::HashMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::activity_job::JobV2;
 use orbit_types::workflow::{FailureHandoffDecision, JobRunState, PipelineState};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::path::Path;
 
+use super::freshness::{commit_sha, recovered_head_checkpoint, recovery_pinned_base};
+use super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
 use crate::context::dispatch_contract::DispatchError;
 use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
 use crate::executor::automation::input::{
     canonicalize_existing_dir, input_string_field, required_input_string,
 };
-
-use super::freshness::{commit_sha, recovered_head_checkpoint, recovery_pinned_base};
-use super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
 
 const RESUME_PREPARATION_REFRESH_MAX_ATTEMPTS: u64 = 1;
 

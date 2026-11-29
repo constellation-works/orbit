@@ -11,13 +11,12 @@
 //! `orbit_tools::github_cli`, so the shape of a `gh` call has exactly one
 //! owner in the workspace.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::redact_all;
 use orbit_tools::{github_cli, github_quota};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use super::super::github_host::{auth_status, clear_gh_environment, run_gh};
 

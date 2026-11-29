@@ -1,16 +1,14 @@
+use orbit_types::identity::lower_hex;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::SystemTime;
 
-use orbit_types::identity::lower_hex;
-use serde::Serialize;
-use sha2::{Digest, Sha256};
-
-use crate::executor::automation::vcs::git::{GitBytesOutcome, git_run_bytes};
-
 use super::super::dispatcher::DispatchError;
+use crate::executor::automation::vcs::git::{GitBytesOutcome, git_run_bytes};
 
 // Fingerprint parsing and recovery patches require uncolored a/ and b/
 // paths regardless of the user's Git presentation settings.

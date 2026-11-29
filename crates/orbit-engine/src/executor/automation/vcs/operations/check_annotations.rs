@@ -10,11 +10,10 @@
 //! changed while it was read. Annotation contents are returned as provider
 //! data; the engine's reader decides whether they name source diagnostics.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::DEFAULT_TIMEOUT_MS;
 use super::input::{number, required_string, same, text, valid_expected_remote_sha};

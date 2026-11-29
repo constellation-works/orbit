@@ -1,13 +1,10 @@
-use std::path::Path;
-
 use orbit_common::{OrbitError, security::release::sha256_hex};
 use orbit_types::workflow::{
     FLAKY_VALIDATION_EVENT, FlakyValidation, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation,
     MissingSectionPolicy, PrSectionGap, PrSectionGapPublication,
 };
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::super::super::input::{input_string_field, required_input_string};
 use super::super::super::base::obsolescence::ensure_base_can_still_land;
@@ -23,6 +20,7 @@ use super::super::body::{
     render_known_red_section,
 };
 use super::{evidence, lookup, superseded, template};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 pub(in crate::executor::automation) fn pr_open<
     H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + Sync + ?Sized,

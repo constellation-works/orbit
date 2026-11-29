@@ -1,12 +1,11 @@
 //! Job execution, resume seeding, and top-level checkpoints.
 
-use std::collections::BTreeMap;
-
-use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
 use orbit_types::workflow::activity_job::{ScriptOutputSet, script_failure};
 use orbit_types::workflow::{JobRunState, PipelineState, SuccessfulCheckpoint};
+use std::collections::BTreeMap;
 
 use super::*;
+use crate::activity_job::{V2ActivityCatalog, resolve_job_target_refs};
 
 pub(super) fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {

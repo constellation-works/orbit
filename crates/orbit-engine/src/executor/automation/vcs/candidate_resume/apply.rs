@@ -1,11 +1,8 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::InterruptedReview;
 use orbit_types::task::{CANDIDATE_RESUME_EVENT, Task};
 use serde_json::{Value, json};
-
-use crate::context::{RunLifecycle, TaskAutomationUpdate};
+use std::path::Path;
 
 use super::super::git::{
     git_command_success, git_output, git_run, git_success, timeout_recovery_error,
@@ -15,6 +12,7 @@ use super::{
     COMPLETED_IMPLEMENTATION_STEPS, Candidate, Fresh, MAX_REPAIR_OUTPUT_BYTES, Outcome,
     REVIEW_VERDICT_STEP,
 };
+use crate::context::{RunLifecycle, TaskAutomationUpdate};
 
 /// What squash-merging a candidate onto a clean base checkout left behind.
 pub(super) enum Applied {

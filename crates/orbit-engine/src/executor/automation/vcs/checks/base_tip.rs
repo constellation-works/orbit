@@ -1,12 +1,9 @@
 //! Known-red evidence from the base branch's latest push jobs, read back
 //! along its first-parent history from the tip.
 
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-
-use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 use super::super::super::ci::log_signature::error_signature;
 use super::super::git::git_output;
@@ -14,12 +11,12 @@ use super::super::operations;
 use super::super::operations::{
     CiCommitJobEvidence, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus,
 };
-
 use super::base_update::contains;
 use super::head::{CheckReadGap, prerequisite_log};
 use super::jobs::{
     answers, commit_jobs, excerpt, failed_step, infrastructure_evidence, same_job, unsuccessful,
 };
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Base commits, the starting one included, read for a job that ran to a
 /// result before the evidence counts as missing.

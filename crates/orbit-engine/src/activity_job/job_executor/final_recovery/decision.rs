@@ -2,11 +2,10 @@ use orbit_types::workflow::{
     FinalRecoveryCheckpointOutcome, FinalRecoveryDecision, JobRunState, PipelineState,
 };
 
-use crate::executor::automation::vcs::PUBLISHED_REPLAY_STEPS;
-use crate::executor::automation::vcs::git::git_output;
-
 use super::super::*;
 use super::types;
+use crate::executor::automation::vcs::PUBLISHED_REPLAY_STEPS;
+use crate::executor::automation::vcs::git::git_output;
 
 /// What a dispatched final recovery answered.
 pub(super) struct RecoveryDispatch {

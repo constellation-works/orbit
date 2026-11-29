@@ -1,3 +1,11 @@
+use orbit_common::OrbitError;
+use orbit_common::fs::git::{
+    GIT_FETCH_CAS_ATTEMPTS, GIT_FETCH_LOCK_HOLD_LIMIT, GIT_REMOTE_TIMEOUT, git_common_dir,
+    git_fetch_cas_retry_delay, git_fetch_lock_target, should_retry_git_ref_cas,
+    with_git_fetch_lock,
+};
+use orbit_common::fs::io::{FileLockOptions, FileLockTimeout, with_exclusive_file_lock_options};
+use orbit_types::workflow::TRANSIENT_FAILURE_MARKER;
 use std::cell::Cell;
 use std::io;
 use std::path::Path;
@@ -8,14 +16,6 @@ use super::timeout::{
     GIT_DEADLINE, GitTimeoutBudget, GitTimeoutBudgetGuard, git_timeout_error,
     timeout_recovery_error,
 };
-use orbit_common::OrbitError;
-use orbit_common::fs::git::{
-    GIT_FETCH_CAS_ATTEMPTS, GIT_FETCH_LOCK_HOLD_LIMIT, GIT_REMOTE_TIMEOUT, git_common_dir,
-    git_fetch_cas_retry_delay, git_fetch_lock_target, should_retry_git_ref_cas,
-    with_git_fetch_lock,
-};
-use orbit_common::fs::io::{FileLockOptions, FileLockTimeout, with_exclusive_file_lock_options};
-use orbit_types::workflow::TRANSIENT_FAILURE_MARKER;
 
 const ORIGIN_AVAILABILITY_PROBE_TIMEOUT_MS: u64 = GIT_REMOTE_TIMEOUT.as_millis() as u64;
 

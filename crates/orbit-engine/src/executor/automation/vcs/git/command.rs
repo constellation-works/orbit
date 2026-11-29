@@ -1,4 +1,3 @@
-use super::timeout::{command_timeout, git_timeout_error};
 use orbit_common::OrbitError;
 use orbit_common::env_vars;
 use orbit_common::security::child_env::AGENT_SUBPROCESS_BASELINE_VARS;
@@ -8,6 +7,8 @@ use orbit_exec::{
 use serde_json::Value;
 use std::io::Read;
 use std::path::Path;
+
+use super::timeout::{command_timeout, git_timeout_error};
 
 /// Git diff flags for producing self-contained patches that recreate binary
 /// changes and exact text lines regardless of user diff configuration.

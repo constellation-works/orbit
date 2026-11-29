@@ -1,11 +1,10 @@
 //! Forge evidence for workflows that failed before creating any jobs.
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     PrFailedWorkflowRun, PrInfrastructureEvidence, PrInfrastructureFailure,
 };
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::completion_deadline::Deadline;
 use super::input::{number, same, text};

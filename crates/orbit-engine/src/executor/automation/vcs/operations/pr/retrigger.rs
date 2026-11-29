@@ -9,10 +9,9 @@
 //! when the pull request is not open and ready, or when any workflow run
 //! already exists for the head.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use super::super::input::{required_string, valid_expected_remote_sha};
 use super::super::process::{execute, execute_with_transient_retry};

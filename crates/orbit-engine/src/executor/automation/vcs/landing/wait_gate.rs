@@ -4,8 +4,6 @@ use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::{HandoffDelivery, LandingWaitGate};
 use serde_json::{Value, json};
 
-use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
-
 use super::super::git::{fetch_remote_base, git_output};
 use super::super::operations::{self, CiCommitJobsAnswer, CiJobConclusion, CiJobStatus};
 use super::super::pr::{
@@ -13,6 +11,7 @@ use super::super::pr::{
     checked_pr_state, classify_pr_state, owed_hosted_checks, read_pr_status,
     read_required_checks_observed, resolve_permitted_merge,
 };
+use crate::context::{HandoffLandingContext, HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Observe whether a stopped waiting gate has cleared without mutating the
 /// forge or candidate. This grants only a new attempt: normal landing rechecks

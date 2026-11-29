@@ -1,10 +1,9 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use crate::context::HostEnvironment;
-
 use super::super::super::operations;
 use super::super::answers::{PullRequestStatus, PullRequestSummary};
+use crate::context::HostEnvironment;
 
 pub(super) struct PrOutput<'a> {
     pub(super) decision: &'a str,

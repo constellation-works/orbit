@@ -50,9 +50,6 @@
 //! `skipped_light_delivery` and each task's history records why (see
 //! [`super::light_delivery`]). Any other changed path ignores the tag.
 
-use std::collections::BTreeSet;
-use std::time::Instant;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
@@ -62,12 +59,8 @@ use orbit_types::workflow::{
     BaselineRedFailures, BaselineRedHold, KNOWN_RED_VALIDATION_EVENT, KnownRedValidation,
 };
 use serde_json::{Value, json};
-
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment, TaskAutomationUpdate, ValidatedTree,
-};
-use crate::executor::automation::input::{input_string_field, required_job_run_id};
+use std::collections::BTreeSet;
+use std::time::Instant;
 
 use super::baseline::{
     BaselineCheck, baseline_red_failure, candidate_failure, compare_candidate_with_base,
@@ -85,6 +78,11 @@ use super::handoff::completed_task_ids_from_input;
 use super::light_delivery::{light_delivery_decision, record_light_delivery};
 use super::validation_log::{FailureLog, rerun_log};
 use super::validation_scope::validation_scope;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment, TaskAutomationUpdate, ValidatedTree,
+};
+use crate::executor::automation::input::{input_string_field, required_job_run_id};
 
 /// Run the workspace's required commands on the owner's committed candidate
 /// and attach one captured log per command to every task the run delivers.

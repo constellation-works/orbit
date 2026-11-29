@@ -1,12 +1,9 @@
 //! The pinned setup checkpoint the batch commit compares HEAD against, and the
 //! structured clean-tree evidence that may stand in for a new commit.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
-
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::super::input::input_string_field;
 use super::super::git::git_output;
@@ -15,6 +12,7 @@ use super::already::resolved as already_resolved;
 use super::clean_tree::Verifier;
 use super::no_diff::{self, NoDiff};
 use super::tagged_no_diff;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// Persisted author of a host system write (`ActorIdentity::System`).
 ///

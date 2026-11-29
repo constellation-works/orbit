@@ -4,20 +4,18 @@
 //! state and every citation check out, the host records a REJECTED finding
 //! verdict and moves the task to `rejected`, and nothing lands.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{self, SourceLocationEmptyComponents, Task};
 use orbit_types::workflow::handoff::FindingInvalidReport;
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::git::{git_command_success, git_output_raw};
 use super::super::retry_lineage::{LineageStep, LineageStop, RETRY_LINEAGE_MAX_HOPS, RetryLineage};
 use super::already::landed::run_in_lineage;
 use super::checkpoint::pinned_object_id;
 use super::clean_tree::{Specification, Verifier};
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 pub(super) const ARTIFACT: &str = "finding-invalid.json";
 

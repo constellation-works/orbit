@@ -1,8 +1,9 @@
 //! [ORB-23164] Completed job logs are read once, and a rate-limited read
 //! defers the landing to the provider's reset instead of leaving the
 //! failure unclassified.
-use super::*;
 use orbit_types::workflow::DeliveryRefusal;
+
+use super::*;
 
 fn patch_config(fx: &Fixture, edit: impl FnOnce(&mut Value)) {
     let path = fx.forge.join("retry-config.json");

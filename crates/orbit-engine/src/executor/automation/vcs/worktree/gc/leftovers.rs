@@ -1,7 +1,3 @@
-use super::super::cleanup::{TRASH_DELETE_TIMEOUT_MS, remove_unregistered_directory};
-use super::super::path_is_registered;
-use super::paths::directory_bytes;
-use super::sweep::{NOT_REGISTERED_REMEDY, WorktreeGcOptions, WorktreeGcReport};
 use orbit_common::OrbitError;
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness, process_is_alive};
 use orbit_types::workflow::JobRun;
@@ -9,6 +5,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use super::super::cleanup::{TRASH_DELETE_TIMEOUT_MS, remove_unregistered_directory};
+use super::super::path_is_registered;
+use super::paths::directory_bytes;
+use super::sweep::{NOT_REGISTERED_REMEDY, WorktreeGcOptions, WorktreeGcReport};
 
 const LEFTOVER_DETAIL: &str = "Git no longer listed this directory as a worktree: an earlier \
      removal failed partway. Removed the remains of the terminal run's worktree.";

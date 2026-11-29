@@ -1,15 +1,10 @@
 //! Required-check reads, blocked-base diagnosis, failed-check recovery and
 //! the post-update gate wait for one landing poll.
 
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::json;
-
-use crate::context::{
-    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use std::time::Duration;
 
 use super::super::super::base::refresh::RefreshStep;
 use super::super::super::checks::{
@@ -26,6 +21,9 @@ use super::super::observe::landing_tip;
 use super::super::record::{behind_base, describe, refuse_pr};
 use super::super::run::transport_failure;
 use super::poll::{LandingPoll, Step};
+use crate::context::{
+    HandoffLandingStep, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 impl<'a, H: RunLifecycle + ReviewGate + HostEnvironment + RuntimeHostProcessEnvironment + ?Sized>
     LandingPoll<'a, H>

@@ -20,20 +20,18 @@
 //! which decides from it whether the task's next claim may resume the
 //! candidate.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::text::floor_char_boundary;
 use orbit_types::workflow::{CandidateCarry, CandidateCarryOutput};
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
-use crate::executor::automation::input::{input_string_field, required_input_string};
+use std::path::Path;
 
 use super::super::commit::commit_claimed_partial;
 use super::super::git::git_output;
 use super::super::operations::{CANDIDATE_REF_PREFIX, CANDIDATE_REF_PUSH};
 use super::super::push::ensure_origin_publishes_elsewhere;
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use crate::executor::automation::input::{input_string_field, required_input_string};
 
 /// Largest push diagnostic the carry output keeps.
 const MAX_CARRY_REASON_BYTES: usize = 1024;

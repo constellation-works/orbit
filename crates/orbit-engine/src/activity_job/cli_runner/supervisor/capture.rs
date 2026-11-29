@@ -1,9 +1,8 @@
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
-
 use orbit_common::process::output_capture::capture_limit_from_env;
 use orbit_common::security::redaction::redact_all;
 use orbit_common::text::floor_char_boundary;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 const DEFAULT_CLI_RUNNER_OUTPUT_CAPTURE_LIMIT_BYTES: usize = 1024 * 1024;
 

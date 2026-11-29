@@ -21,20 +21,18 @@
 //! the evidence, so every change is audited in the task's history. Recording
 //! is best effort: a refused write never changes what the landing does.
 
-use std::collections::BTreeMap;
-
 use orbit_types::workflow::{
     CI_CHECK_RERUN_EVENT, CI_FAILURE_RECLASSIFIED_EVENT, CI_FAILURE_RECORDED_EVENT,
     CI_FAILURE_SCHEMA_VERSION, CI_RERUN_RESERVED_EVENT, CiCheckRerunRecord, CiFailureClass,
     CiFailureClassChange, CiFailureLedgerEntry, CiFailureReclassification, CiFailureRecord,
     CiRerunPlan, ci_failure_ledger,
 };
-
-use crate::context::{HandoffLandingContext, ReviewGate, RunLifecycle};
+use std::collections::BTreeMap;
 
 use super::super::operations::CiCommitJobEvidence;
 use super::super::pr_answers::{CheckState, PullRequestStatus};
 use super::recovery::{CheckFailureClass, FailedJob};
+use crate::context::{HandoffLandingContext, ReviewGate, RunLifecycle};
 
 /// The recorded failures of one landing's task, read once per attempt and
 /// kept current with what this attempt records.

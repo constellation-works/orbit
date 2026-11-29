@@ -1,10 +1,11 @@
 #![allow(missing_docs)]
-use super::support::*;
 use orbit_engine::{WorktreeGcOptions, collect_worktrees};
 use orbit_types::task::TaskStatus;
 use orbit_types::workflow::JobRunState;
 use std::fs;
 use tempfile::tempdir;
+
+use super::support::*;
 
 /// Safety gate: the collector never follows a symlink standing where a
 /// worktree should be.

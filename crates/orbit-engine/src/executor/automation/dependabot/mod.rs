@@ -10,9 +10,8 @@ mod query;
 use orbit_common::OrbitError;
 use serde_json::Value;
 
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
-
 use super::github_host::{OUTCOME_CAPABILITY_UNAVAILABLE, query_root};
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 const OUTCOME_NO_OPEN_ALERTS: &str = "no_open_alerts";
 const OUTCOME_OPEN_ALERTS: &str = "open_alerts";

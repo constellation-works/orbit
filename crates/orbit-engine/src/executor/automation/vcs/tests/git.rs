@@ -1,3 +1,8 @@
+use orbit_common::fs::file_lock::{FileLockOptions, try_acquire_exclusive_file_lock};
+use orbit_common::fs::git::{git_common_dir, git_fetch_lock_target, is_git_ref_update_contention};
+use orbit_common::fs::io::with_exclusive_file_lock_options;
+use orbit_common::test_env::{assert_child_test_passed, canonical_temp_dir, run_child_test};
+use orbit_types::workflow::TRANSIENT_FAILURE_MARKER;
 use std::ffi::CString;
 use std::fs;
 use std::io::Write;
@@ -9,12 +14,6 @@ use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
-
-use orbit_common::fs::file_lock::{FileLockOptions, try_acquire_exclusive_file_lock};
-use orbit_common::fs::git::{git_common_dir, git_fetch_lock_target, is_git_ref_update_contention};
-use orbit_common::fs::io::with_exclusive_file_lock_options;
-use orbit_common::test_env::{assert_child_test_passed, canonical_temp_dir, run_child_test};
-use orbit_types::workflow::TRANSIENT_FAILURE_MARKER;
 
 use super::super::git::{
     GitTimeoutBudget, GitTimeoutBudgetGuard, fetch_remote_base_within, git_failure_error,

@@ -1,10 +1,11 @@
 //! Section-gap drafts published by a follower must reach a repair, not a
 //! permanently stopped owner landing (ORB-18534).
-use super::*;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{HandoffLandingContext, HandoffLandingStep, HandoffLandingUpdate};
 use orbit_engine::{RunLifecycle, RuntimeHostRunSettings};
 use orbit_types::workflow::{DeliveryConventions, PR_SECTIONS_ARTIFACT};
+
+use super::*;
 
 struct DraftLanding<'a> {
     follower: &'a DeliveryHost,

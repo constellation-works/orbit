@@ -12,11 +12,10 @@ use orbit_tools::github_cli::{self, SOURCE_JOB_API_LOG, SOURCE_RUN_LOG};
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use super::jobs::CiJobObservation;
 use crate::executor::automation::ci::log_signature::{
     UNATTRIBUTED_STEP, log_columns, step_binding,
 };
-
-use super::jobs::CiJobObservation;
 
 /// Where the log bytes came from. An answer without a recognizable source is
 /// a legacy shape, not an unknown source: `None` on the answer is absent,

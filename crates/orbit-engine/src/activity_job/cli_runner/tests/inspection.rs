@@ -8,14 +8,13 @@
 //! the job retry wrapper, which is the caller that decides whether a
 //! task-pilot dispatch runs again.
 
+use orbit_common::process::shell::quote_posix_arg;
+use orbit_common::test_env::{assert_child_test_passed, run_child_test};
+use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-
-use orbit_common::process::shell::quote_posix_arg;
-use orbit_common::test_env::{assert_child_test_passed, run_child_test};
-use serde_json::json;
 use tempfile::tempdir;
 
 use super::super::super::dispatcher::DispatchError;

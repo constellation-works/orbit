@@ -3,17 +3,15 @@
 //! the candidate changed. Only such a failure lets a delivery refresh its pull
 //! request to the base tip.
 
-use std::path::Path;
-
 use serde_json::{Value, json};
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::git::git_output;
 use super::base_tip::base_tip_check_evidence;
 use super::head::{CheckReadGap, prerequisite_log};
 use super::jobs::{answers, commit_jobs, concluded_stopped, job_label, unsuccessful};
 use super::suspect::cites_changed_candidate;
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// What the base-inherited reading decided for one head.
 pub(in crate::executor::automation::vcs) enum InheritedFailure {

@@ -1,7 +1,8 @@
 //! Real Git and provider-source proof through public completion/landing actions.
-use super::*;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{ReviewGate, RunLifecycle};
+
+use super::*;
 
 pub(super) const NEW: &str = "name: CI\non:\n  pull_request:\n    branches: [agent-main]\npermissions: {}\njobs:\n  check:\n    name: Protected (${{ matrix.language }})\n    strategy:\n      matrix:\n        language: [rust]\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n";
 

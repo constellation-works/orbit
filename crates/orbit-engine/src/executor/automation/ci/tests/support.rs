@@ -3,11 +3,10 @@
 //! Collection is a pure function of what GitHub says, so the tests script that
 //! end and never spawn `gh`.
 
-use std::collections::BTreeMap;
-use std::sync::Mutex;
-
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use super::super::query::{AuthStatus, CiQueries, LogScope, RemoteBranchHeads, RunLog};
 

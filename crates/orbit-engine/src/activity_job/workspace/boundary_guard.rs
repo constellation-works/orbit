@@ -1,14 +1,8 @@
+use orbit_types::task::ContextWideningStep;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
-
-use serde_json::{Value, json};
-
-use orbit_types::task::ContextWideningStep;
-
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
 
 use super::declared_pair::{
     WorktreeDispatch, declared_workspace_path, exact_canonical_dir, git_top_level, task_id,
@@ -19,6 +13,9 @@ use super::fingerprint::{
 };
 use super::rebase_recovery::RebaseContinuation;
 use super::{DeclaredWorktreePair, DispatchError, V2AuditWriter, WorktreeBoundaryGuard};
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 /// Record-store paths rewritten by the engine and by out-of-run curation.
 /// They are not part of a run's code candidate.

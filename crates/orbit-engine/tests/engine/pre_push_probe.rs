@@ -2,14 +2,12 @@
 //! Fake Git stalls by exec'ing sleep; the supervisor's deadline kills it. Each
 //! body runs in a child so PATH changes cannot affect concurrent fixtures.
 
+use orbit_common::OrbitError;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::test_support::push_batch_changes;
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-
-use orbit_common::OrbitError;
-
-use serde_json::{Value, json};
 
 use super::git_fixture;
 

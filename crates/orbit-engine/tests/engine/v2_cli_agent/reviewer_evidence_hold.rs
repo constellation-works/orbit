@@ -9,15 +9,14 @@
 //! not find evidence-only keeps the reviewer step failed, and settlement never
 //! runs.
 
+use orbit_common::OrbitError;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, HostEnvironment, Recovery};
-use std::sync::Mutex;
-
-use orbit_common::OrbitError;
 use orbit_engine::{JobOutcome, ReviewReportCorrectionRequest};
 use orbit_types::workflow::automation::SourceRevision;
 use orbit_types::workflow::{ReviewEvidenceHold, ReviewEvidenceKind, ReviewEvidenceRequirement};
 use serde_json::json;
+use std::sync::Mutex;
 
 use super::*;
 use crate::git_fixture;

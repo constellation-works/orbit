@@ -1,7 +1,8 @@
 //! Reproduced loss of a planner refusal before completion's deadline hold.
-use super::*;
 use orbit_types::workflow::DeliveryRefusal;
 use std::{cell::Cell, rc::Rc};
+
+use super::*;
 
 fn journal(host: &DeliveryHost) -> Value {
     host.validation_log(TASK_ID, &format!("ci-rerun/{RUN_ID}/diagnostics.json"))

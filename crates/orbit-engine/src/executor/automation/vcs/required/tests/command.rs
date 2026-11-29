@@ -5,15 +5,14 @@
 //! bounded nextest causal blocks, preserving diagnostics and explicit
 //! omissions even across oversized UTF-8 output [ORB-14086] [ORB-16045].
 
-use crate::test_support::impl_test_host;
-use std::path::Path;
-
 use orbit_types::workflow::RequiredValidationFailureKind;
+use std::path::Path;
 use tempfile::TempDir;
 
 use super::super::command::{
     RequiredCommandRun, VALIDATION_TIMEOUT_MS, capture, missing_tool, run_required_command,
 };
+use crate::test_support::impl_test_host;
 
 const DIAGNOSTIC: &str = "make: rg: No such file or directory";
 

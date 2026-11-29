@@ -8,13 +8,11 @@
 //! widening applies; a repair that fails one is refused before the index is
 //! touched.
 
+use orbit_common::fs::selector::claim_new_path_is_safe;
+use orbit_common::security::redaction::{redact_all, redact_all_bytes};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
-use orbit_common::fs::selector::claim_new_path_is_safe;
-use orbit_common::security::redaction::{redact_all, redact_all_bytes};
 
 use super::super::git::{
     BINARY_PATCH_DIFF_ARGS, git_command_success, git_output, git_output_bytes,
@@ -27,6 +25,7 @@ use super::git_ops::{
 };
 use super::message::recovery_commit_message;
 use super::scope::{NewPathPolicy, irregular_candidate_paths, task_candidate_paths};
+use crate::context::{RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// Prefix of a step failure whose recovery repair Orbit refused to commit.
 const RECOVERY_COMMIT_REFUSED: &str = "recovery_commit_refused";

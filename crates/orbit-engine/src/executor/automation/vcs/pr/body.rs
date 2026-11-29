@@ -1,13 +1,10 @@
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_common::text::floor_char_boundary;
 use orbit_types::task::Task;
 use orbit_types::workflow::{
     ConventionTemplate, KnownRedValidation, SCREENSHOTS_SECTION, TemplateSurface,
 };
-
-use crate::context::PrConfig;
+use std::collections::BTreeMap;
 
 use super::super::attribution::orchestration_trailer;
 use super::super::conventions::{TaskValues, render_freshness_list};
@@ -15,6 +12,7 @@ use super::super::forge_text;
 use super::super::freshness::BranchFreshness;
 use super::screenshots::Screenshots;
 use super::{meaningful_execution_summary, render_acceptance_criteria, task_url};
+use crate::context::PrConfig;
 
 pub(super) const GITHUB_PR_BODY_BYTE_LIMIT: usize = 65_536;
 

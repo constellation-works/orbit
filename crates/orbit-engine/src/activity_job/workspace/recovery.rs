@@ -1,8 +1,7 @@
-use std::fs;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::fs::io::atomic_write_bytes;
 use serde::Serialize;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use super::declared_pair::canonical_git_common_dir;
 use super::fingerprint::{DIFF_IDENTITY_FLAGS, GitWorktreeFingerprint, git_stdout_bytes};

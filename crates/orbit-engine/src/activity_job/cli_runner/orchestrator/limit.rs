@@ -2,8 +2,6 @@
 //! `[provider_limit]` failure, and the observation the host records.
 //! [ORB-14696] The usage windows a provider reported after any run.
 
-use std::path::PathBuf;
-
 use chrono::{DateTime, Offset, Utc};
 use orbit_agent::{
     antigravity_terminal_error_diagnostic, muse_terminal_failure_diagnostic, provider_usage_limit,
@@ -13,12 +11,12 @@ use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::ProviderLimitFailure;
 use orbit_types::workflow::activity_job::Provider;
 use serde_json::Value;
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use std::path::PathBuf;
 
 use super::antigravity_usage::AntigravityUsageRequest;
 use super::completion::{provider_failure, stdout_frames};
 use super::grok_usage::GrokUsageRequest;
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// State resolved from the provider child's environment before dispatch.
 #[derive(Default)]

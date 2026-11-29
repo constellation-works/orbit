@@ -12,11 +12,10 @@
 
 use orbit_types::workflow::{AutoTaskReceipt, AutoTaskStepRecord, AutoTaskStepStatus, ParkedWait};
 
+use super::*;
 use crate::context::{
     AutoTaskAdmission, AutoTaskObservation, AutoTaskReadiness, AutoTaskStepRequest,
 };
-
-use super::*;
 
 /// Run one pass of an `auto-task:` step. A settled step returns its outcome;
 /// an unsettled one returns [`DispatchError::AutoTaskParked`].

@@ -5,11 +5,6 @@ use orbit_types::task::{SECURITY_STATE_REVIEW_TAG, requires_security_state_revie
 use orbit_types::workflow::DeliveryRefusal;
 use serde_json::{Value, json};
 
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle,
-    RuntimeHostProcessEnvironment as ProcessEnvironment,
-};
-
 use super::super::super::super::input::input_string_field;
 use super::super::super::super::task_update::{authorization_note, complete_tasks};
 use super::super::super::completion_hold::{
@@ -22,6 +17,10 @@ use super::drive::{CompletionDrive, Delivery, drive_pr_to_merged};
 use super::merge_quota::check_merge_quota_resume;
 use super::mutation::{ensure_all_tasks_no_diff_expected, resolve_pr_number};
 use super::reviewed::reviewed_head_sha;
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, ReviewLandingRequest, RunLifecycle,
+    RuntimeHostProcessEnvironment as ProcessEnvironment,
+};
 
 pub(in crate::executor::automation) fn pr_complete<H>(
     host: &H,

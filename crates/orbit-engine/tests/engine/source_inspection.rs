@@ -2,19 +2,18 @@
 //! Fake providers exercise emitted capabilities and real read/git/rg in the
 //! pinned checkout without starting a model session or modifying Orbit state.
 
-use orbit_engine::test_support::impl_test_host;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use orbit_engine::activity_job::load_activity_asset;
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{
     DispatchError, ResolvedCliExecutor, V2AuditWriter, V2DispatchInput, dispatch_v2_activity,
 };
 use orbit_store::Store;
 use orbit_types::workflow::activity_job::{ActivityV2Spec, Provider, V2AuditEventKind};
 use serde_json::{Value, json};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const NATIVE_PROVIDER: &str = r#"#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys

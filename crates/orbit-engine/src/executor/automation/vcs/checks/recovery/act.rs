@@ -1,27 +1,23 @@
 //! The second phase of failed-check recovery: plan the rerun, then route the
 //! deciding class to a rerun, a branch update, a repair, a requeue or a stay.
 
+use orbit_common::OrbitError;
+use orbit_types::workflow::{CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CiBaseSuspectReclassification};
+use serde_json::json;
 use std::cell::OnceCell;
 use std::ops::ControlFlow;
 
-use orbit_common::OrbitError;
-use serde_json::json;
-
-use orbit_types::workflow::{CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CiBaseSuspectReclassification};
-
-use crate::context::{
-    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
-
 use super::super::super::operations;
 use super::super::super::pr_answers::PullRequestStatus;
-
 use super::super::base_update::contains;
 use super::super::head::onto_passing_tip;
 use super::super::jobs::describe;
 use super::super::suspect::green_base_proof;
 use super::classify::{ClassifiedFailures, LandingChecks, classify_failed_checks, task_history};
 use super::{CheckFailureClass, CheckRecovery, CheckRecoveryStep, FailedJob, unreadable_job_text};
+use crate::context::{
+    HandoffLandingContext, HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
 
 /// The requeue evidence for a failure whose automatic repair is already spent.
 const REQUEUE_OUTCOME: &str = "the automatic repair is already spent, so the owner ends the claim \

@@ -1,13 +1,12 @@
 //! Advisory reads of the Grok CLI account's billing window.
 
 use orbit_common::env_vars;
-use std::io::Read;
-use std::path::PathBuf;
-
 use orbit_exec::{
     EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process_streaming_stdout,
 };
 use serde_json::Value;
+use std::io::Read;
+use std::path::PathBuf;
 
 const BILLING_URL: &str = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
 const MAX_BYTES: u64 = 64 * 1024;

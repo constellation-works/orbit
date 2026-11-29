@@ -12,17 +12,10 @@
 
 mod log_read;
 
+use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
+use orbit_common::{Env, OrbitError};
 use orbit_engine::test_support::handoff_land;
 use orbit_engine::test_support::impl_test_host;
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-
-use orbit_common::{Env, OrbitError};
 use orbit_engine::test_support::{with_prerequisite_clock, with_vcs_retry_wait};
 use orbit_engine::{
     BaseSyncMode, CandidateCheckout, DispatchError, HandoffLandingContext, HandoffLandingStep,
@@ -43,9 +36,14 @@ use orbit_types::workflow::{
     decide_pr_base_update,
 };
 use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use tempfile::{TempDir, tempdir};
-
-use HandoffLandingStep::{Complete, PublishIntent, ResolveIntent, Stop, StopForRequeue};
 
 macro_rules! scenario_family {
     ($(#[$attr:meta])* $name:ident: $($row:ident),+ $(,)?) => {

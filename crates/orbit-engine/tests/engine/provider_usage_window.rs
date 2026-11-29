@@ -15,14 +15,9 @@
 //!   envelope set to Orbit's, and the window utilizations set to 0.91 and
 //!   0.42.
 
-use orbit_engine::test_support::impl_test_host;
-use std::ffi::OsString;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-
 use chrono::{DateTime, Local, Utc};
 use orbit_common::model::pricing::derive_cost_usd;
+use orbit_engine::test_support::impl_test_host;
 use orbit_engine::{Dispatch, HostEnvironment};
 use orbit_engine::{
     DispatchError, DispatchOutcome, ResolvedCliExecutor, V2DispatchInput, dispatch_v2_activity,
@@ -32,6 +27,10 @@ use orbit_types::telemetry::{
 };
 use orbit_types::workflow::activity_job::{ActivityV2Spec, Provider};
 use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 use super::provider_capacity::{CapacityHost, FakeProvider, agent_spec, outcome_writer};
 

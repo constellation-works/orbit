@@ -22,20 +22,18 @@
 //! [`verify_absorbed_candidate`]; a refusal names its [`AbsorbedReason`] and
 //! leaves today's fail-closed path in place.
 
-use std::fmt;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::lower_hex;
 use orbit_types::task::Task;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::fmt;
+use std::path::Path;
 
 use super::freshness::recorded_workspace_matches;
 use super::git::{git_command_success, git_output, git_output_paths, git_output_raw};
 use super::handoff::rebase_in_progress;
+use crate::context::{Recovery, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// The only step whose conflict recovery may end absorbed: the
 /// pre-publication base synchronization. A completion step has already

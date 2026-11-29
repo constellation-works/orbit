@@ -1,4 +1,3 @@
-use super::super::super::super::response_diagnostics::declared_failure_code;
 use orbit_types::workflow::{
     ClaimFailureClass, HeldFailure, OWNER_SIGNOFF_REQUIRED_ERROR_CODE, ProviderFailureClass,
     ProviderLimitFailure, STALLED_ERROR_CODE, STALLED_MARKER, StepFailureCode,
@@ -6,6 +5,7 @@ use orbit_types::workflow::{
 };
 use serde_json::json;
 
+use super::super::super::super::response_diagnostics::declared_failure_code;
 use super::projection::{project, project_provider_output, project_stdout};
 use crate::DispatchError;
 

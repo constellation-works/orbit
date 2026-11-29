@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::identity::lower_hex;
 use orbit_types::task::TaskStatus;
@@ -8,11 +6,7 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-use crate::context::{
-    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
-};
-use crate::executor::automation::input::input_string_field;
+use std::path::Path;
 
 use super::super::git::{
     BaseSyncMode, GitOutcome, GitTimeoutBudget, GitTimeoutBudgetGuard, base_sync_mode_from_input,
@@ -27,6 +21,10 @@ use super::dependency_delivery::{
 use super::local_base::advance_local_base_for_admission;
 use super::merge::{checkout_holding_branch, ensure_base_checkout_ready};
 use super::{WorktreeIdentity, is_registered_worktree};
+use crate::context::{
+    HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment, TaskAutomationUpdate,
+};
+use crate::executor::automation::input::input_string_field;
 
 const DEFAULT_BASE: &str = "main";
 

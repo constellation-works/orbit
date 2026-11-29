@@ -7,12 +7,11 @@
 //! squash-merged candidate, so the edits reach the successor as uncommitted
 //! changes and its own commit step delivers them under the usual gates.
 
-use std::collections::BTreeMap;
-use std::path::{Component, Path};
-
 use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::workflow::SourceRepairRetainedPatch;
+use std::collections::BTreeMap;
+use std::path::{Component, Path};
 
 use crate::executor::automation::vcs::git::{
     git_output, git_output_bytes, git_output_bytes_with_env, git_output_with_env, git_run_bytes,

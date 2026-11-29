@@ -1,16 +1,14 @@
 //! The squash message Orbit composes at merge time and hands the forge.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::Task;
 use orbit_types::workflow::MergeMessage;
-
-use crate::context::{HostEnvironment, PrConfig, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::forge_text;
 use super::super::git::{git_command_success, git_output_raw};
 use super::message::{InnerCommit, squash_merge_message};
+use crate::context::{HostEnvironment, PrConfig, RuntimeHostProcessEnvironment};
 
 /// Record and field separators in the inner-commit log.
 const FIELD: char = '\u{1f}';

@@ -1,13 +1,11 @@
 //! Deterministic local command execution [ORB-11294].
 
+use orbit_common::OrbitError;
 use orbit_engine::test_support::impl_test_host;
 use orbit_engine::test_support::local_shell;
-use std::path::PathBuf;
-
-use orbit_common::OrbitError;
-use serde_json::{Value, json};
-
 use orbit_engine::{DispatchError, ResolvedShellExecutor};
+use serde_json::{Value, json};
+use std::path::PathBuf;
 
 /// Minimal host: a workspace root and the shipped `local-shell` executor.
 struct ShellHost {

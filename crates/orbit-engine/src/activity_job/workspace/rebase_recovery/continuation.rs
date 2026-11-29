@@ -1,11 +1,6 @@
-use std::collections::BTreeMap;
-
-use serde_json::Value;
-
 use orbit_types::task::ContextWideningStep;
-
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
-use crate::executor::automation::vcs::absorbed::{ABSORBING_STEP, AbsorbedReason, covering_commit};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::super::boundary_guard::is_host_owned_path;
 use super::super::fingerprint::{
@@ -21,6 +16,8 @@ use super::checkpoint::{RebaseContinuation, RebaseRecoveryCheckpoint};
 use super::git::{
     git_mutation, git_mutation_output, index_unchanged, recheck_recovery_owner, unmerged_paths,
 };
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
+use crate::executor::automation::vcs::absorbed::{ABSORBING_STEP, AbsorbedReason, covering_commit};
 
 impl WorktreeBoundaryGuard {
     pub(in crate::activity_job::workspace) fn complete_rebase_recovery<H>(

@@ -1,10 +1,8 @@
-use orbit_engine::test_support::impl_test_host;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-
 use chrono::Utc;
 use orbit_common::{NotFoundKind, OrbitError};
+use orbit_engine::RunLifecycle;
+use orbit_engine::test_support::impl_test_host;
+use orbit_engine::{TaskActivityUpdate, TaskAutomationUpdate};
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, ExecutionLocation,
     REVIEW_SETTLED_EVENT, RecordedReviewSettlement, ReviewSettlementGate, Task, TaskComment,
@@ -14,10 +12,10 @@ use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::JobRun;
 use orbit_types::workflow::ReviewVerdict;
 use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tempfile::tempdir;
-
-use orbit_engine::RunLifecycle;
-use orbit_engine::{TaskActivityUpdate, TaskAutomationUpdate};
 
 use super::git_success;
 

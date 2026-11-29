@@ -3,11 +3,10 @@
 //! intent-to-add rename (`git add -N`) is reported with only the worktree
 //! column set (` R`), and its source record was misread as a path of its own.
 
-use std::fs;
-use std::path::Path;
-
 use orbit_common::test_env::canonical_temp_dir;
 use orbit_engine::review_gate::uncommitted_paths;
+use std::fs;
+use std::path::Path;
 
 /// A repository whose HEAD tracks `a.txt`, so a rename has a source to pair.
 fn repo_tracking_a_file() -> tempfile::TempDir {

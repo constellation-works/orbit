@@ -1,8 +1,7 @@
 //! What the workspace scratch sweep reports back to the worktree GC activity.
 
-use std::path::PathBuf;
-
 use serde::Serialize;
+use std::path::PathBuf;
 
 /// One top-level entry of the checkout's `.orbit/tmp` that the sweep removed
 /// or deliberately left alone. Entries inside the retention window are only

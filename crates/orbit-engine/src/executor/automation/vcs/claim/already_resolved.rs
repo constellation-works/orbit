@@ -12,8 +12,6 @@
 //! by digest; anything else fails the step with the run's output, and its
 //! log is attached to the owner's task.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::text::ceil_char_boundary;
 use orbit_types::workflow::handoff::{AlreadyResolved, HandoffCandidate};
@@ -21,14 +19,14 @@ use orbit_types::workflow::{
     HostEvidenceReason, HostSandboxCommand, VALIDATION_ENVIRONMENT_MARKER,
 };
 use serde_json::{Value, json};
-
-use crate::context::{
-    ClaimExecutionContext, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
-};
+use std::path::Path;
 
 use super::super::host_evidence::run_host_sandbox_test;
 use super::input::refused;
 use super::validation::ClaimedResult;
+use crate::context::{
+    ClaimExecutionContext, HostEnvironment, ReviewGate, RuntimeHostProcessEnvironment,
+};
 
 /// The most output a failure message quotes, from the end of the run.
 const MAX_QUOTED_OUTPUT_BYTES: usize = 4 * 1024;

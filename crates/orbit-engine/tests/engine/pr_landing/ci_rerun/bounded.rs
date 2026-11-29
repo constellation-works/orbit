@@ -1,6 +1,7 @@
 //! Oversized recovery evidence through the public adapter and completion.
-use super::*;
 use orbit_engine::ReviewGate;
+
+use super::*;
 
 // Reproduce ORB-19929 through the actual streaming reader, adapter and owner:
 // the source is complete while both displays omit bytes. The root command

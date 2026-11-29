@@ -1,11 +1,10 @@
 use orbit_types::workflow::{FaultAttribution, FinalRecoveryDecision, FinalRecoveryRepairCommit};
 
+use super::super::*;
+use super::types;
 use crate::context::{FinalRecoveryApplication, FinalRecoveryApplied, TaskAutomationUpdate};
 use crate::executor::automation::vcs::absorbed::AbsorbedCandidate;
 use crate::executor::automation::vcs::git::{git_output, is_ancestor};
-
-use super::super::*;
-use super::types;
 
 /// Hand the host a `complete_no_diff` for a verified absorbed candidate's
 /// covering commit, as the decision no agent needed to make.

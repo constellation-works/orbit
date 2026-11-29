@@ -1,9 +1,8 @@
 //! Content proof for a scoped file edited after a covering delivery.
 
+use orbit_common::OrbitError;
 use std::ops::Range;
 use std::path::Path;
-
-use orbit_common::OrbitError;
 
 use crate::executor::automation::vcs::git;
 

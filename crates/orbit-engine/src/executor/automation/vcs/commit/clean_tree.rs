@@ -1,14 +1,12 @@
 //! Shared clean-tree guards and checkpoint rechecks for structured evidence.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskArtifact};
 use serde_json::Value;
-
-use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::super::git::git_output;
+use crate::context::{HostEnvironment, RunLifecycle, RuntimeHostProcessEnvironment};
 
 /// The evidence kind's existing checkpoint contract and refusal wording.
 pub(super) struct Specification {

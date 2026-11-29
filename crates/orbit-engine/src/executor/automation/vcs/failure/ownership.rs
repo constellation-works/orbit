@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::claim_new_path_is_safe;
@@ -8,14 +6,7 @@ use orbit_types::workflow::{
     CommitType, FailureHandoffDecision, REVIEW_PR_MERGED_OUTSIDE_ORBIT, ReviewGateAdmissionOutput,
 };
 use serde_json::{Value, json};
-
-use crate::context::{
-    HostEnvironment, ReviewGate, ReviewReleaseRequest, RunLifecycle, RuntimeHostProcessEnvironment,
-    TaskAutomationUpdate,
-};
-use crate::executor::automation::input::{
-    canonicalize_existing_dir, input_string_field, required_input_string,
-};
+use std::path::Path;
 
 use super::super::claim::carry_to_durable_ref;
 use super::super::commit::{capture_uncommitted_diff, partial_repair_message};
@@ -27,6 +18,13 @@ use super::super::review_gate::{commit_reviewer_repairs, uncommitted_paths};
 use super::conflict::{pipeline_checkpoint_string, pipeline_step};
 use super::preserve::recorded_spec_digest;
 use super::{FOREIGN_REBASE_EVENT, LANDING_REVIEW_STEPS, PipelineFailure, REVIEW_ADMISSION_STEPS};
+use crate::context::{
+    HostEnvironment, ReviewGate, ReviewReleaseRequest, RunLifecycle, RuntimeHostProcessEnvironment,
+    TaskAutomationUpdate,
+};
+use crate::executor::automation::input::{
+    canonicalize_existing_dir, input_string_field, required_input_string,
+};
 
 /// The settlement step of the before-landing review.
 const LANDING_SETTLE_STEP: &str = "landing_review_gate_settle";

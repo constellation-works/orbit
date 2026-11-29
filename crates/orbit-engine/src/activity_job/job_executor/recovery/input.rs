@@ -1,7 +1,8 @@
 //! Bounded recovery inputs and diagnostics.
-use super::*;
 use orbit_common::text::{ceil_char_boundary, floor_char_boundary};
 use orbit_types::workflow::SYNC_BASE_STEP_ID;
+
+use super::*;
 
 /// Largest `error_message` the recovery input may carry, in bytes.
 ///

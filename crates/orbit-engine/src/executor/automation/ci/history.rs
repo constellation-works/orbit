@@ -18,12 +18,11 @@
 //! The counts live in one small file under the workspace data root. Each
 //! distinct sweep is one sighting; an error absent from a sweep starts over.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 /// Consecutive sweeps after which a run-scoped retryable error stops failing
 /// the sweep.

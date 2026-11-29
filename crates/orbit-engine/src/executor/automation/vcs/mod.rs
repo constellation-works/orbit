@@ -96,16 +96,12 @@ pub(crate) use commit::{
     persist_uncommitted_diff_artifact,
 };
 pub use commit::{compose_squash_merge_message, validate_claim_new_paths};
-#[cfg(feature = "test-support")]
-pub use completion_deadline::with_prerequisite_clock;
 pub use deferral_probe::run_deferral_probe;
 pub(crate) use deferred_sandbox::{ImplementerLane, accept_implementer_deferral};
 pub(super) use failure::pr_failure_handoff;
 pub(crate) use freshness::refreshed_input;
 pub(super) use freshness::{prepare_pr_handoff, rebase_pr_branch};
 pub use git::fetch_remote_base;
-#[cfg(feature = "test-support")]
-pub use git::with_worktree_setup_fetch_limits;
 pub(super) use landing::pr_checks_watch;
 pub use landing::{handoff_land, landing_wait_gate_cleared};
 pub use light_delivery::{
@@ -124,20 +120,25 @@ pub(crate) use pr::{CompletionRecoveryChecks, completion_recovery_checks};
 pub(super) use pr::{git_merge, pr_complete, pr_open, pr_promote, ship_done_attribution};
 pub use push::push_batch_changes;
 pub(crate) use remote_probe::fixed_wait;
-#[cfg(feature = "test-support")]
-pub use remote_probe::{with_remote_probe_backoff, with_vcs_retry_wait};
 pub(crate) use resume::reconcile_resumed_failure_handoff;
 pub(super) use worktree::setup_worktree;
-#[cfg(all(
-    any(target_os = "linux", target_os = "macos"),
-    feature = "test-support"
-))]
-pub use worktree::with_host_target_removal_hook;
 pub use worktree::{
     WORKTREE_IDENTITY_INPUT_KEYS, WorktreeGcOptions, WorktreeGcRecovery, WorktreeGcResult,
     WorktreeReclaimReport, collect_worktrees, run_worktree_has_reclaim_output, run_worktree_paths,
     undelivered_dependency_for_admission,
 };
+
+#[cfg(feature = "test-support")]
+pub use completion_deadline::with_prerequisite_clock;
+#[cfg(feature = "test-support")]
+pub use git::with_worktree_setup_fetch_limits;
+#[cfg(feature = "test-support")]
+pub use remote_probe::{with_remote_probe_backoff, with_vcs_retry_wait};
+#[cfg(all(
+    any(target_os = "linux", target_os = "macos"),
+    feature = "test-support"
+))]
+pub use worktree::with_host_target_removal_hook;
 
 /// [ORB-26389] The engine-private operation that merges a pull request. A
 /// host answering [`crate::HostEnvironment::run_private_vcs_operation`] audits

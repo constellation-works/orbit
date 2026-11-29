@@ -14,9 +14,9 @@
 //! [`judge_host_test_output`](orbit_types::workflow::judge_host_test_output),
 //! read over the whole output before the log copy is bounded.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+/// The switch macOS sandbox tests read to fail rather than skip.
+use orbit_common::env_vars::ORBIT_REQUIRE_SANDBOX_EXEC as REQUIRE_SANDBOX_EXEC;
 use orbit_common::security::release::sha256_hex;
 use orbit_exec::{EnvironmentMode, ExecRequest, NoSandbox, StdinMode, run_process};
 use orbit_types::workflow::automation::SourceRevision;
@@ -24,17 +24,14 @@ use orbit_types::workflow::{
     HostEvidenceReason, HostEvidenceRefusal, HostSandboxCommand, judge_host_test_output,
 };
 use serde_json::Value;
-
-use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
+use std::path::Path;
 
 use super::baseline::in_detached_worktree;
 use super::build_output::bind_host_output;
 use super::required::command::{VALIDATION_TIMEOUT_MS, capture, environment_record, missing_tool};
 use super::scratch_target::{ScratchHostTarget, lease_scratch_host_target};
 use super::worktree::scratch_checkout_path;
-
-/// The switch macOS sandbox tests read to fail rather than skip.
-use orbit_common::env_vars::ORBIT_REQUIRE_SANDBOX_EXEC as REQUIRE_SANDBOX_EXEC;
+use crate::context::{HostEnvironment, RuntimeHostProcessEnvironment};
 
 /// Name prefix of a host-evidence checkout under the managed worktree root.
 const WORKTREE_DIR: &str = "orbit-host-evidence";

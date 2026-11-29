@@ -1,22 +1,15 @@
 //! Provider invocation, execution and continuity fallback.
 
-use orbit_common::env_vars;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
-
 use orbit_agent::AgentRequest;
+use orbit_common::env_vars;
 use orbit_common::security::redaction::{PatternRedactor, argv_redactor};
 use orbit_tools::plugin::BrokeredCaller;
 use orbit_types::workflow::PR_CONFLICT_RECOVERY_ACTIVITY;
 use orbit_types::workflow::activity_job::{Provider, V2AuditEventKind};
 use orbit_types::workflow::{ActivityToolDenyPolicy, tool_allowed};
-
-use crate::activity_job::audit_writer::V2AuditWriter;
-use crate::activity_job::cli_runner::image_input::StagedImages;
-use crate::activity_job::cli_runner::inspection::InspectionTools;
-use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
-use crate::context::PluginBrokerRun;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
 
 use super::super::super::super::super::dispatcher::DispatchError;
 use super::super::super::super::argv::{
@@ -31,9 +24,13 @@ use super::super::super::prepare::{
     SourceCheckout, prepare_dispatch_sandbox, resolve_dispatch_sandbox,
 };
 use super::super::{CliDispatchContext, post_run, preparation as dispatch_preparation, subprocess};
-use crate::activity_job::workspace::{WorktreeBoundaryGuard, WorktreeDispatch};
-
 use super::{environment, preparation};
+use crate::activity_job::audit_writer::V2AuditWriter;
+use crate::activity_job::cli_runner::image_input::StagedImages;
+use crate::activity_job::cli_runner::inspection::InspectionTools;
+use crate::activity_job::dispatcher::{DispatchOutcome, ResolvedSandbox};
+use crate::activity_job::workspace::{WorktreeBoundaryGuard, WorktreeDispatch};
+use crate::context::PluginBrokerRun;
 
 struct ProviderArgvContext<'a> {
     provider_enum: Provider,

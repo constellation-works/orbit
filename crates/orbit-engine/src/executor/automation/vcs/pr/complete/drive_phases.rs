@@ -4,19 +4,12 @@
 //! phases; hold, wait and merge state lives on [`PollDriver`] and is mutated
 //! inside one phase at a time.
 
-use std::path::Path;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::handoff::HandoffCandidate;
 use orbit_types::workflow::{DeliveryRefusal, PrAutoFixBaseRed};
 use serde_json::Value;
-
-use crate::executor::automation::input::input_string_field;
-
-use crate::context::{
-    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
-};
+use std::path::Path;
+use std::time::Duration;
 
 use super::super::super::completion_hold::CompletionHoldCheck;
 use super::super::super::remote_probe::fixed_wait as sleep;
@@ -39,6 +32,10 @@ use super::drive::Delivery;
 use super::inherited_refresh::RerunFailureStep;
 use super::mutation::{checked_required_check_observation_failure, observation_failure};
 use super::reviewed::{ensure_pr_head_is_reviewed, merge_wait_timeout};
+use crate::context::{
+    HostEnvironment, Recovery, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment,
+};
+use crate::executor::automation::input::input_string_field;
 
 /// One observed poll: the PR status and the state derived from it.
 pub(super) struct ObservedPoll {

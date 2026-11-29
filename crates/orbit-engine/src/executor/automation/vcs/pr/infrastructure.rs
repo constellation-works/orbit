@@ -1,10 +1,4 @@
 //! Completion's generic infrastructure recovery; the adapter owns forge evidence.
-use super::super::{completion_deadline::Deadline, operations, remote_probe::exact_remote_ref_sha};
-use super::{
-    answers::{PullRequestStatus, RequiredChecks},
-    auto_fix::{hold_auto_fix_stop, stopped, stopped_by},
-};
-use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 use orbit_common::OrbitError;
 use orbit_types::workflow::{
     DeliveryRefusal, PrInfrastructureAdmission, PrInfrastructureEvidence,
@@ -12,6 +6,13 @@ use orbit_types::workflow::{
 };
 use serde_json::{Value, json};
 use std::path::Path;
+
+use super::super::{completion_deadline::Deadline, operations, remote_probe::exact_remote_ref_sha};
+use super::{
+    answers::{PullRequestStatus, RequiredChecks},
+    auto_fix::{hold_auto_fix_stop, stopped, stopped_by},
+};
+use crate::context::{HostEnvironment, ReviewGate, RunLifecycle, RuntimeHostProcessEnvironment};
 
 pub(super) enum InfrastructureStep {
     None,

@@ -13,10 +13,9 @@
 //! declared failure with the original one attached, and the worktree keeps
 //! the candidate.
 
-use std::time::{Duration, Instant};
-
 use orbit_types::workflow::activity_job::{AgentLoopSpec, IncompleteContinuationPolicy};
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 use super::super::super::dispatcher::{DispatchError, DispatchOutcome};
 use super::dispatch::{CliDispatchContext, dispatch_cli_invocation};

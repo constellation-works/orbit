@@ -1,12 +1,8 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::TRANSIENT_FAILURE_MARKER;
 use orbit_types::workflow::handoff::{HandoffCandidate, HandoffDelivery};
 use serde_json::Value;
-
-use crate::context::ClaimExecutionContext;
-use crate::executor::automation::input::input_string_field;
+use std::path::Path;
 
 use super::super::git::{
     BaseSyncMode, GitTimeoutBudget, GitTimeoutBudgetGuard, git_command_success, git_output,
@@ -16,6 +12,8 @@ use super::super::review_gate::revision;
 use super::delivery::repository;
 use super::input::refused;
 use super::{delivery, require_clean_checkout};
+use crate::context::ClaimExecutionContext;
+use crate::executor::automation::input::input_string_field;
 
 /// The checkout and branches one candidate observation reads.
 pub struct CandidateCheckout<'a> {

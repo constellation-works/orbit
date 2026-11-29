@@ -19,13 +19,12 @@
 //! for another invocation, run, base or task, can carry it. Without a
 //! verified intent, content equal to a side is still the untouched stop.
 
+use serde::Deserialize;
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-
-use serde::Deserialize;
-use serde_json::Value;
 
 use super::super::DispatchError;
 

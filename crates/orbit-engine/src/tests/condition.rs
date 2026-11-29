@@ -1,8 +1,7 @@
 #![allow(missing_docs)]
 
-use crate::template::TemplateContext;
-
 use super::super::condition::*;
+use crate::template::TemplateContext;
 
 #[test]
 fn test_precedence_and_binds_tighter() {

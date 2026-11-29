@@ -1,8 +1,7 @@
-use std::fs;
-use std::path::Path;
-
 use orbit_types::task::{ContextWideningStep, Task};
 use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
 
 use super::git_commit;
 use super::test_support::{CommitTestHost, initialized_git_repo, task_with_file};

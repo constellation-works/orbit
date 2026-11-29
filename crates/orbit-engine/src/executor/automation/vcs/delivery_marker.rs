@@ -12,11 +12,9 @@
 //! branch carries (ORB-10644). The rule lives here once so the two cannot
 //! drift.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
-
 use orbit_types::workflow::{Trailer, TrailerKey};
+use std::path::Path;
 
 use super::git::git_output;
 

@@ -1,13 +1,14 @@
 //! Bounded dependency-only evidence from a trusted source checkout.
+use orbit_common::OrbitError;
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, path::Path};
+
 use super::super::super::ci::log_signature::{LineKind, classify_log_lines, log_payload};
 use super::super::completion_deadline::Deadline;
 use super::{
     input::{number, same, text},
     prerequisite::{Snapshot, api, unreadable},
 };
-use orbit_common::OrbitError;
-use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path};
 
 /// The run a dependency record is authenticated against: its deadline,
 /// trusted checkout, pull request snapshot, failed jobs and accepted base.

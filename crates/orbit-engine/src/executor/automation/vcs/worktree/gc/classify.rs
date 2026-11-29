@@ -1,3 +1,11 @@
+use orbit_common::OrbitError;
+use orbit_types::task::{TaskStatus, task_id_prefix};
+use orbit_types::workflow::JobRun;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use super::super::super::git::git_output;
 use super::super::cleanup::remove_worktree;
 use super::super::path_is_registered;
@@ -10,13 +18,6 @@ use super::sweep::{
     NOT_REGISTERED_REMEDY, WorktreeGcOptions, WorktreeGcReport, task_status_permits_deletion,
 };
 use crate::context::{HostEnvironment, WorktreeGcTaskLookup};
-use orbit_common::OrbitError;
-use orbit_types::task::{TaskStatus, task_id_prefix};
-use orbit_types::workflow::JobRun;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
 
 /// One sweep's task lookups. Results and transport failures are memoized by
 /// owner route and task, so a down owner is contacted once per prefix while

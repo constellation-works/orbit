@@ -1,12 +1,10 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
-
-use crate::executor::automation::input::input_string_field;
+use std::path::Path;
 
 use super::super::git::git_output;
 use super::PipelineFailure;
+use crate::executor::automation::input::input_string_field;
 
 pub(super) fn pipeline_checkpoint_string(input: &Value, step: &str, field: &str) -> Option<String> {
     input

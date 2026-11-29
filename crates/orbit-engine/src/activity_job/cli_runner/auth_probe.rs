@@ -1,12 +1,11 @@
 //! Minimal auth recovery calls through the provider's normal execution boundary.
 
-use std::path::Path;
-use std::time::Duration;
-
 use orbit_agent::{Agent, AgentConfig, AgentRequest};
 use orbit_common::security::child_env::{MCP_MANAGED_BINDING_ENV_VARS, TASK_IDENTITY_ENV_VARS};
 use orbit_types::identity::CrewEnvVar;
 use orbit_types::workflow::{AuthProbe, AuthProbeSuccess};
+use std::path::Path;
+use std::time::Duration;
 
 use super::launcher::{orbit_tool_env, resolve_provider_launcher};
 use super::orchestrator::provider_child_environment;

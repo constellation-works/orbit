@@ -47,11 +47,10 @@
 //! declared, or with the landing branch equal to the base (the overwhelmingly
 //! common non-stacked case), only the cheap remote-existence probe runs.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::super::super::input::input_string_field;
 use super::super::delivery_marker::{delivery_markers, marker_reachable};
