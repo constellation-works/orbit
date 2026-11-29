@@ -16,9 +16,15 @@
 #   together.
 # - Leaves are dispatched *detached*. `classify_workspace_auto_tasks` offers
 #   only as many as there are free slots and excludes tasks that a live child
-#   is already carrying — a detached leaf stays `backlog` until its child moves
-#   it to `in-progress`, so the child's run input is the only claim record in
-#   between.
+#   is already carrying. A detached leaf stays `backlog` until its child moves
+#   it to `in-progress`. Until then, the child's run input is the claim record
+#   for the task it carries, which the next wave and the local live-wrapper
+#   duplicate check read. Before dispatch, the wave also writes a temporary
+#   owner-wave row keyed by task ID with the admitted footprint. That row is a
+#   reservation, not an execution claim: it keeps pull admission off the task
+#   and any overlapping footprint for the gap until the gate's first
+#   reservation, and it lapses after 15 minutes. The gate's context lock,
+#   taken later by `reserve_locks`, is separate from both.
 # - The drain therefore tops the slots up from the whole backlog as each
 #   individual child finishes. It used to wait on the entire fan-out before
 #   re-listing, which meant one slow leaf held every other slot closed for as
