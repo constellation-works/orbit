@@ -264,8 +264,13 @@ function replicaCell(host, workspaceId, ownerMachineId, register, conflict = fal
   const body = el('div', { 'aria-live': 'polite' });
   // The latest render's cell is the one a pending read updates.
   state.show = () => {
-    if (state.payload) body.replaceChildren(readinessReport(state.payload), pullStart(host, workspaceId, state.payload.pull_selector || (ownerMachineId ? `${ownerMachineId}/${workspaceId}` : ''), register, conflict));
-    else if (state.error) body.replaceChildren(el('p', { class: 'fleet-membership-conflict', text: state.error }));
+    const selector = host.machine_id && workspaceId && ownerMachineId ? `${ownerMachineId}/${workspaceId}` : '';
+    if (state.payload) body.replaceChildren(readinessReport(state.payload), pullStart(host, workspaceId, host.machine_id && workspaceId ? (state.payload.pull_selector || selector) : '', register, conflict));
+    else if (state.error) {
+      const nodes = [el('p', { class: 'fleet-membership-conflict', text: state.error.message || 'Readiness unavailable' })];
+      if (state.error.code !== 'not_replica_checkout') nodes.push(pullStart(host, workspaceId, selector, register, conflict));
+      body.replaceChildren(...nodes);
+    }
     else body.replaceChildren(el('p', { class: 'muted', text: 'Reading readiness…' }));
   };
   const details = el('details', {}, [el('summary', { text: 'replica' }), body]);
@@ -280,7 +285,7 @@ function replicaCell(host, workspaceId, ownerMachineId, register, conflict = fal
     state.show();
     fetchJson(`/api/on/${encodeURIComponent(host.name)}/workspaces/${encodeURIComponent(workspaceId)}/replica-readiness`)
       .then(payload => { if (state.read === read) state.payload = payload; })
-      .catch(error => { if (state.read === read) state.error = error.message || 'Readiness unavailable'; })
+      .catch(error => { if (state.read === read) state.error = error; })
       .finally(() => { if (state.read === read) state.show(); });
   });
   state.show();
