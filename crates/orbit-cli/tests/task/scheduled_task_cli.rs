@@ -2,8 +2,9 @@
 //! `YYYY-MM-DDTHH:MM` input is interpreted in the host zone (`TZ` here), while
 //! add/update confirm with one short UTC stamp; JSON retains the RFC 3339 UTC
 //! value. A malformed time is refused naming it, `--clear-not-before`
-//! clears it, and `orbit run ship` refuses the scheduled task with
-//! `task_scheduled`.
+//! clears it, and an explicit CLI `orbit run ship` overrides the schedule
+//! (unlike tool-level ship, which refuses with `task_scheduled`) before
+//! reaching the missing-forge-remote error.
 
 use serde_json::Value;
 
