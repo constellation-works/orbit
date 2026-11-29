@@ -52,7 +52,9 @@ fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
     write_status_plugin(&source, "victim", permissions);
     let payload = "upgrade-payload.txt";
     write(&source.join(".orbit-plugin").join(payload), "trusted-v1");
-    fixture.run(&format!("plugin add {source_arg} --enable --grant network"));
+    fixture.success([
+        "plugin", "add", source_arg, "--enable", "--grant", "network",
+    ]);
 
     // A backend with orbit_tools can write its own state tree and orbit.db,
     // but cannot write the victim's installed tree or grant witness.
@@ -120,7 +122,7 @@ fn upgrade_refuses_a_tampered_recorded_source_and_accepts_an_explicit_source() {
     }
 
     write(&source.join(".orbit-plugin").join(payload), "trusted-v2");
-    fixture.run(&format!("plugin upgrade victim {source_arg}"));
+    fixture.success(["plugin", "upgrade", "victim", source_arg]);
     assert_eq!(
         std::fs::read(installed.join(payload)).expect("read upgraded payload"),
         b"trusted-v2",
@@ -733,16 +735,16 @@ fn plugin_inspection_from_unregistered_cwd_creates_no_files() {
     let entries = || std::fs::read_dir(&scratch).expect("inspect cwd").count();
     let source = fixture.status_source("sample", "");
     let source_arg = source.to_str().expect("utf8 source");
-    fixture.run(&format!("plugin add {source_arg} --enable"));
+    fixture.success(["plugin", "add", source_arg, "--enable"]);
 
     for args in [
-        "plugin list".to_string(),
-        format!("plugin validate {source_arg}"),
-        "plugin show sample".to_string(),
-        "plugin doctor".to_string(),
+        vec!["plugin", "list"],
+        vec!["plugin", "validate", source_arg],
+        vec!["plugin", "show", "sample"],
+        vec!["plugin", "doctor"],
     ] {
         fixture
-            .command(args.split_whitespace())
+            .command(&args)
             .current_dir(&scratch)
             .assert()
             .success();
@@ -779,7 +781,7 @@ fn plugin_validate_warns_when_timeout_exceeds_the_host_ceiling() {
         text.replace(command, &format!("{command}    timeout_ms: 300000\n"))
     });
     let source_arg = source.to_str().expect("utf8 source");
-    let boundary = fixture.run(&format!("plugin validate {source_arg}"));
+    let boundary = fixture.success(["plugin", "validate", source_arg]);
     let boundary = String::from_utf8_lossy(&boundary.get_output().stdout).into_owned();
     assert!(
         !boundary.contains("backend.timeout_ms"),
@@ -789,14 +791,14 @@ fn plugin_validate_warns_when_timeout_exceeds_the_host_ceiling() {
     edit_manifest(&source, |text| {
         text.replace("timeout_ms: 300000", "timeout_ms: 300001")
     });
-    let text = fixture.run(&format!("plugin validate {source_arg}"));
+    let text = fixture.success(["plugin", "validate", source_arg]);
     let text = String::from_utf8_lossy(&text.get_output().stdout);
     assert!(
         text.contains("PLUGIN_TIMEOUT_CEILING_MS") && text.contains("300000 ms"),
         "text output must name the host ceiling: {text}"
     );
 
-    let json = fixture.run_json(&format!("plugin validate {source_arg}"));
+    let json = fixture.json(["plugin", "validate", source_arg]);
     let warnings = json["warnings"].as_array().expect("warnings");
     assert!(
         warnings.iter().filter_map(Value::as_str).any(|warning| {
@@ -845,14 +847,14 @@ fn add_enable_renders_the_seeded_skill_and_warning_report_like_enable() {
     let source_arg = source.to_str().expect("utf8 source");
 
     fixture
-        .run(&format!("plugin add {source_arg} --enable"))
+        .success(["plugin", "add", source_arg, "--enable"])
         .stdout(predicate::str::contains("auto_task demo-review created"))
         .stdout(predicate::str::contains(
             "Seeded schedules are disabled; review one, then set `enabled: true` to run it.",
         ))
         .stdout(predicate::str::contains("skill demo-demo linked at"));
 
-    let json = fixture.run_json(&format!("plugin add {source_arg} --enable --force"));
+    let json = fixture.json(["plugin", "add", source_arg, "--enable", "--force"]);
     assert_eq!(json["seeded"][0]["name"], "demo-review", "{json}");
     assert_eq!(json["seeded"][0]["kind"], "auto_task", "{json}");
     assert!(
@@ -883,13 +885,24 @@ fn overridden_root_enable_and_sync_keep_skill_links_out_of_home() {
         let listing = |path: &Path| path.exists().then(|| tree_listing(path));
         let home_before = home_skills.clone().map(|path| listing(&path));
 
-        fixture.run(&format!(
-            "--root {root_arg} init --non-interactive --machine-name isolated-root-host \
-             --task-prefix ISO"
-        ));
-        fixture.run(&format!(
-            "--root {root_arg} workspace init --name isolated-plugin"
-        ));
+        fixture.success([
+            "--root",
+            root_arg,
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "isolated-root-host",
+            "--task-prefix",
+            "ISO",
+        ]);
+        fixture.success([
+            "--root",
+            root_arg,
+            "workspace",
+            "init",
+            "--name",
+            "isolated-plugin",
+        ]);
 
         let action_output = if sync {
             write(
@@ -904,7 +917,7 @@ fn overridden_root_enable_and_sync_keep_skill_links_out_of_home() {
                 .output()
                 .expect("sync pinned plugin")
         } else {
-            fixture.run(&format!("--root {root_arg} plugin add {source_arg}"));
+            fixture.success(["--root", root_arg, "plugin", "add", source_arg]);
             fixture
                 .command(["--root", root_arg, "plugin", "enable", "demo"])
                 .output()
@@ -997,9 +1010,16 @@ fn rendered_validation_redacts_credentials_without_changing_backend_environment(
         assert!(!marker.exists(), "validation must not execute the backend");
     }
 
-    fixture.run(&format!(
-        "plugin add {source_arg} --enable --grant env_pass --grant unsandboxed"
-    ));
+    fixture.success([
+        "plugin",
+        "add",
+        source_arg,
+        "--enable",
+        "--grant",
+        "env_pass",
+        "--grant",
+        "unsandboxed",
+    ]);
     let called = fixture
         .orbit_as_operator()
         .envs(CREDENTIALS)
@@ -1147,10 +1167,11 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
     assert!(scaffold_stdout.contains("plugin.yaml"), "{scaffold_stdout}");
     assert!(root.join(".orbit-plugin/plugin.yaml").is_file());
 
-    let rendered = fixture.run_json(&format!(
-        "plugin validate {root_arg} --render --workspace {}",
-        fixture.work.display()
-    ));
+    let rendered = fixture
+        .command(["plugin", "validate", &root_arg, "--render", "--workspace"])
+        .arg(&fixture.work)
+        .args(["--format", "json"])
+        .success_json();
     let canonical_workspace = fixture
         .work
         .canonicalize()
@@ -1195,6 +1216,13 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
     for step in printed_steps {
         if step.starts_with("demo status") {
             fixture.op(step).assert().success();
+        } else if let Some((before, after)) = step.split_once(&root_arg) {
+            fixture
+                .command(before.split_whitespace())
+                .arg(&root_arg)
+                .args(after.split_whitespace())
+                .assert()
+                .success();
         } else {
             fixture.run(step);
         }
@@ -1221,7 +1249,9 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
         &contents.replace("status: ready", "status: broken"),
     );
     fixture
-        .refuse(&format!("plugin test {root_arg}"))
+        .command(["plugin", "test", &root_arg])
+        .assert()
+        .failure()
         .stdout(predicate::str::contains("status_reports_ready"))
         .stdout(predicate::str::contains("failed"));
     // The audit row names the failing case instead of recording a bare exit 1.
@@ -1248,15 +1278,23 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
         &golden,
         &broken.replace("status_reports_ready", marker_name),
     );
-    let marker_run = fixture.refuse(&format!("plugin test {root_arg}"));
+    let marker_run = fixture
+        .command(["plugin", "test", &root_arg])
+        .assert()
+        .failure();
     assert_eq!(marker_run.get_output().status.code(), Some(1));
     assert_failure_row(marker_name);
     write(&golden, &broken);
 
     fixture
-        .run(&format!(
-            "plugin test {root_arg} --case status_reports_ready --update-goldens"
-        ))
+        .success([
+            "plugin",
+            "test",
+            &root_arg,
+            "--case",
+            "status_reports_ready",
+            "--update-goldens",
+        ])
         .stdout(predicate::str::contains("updated"));
     // A passing suite audits as success with no failure message.
     let passed_row = latest_plugin_test_row(&fixture);
@@ -1273,9 +1311,13 @@ fn scaffold_validate_test_and_install_run_end_to_end() {
         &updated.replacen("subject: conformance", "subject: still-broken", 1),
     );
     fixture
-        .run(&format!(
-            "plugin test {root_arg} --case status_reports_ready"
-        ))
+        .success([
+            "plugin",
+            "test",
+            &root_arg,
+            "--case",
+            "status_reports_ready",
+        ])
         .stdout(predicate::str::contains("1 of 1"));
 }
 
@@ -1285,7 +1327,7 @@ fn remove_requires_confirmation_unlinks_skills_and_renders_json() {
     let fixture = Fixture::new();
     let source = fixture.scaffold("demo");
     let source_arg = source.to_str().expect("utf8 source");
-    let added = fixture.run_json(&format!("plugin add {source_arg} --enable"));
+    let added = fixture.json(["plugin", "add", source_arg, "--enable"]);
     let install_path = Path::new(added["install_path"].as_str().expect("install_path string"));
     let state_dir = fixture.home.join(".orbit/state/plugins/demo");
     std::fs::create_dir_all(&state_dir).expect("plugin state");
@@ -1338,7 +1380,7 @@ fn remove_requires_confirmation_unlinks_skills_and_renders_json() {
             .expect("create dangling plugin-owned link");
     }
 
-    fixture.run(&format!("plugin add {source_arg} --enable"));
+    fixture.success(["plugin", "add", source_arg, "--enable"]);
     for root in &link_roots {
         assert_eq!(
             root.join("demo-demo")
@@ -1362,7 +1404,7 @@ fn remove_prints_retained_state_path_and_purge_removes_only_that_state() {
         let fixture = Fixture::new();
         let source = fixture.scaffold("demo");
         let source_arg = source.to_str().expect("utf8 source");
-        fixture.run(&format!("plugin add {source_arg}"));
+        fixture.success(["plugin", "add", source_arg]);
         let state_dir = fixture.home.join(".orbit/state/plugins/demo");
         let other_state = fixture.home.join(".orbit/state/plugins/other");
         let outside = fixture.home.join("notes");
@@ -1408,8 +1450,8 @@ fn lifecycle_verbs_refuse_a_relocated_row_and_record_only_clears_it() {
     let fixture = Fixture::new();
     let source = fixture.source("demo");
     let source_arg = source.to_str().expect("utf8 source").to_string();
-    fixture.run(&format!("plugin scaffold demo --dir {source_arg}"));
-    fixture.run(&format!("plugin add {source_arg} --enable"));
+    fixture.success(["plugin", "scaffold", "demo", "--dir", &source_arg]);
+    fixture.success(["plugin", "add", &source_arg, "--enable"]);
 
     // An operator directory Orbit never installed into, with a file that has
     // to be there afterwards.
@@ -1492,7 +1534,7 @@ fn a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgr
     let shipped = tree_listing(&source);
 
     fixture
-        .run(&format!("plugin test {source_arg}"))
+        .success(["plugin", "test", &source_arg])
         .stdout(predicate::str::contains("1 of 1"));
     assert_eq!(
         tree_listing(&source),
@@ -1500,7 +1542,7 @@ fn a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgr
         "the conformance run must build nothing inside the plugin root"
     );
 
-    fixture.run(&format!("plugin add {source_arg} --enable --grant fs"));
+    fixture.success(["plugin", "add", &source_arg, "--enable", "--grant", "fs"]);
     let call = || fixture.op("uvdemo status --format json").success_json();
     let first = call();
     assert_eq!(first["dependency_version"], "1.0.0", "{first}");
@@ -1537,7 +1579,7 @@ fn a_uv_locked_python_backend_runs_from_plugin_state_and_follows_a_lockfile_upgr
         .expect("run uv lock");
     assert!(relock.status.success(), "{relock:?}");
 
-    fixture.run(&format!("plugin upgrade uvdemo {source_arg}"));
+    fixture.success(["plugin", "upgrade", "uvdemo", &source_arg]);
     let upgraded = call();
     assert_eq!(
         upgraded["dependency_version"], "2.0.0",
@@ -1565,7 +1607,7 @@ fn migrate_legacy_sidecars_through_cli_preserves_sources_and_refuses_overwrite()
         "schemaVersion: 1\nname: legacy.status\ndescription: Local status.\nparameters: []\n";
     std::fs::write(&sidecar, sidecar_bytes).unwrap();
     let binary = backend.to_str().unwrap();
-    let printed = || fixture.run_json(&format!("plugin migrate {binary}"));
+    let printed = || fixture.json(["plugin", "migrate", binary]);
     let first = printed();
     assert_eq!(first["path"], Value::Null);
     assert_eq!(printed(), first, "print-only migration is deterministic");
@@ -1575,10 +1617,18 @@ fn migrate_legacy_sidecars_through_cli_preserves_sources_and_refuses_overwrite()
 
     let destination = fixture.source("migrated");
     let destination_arg = destination.to_str().unwrap();
-    let args = format!(
-        "plugin migrate {binary} --out-dir {destination_arg} --version 0.2.0 --format json"
-    );
-    let migrated = fixture.command(args.split_whitespace()).success_json();
+    let args = [
+        "plugin",
+        "migrate",
+        binary,
+        "--out-dir",
+        destination_arg,
+        "--version",
+        "0.2.0",
+        "--format",
+        "json",
+    ];
+    let migrated = fixture.command(args).success_json();
     let root = destination.join(".orbit-plugin");
     let manifest = root.join("plugin.yaml");
     assert_eq!(migrated["path"], manifest.to_string_lossy().as_ref());
@@ -1593,10 +1643,12 @@ fn migrate_legacy_sidecars_through_cli_preserves_sources_and_refuses_overwrite()
     );
     let copied = root.join("bin/legacy-backend");
     assert_eq!(std::fs::read(&copied).unwrap(), backend_bytes);
-    fixture.run(&format!("plugin validate {destination_arg}"));
+    fixture.success(["plugin", "validate", destination_arg]);
 
     fixture
-        .refuse(&args)
+        .command(args)
+        .assert()
+        .failure()
         .stderr(predicate::str::contains("refusing to overwrite"));
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), yaml);
     assert_eq!(std::fs::read(&copied).unwrap(), backend_bytes);
@@ -1607,11 +1659,12 @@ fn migrate_legacy_sidecars_through_cli_preserves_sources_and_refuses_overwrite()
     write(&invalid, "schemaVersion: 2\nname: legacy.invalid\n");
     let refused_destination = fixture.source("refused-migration");
     fixture
-        .refuse(&format!(
-            "plugin migrate {binary} --sidecar {} --out-dir {}",
-            invalid.display(),
-            refused_destination.display()
-        ))
+        .command(["plugin", "migrate", binary, "--sidecar"])
+        .arg(&invalid)
+        .arg("--out-dir")
+        .arg(&refused_destination)
+        .assert()
+        .failure()
         .stderr(predicate::str::contains("reads v1 sidecars only"));
     assert!(
         !refused_destination.exists(),
@@ -1713,7 +1766,7 @@ fn plugin_test_refuses_an_unconfined_manifest_until_the_operator_accepts_it() {
         "the host must not create the manifest-named absolute write root"
     );
     std::fs::create_dir_all(&consented_write).expect("consented write root");
-    fixture.run(&format!("plugin test {dir} --accept-requested"));
+    fixture.success(["plugin", "test", dir, "--accept-requested"]);
     assert!(
         consented_write.is_dir(),
         "the consented absolute write root is opened"
