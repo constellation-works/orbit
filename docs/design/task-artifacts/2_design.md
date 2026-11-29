@@ -5,7 +5,7 @@ title: "Task Artifacts — Design"
 owner: codex
 created_date: 2026-05-10
 updated_date: 2026-11-29
-last_validated: 2026-11-08
+last_validated: 2026-11-29
 status: Draft
 feature: task-artifacts
 doc_role: design
@@ -14,7 +14,7 @@ tags: ["task-artifacts"]
 
 # Task Artifacts — Design
 
-This document describes the v2 task artifact implementation. The v2 store is the only task backend; the legacy status-directory store and its `[task] artifact_store` config gate were removed once Phase 6 began (`e9582eba`), and stale `artifact_store` keys are now rejected for every value. Atomic creation is complete [ORB-10466], and live full-bundle readers coordinate with lifecycle writers [ORB-11349]. Sections below are prescriptive about invariants the live store maintains rather than aspirational about a target.
+This document describes the v2 task artifact implementation. The v2 store is the only task backend; the legacy status-directory store and its `[task] artifact_store` config gate were removed once Phase 6 began (`e9582eba`), and a leftover `[task] artifact_store` key is now warned about and ignored like other retired `[task]` keys [ORB-25761]. Atomic creation is complete [ORB-10466], and live full-bundle readers coordinate with lifecycle writers [ORB-11349]. Sections below are prescriptive about invariants the live store maintains rather than aspirational about a target.
 
 ---
 
@@ -399,7 +399,7 @@ The public `Task` DTO should not embed legacy relation fields (`parent_id`, `dep
 
 ## 11. Search and Indexing
 
-Task search is lexical-only. The optional workspace lexical index stores task chunks for `title`, `description`, `plan`, `execution_summary`, and `acceptance`; FTS5/BM25 ranks those chunks. The bundle matcher supplements indexed hits with `comments`, `external_refs`, artifact manifest paths, and tasks without indexed chunks. Without task chunks, the bundle matcher is the only source. Neither search path opens artifact payloads. `OrbitRuntime::search_reindex` rebuilds task chunks from the task collection. The MCP search tool rejects the retired semantic and embedding-model parameters.
+Task search is lexical-only. The optional workspace lexical index stores task chunks for `title`, `description`, `plan`, `execution_summary`, and `acceptance`; FTS5/BM25 ranks those chunks. The bundle matcher supplements indexed hits with `comments`, `external_refs`, artifact manifest paths, and tasks without indexed chunks. Without task chunks, the bundle matcher is the only source. Neither search path opens artifact payloads. `orbit_core::app::search::search_reindex` rebuilds task chunks from the task collection. The MCP search tool rejects the retired semantic and embedding-model parameters.
 
 Relations need their own generated index. The bundle stores directed relation entries; local indexes materialize `(source_task_id, relation_type, target_task_id)` and optional inverse views for efficient lineage queries. The current relation type set is `blocked_by`, `child_of`, `spawned_from`, `regression_from`, `supersedes`, `related_to`, `covered_by`, `produces`, and `resolves`. `covered_by` can point to a task or GitHub PR reference; `produces` and `resolves` can point to task, friction, or ADR IDs. The remaining relation types target tasks. Types are source-implied: a task that depends on another stores `blocked_by -> dependency`, and a subtask stores `child_of -> parent`. Writers validate relation types, reject self-edges and duplicates, and reject cycles for hierarchy and blocking relation families.
 
@@ -456,5 +456,6 @@ Binary artifacts increase storage flexibility and require stronger validation. C
 - [ORB-14345] — Persist artifacts before task documents and history so an artifact refusal leaves metadata unchanged.
 - [ORB-22425] — Bound tracked landing action lock wait tails by waiting on an in-flight bundle writer before index repair.
 - [ORB-24604] — Unified verified manifest blob reads and their locking and corruption handling.
+- [ORB-25761] — Retired the load refusal for a leftover `[task] artifact_store` key.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

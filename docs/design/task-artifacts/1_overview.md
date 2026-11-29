@@ -4,8 +4,8 @@ type: design
 title: "Task Artifacts — Overview"
 owner: codex
 created_date: 2026-05-10
-updated_date: 2026-11-08
-last_validated: 2026-11-08
+updated_date: 2026-11-29
+last_validated: 2026-11-29
 status: Draft
 stage: shipped
 next: "—"
@@ -113,7 +113,7 @@ The core cutover is shipped (legacy-backend removal `e9582ebafee9342ec38d663e4d5
 | Public `Task` DTO | [crates/orbit-types/src/task/model/task.rs](../../../crates/orbit-types/src/task/model/task.rs) | Done: [ORB-10580], [ORB-10587] |
 | V2 bundle primitives (file layout, atomic writes, JSONL append) | [crates/orbit-store/src/driver/file/task_bundle/](../../../crates/orbit-store/src/driver/file/task_bundle/) | Done: [ORB-10466], [ORB-11349] |
 | V2 task backend adapter (create/get/list/search/mutations) | [crates/orbit-store/src/boundary/v2/](../../../crates/orbit-store/src/boundary/v2/) | Done: [ORB-11205], [ORB-15856] |
-| Home registry: allocator, workspace bindings, generated indexes | [crates/orbit-store/src/repository/task_index/](../../../crates/orbit-store/src/repository/task_index/) | Done: [ORB-10721], [ORB-11205] |
+| Home registry: allocator, workspace bindings, generated indexes | [crates/orbit-store/src/repository/task_index/](../../../crates/orbit-store/src/repository/task_index/), schema in [crates/orbit-store/src/driver/sqlite/task_index/](../../../crates/orbit-store/src/driver/sqlite/task_index/) | Done: [ORB-10721], [ORB-11205], [ORB-28381] |
 | V2 runtime wiring (`build_v2_task_backends`) | [crates/orbit-runtime/src/builder.rs](../../../crates/orbit-runtime/src/builder.rs) | — |
 | Local task store and canonical lookup | [2_design.md §6](./2_design.md#6-local-task-store-and-canonical-lookup) | — |
 | Task ID local-only doctrine after graph attribution removal | [docs/principles/01-positioning.md](../../principles/01-positioning.md) | [T20260506-11] |
@@ -133,6 +133,7 @@ The core cutover is shipped (legacy-backend removal `e9582ebafee9342ec38d663e4d5
 - [ORB-11349] — Coordinate full-bundle readers with concurrent lifecycle writers through the per-task lock.
 - [ORB-11365] — Added the bounded artifact read surface, image presentation classification, and the dashboard image preview.
 - [ORB-15856] — Validate child-of index freshness against canonical parent-target sets.
+- [ORB-28381] — Gave the task index its own SQLite driver module.
 - [T20260506-11] — Removed knowledge-graph task attribution and made task IDs local search keys rather than cross-machine references.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

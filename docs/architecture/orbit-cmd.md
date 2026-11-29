@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-cmd: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-27
+last_validated: 2026-11-29
 tags: [architecture, orbit-cmd]
 ---
 
@@ -32,7 +32,7 @@ Design intent: [docs/design/terminal-interface/](../../docs/design/terminal-inte
 
 - `agent_rules`: Opt-in injection of Orbit workflow rules into workspace `CLAUDE.md` and `AGENTS.md` files; imports `orbit-common` only.
 - `doctor_host`: The doctor app's `Host` port: the host registry, MCP client registrations, fleet routine statuses, the browser kit, task-store partitions and managed-service environments that `orbit-core`'s `app::doctor` cannot reach; imports `hosts`, `mcp_clients`, `registry`, `service_environment`, `task`, `orbit-common`, `orbit-core`, and `orbit-types`.
-- `hosts`: The host app's `Probe` port over the federated MCP probe and its `PullDrains` port, which opens each replica checkout read-only as a `Core`, and task-id and `--host` routing to registered hosts; imports `registry`, `task`, `orbit-common`, `orbit-core`, `orbit-mcp`, `orbit-registry`, `orbit-store`, and `orbit-types`.
+- `hosts`: The host app's `Probe` port over the federated MCP probe and its `PullDrains` port, which opens each replica checkout read-only as a `Core`, and task-id and `--host` routing to registered hosts; imports `registry`, `task`, `orbit-common`, `orbit-core`, `orbit-mcp`, `orbit-registry`, and `orbit-types`.
 - `log_format`: Process-log filters, path resolution, and plain-text source/code columns shared by `orbit log` and the dashboard; imports `orbit-common` and `orbit-core`.
 - `mcp_clients`: Supported MCP client configuration paths and registration checks for `orbit mcp init/remove`; imports `orbit-common` only.
 - `migrate`: Versioned `.orbit/` upgrade surface behind `orbit migrate`; imports `orbit-common`, `orbit-config`, `orbit-core`, and `orbit-store`.
@@ -44,4 +44,4 @@ Design intent: [docs/design/terminal-interface/](../../docs/design/terminal-inte
 - `worker_coordination`: Attaches owner MCP transports to an opening for managed workers and follower pull drains; imports `hosts`, `orbit-common`, `orbit-core`, `orbit-mcp`, `orbit-registry`, `orbit-runtime`, `orbit-tools`, and `orbit-types`.
 - `workspace_catalog`: Registry-backed workspace catalog resolution for Core's federated-search scope; imports `doctor_host`, `registry`, `orbit-common`, `orbit-core`, `orbit-registry`, `orbit-runtime`, and `orbit-types`.
 - `workspace_rebind`: Host-local checkout relocation with durable registry decision before projections; imports `orbit-common`, `orbit-core`, `orbit-registry`, `orbit-runtime`, `orbit-store`, and `orbit-types`.
-- `workspace_removal`: Workspace removal composing the workspace catalog with task-store ownership and checkout cleanup; imports `task`, `orbit-core`, `orbit-registry`, and `orbit-types`.
+- `workspace_removal`: Workspace removal composing the workspace catalog with task-store ownership and checkout cleanup; imports `task`, `orbit-common`, `orbit-registry`, and `orbit-types`.

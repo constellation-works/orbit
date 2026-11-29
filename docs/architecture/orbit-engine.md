@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-engine: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-25
+last_validated: 2026-11-29
 tags: [architecture, orbit-engine]
 ---
 
