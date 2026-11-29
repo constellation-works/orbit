@@ -1288,6 +1288,25 @@ through: commands read and write it as usual.
 
 `--json` reports it under `forward_compatible` with `"writable": true`.
 
+### v0.54.0 to v0.55.0 host store
+
+The v0.54.0 host store supports schema 95. Opening it with v0.55.0 applies
+schemas 96, 97 and 98, reaching schema 98. All three migrations are declared
+additive: they add a derived cache table and nullable plugin digest and audit
+provenance columns. The v0.55.0 compatibility record declares these changes
+safe for older readers and writers; v0.54.0 evaluates that record when opening
+the newer store and can read and write it without migrating it back. The frozen
+v0.55.0 release note's “96 to 98” and “one-way for older builds” wording is
+incorrect for this host-store schema upgrade.
+
+This declaration covers the store schema only, not every shared release
+surface. In v0.55.0, older binaries also reject new task history fields, task
+envelopes carrying `context_creation_sealed_at`, source repair bindings carrying
+`retained_patch`, host files with offline marks, and plugin manifests with pages.
+Clear offline marks before a downgrade and keep hosts aligned before using the
+other new records or plugin pages. See the v0.55.0 release notes for the full
+set of independent compatibility limits.
+
 ### Read-compatible-newer: unaudited CLI reads
 
 When nothing breaking sits above the binary's supported version but at least one
