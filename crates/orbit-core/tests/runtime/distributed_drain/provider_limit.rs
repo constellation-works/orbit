@@ -411,9 +411,47 @@ fn a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower() {
     );
 }
 
+/// A pool excluded by the follower's OS cannot escape to the default crew.
+fn a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default() {
+    let config = MUSE_POOL_CREWS.replace(
+        "low_complexity_crews = [\"sol:1000000\", \"muse-wonder:1\"]",
+        "low_complexity_crews = [\"muse-wonder:1\"]",
+    );
+    let mut pair = Pair::with_owner_host(&config, &config, &[None], |owner| {
+        crate::host_os_executor::declare_muse_macos(&owner);
+        owner.with_host_os(Some(HostOs::Macos))
+    });
+    crate::host_os_executor::declare_muse_macos(&pair.follower);
+    pair.follower = pair.follower.clone().with_host_os(Some(HostOs::Linux));
+    assert_eq!(
+        recorded_crew(&pair, &pair.tasks[0]),
+        ("muse-wonder".into(), Some("pool:low".into()))
+    );
+    let drain = pair
+        .run_drain_with_input(json!({"destination": pair.destination, "allowed_crews": ["sol"]}));
+
+    let pass = pair.pass(&drain);
+
+    assert!(
+        pass["crews"]["runnable"]
+            .as_array()
+            .is_some_and(|crews| crews.iter().any(|crew| crew == "sol")),
+        "the outside default is runnable: {pass:#}"
+    );
+    assert!(
+        pair.owner_claims().is_empty(),
+        "the pool task must wait: {pass:#}"
+    );
+    assert!(
+        !pair.wire.calls("orbit.task.pull").is_empty(),
+        "the follower attempted admission: {pass:#}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses_scenarios,
+    a_cross_os_follower_does_not_claim_an_os_ineligible_pool_on_the_default,
     a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member,
     a_linux_owner_offers_a_macos_only_pool_member_to_a_limited_macos_follower,
     an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull,
