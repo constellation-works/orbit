@@ -1221,6 +1221,10 @@ main.tasks-layout.task-page-mode > .task-detail-pane { grid-column: 1; grid-row:
       var(--bg);
   }
   .task-detail-pane .task-pane-bar { gap: var(--space-6); }
+  /* The pane fills the phone screen, so Open full page is hidden. Its slot
+     stays, so Previous, Next and esc keep their places; hidden elements also
+     leave the tab order and the accessibility tree. */
+  .task-pane-full { visibility: hidden; }
   main.tasks-layout.task-page-mode > .task-detail-pane { max-width: none; }
 }
 
