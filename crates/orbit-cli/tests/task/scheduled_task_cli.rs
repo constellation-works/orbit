@@ -1,6 +1,7 @@
 //! `orbit task add|update --not-before` through the real binary: a local
-//! time is converted with the host zone (`TZ` here) and echoed in UTC and
-//! local, a malformed time is refused naming it, `--clear-not-before`
+//! `YYYY-MM-DDTHH:MM` input is interpreted in the host zone (`TZ` here), while
+//! add/update confirm with one short UTC stamp; JSON retains the RFC 3339 UTC
+//! value. A malformed time is refused naming it, `--clear-not-before`
 //! clears it, and `orbit run ship` refuses the scheduled task with
 //! `task_scheduled`.
 
