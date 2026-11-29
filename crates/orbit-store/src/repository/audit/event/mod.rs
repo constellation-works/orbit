@@ -19,13 +19,12 @@ mod queries;
 mod row;
 mod stats;
 
-use std::marker::PhantomData;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::telemetry::AuditEvent;
 use rusqlite::Connection;
 use rusqlite::types::ToSql;
+use std::marker::PhantomData;
 
 use crate::contract::{
     AuditActorAggregate, AuditAttributionAggregate, AuditEventFilter, AuditEventInsertParams,

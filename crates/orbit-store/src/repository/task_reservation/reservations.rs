@@ -1,6 +1,10 @@
 //! The `Store` reservation API: inspect, list, check, reserve, release and
 //! owned-conflict queries.
 
+use orbit_common::OrbitError;
+use orbit_common::storage::sqlite::sqlite_store_error;
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+
 use super::rows::{
     HOLDS_PATHS, TASK_RESERVATION_ROWS, find_owned_reservation_conflicts,
     find_reservation_conflicts, load_active_reservations_by_owner, load_reservation_row,
@@ -15,9 +19,6 @@ use crate::{
     TaskReservationReleaseParams, TaskReservationReleaseResult, TaskReservationReserveParams,
     TaskReservationReserveResult, TaskReservationScope,
 };
-use orbit_common::OrbitError;
-use orbit_common::storage::sqlite::sqlite_store_error;
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
 
 impl Store {
     /// Inspect active path holders, task reservations and hard leases, through

@@ -25,6 +25,7 @@ pub use deferred_sandbox::*;
 pub use delivery::*;
 pub use delivery_refusal::*;
 pub use diagnostic::*;
+pub use flaky::*;
 pub use forge_hold::*;
 pub use held_candidate::*;
 pub use id::*;
@@ -36,5 +37,3 @@ pub use root_cause::*;
 pub use state::*;
 pub use transient_infra::*;
 pub use validation_gates::*;
-
-pub use flaky::*;

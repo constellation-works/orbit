@@ -1,9 +1,8 @@
 //! Recovery authority schema adoption and forward-compatibility tests.
 
-use std::path::Path;
-
 use rusqlite::types::Value;
 use rusqlite::{Connection, params};
+use std::path::Path;
 use tempfile::TempDir;
 
 use crate::contract::{CompatibilityRecord, MigrationCompatibility};

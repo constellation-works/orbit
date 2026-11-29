@@ -7,15 +7,14 @@
 //! freshness scan plus the selected rows rather than every envelope in the
 //! workspace.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::hold_step;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::task::{TaskStatus, task_id_prefix};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params_from_iter};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::change_stamps::read_task_change_stamps;
 use super::partition_id::validate_partition_id;

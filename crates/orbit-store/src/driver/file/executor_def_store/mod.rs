@@ -1,11 +1,10 @@
 //! Directory layout of executor definitions: one `<name>.yaml` per
 //! definition directly under one root.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_types::resource::validate_resource_name;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// The directory that holds executor definitions.
 #[derive(Debug, Clone)]

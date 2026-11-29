@@ -1,7 +1,6 @@
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{ArtifactManifestFileV2, TaskArtifact};
+use std::sync::Arc;
 
 use crate::boundary::TaskV2Store;
 use crate::contract::TaskArtifactUpdateParams;

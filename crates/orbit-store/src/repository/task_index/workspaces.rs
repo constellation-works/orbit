@@ -1,6 +1,13 @@
 //! Workspace and checkout bindings: binding, rebinding, registration,
 //! repository fingerprints, lookups and retirement.
 
+use orbit_common::storage::sqlite::sqlite_store_error;
+use orbit_common::{NotFoundKind, OrbitError};
+use orbit_types::workspace::{git_remotes_equivalent, validate_source_repository_fingerprint};
+use rusqlite::params;
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use super::partition_id::{next_partition_id_candidate, sanitize_slug, validate_partition_id};
 use super::queries::{
     decode_workspace_checkout_binding, workspace_by_id, workspace_by_orbit_dir,
@@ -12,12 +19,6 @@ use crate::contract::{
     BindWorkspaceParams, RegisterWorkspaceParams, WorkspaceBinding, WorkspaceCheckoutBinding,
 };
 use crate::fs::path_safety::normalize_path;
-use orbit_common::storage::sqlite::sqlite_store_error;
-use orbit_common::{NotFoundKind, OrbitError};
-use orbit_types::workspace::{git_remotes_equivalent, validate_source_repository_fingerprint};
-use rusqlite::params;
-use std::collections::BTreeSet;
-use std::path::Path;
 
 impl TaskRegistryStore {
     /// Bind one checkout to its task-store partition, minting the partition id

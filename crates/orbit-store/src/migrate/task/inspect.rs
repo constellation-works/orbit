@@ -6,11 +6,6 @@
 //! projections. It never writes canonical tasks, allocators, checkout
 //! projections, claims, audit rows, or execution records.
 
-use std::fs;
-use std::io::Read;
-use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::create_private_dir_all;
@@ -20,16 +15,19 @@ use orbit_types::workspace::{
     canonicalize_publication_branch, redact_git_remote, validate_git_commit_id,
     validate_publication_remote, validate_source_repository_fingerprint,
 };
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 use tempfile::TempDir;
-
-use crate::driver::file::task_bundle::{TaskBundleV2, read_bundle_at};
-use crate::fs::lock::{LockOptions, acquire_exclusive_with};
 
 use super::git::{GitRunner, field_mismatch, remote_has_password, remotes_match, short_branch};
 use super::publication::{
     AttachmentPolicyKind, PUBLICATION_ENVELOPE_FILE_NAME, PUBLICATION_TASKS_DIR_NAME,
     PublicationEnvelope, assert_envelope_parent_lineage, validate_jsonl_files,
 };
+use crate::driver::file::task_bundle::{TaskBundleV2, read_bundle_at};
+use crate::fs::lock::{LockOptions, acquire_exclusive_with};
 
 /// Error prefix and command label for every consumer-side failure.
 const INSPECT_LABEL: &str = "publication inspect";

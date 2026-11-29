@@ -6,11 +6,10 @@
 //! it. This never caches filesystem freshness; every scan still probes every
 //! registered envelope and reports strict read failures as before.
 
-use std::sync::{Arc, Mutex};
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
+use std::sync::{Arc, Mutex};
 
 use super::super::store::TaskRegistryStore;
 use crate::contract::{EnvelopeStampRecord, IndexedTaskRow, TaskBundleBinding};

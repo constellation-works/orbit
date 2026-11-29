@@ -1,10 +1,9 @@
 //! Row hydration shared by every audit-event query.
 
-use std::collections::BTreeSet;
-
 use orbit_types::plugin::PluginProvenance;
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
 use orbit_types::tool::{McpCapability, McpTransport};
+use std::collections::BTreeSet;
 
 use crate::parse_timestamp;
 

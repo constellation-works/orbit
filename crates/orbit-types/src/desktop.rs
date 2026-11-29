@@ -1,6 +1,8 @@
 //! Guarded desktop task contracts. Caller JSON never supplies actor authority.
-use crate::task::{Task, TaskComment, TaskHistoryEntry, TaskPriority, TaskStatus};
+
 use serde::{Deserialize, Serialize};
+
+use crate::task::{Task, TaskComment, TaskHistoryEntry, TaskPriority, TaskStatus};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -51,9 +51,8 @@ pub mod script_failure {
     pub const OUTPUTS_UNAVAILABLE: &str = "script_outputs_unavailable";
 }
 
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 use super::{ScriptInputFile, ScriptNetwork, ScriptOutputFile};
 

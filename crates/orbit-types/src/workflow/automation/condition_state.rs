@@ -5,10 +5,9 @@
 //! This is persisted shape only. The edge rules that move it live in
 //! `orbit-automation`'s `condition` module.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::super::error::WorkflowError;
 

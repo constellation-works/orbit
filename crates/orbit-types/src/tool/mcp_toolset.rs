@@ -2,11 +2,10 @@
 //! definition is advertised in, which groups one server enables, and the
 //! named roles that bundle groups for one kind of session.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
 
 use super::McpToolRules;
 use super::error::McpToolsetError;

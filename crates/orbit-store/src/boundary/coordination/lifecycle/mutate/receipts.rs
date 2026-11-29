@@ -1,8 +1,9 @@
+use orbit_common::{ClaimRefusalKind, OrbitError};
+
 use super::super::super::TaskCommitBoundary;
 use super::super::codec::{CLAIM, RECEIPT};
 use super::super::{MutationReceipt, decode, invalid};
 use crate::contract::*;
-use orbit_common::{ClaimRefusalKind, OrbitError};
 
 impl TaskCommitBoundary {
     /// The recorded outcome of the mutation `receipt_id` names, or `None`

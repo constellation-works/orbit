@@ -3,8 +3,9 @@
 //! `capacity_unavailable`, and a pull naming no list is unchanged. A template
 //! the executor has no profile of is judged by its base class.
 
-use super::*;
 use orbit_store::contract::{AdmissionWorkFit, AdmissionWorkKey, TaskDocumentUpdateParams};
+
+use super::*;
 
 /// A backlog task with `tags` and `complexity`, on its own file so no
 /// footprint holds it back.

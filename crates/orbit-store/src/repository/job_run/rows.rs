@@ -1,12 +1,11 @@
 //! Row decoding for run and step reads: column mapping, JSON columns and enum parsing.
 
-use std::collections::HashMap;
-use std::str::FromStr;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::workflow::{JobRun, JobRunState, JobRunStep, JobTargetType};
+use std::collections::HashMap;
+use std::str::FromStr;
 
 use super::STEP_RUN_ID_CHUNK;
 use super::input_keys::parse_input_keys;

@@ -1,10 +1,9 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use crate::workflow::{JobScheduleState, ShipMode};
-
 use super::AUTO_TASK_REF_PREFIX;
 use super::activity_v2::{ActivityV2, ActivityV2Spec};
+use crate::workflow::{JobScheduleState, ShipMode};
 
 /// Step keys only an `auto-task:` step admits.
 pub const AUTO_TASK_WAIT_KEYS: [&str; 4] =

@@ -70,7 +70,6 @@ pub use request::{
     current_candidate_identity, decision_option_answers, decision_requests_from_history,
     is_precedent_bookkeeping,
 };
-
 pub use review_settlement::{
     REVIEW_SETTLED_EVENT, RecordedReviewFinding, RecordedReviewSettlement, ReviewSettlementGate,
     recorded_review_settlements,

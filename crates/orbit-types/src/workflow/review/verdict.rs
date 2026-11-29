@@ -1,9 +1,8 @@
 //! Review verdicts and validation records [ORB-11333].
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The reviewer's structured decision [ORB-13989]. Both accepting variants
 /// require every finding fixed or explicitly disposed and final validation

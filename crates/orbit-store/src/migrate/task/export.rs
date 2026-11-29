@@ -1,6 +1,5 @@
 //! Export of a workspace's task bundles to a portable tar.zst archive.
 
-use crate::repository::task_index::TaskRegistryStore;
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{TASK_ARTIFACT_SCHEMA_VERSION, validate_orb_task_id};
@@ -9,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::archive;
 use super::manifest::{MIGRATION_FORMAT_VERSION, TaskMigrationManifest};
+use crate::repository::task_index::TaskRegistryStore;
 
 /// Which tasks an export should include.
 #[derive(Debug, Clone)]

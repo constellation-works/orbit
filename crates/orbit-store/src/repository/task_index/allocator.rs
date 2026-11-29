@@ -1,10 +1,5 @@
 //! The local task-id allocator and its prefix authority.
 
-use super::partition_id::validate_partition_id;
-use super::queries::workspace_by_id;
-use super::store::TaskRegistryStore;
-use super::util::now_string;
-use crate::contract::AllocatorSeedOutcome;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
@@ -13,6 +8,11 @@ use orbit_types::task::{
 use rusqlite::{Connection, params, params_from_iter};
 use std::collections::BTreeSet;
 
+use super::partition_id::validate_partition_id;
+use super::queries::workspace_by_id;
+use super::store::TaskRegistryStore;
+use super::util::now_string;
+use crate::contract::AllocatorSeedOutcome;
 // Allocation stays refused while this row exists; only an explicit
 // [`TaskRegistryStore::seed_allocator_start`] removes it.
 use crate::driver::sqlite::task_index::HIGH_WATER_UNKNOWN_AUTHORITY;

@@ -1,9 +1,8 @@
 //! Drain controls and checkpoints carried by a pipeline run.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::{
     DrainAdmissionForecast, DrainAdmissionPass, DrainAdmissionsStop, DrainApprovalReport,

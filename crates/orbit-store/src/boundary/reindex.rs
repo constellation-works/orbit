@@ -3,12 +3,11 @@
 //! bundle directories are the source of truth, `allocator_state` is preserved
 //! (only bumped upward).
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::with_exclusive_file_lock;
 use orbit_types::task::{TaskEnvelopeV2, is_valid_orb_task_id, task_id_prefix};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use crate::boundary::v2_bundle::TaskBundleStoreV2;
 use crate::driver::file::task_bundle::{

@@ -1,12 +1,12 @@
 //! Explicit admission receipt maintenance; tombstone identities never expire.
 
+use orbit_common::OrbitError;
 use std::collections::BTreeSet;
 
 use super::super::Section;
 use super::{RECEIPT_KIND, StoredReceipt, TaskCommitBoundary, digest};
 use crate::boundary::coordination::lifecycle::codec;
 use crate::contract::{AdmissionReceiptMaintenance, AdmissionReceiptStorage, ExecutionClaimPhase};
-use orbit_common::OrbitError;
 
 impl TaskCommitBoundary {
     /// Read logical receipt counts and bytes without recovering interrupted

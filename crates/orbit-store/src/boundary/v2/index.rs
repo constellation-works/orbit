@@ -1,3 +1,5 @@
+use orbit_common::StorageLayer;
+use orbit_common::fs::io::{FileLockProbe, hold_step, probe_file_lock};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,8 +12,6 @@ use crate::contract::{
 };
 use crate::driver::file::task_bundle::bundle_lock_target;
 use crate::repository::task_index::{TaskIndexProofRow, TaskIndexSnapshot};
-use orbit_common::StorageLayer;
-use orbit_common::fs::io::{FileLockProbe, hold_step, probe_file_lock};
 
 /// Steps a boundary section's hold report names for index work
 /// ([`hold_step`]). The freshness step is the scan's own time — metadata

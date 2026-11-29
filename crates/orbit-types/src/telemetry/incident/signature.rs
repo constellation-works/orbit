@@ -1,10 +1,11 @@
 //! Cluster signatures: message normalization that replaces volatile tokens
 //! with placeholders, and the stable incident id.
 
-use super::classify::{classify, surface_of};
-use crate::telemetry::AuditEvent;
 use chrono::{DateTime, Utc};
 use std::borrow::Cow;
+
+use super::classify::{classify, surface_of};
+use crate::telemetry::AuditEvent;
 
 /// Longest normalized message retained in a signature. Long enough to keep
 /// distinct failures distinct, short enough that a multi-kilobyte error body

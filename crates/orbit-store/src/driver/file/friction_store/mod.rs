@@ -1,9 +1,8 @@
 //! Locate legacy Markdown friction files for the one-shot import.
 
+use orbit_common::OrbitError;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
 
 /// Directory layout for read-only legacy Markdown friction records.
 pub(crate) struct LegacyFrictionDir {

@@ -9,13 +9,12 @@ mod executions;
 mod metrics;
 mod records;
 
-use std::collections::HashMap;
-use std::marker::PhantomData;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::telemetry::AgentExecutionIdentity;
 use rusqlite::Connection;
+use std::collections::HashMap;
+use std::marker::PhantomData;
 
 use crate::contract::{
     AgentExecutionBackfill, AgentExecutionQuery, AgentExecutionRecord, InvocationAccountingFact,

@@ -1,6 +1,3 @@
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, TryLockError};
-
 use orbit_common::fs::io::sqlite_synchronous;
 use orbit_common::storage::sqlite::{
     apply_default_pragmas, is_readonly_or_access_sqlite_error, pragma, sqlite_error,
@@ -8,6 +5,8 @@ use orbit_common::storage::sqlite::{
 };
 use orbit_common::{OrbitError, StorageLayer};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, TryLockError};
 
 use super::schema::open::{assert_readable_schema, migrate_writable};
 use crate::driver::sqlite::host::read_pool::{ReadGuard, ReadPool};

@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-
 use tempfile::TempDir;
 
 use crate::repository::task_index::{TaskRegistryStore, task_registry_path};

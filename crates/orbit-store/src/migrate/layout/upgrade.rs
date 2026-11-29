@@ -1,8 +1,7 @@
 //! Pending-migration listing, upgrade application and forward-compatible reporting.
 
-use std::path::Path;
-
 use orbit_common::{OrbitError, StorageLayer};
+use std::path::Path;
 
 use super::marker::{
     layout_writer, read_compat_record, read_marker, record_layout_writer, upgrade_lock_path,

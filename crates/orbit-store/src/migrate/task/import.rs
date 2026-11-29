@@ -1,8 +1,5 @@
 //! Validate a migration archive before publishing its bundles and index.
 
-use crate::boundary::import::{StagedBundle, commit_import};
-use crate::driver::file::task_bundle::read_bundle_at;
-use crate::repository::task_index::TaskRegistryStore;
 use orbit_common::OrbitError;
 use orbit_types::task::validate_orb_task_id;
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 use super::archive;
 use super::manifest::{TaskMigrationManifest, read_manifest, validate_manifest};
+use crate::boundary::import::{StagedBundle, commit_import};
+use crate::driver::file::task_bundle::read_bundle_at;
+use crate::repository::task_index::TaskRegistryStore;
 
 /// How to resolve an imported task id that already exists locally (with
 /// non-identical content).

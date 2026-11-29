@@ -1,10 +1,10 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use rusqlite::Connection;
+use std::path::Path;
 
 use super::queries::{workspace_by_id, workspace_checkout_by_id};
 use crate::fs::path_safety::normalize_path;
+
 pub(super) use crate::fs::path_safety::validate_partition_id;
 
 /// Allocate an unused task-store partition id for `slug` + `path`.

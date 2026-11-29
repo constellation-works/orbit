@@ -5,10 +5,9 @@
 //! `~`, a bare version (caret), x-ranges, `*` (any), space-separated AND,
 //! and `||` OR. Pre-release tags follow SemVer precedence.
 
+use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
 
 /// Protocol major the host speaks. A manifest whose `requires.host_api` is
 /// neither this major nor the one before it is registered inactive with a

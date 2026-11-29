@@ -7,15 +7,14 @@
 //! work only the requesting executor can run leads. Capability stays a
 //! pass/fail filter for admission; the census only orders.
 
-use std::borrow::Borrow;
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::{
     AdmissionAffinityReach, CrewSource, DispatchAffinity, ExecutorOsLimit, HostOs,
     NEUTRAL_PRESSURE_MILLI, Task, TaskOsRequirement,
 };
 use serde::{Deserialize, Serialize};
+use std::borrow::Borrow;
+use std::collections::BTreeMap;
 
 use super::{AdmissionCrewCapability, AdmissionRequest};
 

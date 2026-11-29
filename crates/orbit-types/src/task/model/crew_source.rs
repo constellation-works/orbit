@@ -9,10 +9,9 @@
 //! foreign writer's — deserializes to [`CrewSource::Other`] and round-trips
 //! verbatim instead of failing or defaulting.
 
+use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
 
 use super::TaskComplexity;
 

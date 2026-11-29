@@ -1,11 +1,7 @@
 //! Effective decision-request states folded from task history.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde::{Deserialize, Serialize};
-
-use crate::task::{Task, TaskHistoryEntry, TaskStatus};
-use crate::workflow::resident_authority_revision;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::binding::{self, DecisionBinding};
 use super::gates::DecisionGate;
@@ -16,6 +12,8 @@ use super::model::{
     DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, ModelAnswerConfirmation,
     PRECEDENT_ACTOR,
 };
+use crate::task::{Task, TaskHistoryEntry, TaskStatus};
+use crate::workflow::resident_authority_revision;
 
 /// Note body of a [`DECISION_REOPENED_EVENT`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

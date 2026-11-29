@@ -1,9 +1,8 @@
 //! Cursor file layout and sidecar locking for the auto-task scheduler.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{create_private_dir_all, with_exclusive_file_lock};
+use std::path::{Path, PathBuf};
 
 /// Path of the cursor state file under a workspace state dir.
 pub fn cursor_state_path(state_dir: &Path) -> PathBuf {

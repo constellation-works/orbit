@@ -1,7 +1,6 @@
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::activity_v2::{ActivityV2, ActivityV2Spec, AgentLoopSpec};

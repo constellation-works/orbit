@@ -1,13 +1,5 @@
 //! Bundle and envelope reads with migration and consistency validation.
 
-use super::super::migrations as task_migrations;
-use super::super::types::{TaskBundleV2, TaskSearchDocs};
-use crate::driver::file::task_bundle::bundle_io::artifacts::ArtifactPayloadCheck;
-use crate::driver::file::task_bundle::bundle_io::artifacts::read_artifact_manifest;
-use crate::driver::file::task_bundle::bundle_io::commit;
-use crate::driver::file::task_bundle::bundle_io::jsonl::read_task_comments;
-use crate::driver::file::task_bundle::bundle_io::jsonl::read_task_events;
-use crate::fs::yaml::parse_yaml_with;
 use orbit_common::migration::Plan;
 use orbit_common::{NotFoundKind, OrbitError, StorageLayer};
 use orbit_types::task::{
@@ -18,6 +10,15 @@ use orbit_types::task::{
 };
 use serde::de::DeserializeOwned;
 use std::path::Path;
+
+use super::super::migrations as task_migrations;
+use super::super::types::{TaskBundleV2, TaskSearchDocs};
+use crate::driver::file::task_bundle::bundle_io::artifacts::ArtifactPayloadCheck;
+use crate::driver::file::task_bundle::bundle_io::artifacts::read_artifact_manifest;
+use crate::driver::file::task_bundle::bundle_io::commit;
+use crate::driver::file::task_bundle::bundle_io::jsonl::read_task_comments;
+use crate::driver::file::task_bundle::bundle_io::jsonl::read_task_events;
+use crate::fs::yaml::parse_yaml_with;
 
 /// Canonical full-bundle read: parse every sidecar and hash every artifact blob.
 pub(crate) fn read_bundle_at(bundle_dir: &Path) -> Result<TaskBundleV2, OrbitError> {

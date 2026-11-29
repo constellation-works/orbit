@@ -2,13 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::model::{DecisionRequest, PRECEDENT_BOOKKEEPING_NOTE};
 use crate::task::{
     ACCEPTANCE_CRITERIA_DOCUMENT, DESCRIPTION_DOCUMENT, TASK_FIELDS_UPDATED_EVENT, Task,
     TaskHistoryEntry, TaskStatus, task_fields_updated_documents,
 };
 use crate::workflow::{HeldCandidate, ReviewGateHistoryNote};
-
-use super::model::{DecisionRequest, PRECEDENT_BOOKKEEPING_NOTE};
 
 /// Stale-guard binding of a [`DecisionRequest`]: the episode, operation or
 /// revision the request was raised against.

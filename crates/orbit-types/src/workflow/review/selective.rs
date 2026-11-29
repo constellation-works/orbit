@@ -9,9 +9,8 @@
 //! below is kept byte-for-byte in shape for that reason; the field is
 //! ignored wherever it is read. Drop these types after 2026-12-08.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// `review.selective_before_landing.mode`.
 #[derive(

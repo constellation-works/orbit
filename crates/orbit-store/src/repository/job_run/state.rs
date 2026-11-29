@@ -5,13 +5,12 @@
 //! a checkpoint's overflow-page chain; a checkpoint write rewrites only the
 //! state row, never the listing row.
 
-use std::collections::HashMap;
-use std::str::FromStr;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::workflow::{JobRunState, PipelineState};
 use rusqlite::OptionalExtension;
+use std::collections::HashMap;
+use std::str::FromStr;
 
 use super::{JobRunRepository, STEP_RUN_ID_CHUNK};
 use crate::store::Tx;

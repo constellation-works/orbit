@@ -1,9 +1,8 @@
 //! Admission pass outcomes, observations and cumulative counters.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What limited one drain admission pass. Every counted pass has exactly one
 /// outcome; the first that applies, in declaration order after `admitted`,

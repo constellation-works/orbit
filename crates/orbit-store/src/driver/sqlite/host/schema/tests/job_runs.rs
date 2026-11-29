@@ -1,11 +1,11 @@
 // v38 `job_run_states`: pipeline state leaves `job_runs` for a side table.
+use orbit_common::storage::sqlite::ledger::Migration;
 use rusqlite::Connection;
 
 use super::super::super::ledger::run_store_migrations;
 use super::super::*;
 use crate::Store;
 use crate::contract::JobRunQuery;
-use orbit_common::storage::sqlite::ledger::Migration;
 
 /// `(workspace, run, bytes, storage class)` of every stored state.
 type StoredState = (String, String, Vec<u8>, String);

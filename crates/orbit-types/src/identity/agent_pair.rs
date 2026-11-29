@@ -8,12 +8,11 @@
 //! The pair's judgment model is unrelated to a task's `orchestrator_model`,
 //! which records the model of the crew attributed with orchestrating it.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
 
 use super::agent_family;
 use super::{AgentFamily, CrewEnvVar, IdentityError, ProviderModelError};

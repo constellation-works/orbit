@@ -1,11 +1,10 @@
 //! Opportunistic, stamp-bound decision projections. Missing or undecodable
 //! cache rows cost bundle reads; they never hide corruption in a bundle.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{ErrorCode, OptionalExtension, TransactionBehavior, params};
+use std::collections::BTreeMap;
 
 use super::partition_id::validate_partition_id;
 use super::store::TaskRegistryStore;

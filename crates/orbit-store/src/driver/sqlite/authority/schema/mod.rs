@@ -6,7 +6,6 @@
 
 mod baseline;
 
-use crate::contract::{ForwardCompatibleOpen, MigrationCompatibility, StateComponent};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::ledger::{
     LedgeredDatabase, Migration, current_schema_version, evaluate_newer_database,
@@ -14,6 +13,8 @@ use orbit_common::storage::sqlite::ledger::{
 };
 use rusqlite::Connection;
 use std::path::Path;
+
+use crate::contract::{ForwardCompatibleOpen, MigrationCompatibility, StateComponent};
 
 const DATABASE: LedgeredDatabase = LedgeredDatabase {
     component: StateComponent::RecoveryAuthority,

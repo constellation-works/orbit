@@ -1,12 +1,11 @@
 //! Workspace YAML tag taxonomy.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::governance::friction::DEFAULT_FRICTION_TAGS;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use crate::fs::yaml::{parse_yaml_with, serialize_yaml_with};
 

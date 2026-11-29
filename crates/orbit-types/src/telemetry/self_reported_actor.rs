@@ -1,10 +1,9 @@
 //! Keeps caller claims separate from trusted attribution to prevent impersonation.
 //! Display them as unverified and leave absent claims anonymous; they grant no authority.
 
+use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 use std::str::FromStr;
-
-use serde::{Deserialize, Serialize};
 
 /// Maximum UTF-8 byte length accepted for a trimmed self-reported actor claim
 /// before [`normalize_self_reported_actor`] runs.

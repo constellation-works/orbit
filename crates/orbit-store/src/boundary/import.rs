@@ -1,12 +1,5 @@
 //! Publish validated archive bundles and their index entries under the import rollback guard.
 
-use crate::driver::file::task_bundle::{
-    TaskBundleV2, bundle_lock_target, read_bundle_at, replace_bundle_at, write_bundle_at,
-    write_bundle_with_artifacts_at,
-};
-use crate::repository::task_index::{
-    RegisterWorkspaceParams, TaskBundleBinding, TaskRegistryStore, parse_orb_task_number,
-};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_bytes, with_exclusive_file_lock};
 use orbit_types::task::{ORB_TASK_ID_MAX, format_task_id, task_id_prefix};
@@ -14,8 +7,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::log_rollback_failure;
+use crate::driver::file::task_bundle::{
+    TaskBundleV2, bundle_lock_target, read_bundle_at, replace_bundle_at, write_bundle_at,
+    write_bundle_with_artifacts_at,
+};
 use crate::migrate::task::{
     ImportAction, ImportConflictPolicy, ImportOutcome, ImportedTask, TaskMigrationManifest,
+};
+use crate::repository::task_index::{
+    RegisterWorkspaceParams, TaskBundleBinding, TaskRegistryStore, parse_orb_task_number,
 };
 
 /// A validated, staged bundle read out of an archive before any state mutation.

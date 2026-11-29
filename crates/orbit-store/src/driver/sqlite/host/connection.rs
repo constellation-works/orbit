@@ -1,19 +1,18 @@
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::storage::sqlite::{
     apply_default_pragmas, open_private, pragma, sqlite_error, sqlite_store_error,
 };
 use orbit_common::{OrbitError, StorageLayer};
+use orbit_types::telemetry::incident::classify_failure;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::types::{Value, ValueRef};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, Transaction, TransactionBehavior};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use super::read_pool::{ReadGuard, ReadPool};
 use super::schema;
 use crate::contract::ForwardCompatibleOpen;
-use orbit_types::telemetry::incident::classify_failure;
 
 /// SQL name of [`unicode_lower`]. The bundled SQLite `lower()` folds ASCII
 /// only, so a query needle lowered in Rust would never match stored

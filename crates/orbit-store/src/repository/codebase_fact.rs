@@ -10,11 +10,10 @@
 //! writes rebuild the table only when the table is missing; normal writes run
 //! no DDL.
 
-use std::marker::PhantomData;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, params};
+use std::marker::PhantomData;
 
 use crate::contract::{AgentTaskFactsRow, CodebaseTaskFactsRow};
 use crate::store::{Snapshot, Tx};

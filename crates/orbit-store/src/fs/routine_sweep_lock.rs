@@ -1,8 +1,7 @@
 //! Host-global sweep advisory lock.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 use crate::fs::lock::{self, FileLockGuard};
 

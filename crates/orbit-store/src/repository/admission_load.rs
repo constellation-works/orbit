@@ -8,13 +8,12 @@
 //! replacement rules belong to the calling operation; this repository owns SQL
 //! queries and row mapping only.
 
-use std::collections::BTreeMap;
-use std::marker::PhantomData;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 use crate::contract::{
     AdmissionReservation, AdmissionRun, AdmissionRunMinute, HostResourceMinute,

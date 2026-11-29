@@ -26,12 +26,13 @@
 //! task and the pull request record those tests as known red
 //! ([`KnownRedValidation`]).
 
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
 use super::diagnostic;
 use super::failure_classification_text;
 use crate::identity::lower_hex;
 use crate::task::{TaskDecision, TaskHistoryEntry};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 /// Error code of a required validation failure the base shares.
 pub const BASELINE_RED_ERROR_CODE: &str = "baseline_red";

@@ -16,9 +16,6 @@
 //! caller passes what it read, and every field is re-verified against the
 //! coordination registry and the remote envelope before anything is built.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::io::create_private_dir_all;
@@ -31,10 +28,9 @@ use orbit_types::workspace::{
     validate_last_success, validate_source_repository_fingerprint,
 };
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
-
-use crate::fs::yaml::write_yaml_durable_with;
-use crate::repository::task_index::TaskRegistryStore;
 
 use super::git::{
     GitRunner, field_mismatch, path_str, remote_has_password, remotes_match, short_branch,
@@ -44,6 +40,8 @@ use super::publication::{
     PublicationEnvelope, PublicationSnapshotMetadata, assert_envelope_parent_lineage,
     build_publication_snapshot_from_task_workspace,
 };
+use crate::fs::yaml::write_yaml_durable_with;
+use crate::repository::task_index::TaskRegistryStore;
 
 /// Error prefix and command label for every transport failure.
 const PUBLISH_LABEL: &str = "task publication";

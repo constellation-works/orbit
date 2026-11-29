@@ -1,19 +1,16 @@
-use std::collections::{HashMap, HashSet};
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
+use std::collections::{HashMap, HashSet};
 
+use super::query::{count_matching, run_ids_filter_sql, select_tail_page, v2_filter_sql};
+#[cfg(test)]
+use super::rendezvous::fire_tail_snapshot_rendezvous;
+use super::rows::{collect_rows, row_to_v2_audit_event};
 use crate::contract::{
     V2AuditEventFilter, V2AuditEventRow, V2AuditEventTailPage, V2AuditKindForwardPayloads,
     V2AuditKindForwardQuery,
 };
-
-use super::query::{count_matching, run_ids_filter_sql, select_tail_page, v2_filter_sql};
-use super::rows::{collect_rows, row_to_v2_audit_event};
-
-#[cfg(test)]
-use super::rendezvous::fire_tail_snapshot_rendezvous;
 
 /// Run ids per `IN (...)` list, under SQLite's bound-parameter cap.
 const AUDIT_RUN_ID_CHUNK: usize = 500;

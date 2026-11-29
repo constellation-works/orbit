@@ -1,13 +1,12 @@
 //! Combinatorial readiness rules: stage × no-diff tag × context files ×
 //! complexity, with severities, plus the statuses readiness does not describe.
 
+use ReadinessGapCode::{MissingContextFiles, UnassessedComplexity};
+use ReadinessSeverity::{Advisory, Blocking};
 use orbit_types::task::{
     NO_DIFF_EXPECTED_TAG, ReadinessGapCode, ReadinessSeverity, ReadinessStage, Task,
     TaskComplexity, TaskStatus, readiness_gaps, task_readiness, task_readiness_json,
 };
-
-use ReadinessGapCode::{MissingContextFiles, UnassessedComplexity};
-use ReadinessSeverity::{Advisory, Blocking};
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(ToString::to_string).collect()

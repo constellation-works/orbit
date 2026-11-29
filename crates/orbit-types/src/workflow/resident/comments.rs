@@ -1,9 +1,8 @@
 //! Versioned resident memory and manager direction, carried as task comments.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use super::ResidentRight;
 use crate::task::is_valid_orb_task_id;

@@ -21,9 +21,8 @@
 //! leading `./`. Paths that escape the workspace (`..`, `~`, absolute) are
 //! rejected as `PolicyError::Invalid`.
 
-use std::path::{Component, Path};
-
 use regex::{Regex, RegexBuilder};
+use std::path::{Component, Path};
 
 use super::PolicyError;
 

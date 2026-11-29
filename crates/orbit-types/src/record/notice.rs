@@ -1,7 +1,6 @@
-use std::cmp::Ordering;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
 /// The dedupe-key prefix reserved for resident mandates: `resident:<mandate
 /// task id, lowercase>:`. Only that mandate's cycles and its control record

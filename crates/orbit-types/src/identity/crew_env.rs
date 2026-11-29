@@ -1,9 +1,8 @@
 //! One `[crews.<name>] env` entry: a variable a crew's agents receive on top
 //! of `[execution.env] pass`.
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 use super::IdentityError;
 

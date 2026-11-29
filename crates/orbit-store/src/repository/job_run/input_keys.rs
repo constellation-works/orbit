@@ -1,10 +1,9 @@
 //! Hydrating only some top-level keys of a run's stored input
 //! ([`JobRunQuery::input_keys`](crate::contract::JobRunQuery::input_keys)).
 
-use std::fmt;
-
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::{Map, Value};
+use std::fmt;
 
 /// Visits a top-level object, keeping the listed keys.
 struct KeptKeys<'k>(&'k [&'k str]);

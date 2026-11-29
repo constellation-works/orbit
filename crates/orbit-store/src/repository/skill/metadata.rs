@@ -1,13 +1,12 @@
 //! meta.json parsing with optional metadata fields and semver validation.
 
+use orbit_common::OrbitError;
+use serde_json::{Map, Value};
 use std::fs;
 use std::path::Path;
 
-use crate::json_schema::validate_schema_document;
-use orbit_common::OrbitError;
-use serde_json::{Map, Value};
-
 use crate::contract::SkillMeta;
+use crate::json_schema::validate_schema_document;
 
 const META_NAME: &str = "name";
 const META_SUMMARY: &str = "summary";

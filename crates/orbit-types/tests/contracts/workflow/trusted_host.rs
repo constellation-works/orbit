@@ -1,8 +1,7 @@
-use serde_json::json;
-
 use orbit_types::workflow::activity_job::{
     TRUSTED_HOST_ADMISSION_KEY, TrustedHostAdmission, run_input_declares_trusted_host,
 };
+use serde_json::json;
 
 #[test]
 fn a_malformed_admission_still_counts_as_declaring_the_reserved_key() {

@@ -1,10 +1,11 @@
 //! State-trigger inputs and durable per-member scheduling [ORB-11331].
 
-use super::SourceRevision;
-use crate::task::{TaskStatus, TaskType};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+use super::SourceRevision;
+use crate::task::{TaskStatus, TaskType};
 
 /// Members admitted per attempt when a definition names no `batch_size`.
 pub const DEFAULT_BATCH_SIZE: usize = 5;

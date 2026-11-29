@@ -5,16 +5,15 @@
 //! reader must see the committed bind after the section releases, and a long
 //! hold must name the step that cost it.
 
+use orbit_common::fs::io::FileLockOptions;
+use orbit_common::test_env;
+use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
+use orbit_types::workflow::ClaimFailureClass;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-use orbit_common::fs::io::FileLockOptions;
-use orbit_common::test_env;
-use orbit_types::task::{TaskPriority, TaskStatus, TaskType};
-use orbit_types::workflow::ClaimFailureClass;
 use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};

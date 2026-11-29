@@ -1,8 +1,7 @@
-use std::collections::{BTreeSet, HashMap};
-use std::fmt;
-
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
 
 // ExecutorResourceSpec is the persisted wire shape; ExecutorDef is the runtime shape.
 use crate::resource::ExecutorResourceSpec;

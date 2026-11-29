@@ -13,14 +13,13 @@
 //! cycles are leases each waiting on another's held paths; the owner breaks
 //! one by refusing the expansion ranked last in the cycle.
 
-use std::cmp::Ordering;
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{TransactionBehavior, params};
 use serde_json::json;
+use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use super::holder_list::HolderList;
 use super::leases::{LEASE_COLUMNS, lease_row, load_lease};

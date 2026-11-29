@@ -2,13 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::task::{TaskHistoryEntry, TaskStatus};
-use crate::workflow::ResidentGrantRequest;
-use crate::workflow::activity_job::ScriptGrantRequest;
-
 use super::binding::DecisionBinding;
 use super::gates::{DecisionGate, MODEL_ANSWER_CONFIRM, MODEL_ANSWER_VETO};
 use super::options::{DecisionAction, DecisionAnswer, DecisionRiskTier};
+use crate::task::{TaskHistoryEntry, TaskStatus};
+use crate::workflow::ResidentGrantRequest;
+use crate::workflow::activity_job::ScriptGrantRequest;
 
 /// History event that raises a [`DecisionRequest`].
 pub const DECISION_REQUESTED_EVENT: &str = "decision_requested";

@@ -1,10 +1,11 @@
+use orbit_types::workflow::JobRunState;
+use rusqlite::types::Value;
+
 // Admitted unit test: SQL generation through SQLite's planner. Uses the same
 // builder as the store's list method; no copied query oracle.
 use crate::contract::{JobRunOrder, JobRunQuery};
 use crate::repository::job_run::list_sql::job_run_list_sql;
 use crate::{Store, parse_timestamp};
-use orbit_types::workflow::JobRunState;
-use rusqlite::types::Value;
 
 /// The recency page is what the dashboard's aggregate run list asks of every
 /// workspace. Without an index over the recency expression SQLite read and

@@ -9,22 +9,24 @@ mod lookup;
 mod refusal;
 mod retention;
 
+use orbit_common::OrbitError;
+use orbit_common::fs::selector::canonical_selector_in_workspace;
+use orbit_common::security::release::sha256_hex;
+use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
 use super::TaskCommitBoundary;
 use crate::contract::*;
+
 pub(super) use admit::{
     ClaimReceiptRowsInput, admission_placeholder_rows, build_claim_receipt_rows,
 };
 pub(super) use lookup::decode_claim;
 #[cfg(test)]
 pub(super) use lookup::{claim_decodes, reset_claim_decodes};
-use orbit_common::OrbitError;
-use orbit_common::fs::selector::canonical_selector_in_workspace;
-use orbit_common::security::release::sha256_hex;
-use orbit_types::task::{Task, TaskComment, TaskHistoryEntry};
 pub use refusal::admission_refusal;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 pub(super) const RECEIPT_KIND: &str = "distributed-admission-receipt-v1";
 

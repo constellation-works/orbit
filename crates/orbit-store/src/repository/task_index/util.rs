@@ -1,7 +1,6 @@
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::{TaskRelationType, TaskStatus};
+use std::path::Path;
 
 /// The statuses `TaskStatus::is_terminal` defines as terminal, in the order
 /// the index's SQL binds them as parameters.

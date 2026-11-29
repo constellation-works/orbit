@@ -24,9 +24,8 @@ mod state;
 mod task_runs;
 mod write;
 
-use std::marker::PhantomData;
-
 use rusqlite::Connection;
+use std::marker::PhantomData;
 
 use crate::store::{Snapshot, Tx};
 

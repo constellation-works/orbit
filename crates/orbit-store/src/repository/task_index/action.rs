@@ -1,8 +1,10 @@
 //! Permanent action-key mapping at the task allocation authority.
-use super::TaskRegistryStore;
+
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{OptionalExtension, params};
+
+use super::TaskRegistryStore;
 impl TaskRegistryStore {
     pub(crate) fn task_action_id(
         &self,

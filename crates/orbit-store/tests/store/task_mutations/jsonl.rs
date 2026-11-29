@@ -1,7 +1,6 @@
-use std::fs;
-
 use chrono::Utc;
 use orbit_types::task::{TASK_ARTIFACT_SCHEMA_VERSION, TaskCommentRowV2};
+use std::fs;
 use tempfile::tempdir;
 
 use super::*;

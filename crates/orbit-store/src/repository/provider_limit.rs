@@ -10,14 +10,13 @@
 //! row of its key: an older observation, an older reading or a shorter outage
 //! never replaces a newer one, because concurrent drains write the same rows.
 
-use std::marker::PhantomData;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::{ProviderLimitObservation, ProviderLimitSource};
 use orbit_types::workflow::ProviderCrewOutage;
 use rusqlite::{Connection, params};
+use std::marker::PhantomData;
 
 use crate::driver::sqlite::codec::stamp;
 use crate::store::{Snapshot, Tx};

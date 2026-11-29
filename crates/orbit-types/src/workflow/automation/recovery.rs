@@ -67,9 +67,10 @@ pub mod refusal {
     pub const CONSUMER_STALLED: &str = "consumer_stalled";
 }
 
-use super::{BatchState, DeliveryTrigger, SourceRevision};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use super::{BatchState, DeliveryTrigger, SourceRevision};
 
 /// Actor recorded on a recovery the evaluator applied without an operator.
 pub const SYSTEM_ACTOR: &str = "system:automation";

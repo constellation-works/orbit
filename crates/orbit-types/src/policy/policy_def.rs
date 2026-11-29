@@ -1,7 +1,6 @@
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
-
-use serde::{Deserialize, Serialize};
 
 use crate::policy::fs_rules::CompiledFsRules;
 use crate::policy::glob::validate_glob_rule;

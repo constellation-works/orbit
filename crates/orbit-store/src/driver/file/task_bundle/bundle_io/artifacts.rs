@@ -1,8 +1,6 @@
 //! Artifact manifests and blobs: manifest reads with optional payload
 //! verification, blob copies and manifest-to-file validation.
 
-use crate::fs::path_safety::read_contained_artifact_blob;
-use crate::fs::yaml::parse_yaml_with;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_bytes, create_private_dir_all};
 use orbit_common::security::release::sha256_hex;
@@ -12,6 +10,9 @@ use orbit_types::task::{
 };
 use std::fs::{self};
 use std::path::Path;
+
+use crate::fs::path_safety::read_contained_artifact_blob;
+use crate::fs::yaml::parse_yaml_with;
 
 /// Whether a bundle read must hash every `artifacts/files/**` payload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

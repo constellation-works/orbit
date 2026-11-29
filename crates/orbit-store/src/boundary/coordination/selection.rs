@@ -9,13 +9,12 @@
 //! admits or defers a candidate lives in [`Screen`], which judges the
 //! selection and the section's re-read alike.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_types::task::{Task, TaskStatus, satisfy_completed_archived_dependencies};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::TaskCommitBoundary;
 use super::admission::canonical_footprint;

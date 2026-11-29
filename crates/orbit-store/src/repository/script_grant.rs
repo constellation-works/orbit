@@ -13,9 +13,8 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::workflow::activity_job::{
     ScriptGrant, ScriptGrantLimits, ScriptHostRole, ScriptNetwork,
 };
-use std::marker::PhantomData;
-
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use std::marker::PhantomData;
 
 use crate::store::{Snapshot, Tx};
 

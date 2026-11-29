@@ -1,9 +1,8 @@
 //! Skill record shapes: a loaded skill and its catalog doctor rows.
 
-use std::path::PathBuf;
-
 use serde::Serialize;
 use serde_json::Value;
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SkillSections {

@@ -12,9 +12,6 @@
 //!
 //! [`FileStore::write`]: crate::file_store::FileStore::write
 
-use std::fs;
-use std::marker::PhantomData;
-
 use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_policy_resource;
 use orbit_types::policy::PolicyDef;
@@ -22,6 +19,8 @@ use orbit_types::resource::{
     POLICY_RESOURCE_SCHEMA_VERSION, PolicyResource, PolicyResourceSpec, ResourceKind,
     ResourceMetadata,
 };
+use std::fs;
+use std::marker::PhantomData;
 
 use crate::driver::file::policy_def_store::{PolicyDefDir, PolicyDefDirs};
 use crate::file_store::{FileSnapshot, FileTx};

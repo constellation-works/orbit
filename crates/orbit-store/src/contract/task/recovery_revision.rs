@@ -6,9 +6,8 @@ use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, Task, TaskComment,
     TaskHistoryEntry, TaskStatus,
 };
-use serde_json::json;
-
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// The task as it stood when the failure was recorded.
 ///

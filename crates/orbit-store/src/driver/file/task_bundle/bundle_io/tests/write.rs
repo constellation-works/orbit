@@ -1,10 +1,9 @@
-use std::fs;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{
     TASK_ARTIFACT_FILES_DIR_NAME, TASK_ARTIFACTS_DIR_NAME, TASK_ENVELOPE_FILE_NAME,
     TASK_EVENTS_FILE_NAME,
 };
+use std::fs;
 use tempfile::TempDir;
 
 use super::super::write::write_bundle_atomically;

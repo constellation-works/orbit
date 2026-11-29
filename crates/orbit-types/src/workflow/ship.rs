@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::workspace::Workspace;
-
 use super::WorkflowError;
+use crate::workspace::Workspace;
 
 /// Pipeline mode for shipping work: open a PR or apply locally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

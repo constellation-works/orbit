@@ -5,13 +5,12 @@
 //! either mode, by the section that entered the boundary, and a section that
 //! holds it too long must say so on release.
 
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{FileLockOptions, hold_step, with_exclusive_file_lock_options};
 use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-use orbit_common::OrbitError;
-use orbit_common::fs::io::{FileLockOptions, hold_step, with_exclusive_file_lock_options};
 use tempfile::TempDir;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};

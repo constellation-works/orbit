@@ -2,12 +2,13 @@
 //! like a task reservation, an advisory one blocks nothing, and rows written
 //! before leases read back as exclusive task reservations.
 
-use super::*;
 use orbit_store::contract::{
     LeaseInsertParams, LeaseListResult, LeaseMode, LeasePrincipalClass, LeasePriority, LeaseRecord,
     LeaseReleaseParams, LeaseRenewParams, TaskLockConflict, TaskLockHolder,
     TaskReservationCheckParams, TaskReservationKind, TaskReservationReleaseReason,
 };
+
+use super::*;
 
 fn lease_params(owner: &Coordinated, selector: &str, mode: LeaseMode) -> LeaseInsertParams {
     LeaseInsertParams {

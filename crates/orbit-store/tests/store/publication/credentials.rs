@@ -2,12 +2,6 @@
 //! service. Real Git performs every cache operation and push to a local bare
 //! repository; the stub gates transport on real `git credential fill`.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
-
 use chrono::Utc;
 use orbit_common::{process, test_env};
 use orbit_store::maintenance::task_registry::{
@@ -17,6 +11,11 @@ use orbit_store::migrate::task::{
     AttachmentPolicy, AttachmentPolicyKind, PublicationCallerRole, PublicationPublishRequest,
     PublicationPublishStatus, ScannerFailureBehavior, publish_task_snapshot,
 };
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
 
 const TEST: &str = "credentials::publication_askpass_authenticates_without_admitting_global_config";
 const SECRET: &str = "fixture-password-never-log";

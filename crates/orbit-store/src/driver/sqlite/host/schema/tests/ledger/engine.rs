@@ -1,10 +1,11 @@
-use super::super::super::super::ledger::run_store_migrations;
-use super::super::super::*;
-use crate::contract::MigrationCompatibility;
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::ledger::Migration;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
+
+use super::super::super::super::ledger::run_store_migrations;
+use super::super::super::*;
+use crate::contract::MigrationCompatibility;
 
 fn ledger_rows(conn: &Connection) -> Vec<(String, String)> {
     let mut stmt = conn

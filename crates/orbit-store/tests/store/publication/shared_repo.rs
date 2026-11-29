@@ -6,14 +6,8 @@
 //! a whole was not empty. A lineage must initialize when its bound branch
 //! is absent, and must still refuse a bound branch it did not create.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use chrono::{TimeZone, Utc};
 use orbit_common::OrbitError;
-use tempfile::TempDir;
-
-use super::support;
 use orbit_store::maintenance::task_registry::{
     BindWorkspaceParams, TaskRegistryStore, task_registry_path,
 };
@@ -22,6 +16,11 @@ use orbit_store::migrate::task::{
     PublicationPublishRequest, PublicationPublishStatus, ScannerFailureBehavior,
     publish_task_snapshot,
 };
+use std::fs;
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+use super::support;
 
 const AUTHORITY: &str = "hm_pub_owner";
 const BRANCH_A: &str = "ws/alpha";

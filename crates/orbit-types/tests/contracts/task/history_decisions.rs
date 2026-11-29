@@ -3,8 +3,6 @@
 //! an entry written before typed decisions still yields it from its note
 //! alone. A decision of another kind is never read through the note.
 
-use std::collections::BTreeSet;
-
 use chrono::Utc;
 use orbit_types::task::{
     CONTEXT_FILES_WIDENED_EVENT, ContextFilesWidening, ContextWideningStep, HostOs, TaskDecision,
@@ -16,6 +14,7 @@ use orbit_types::workflow::{
     TASK_BLOCKED_BY_AGENT_EVENT, TASK_BLOCKED_BY_AGENT_MARKER,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// One record's history shapes, read through its `from_entry`.
 struct Shapes<T> {

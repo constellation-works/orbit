@@ -14,6 +14,5 @@ pub(crate) use bundle_io::{
     reap_unpublished_stub, recover_pending_bundle_at, recover_pending_write, replace_bundle_at,
     truncate_jsonl_file, write_bundle_at, write_bundle_with_artifacts_at,
 };
-
 pub(crate) use lock::bundle_lock_target;
 pub(crate) use types::{TaskBundleV2, TaskDocumentV2, TaskSearchDocs};

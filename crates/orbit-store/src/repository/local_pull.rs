@@ -8,11 +8,10 @@
 //! SQL and record decoding only. Where SQL narrows a read on JSON fields, the
 //! decoded record stays the authority and is re-checked here.
 
-use std::marker::PhantomData;
-
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::{Connection, OptionalExtension, params};
+use std::marker::PhantomData;
 
 use crate::contract::{LocalPullAdmission, PullDestination};
 use crate::store::{Snapshot, Tx};

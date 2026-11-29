@@ -1,8 +1,7 @@
 //! Plugin root and CLI flag derivation.
 
-use std::path::{Path, PathBuf};
-
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 
 use super::{PLUGIN_DIR_NAME, PluginManifestError};
 

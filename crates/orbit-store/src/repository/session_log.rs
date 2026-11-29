@@ -11,11 +11,10 @@
 //!
 //! [`FileStore::write`]: crate::file_store::FileStore::write
 
-use std::marker::PhantomData;
-use std::path::Path;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
+use std::marker::PhantomData;
+use std::path::Path;
 
 use crate::contract::{SessionLogAppendParams, SessionLogEntry, SessionLogFilter, SessionLogKind};
 use crate::driver::file::session_log_store::SessionLogDir;

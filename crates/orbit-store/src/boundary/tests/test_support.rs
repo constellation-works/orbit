@@ -1,12 +1,11 @@
 // Bundle fixtures for the bundle_io tests, which need a bound `TaskBundleStoreV2`.
 
-use std::fs;
-
 use chrono::{TimeZone, Utc};
 use orbit_types::task::{
     TASK_ARTIFACT_SCHEMA_VERSION, TaskCommentRowV2, TaskEnvelopeV2, TaskEventRowV2, TaskPriority,
     TaskStatus, TaskType,
 };
+use std::fs;
 use tempfile::TempDir;
 
 use super::super::v2_bundle::*;

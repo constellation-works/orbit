@@ -5,12 +5,11 @@
 //! boundary are bounded by distinct statuses, models, and tags rather than by
 //! record count — and no body is ever read.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use rusqlite::Connection;
+use std::collections::BTreeMap;
 
 use super::queries::encode_timestamp;
 use crate::contract::FrictionReportedCount;

@@ -1,16 +1,15 @@
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::StorageLayer;
+use orbit_common::storage::sqlite::ledger::{
+    current_schema_version, evaluate_newer_database, run_database_migrations,
+};
 use orbit_common::storage::sqlite::{sqlite_error, sqlite_store_error};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
+use std::path::Path;
 
 use super::baseline::is_adoptable;
 use super::{MIGRATIONS, PRE_LEDGER_COMPATIBLE, REGISTRY_DATABASE, SUPPORTED_REGISTRY_VERSION};
 use crate::contract::ForwardCompatibleOpen;
-use orbit_common::storage::sqlite::ledger::{
-    current_schema_version, evaluate_newer_database, run_database_migrations,
-};
 
 /// The `allocator_state.authority` row that marks an allocator seeded over
 /// existing partitions: the highest id already issued is unknown, so

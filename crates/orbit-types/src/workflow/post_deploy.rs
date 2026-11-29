@@ -7,11 +7,12 @@
 //! delivery then settles in `review`, and an operator records each owed
 //! criterion met or failed once the deployed build is measured.
 
-use crate::identity::is_automation_actor;
-use crate::task::TaskHistoryEntry;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::identity::is_automation_actor;
+use crate::task::TaskHistoryEntry;
 
 /// The implementer output field that carries the owed criteria.
 pub const OWED_CRITERIA_FIELD: &str = "owed_criteria";

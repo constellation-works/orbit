@@ -20,13 +20,13 @@
 //! the task keeps its provider failure hold, so the expired-login attempt is
 //! not counted as a failed run.
 
-use super::super::JobRunState;
-use super::DeliveryRefusal;
-use super::failure_classification_text;
 use serde::{Deserialize, Serialize};
 
+use super::super::JobRunState;
+use super::DeliveryRefusal;
 use super::agent_blocker::{TASK_BLOCKED_BY_AGENT_ERROR_CODE, is_task_blocked_by_agent};
 use super::baseline::{BASELINE_RED_ERROR_CODE, is_baseline_red_failure};
+use super::failure_classification_text;
 use super::provider_hold::{ProviderFailureClass, ProviderLimitFailure, failed_provider};
 use super::state::{
     CLAIMED_PRIMARY_CHECKOUT_MOVED_ERROR_CODE, FOOTPRINT_UNAVAILABLE_ERROR_CODE,

@@ -34,21 +34,7 @@ pub(crate) mod sequencing;
 mod sidecars;
 mod updates;
 
-use crate::boundary::coordination::TaskCommitBoundary;
-use crate::boundary::v2_bundle::{TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2};
-use crate::contract::{
-    RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams,
-    TaskHistoryUpdateParams,
-};
-use crate::driver::file::sort::sort_by_created_desc_id_asc;
-use crate::repository::task_index::{TaskIndexFilter, TaskRegistryStore};
-use acceptance::{parse_acceptance, render_acceptance};
-pub(crate) use artifact_paths::normalize_v2_artifact_path;
-pub(crate) use artifact_paths::resolve_v2_artifact_file_path;
-pub(crate) use artifacts::review_report_history;
 use chrono::Utc;
-use creation_grant::{append_creation_grant, creation_state, reject_forged_grant};
-use envelope_cache::{EnvelopeCache, EnvelopeStamp, persisted_file_stamp};
 use orbit_common::fs::io::atomic_write_bytes;
 use orbit_common::security::release::sha256_hex;
 use orbit_common::{NotFoundKind, OrbitError};
@@ -59,14 +45,30 @@ use orbit_types::task::{
     TaskCommentRowV2, TaskEnvelopeV2, TaskEventRowV2, TaskHistoryEntry, TaskPriority, TaskRelation,
     TaskRelationType, TaskStatus, normalize_task_tags, validate_os_tags,
 };
-use relations::{relations_from_create_params, replace_relations};
-use row_cache::RowCache;
-use sequencing::{next_event_id, next_sequence};
-pub(crate) use sidecars::{task_comment_from_row, task_history_from_events};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use crate::boundary::coordination::TaskCommitBoundary;
+use crate::boundary::v2_bundle::{TaskBundleStoreV2, TaskBundleV2, TaskDocumentV2};
+use crate::contract::{
+    RegisteredTaskResolution, TaskArtifactUpdateParams, TaskCreateParams, TaskDocumentUpdateParams,
+    TaskHistoryUpdateParams,
+};
+use crate::driver::file::sort::sort_by_created_desc_id_asc;
+use crate::repository::task_index::{TaskIndexFilter, TaskRegistryStore};
+use acceptance::{parse_acceptance, render_acceptance};
+use creation_grant::{append_creation_grant, creation_state, reject_forged_grant};
+use envelope_cache::{EnvelopeCache, EnvelopeStamp, persisted_file_stamp};
+use relations::{relations_from_create_params, replace_relations};
+use row_cache::RowCache;
+use sequencing::{next_event_id, next_sequence};
+
+pub(crate) use artifact_paths::normalize_v2_artifact_path;
+pub(crate) use artifact_paths::resolve_v2_artifact_file_path;
+pub(crate) use artifacts::review_report_history;
+pub(crate) use sidecars::{task_comment_from_row, task_history_from_events};
 pub(crate) use updates::tags_changed_event;
 
 pub struct TaskV2Store {

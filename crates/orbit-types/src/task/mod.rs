@@ -31,14 +31,19 @@ mod source_location;
 mod tags_changed;
 mod ui_requirement;
 mod work_class;
-pub use error::TaskError;
-pub use hold::{HOLD_RELEASED_EVENT, HOLD_SET_EVENT, TaskHold, TaskHoldInput, TaskHoldText};
-pub use resolves::{
-    RESOLVES_SIDE_EFFECT_PENDING_EVENT, RESOLVES_TARGET_NOTE_PREFIX, ResolvesSideEffectRecord,
-    ResolvesSideEffectState, named_friction_targets, pending_resolves_entries,
-    resolves_relation_targets,
-};
 
+pub use artifacts::{
+    ArtifactManifestFileV2, ArtifactManifestV2, ArtifactWriter, CYCLIC_RELATION_TYPES,
+    ORB_TASK_ID_MAX, TASK_ACCEPTANCE_FILE_NAME, TASK_ARTIFACT_FILES_DIR_NAME,
+    TASK_ARTIFACT_MANIFEST_FILE_NAME, TASK_ARTIFACT_SCHEMA_VERSION, TASK_ARTIFACTS_DIR_NAME,
+    TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME, TASK_ENVELOPE_FILE_NAME,
+    TASK_EVENTS_FILE_NAME, TASK_EXECUTION_SUMMARY_FILE_NAME, TASK_PLAN_FILE_NAME,
+    TaskArtifactMetadata, TaskCommentRowV2, TaskEnvelopeV2, TaskEventRowV2, TaskRelation,
+    TaskRelationEdge, TaskRelationType, canonical_artifact_path, format_task_id,
+    is_valid_orb_task_id, is_valid_task_id_prefix, parse_task_number, serialize_task_artifacts,
+    task_id_prefix, validate_orb_task_id, validate_relative_artifact_path,
+    validate_task_relations_for_source,
+};
 pub use context::{
     CONTEXT_CREATION_AUTHORIZED_EVENT, CONTEXT_CREATION_GRANT_VERSION, CONTEXT_FILES_PRUNED_EVENT,
     CONTEXT_FILES_WIDENED_EVENT, ContextCreationGrant, ContextCreationState, ContextFilesWidening,
@@ -76,6 +81,7 @@ pub use decision::{
     normalize_agent_decision_topic, recorded_review_settlements,
 };
 pub use epic::{EPIC_TAG, EpicHierarchyNode, has_epic_tag, inherited_only_epic_roots};
+pub use error::TaskError;
 pub use fields_updated::{
     ACCEPTANCE_CRITERIA_DOCUMENT, DESCRIPTION_DOCUMENT, EXECUTION_SUMMARY_DOCUMENT, PLAN_DOCUMENT,
     TASK_FIELDS_UPDATED_EVENT, task_fields_updated_documents, task_fields_updated_note,
@@ -84,9 +90,8 @@ pub use granted_tools::{
     GRANTED_TOOLS_CHANGED_EVENT, GRANTED_TOOLS_FIELD, TOOL_NAMES_MIGRATED_EVENT,
     granted_tools_change_note, tool_names_migrated_note,
 };
-
 pub use history_note::history_note_summary;
-
+pub use hold::{HOLD_RELEASED_EVENT, HOLD_SET_EVENT, TaskHold, TaskHoldInput, TaskHoldText};
 pub use host_labels::{
     MAX_HOST_LABEL_BYTES, REQUIRES_LABELS_FIELD, TAG_REQUIRES_LABELS_KEY, TagLabelRequirements,
     effective_host_labels, host_labels_unavailable, host_labels_wait, missing_host_labels,
@@ -98,23 +103,6 @@ pub use light_delivery::{
     LightDeliveryDecision, LightDeliveryJudgement, LightDeliveryReplayKey, MAX_REVIEW_SKIP_TAGS,
     REVIEW_SKIP_TAGS_KEY, RecordedLightDeliveryDecision, RecordedLightDeliveryOutcome,
     RecordedLightDeliveryReason, ReviewSkipProfile, SKIP_REVIEW_TAG, SKIP_VALIDATION_TAG,
-};
-pub use schedule::{
-    NOT_BEFORE_FIELD, SCHEDULE_OVERRIDDEN_EVENT, SCHEDULED_HOLD_PREFIX, format_not_before,
-    parse_not_before, schedule_overridden, schedule_override_note, scheduled_wait, task_started_at,
-};
-
-pub use artifacts::{
-    ArtifactManifestFileV2, ArtifactManifestV2, ArtifactWriter, CYCLIC_RELATION_TYPES,
-    ORB_TASK_ID_MAX, TASK_ACCEPTANCE_FILE_NAME, TASK_ARTIFACT_FILES_DIR_NAME,
-    TASK_ARTIFACT_MANIFEST_FILE_NAME, TASK_ARTIFACT_SCHEMA_VERSION, TASK_ARTIFACTS_DIR_NAME,
-    TASK_COMMENTS_FILE_NAME, TASK_DESCRIPTION_FILE_NAME, TASK_ENVELOPE_FILE_NAME,
-    TASK_EVENTS_FILE_NAME, TASK_EXECUTION_SUMMARY_FILE_NAME, TASK_PLAN_FILE_NAME,
-    TaskArtifactMetadata, TaskCommentRowV2, TaskEnvelopeV2, TaskEventRowV2, TaskRelation,
-    TaskRelationEdge, TaskRelationType, canonical_artifact_path, format_task_id,
-    is_valid_orb_task_id, is_valid_task_id_prefix, parse_task_number, serialize_task_artifacts,
-    task_id_prefix, validate_orb_task_id, validate_relative_artifact_path,
-    validate_task_relations_for_source,
 };
 pub use model::{
     ADMISSION_AFFINITY, AdmissionAffinityReach, ArtifactPresentation, CANDIDATE_DISCARDED_EVENT,
@@ -166,6 +154,15 @@ pub use regression::{
     RegressionRiskMarks,
 };
 pub use reservation_owner::{PipelineChildAdmissionMeta, ReservationOwnerMetadata};
+pub use resolves::{
+    RESOLVES_SIDE_EFFECT_PENDING_EVENT, RESOLVES_TARGET_NOTE_PREFIX, ResolvesSideEffectRecord,
+    ResolvesSideEffectState, named_friction_targets, pending_resolves_entries,
+    resolves_relation_targets,
+};
+pub use schedule::{
+    NOT_BEFORE_FIELD, SCHEDULE_OVERRIDDEN_EVENT, SCHEDULED_HOLD_PREFIX, format_not_before,
+    parse_not_before, schedule_overridden, schedule_override_note, scheduled_wait, task_started_at,
+};
 pub use severity::{DefectSeverity, SeveritySource};
 pub use show_fields::{
     TASK_SHOW_DELIVERY_FIELD, TASK_SHOW_PROJECTION_FIELDS, TASK_SHOW_PROJECTION_FIELDS_CSV,

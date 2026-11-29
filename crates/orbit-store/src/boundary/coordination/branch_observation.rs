@@ -10,14 +10,13 @@ use orbit_common::OrbitError;
 use orbit_common::security::release::sha256_hex;
 use orbit_types::task::TaskArtifact;
 
+use super::TaskCommitBoundary;
 use crate::boundary::v2::normalize_v2_artifact_path;
 use crate::contract::{
     BranchObservationOutcome, ClaimCommitEffects, ClaimEvidence, DEFERRED_BRANCH_OBSERVATION_KIND,
     DeferredBranchObservation, TaskCoordinationCommitOutcome, TaskCoordinationCommitParams,
     TaskCoordinationRow,
 };
-
-use super::TaskCommitBoundary;
 
 // Owner writes that skip `update_task` (ORB-15295). The claim commit path keeps
 // the manifest entry and blob, the envelope rewrite and `updated_at`, and the

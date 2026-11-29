@@ -10,12 +10,11 @@
 mod markdown;
 mod metadata;
 
+use orbit_common::security::release::sha256_hex;
+use orbit_common::{NotFoundKind, OrbitError};
 use std::fs;
 use std::marker::PhantomData;
 use std::path::Path;
-
-use orbit_common::security::release::sha256_hex;
-use orbit_common::{NotFoundKind, OrbitError};
 
 use self::markdown::parse_skill_markdown;
 use self::metadata::{ParsedMetaJson, parse_meta_json};

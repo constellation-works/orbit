@@ -11,9 +11,8 @@
 //! `pilot_warnings` and `pilot_notes` enrichments read the latest pilot audit sidecar; the
 //! remaining fields are projected from the record itself.
 
-use std::collections::BTreeMap;
-
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 use crate::task::{
     ArtifactManifestFileV2, GITHUB_PR_EXTERNAL_REF_SYSTEM, LazyTaskReferenceIndex, Task,

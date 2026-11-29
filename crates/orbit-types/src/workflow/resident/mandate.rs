@@ -1,9 +1,8 @@
 //! The mandate artifact and the rights a resident's authority may hold.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use super::{RESIDENT_MANDATE_SCHEMA, RESIDENT_MAX_EXIT_CRITERIA, RESIDENT_MIN_FLOOR_MINUTES};
 use crate::workflow::ResidentMandateError;

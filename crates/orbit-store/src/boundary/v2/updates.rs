@@ -1,12 +1,13 @@
-use super::*;
-use crate::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams};
-use crate::driver::file::task_bundle::PendingWriteGuard;
 use orbit_types::task::{
     ACCEPTANCE_CRITERIA_DOCUMENT, CrewSource, DESCRIPTION_DOCUMENT, EXECUTION_SUMMARY_DOCUMENT,
     HOLD_RELEASED_EVENT, HOLD_SET_EVENT, NO_DRAIN_TAG, PLAN_DOCUMENT, TAGS_CHANGED_EVENT,
     TASK_FIELDS_UPDATED_EVENT, TagsChanged, TaskDecision, named_friction_targets,
     pending_resolves_entries, task_fields_updated_note,
 };
+
+use super::*;
+use crate::contract::{AtomicTaskMutationOutcome, AtomicTaskMutationParams};
+use crate::driver::file::task_bundle::PendingWriteGuard;
 
 impl TaskV2Store {
     pub fn apply_atomic_task_mutation(

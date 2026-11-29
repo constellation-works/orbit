@@ -21,10 +21,6 @@
 //! does so on `begin`, and the repository's bundle write lock does so for
 //! every writer it admits, including coordinated commits and their replay.
 
-use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{StagedTextFile, atomic_write_text, with_exclusive_file_lock};
 use orbit_common::security::release::sha256_hex;
@@ -34,6 +30,9 @@ use orbit_types::task::{
     TASK_PLAN_FILE_NAME, TaskEnvelopeV2,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
 
 use super::{
     TaskBundleV2, read_bundle_at, read_required_bytes, read_required_text, scan_jsonl_records,

@@ -1,13 +1,12 @@
 //! Synchronized reproduction of report I/O extending a nested read boundary.
 //! The operation holds for 80 ms; only the subscriber is stalled for seconds.
 
+use orbit_common::fs::io::{FileLockOptions, hold_step, try_acquire_exclusive_file_lock};
+use orbit_common::test_env;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
-
-use orbit_common::fs::io::{FileLockOptions, hold_step, try_acquire_exclusive_file_lock};
-use orbit_common::test_env;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 

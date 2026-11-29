@@ -1,9 +1,11 @@
 //! Unchanged-head CI retries, reserved before external mutation.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
 use super::auto_fix::pr_auto_fix_no_edit_reruns;
 use crate::plugin::is_sha1_commit_id;
 use crate::task::{TaskDecision, TaskHistoryEntry};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// Durable reservation, including unknown provider outcomes.
 pub const CI_RERUN_RESERVED_EVENT: &str = "ci_check_rerun_reserved";

@@ -1,6 +1,5 @@
-use std::fmt::{Display, Formatter};
-
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt::{Display, Formatter};
 
 use crate::identity::MACHINE_ID_PREFIX;
 use crate::identity::agent_family::{self, AgentFamily};

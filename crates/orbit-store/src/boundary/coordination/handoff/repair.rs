@@ -1,10 +1,9 @@
 //! Restore a missing reference without acquiring new lifecycle authority.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{ExternalRef, GITHUB_PR_EXTERNAL_REF_SYSTEM, TaskStatus};
 use orbit_types::workflow::handoff::HandoffDelivery;
+use std::collections::BTreeSet;
 
 use super::super::lifecycle::invalid;
 use super::TaskCommitBoundary;

@@ -8,10 +8,9 @@
 //! never a certificate. What counts as a passing result is the workspace
 //! adapter's policy, so `form` is opaque here.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use crate::task::validate_relative_artifact_path;
 use crate::workflow::WorkflowError;

@@ -5,9 +5,8 @@
 //! completion, which stays an explicit per-invocation authorization
 //! ([`super::CompletionPolicy`]).
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 use crate::task::{TaskComplexity, TaskDecision, TaskHistoryEntry, TaskStatus, TaskType};
 

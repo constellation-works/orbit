@@ -1,9 +1,8 @@
 //! The `plugin.yaml` v2 data model.
 
-use std::fmt::{Display, Formatter};
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::fmt::{Display, Formatter};
 
 use super::super::build::PluginBuildSpec;
 use super::PluginWebSection;

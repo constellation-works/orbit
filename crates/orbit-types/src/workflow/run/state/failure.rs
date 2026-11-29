@@ -1,8 +1,9 @@
 //! Failure markers and claim failure classification.
 
+use serde::{Deserialize, Serialize};
+
 use super::super::MUSE_MODEL_ACCESS_REFUSED_ERROR_CODE;
 use super::super::failure_classification_text;
-use serde::{Deserialize, Serialize};
 
 /// Token a provider failure diagnostic carries when the provider itself could
 /// not be used on this host — its CLI refused authentication, say — as

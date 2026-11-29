@@ -1,3 +1,8 @@
+use chrono::{DateTime, Duration};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::Path;
+
 // Admitted unit test: combinatorial pure grouping logic. The frozen merger
 // is an oracle for fold precedence, ambiguous ownership, and moving windows.
 use super::super::grouping::{
@@ -6,10 +11,6 @@ use super::super::grouping::{
 };
 use super::super::types::{CASCADE_WINDOW_SECS, FailureIncident, PropagationLink};
 use crate::telemetry::{AuditEvent, AuditEventStatus};
-use chrono::{DateTime, Duration};
-use serde::Deserialize;
-use std::collections::BTreeMap;
-use std::path::Path;
 
 #[derive(Deserialize)]
 struct Fixture {

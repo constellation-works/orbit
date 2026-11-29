@@ -19,14 +19,13 @@
 //!
 //! [`Store`]: crate::Store
 
+use orbit_common::storage::sqlite::{apply_default_pragmas, pragma, sqlite_error};
+use orbit_common::{OrbitError, StorageLayer};
+use rusqlite::Connection;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
-
-use orbit_common::storage::sqlite::{apply_default_pragmas, pragma, sqlite_error};
-use orbit_common::{OrbitError, StorageLayer};
-use rusqlite::Connection;
 
 use super::connection::register_sql_functions;
 

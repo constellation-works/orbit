@@ -1,10 +1,9 @@
 //! Generated-index observation and publication through composed task backends.
 
-use std::sync::Mutex;
-
 use orbit_store::compose::{WorkspaceTaskBackends, workspace_observational_backends};
 use orbit_store::contract::{TaskDocumentUpdateParams, TaskListFilter, TaskListHydration};
 use serde_json::Value;
+use std::sync::Mutex;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tracing_subscriber::{Layer, Registry};
 

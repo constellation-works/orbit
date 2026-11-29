@@ -3,12 +3,11 @@
 use orbit_common::OrbitError;
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
-
-use crate::contract::{DEFAULT_SCAN_LIMIT, FailureIncidentQuery};
-use crate::store::Snapshot;
 use rusqlite::Connection;
 
+use crate::contract::{DEFAULT_SCAN_LIMIT, FailureIncidentQuery};
 use crate::repository::audit::event::{AUDIT_EVENT_COLUMNS, audit_event_from_row};
+use crate::store::Snapshot;
 
 /// Read the audit rows from which the application derives incident reports.
 pub struct IncidentRepository<'a> {

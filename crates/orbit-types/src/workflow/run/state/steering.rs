@@ -1,10 +1,9 @@
 //! Mid-run steering's snapshot watermark: which task comments the prompts of
 //! one run already carried.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Task history event recording that a prompt carried a steering block. Its
 /// note names the run, the step, the comments it carried in full

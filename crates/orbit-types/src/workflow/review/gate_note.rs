@@ -12,10 +12,9 @@
 //! Failed reviewer-fix validation additionally records a versioned JSON note;
 //! its display comment is read only for historical comment-only records.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 use crate::task::{self, TaskComment, TaskHistoryEntry};
 

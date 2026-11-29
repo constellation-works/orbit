@@ -70,13 +70,6 @@ pub(crate) mod lock_timeout_hook {
     }
 }
 
-use super::apply::ApplyScope;
-use super::{
-    COORDINATION_LOCK_FILE, COORDINATION_LOCK_LABEL, REQUIRED_MARKER_FILE, TaskCommitBoundary,
-};
-use crate::Store;
-use crate::boundary::v2_bundle::TaskBundleStoreV2;
-use crate::repository::task_index::TaskRegistryStore;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{
     FileLockOptions, atomic_write_text, create_private_dir_all, hold_step,
@@ -85,6 +78,14 @@ use orbit_common::fs::io::{
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use super::apply::ApplyScope;
+use super::{
+    COORDINATION_LOCK_FILE, COORDINATION_LOCK_LABEL, REQUIRED_MARKER_FILE, TaskCommitBoundary,
+};
+use crate::Store;
+use crate::boundary::v2_bundle::TaskBundleStoreV2;
+use crate::repository::task_index::TaskRegistryStore;
 
 /// A boundary section held this long logs its label and duration on release:
 /// long enough to stay quiet for a healthy section, short enough to name one

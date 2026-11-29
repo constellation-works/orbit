@@ -1,8 +1,10 @@
 //! Capability gaps and their measured costs, separate from repair friction.
-use crate::workflow::ResidentCostEvent;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+use crate::workflow::ResidentCostEvent;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

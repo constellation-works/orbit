@@ -1,11 +1,12 @@
 //! [ORB-10709] The persisted workspace claim carries a bearer token, so its
 //! file must stay private to the owning user.
 
-use super::*;
 use orbit_store::Store;
 use orbit_store::contract::WorkspaceClaimAcquireParams;
 use orbit_store::contract::WorkspaceClaimCheckParams;
 use orbit_store::contract::WorkspaceClaimReleaseParams;
+
+use super::*;
 
 fn acquire_params(actor: &str) -> WorkspaceClaimAcquireParams {
     WorkspaceClaimAcquireParams {

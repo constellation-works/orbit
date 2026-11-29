@@ -51,13 +51,12 @@
 //! which therefore never shares its inode, and a row rewrite changes the
 //! fingerprint.
 
+use orbit_types::task::TaskEnvelopeV2;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, Metadata};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-use orbit_types::task::TaskEnvelopeV2;
 
 use crate::contract::{EnvelopeStampRecord, TaskBundleBinding};
 use crate::repository::task_index::TaskIndexProofRow;

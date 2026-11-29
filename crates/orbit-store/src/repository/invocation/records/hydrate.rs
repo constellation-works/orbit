@@ -1,7 +1,5 @@
 //! Invocation and accounting row mapping, and grouped task-id/tool-call hydration.
 
-use std::collections::HashMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::model::pricing::derive_cost_usd;
@@ -9,6 +7,7 @@ use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_types::telemetry::TokenUsage;
 use rusqlite::Connection;
 use rusqlite::types::ToSql;
+use std::collections::HashMap;
 
 use crate::contract::{InvocationAccountingFact, InvocationRecord, InvocationToolCallRecord};
 

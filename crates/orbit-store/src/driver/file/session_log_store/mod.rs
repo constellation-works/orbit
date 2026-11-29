@@ -7,13 +7,12 @@
 //! never follows a final-component symlink. The record format is
 //! `repository/session_log.rs`'s.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_common::fs::io::{atomic_write_bytes, sync_parent_dir};
 use orbit_common::fs::open_read_only_no_follow;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 use crate::fs::lock::{FileLockGuard, acquire_exclusive};
 

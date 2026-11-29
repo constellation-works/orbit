@@ -1,5 +1,4 @@
 use std::time::Duration;
-
 use tempfile::TempDir;
 
 use super::super::lock::{

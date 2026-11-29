@@ -1,13 +1,6 @@
 //! Task index rows: replacement from bundle envelopes and the status,
 //! complexity and version projections read from them.
 
-use super::super::partition_id::validate_partition_id;
-use super::super::queries::{TaskIndexWriter, task_bundle_by_id, task_ids_for_workspace};
-use super::super::relations::validate_replacement_relations;
-use super::super::store::TaskRegistryStore;
-use crate::contract::{
-    TaskCompletionByComplexity, TaskDefectFiling, TaskIndexFilter, TaskTerminalTransition,
-};
 use chrono::{DateTime, Utc};
 use orbit_common::storage::sqlite::sqlite_store_error;
 use orbit_common::{NotFoundKind, OrbitError};
@@ -16,6 +9,14 @@ use orbit_types::task::{
     normalize_task_tags,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+use super::super::partition_id::validate_partition_id;
+use super::super::queries::{TaskIndexWriter, task_bundle_by_id, task_ids_for_workspace};
+use super::super::relations::validate_replacement_relations;
+use super::super::store::TaskRegistryStore;
+use crate::contract::{
+    TaskCompletionByComplexity, TaskDefectFiling, TaskIndexFilter, TaskTerminalTransition,
+};
 
 impl TaskRegistryStore {
     pub fn replace_task_index(

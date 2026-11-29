@@ -1,9 +1,8 @@
 //! Review manifest, certificate and landing [ORB-11333].
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 use super::super::automation::SourceRevision;
 use super::{

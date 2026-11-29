@@ -2,9 +2,8 @@
 //! agent. Tasks assigned to one wait for that person; no drain, follower or
 //! task pilot ever picks them up.
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The `[crews.<name>] kind` value that declares a human crew.
 pub const HUMAN_CREW_KIND: &str = "human";

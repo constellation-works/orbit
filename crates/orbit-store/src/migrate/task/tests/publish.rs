@@ -4,15 +4,14 @@
 //! the branch stays at the record's parent. That permits another CAS, but does
 //! not permit deleting evidence: the original push could still be in flight.
 
+use chrono::{TimeZone, Utc};
+use orbit_common::OrbitError;
 use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
-
-use chrono::{TimeZone, Utc};
-use orbit_common::OrbitError;
 use tempfile::TempDir;
 
 use super::super::publish::{PendingWriteStage, publish_task_snapshot_inner};

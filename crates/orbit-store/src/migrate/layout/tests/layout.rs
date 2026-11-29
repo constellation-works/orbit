@@ -1,12 +1,10 @@
 //! Sibling tests for the workspace-layout migration registry (ORB-10012).
 
+use orbit_common::OrbitError;
 use std::fs;
 use std::path::Path;
 
-use orbit_common::OrbitError;
-
 use crate::contract::MigrationCompatibility;
-
 use crate::migrate::layout::current_layout_version;
 use crate::migrate::layout::registry::LayoutMigration;
 use crate::migrate::layout::upgrade::upgrade_with;
