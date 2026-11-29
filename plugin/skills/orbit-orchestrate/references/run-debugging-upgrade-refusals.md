@@ -109,8 +109,10 @@ What happens to the step and the task:
       `claim_candidate_kept` entry is written, but they stay uncommitted in the
       original worktree at refusal: the branch, index and files are unchanged. While
       that checkout is retained, the edits remain there locally. Ordinary worktree GC
-      keeps a dirty checkout; only a sweep that rescues dirty candidates removes one,
-      and only after saving its content to a verified rescue patch. Unmerged edits,
+      keeps a dirty checkout. A sweep that rescues a dirty candidate removes it only
+      after the candidate is recoverable: either a verified ref on `origin` (the run's
+      carry ref or published branch) has exactly the candidate tree, or GC saves and
+      verifies a rescue patch. Unmerged edits,
       checked first, give `task worktree '<path>' has unresolved merge conflicts`.
 
       - An untracked protected path (`??` in `git status`), of any file type, is
