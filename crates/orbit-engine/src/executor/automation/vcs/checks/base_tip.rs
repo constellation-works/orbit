@@ -100,14 +100,17 @@ impl<H: HostEnvironment + ?Sized> BaseHistory<'_, H> {
 /// job, the failure is the candidate's: that check adds no refresh evidence
 /// and does not end the comparison. A required sibling that fails on the
 /// base with the same diagnostic is still a known-red base, and it wins.
-/// A known-red result carries one entry per examined check. A red entry
+/// A known-red result's entries cover the examined checks that are not
+/// candidate-owned. A check the fork point and the base both passed is the
+/// candidate's and has no entry, even beside a red sibling. A red entry
 /// (`base_job`, `signature`, `base_commit`) proves the base fails that check
 /// with the head's normalized diagnostic. A `passing_job` entry proves only
 /// that the base passed the check while the fork point did not pass it; it
 /// proves no inherited failure, so consumers name the red entries alone. A
 /// base refresh still merges the tip, which contains every green commit it
-/// names, as one clean merge rather than a rebase. The reservation and ledger stay those of a
-/// green tip, and a conflicting merge is left to ordinary conflict recovery.
+/// names, as one clean merge rather than a rebase. The reservation and ledger
+/// stay those of a green tip, and a conflicting merge is left to ordinary
+/// conflict recovery.
 ///
 /// The result is `None`, so the watcher decides, when no check is
 /// known-red and any of these holds: every required failure was
