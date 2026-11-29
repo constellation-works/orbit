@@ -49,7 +49,9 @@ impl OrbitError {
                 | NotFoundKind::JobRun
                 | NotFoundKind::Workspace => const { RemoteToolCode::NotFound.as_str() },
             },
-            OrbitError::PolicyDenied(_) => const { RemoteToolCode::PolicyDenied.as_str() },
+            OrbitError::PolicyDenied(_) | OrbitError::GitObjectLinkEscape(_) => {
+                const { RemoteToolCode::PolicyDenied.as_str() }
+            }
             OrbitError::CapabilityDenied(_) | OrbitError::AuthorizationDenied(_) => {
                 const { RemoteToolCode::CapabilityDenied.as_str() }
             }
@@ -360,7 +362,7 @@ impl OrbitError {
     /// Whether this is a policy denial, including a typed decision-channel refusal.
     pub fn is_policy_denial(&self) -> bool {
         match self {
-            Self::PolicyDenied(_) => true,
+            Self::PolicyDenied(_) | Self::GitObjectLinkEscape(_) => true,
             Self::DecisionRefused { code, .. } => code.is_policy_denial(),
             Self::NoticeRefused { code, .. } => code.is_policy_denial(),
             _ => false,

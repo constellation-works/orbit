@@ -223,7 +223,7 @@ fn git_scan_survives_worker_spawn_failure_with_the_same_refusals() {
     fs::hard_link(&outside, objects.join("62/escaped")).unwrap();
     let refused = scan().expect_err("an aliased object stays refused");
     assert!(
-        matches!(refused, orbit_common::OrbitError::PolicyDenied(_)),
+        matches!(refused, orbit_common::OrbitError::GitObjectLinkEscape(_)),
         "{refused}"
     );
     let text = refused.to_string();

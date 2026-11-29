@@ -83,7 +83,6 @@ pub(crate) use contract::{
     claimed_review_refusal, local_review_before_pr, owner_completion_authority,
     owner_protocol_error, probe_pull_contract,
 };
-pub(crate) use entry::check_git_protection;
 #[cfg_attr(
     not(feature = "test-support"),
     allow(unused_imports, reason = "exposed to test-support callers")

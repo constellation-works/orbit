@@ -269,12 +269,7 @@ impl OrbitRuntime {
                 // So do local provider capacity/limit/unavailability holds and a claimed
                 // leaf its provider's usage limit stopped [ORB-15517].
                 let typed_code = error.step_failure_code();
-                let held = held_failure(
-                    &run.job_id,
-                    delivery_refusal_code(error)
-                        .or_else(|| typed_code.as_ref().map(|code| code.as_str())),
-                    Some(&error.to_string()),
-                );
+                let held = held_error(&run.job_id, error);
                 let final_state = held.map_or(JobRunState::Failed, |_| JobRunState::Held);
                 let message = held.map_or_else(
                     || error.to_string(),
@@ -520,6 +515,20 @@ fn delivery_refusal_code(error: &OrbitError) -> Option<&'static str> {
     }
 }
 
+fn held_error(job_id: &str, error: &OrbitError) -> Option<HeldFailure> {
+    // Only the sandbox's refusal establishes this host condition. A message
+    // or failure code supplied by the provider cannot establish it.
+    if matches!(error, OrbitError::GitObjectLinkEscape(_)) {
+        return Some(HeldFailure::GitObjectLinkEscape);
+    }
+    let typed_code = error.step_failure_code();
+    held_failure(
+        job_id,
+        delivery_refusal_code(error).or_else(|| typed_code.as_ref().map(|code| code.as_str())),
+        Some(&error.to_string()),
+    )
+}
+
 /// The audit label of a finished v2 job, using the same typed failure code
 /// finalization holds on. A code-only hold whose message lacks the matching
 /// text is `held`, not `failed` or `error`.
@@ -527,10 +536,6 @@ pub(crate) fn audit_terminal_outcome(
     job_id: &str,
     outcome: &Result<JobOutcome, OrbitError>,
 ) -> (&'static str, Option<String>) {
-    let typed_code = outcome
-        .as_ref()
-        .err()
-        .and_then(OrbitError::step_failure_code);
     match outcome {
         Ok(o) if o.parked.is_some() => ("parked", o.message.clone()),
         Ok(o) if o.evidence_hold.is_some() => ("held", None),
@@ -548,17 +553,7 @@ pub(crate) fn audit_terminal_outcome(
             ("held", o.message.clone())
         }
         Ok(o) => ("failed", o.message.clone()),
-        Err(err)
-            if held_failure(
-                job_id,
-                delivery_refusal_code(err)
-                    .or_else(|| typed_code.as_ref().map(|code| code.as_str())),
-                Some(&err.to_string()),
-            )
-            .is_some() =>
-        {
-            ("held", Some(err.to_string()))
-        }
+        Err(err) if held_error(job_id, err).is_some() => ("held", Some(err.to_string())),
         Err(err) => ("error", Some(err.to_string())),
     }
 }

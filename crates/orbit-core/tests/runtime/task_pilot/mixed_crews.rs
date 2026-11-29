@@ -123,7 +123,7 @@ with open({calls:?}, "a", encoding="utf-8") as handle:
 /// The preparation run that owns this batch. Its input is the production
 /// claim: `state_automation` plus every member's task id. Prepare accepts
 /// that claim only from this run. Returns the run and its input.
-fn claimed_preparation_run(workspace: &Workspace, tasks: &[&Task]) -> (String, Value) {
+pub(super) fn claimed_preparation_run(workspace: &Workspace, tasks: &[&Task]) -> (String, Value) {
     let store = workspace.runtime.sqlite_store().unwrap();
     let state = workspace.routine_state();
     let members = tasks
@@ -193,7 +193,7 @@ fn claimed_preparation_run(workspace: &Workspace, tasks: &[&Task]) -> (String, V
     (run.run_id, input)
 }
 
-fn install_routine(workspace: &Workspace) {
+pub(super) fn install_routine(workspace: &Workspace) {
     let routines = workspace.runtime.shared_root().join("routines");
     std::fs::create_dir_all(&routines).unwrap();
     std::fs::write(

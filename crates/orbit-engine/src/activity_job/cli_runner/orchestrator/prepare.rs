@@ -127,11 +127,20 @@ pub(super) fn prepare_source_checkout(
 /// Resolve the activity's ordinary executor sandbox.
 pub(super) fn resolve_dispatch_sandbox(
     host: &(impl Dispatch + ?Sized),
+    activity_name: &str,
     provider: &str,
     fs_profile: Option<&str>,
     subprocess_cwd: Option<&Path>,
 ) -> Result<Option<ResolvedSandbox>, DispatchError> {
     host.resolve_executor_sandbox(provider, fs_profile, subprocess_cwd)
+        .map_err(|error| match error {
+            DispatchError::GitObjectLinkEscape(_)
+                if activity_name != orbit_types::workflow::TASK_PILOT_ACTIVITY =>
+            {
+                DispatchError::CliInvocationPermanent(error.to_string())
+            }
+            other => other,
+        })
 }
 
 /// Prepare the resolved sandbox for spawn under the executor's fallback policy.

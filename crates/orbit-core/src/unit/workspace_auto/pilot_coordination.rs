@@ -7,7 +7,7 @@ use orbit_store::contract::JobRunQuery;
 use orbit_types::task::{CONTEXT_CREATION_AUTHORIZED_EVENT, Task, TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::{
     ChildDispatchPhase, DrainApprovalReport, JobRunState, PipelineState, ProviderFailureClass,
-    TASK_PILOT_PIPELINE_JOB,
+    TASK_PILOT_PIPELINE_JOB, is_git_object_link_escape_held,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +45,8 @@ pub(super) struct PilotChild {
     /// outage or missing inspection-capable crew. Such a pilot says nothing
     /// about its tasks, so it is never recorded against them.
     task_independent_failure: bool,
+    /// The provider could not start until the operator repairs the host checkout.
+    pub(super) git_object_link_escape: bool,
 }
 
 impl PilotChild {
@@ -131,6 +133,7 @@ pub(super) fn pilot_children(
                 finished: Some(finished),
                 unrecorded: false,
                 task_independent_failure: false,
+                git_object_link_escape: false,
             });
             continue;
         }
@@ -147,12 +150,14 @@ pub(super) fn pilot_children(
             .filter_map(Value::as_str)
             .map(str::to_string)
             .collect();
-        let task_independent_failure = run.steps.iter().any(|step| {
-            is_task_independent_pilot_failure(
-                step.error_code.as_deref(),
-                step.error_message.as_deref(),
-            )
-        });
+        let git_object_link_escape = is_git_object_link_escape_held(&run);
+        let task_independent_failure = git_object_link_escape
+            || run.steps.iter().any(|step| {
+                is_task_independent_pilot_failure(
+                    step.error_code.as_deref(),
+                    step.error_message.as_deref(),
+                )
+            });
         pilots.push(PilotChild {
             run_id: run.run_id,
             task_ids,
@@ -160,6 +165,7 @@ pub(super) fn pilot_children(
             finished: run.state.is_terminal().then_some(run.state),
             unrecorded: child.phase.is_open(),
             task_independent_failure,
+            git_object_link_escape,
         });
     }
     Ok(pilots)

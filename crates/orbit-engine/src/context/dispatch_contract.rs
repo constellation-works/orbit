@@ -271,6 +271,11 @@ pub enum DispatchError {
     #[error("cli invocation failed (permanent): {0}")]
     CliInvocationPermanent(String),
 
+    /// The host sandbox refused an object hard link outside its Git store.
+    /// A pilot records this as a hold pending cleanup on the host.
+    #[error("policy denied: {0}")]
+    GitObjectLinkEscape(String),
+
     /// A resumed published delivery's deferred footprint was still held by
     /// another task when its wait expired, so the editing agent never
     /// started. Displays exactly as the host's refusal; the variant carries
@@ -453,6 +458,7 @@ impl DispatchError {
                 | DispatchError::RetryConfigInvalid { .. }
                 | DispatchError::HostRequired(_)
                 | DispatchError::CliInvocationPermanent(_)
+                | DispatchError::GitObjectLinkEscape(_)
                 | DispatchError::FootprintUnavailable(_)
                 | DispatchError::CompletionCoreQuota { .. }
                 | DispatchError::InspectionToolsUnavailable { .. }
@@ -596,6 +602,7 @@ pub fn dispatch_error_to_orbit(error: DispatchError) -> OrbitError {
         // The typed footprint code survives the boundary so finalization
         // holds the run instead of failing it.
         DispatchError::FootprintUnavailable(message) => OrbitError::FootprintUnavailable(message),
+        DispatchError::GitObjectLinkEscape(message) => OrbitError::GitObjectLinkEscape(message),
         DispatchError::JobValidation(message) => OrbitError::JobValidation(message),
         unavailable @ DispatchError::DeterministicActionUnavailable { .. } => {
             OrbitError::JobValidation(unavailable.to_string())
