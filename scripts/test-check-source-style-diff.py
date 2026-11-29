@@ -361,6 +361,41 @@ class SourceStyleRules(unittest.TestCase):
             self.assertIn(path + ":1:", result.stderr)
             self.assertIn("not fixed", result.stderr)
 
+    def test_trailing_outer_doc_is_left_with_the_item_it_documents(self):
+        trailing = (
+            "use std::io; /** Documentation marker for the public re-export. */\n"
+            "#[doc(inline)]\n\npub use crate::types::Example;\nuse std::path;\n\n"
+            "mod types { pub struct Example; }\n\n"
+            "pub fn example(_: &path::Path) -> io::Result<()> { Ok(()) }\n"
+        )
+        line_doc = "use std::io; /// Documents the next import.\npub use crate::a::B;\nuse std::fmt;\n"
+        files = {"src/trailing.rs": trailing, "src/line_doc.rs": line_doc,
+                 "src/mods.rs": "mod zeta; /// Documents alpha.\nmod alpha;\n"}
+        root = scratch_repo(self, files)
+        result = fix(root, "--mod-block", *files)
+        for path, original in files.items():
+            self.assertEqual((root / path).read_text(), original)
+            self.assertIn(path + ":1: ", result.stderr)
+        self.assertIn("trailing doc comment", result.stderr)
+
+    def test_multiline_comment_within_one_item_is_regrouped_with_it(self):
+        source = (
+            "use crate::types::Example;\n"
+            "/* Reads the stream\nin one go. */\n"
+            "use std::io;\n\n"
+            "mod types {\n    pub struct Example;\n}\n\n"
+            "pub fn read(_: Example) -> io::Result<()> {\n    Ok(())\n}\n"
+        )
+        root = scratch_repo(self, {"src/inside.rs": source})
+        result = fix(root, "src/inside.rs")
+        self.assertNotIn("not fixed", result.stderr)
+        fixed = (root / "src/inside.rs").read_text()
+        self.assertTrue(fixed.startswith(
+            "/* Reads the stream\nin one go. */\nuse std::io;\n\nuse crate::types::Example;\n"
+        ), fixed)
+        self.assertEqual(check(root), [])
+        rustfmt_check(self, root, "src/inside.rs")
+
     def test_fix_keeps_the_file_when_the_write_fails(self):
         # A child limited to 1024 bytes of file size cannot write the fixed text.
         body = "".join(f"// Comment {n} on a line of its own.\n" for n in range(40))

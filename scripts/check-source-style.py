@@ -65,9 +65,11 @@ Fixes (`--fix`): each file-scope use block is rewritten into the R27 groups,
 in order, one blank line apart, each group sorted as rustfmt (style edition
 2024) sorts a run; each item keeps its comments and attributes. A block with
 a comment that a blank line parts from every item is left alone and named on
-stderr. A block with a shared declaration line or a multiline comment crossing
-a declaration boundary is also left intact and named on stderr. With `--mod-block`, each run of `mod x;` declarations that only blank
-lines part is closed up and sorted by name, as rustfmt sorts it; a run with a
+stderr. A block with a shared declaration line, an outer doc comment that
+trails a declaration (it documents the item after it) or a multiline comment
+crossing a declaration boundary is also left intact and named on stderr; a
+multiline comment within one item is not such a crossing. With `--mod-block`,
+each run of `mod x;` declarations that only blank lines part is closed up and sorted by name, as rustfmt sorts it; a run with a
 `#[macro_use]` module is left alone. Nothing else changes, a second run
 changes nothing, and a file that says @generated is skipped. A file is replaced
 only after its fixed text is written in full, with its permissions kept; when
@@ -744,14 +746,41 @@ def covered(lines, block):
     return all(row in rows or lines[row].is_blank() for row in range(block[0][0], block[-1][2] + 1))
 
 
+def trails_outer_doc(line):
+    """True when an outer doc comment follows the last code on `line`: it documents the next item."""
+    last_code = max((at for at, char in enumerate(line.code_text) if char.strip()), default=-1)
+    return any(kind == "outer_doc" and line.text.rfind(body) > last_code
+               for kind, body in line.comments)
+
+
+def comment_spans_one_unit(lines, row, block):
+    """True when the multiline comment that covers `row` lies within one unit of the block."""
+    first = row
+    while first > 0 and lines[first].starts_in_comment:
+        first -= 1
+    last = row
+    while last + 1 < len(lines) and lines[last + 1].starts_in_comment:
+        last += 1
+    return any(unit[0] <= first and last <= unit[2] for unit in block)
+
+
 def unsafe_boundary(lines, block):
-    """A line-based edit must not split a comment or another declaration."""
+    """A line-based edit must not split a comment or another declaration.
+
+    That includes a trailing outer doc comment, which documents the item after it,
+    on the row before the block or on the last row of any of its units.
+    """
     first, last = block[0][0], block[-1][2]
-    if any(lines[row].starts_in_comment for row in range(first, min(last + 2, len(lines)))):
+    for row in range(first, min(last + 2, len(lines))):
+        if lines[row].starts_in_comment and not comment_spans_one_unit(lines, row, block):
+            return True
+    if first > 0 and trails_outer_doc(lines[first - 1]):
         return True
     for unit in block:
         code = lines[unit[2]].code_text
         if ";" in code and code.split(";", 1)[1].strip():
+            return True
+        if trails_outer_doc(lines[unit[2]]):
             return True
     return False
 
@@ -829,8 +858,8 @@ def fix_text(path, text, mod_block):
     edits = []  # (first row, last row, replacement lines)
     for block in use_blocks(lines):
         if unsafe_boundary(lines, block):
-            print(f"{path}:{block[0][0] + 1}: R27: not fixed; shared line or multiline comment "
-                  "crosses a declaration boundary", file=sys.stderr)
+            print(f"{path}:{block[0][0] + 1}: R27: not fixed; shared line, trailing doc comment or "
+                  "multiline comment crosses a declaration boundary", file=sys.stderr)
             continue
         replacement = fixed_use_block(lines, block)
         current = [line.text for line in lines[block[0][0] : block[-1][2] + 1]]
@@ -844,8 +873,8 @@ def fix_text(path, text, mod_block):
     if mod_block:
         for run in mod_runs(lines):
             if unsafe_boundary(lines, run):
-                print(f"{path}:{run[0][0] + 1}: R12: not fixed; shared line or multiline comment "
-                      "crosses a declaration boundary", file=sys.stderr)
+                print(f"{path}:{run[0][0] + 1}: R12: not fixed; shared line, trailing doc comment or "
+                      "multiline comment crosses a declaration boundary", file=sys.stderr)
                 continue
             replacement = fixed_mod_run(lines, run)
             current = [line.text for line in lines[run[0][0] : run[-1][2] + 1]]
