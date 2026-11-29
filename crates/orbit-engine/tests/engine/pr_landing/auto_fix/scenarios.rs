@@ -4820,8 +4820,34 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         assert!(!is_check_repair(&error), "{case}: {error}");
         assert!(refresh.is_none(), "{case}: no green base, no refresh");
         if case == "pending_tip_stays_red" {
-            assert_eq!(base_red.len(), 1, "{case}: one hold per base head");
+            // The pending observation may write one minimal hold; the proven
+            // matching failure on the same base must still write its evidence,
+            // once, however many polls repeat it.
+            let proven = base_red
+                .iter()
+                .filter(|record| record.retains_failure_evidence())
+                .collect::<Vec<_>>();
+            assert_eq!(proven.len(), 1, "{case}: one proven hold: {base_red:?}");
+            assert!(
+                base_red.len() <= 2,
+                "{case}: repeated polls add no hold: {base_red:?}"
+            );
             assert!(polls >= 3, "{case}: repeated polls retain the hold");
+            // Shared-base admission proves a circular wait only from a
+            // known-red record naming the checks, signature and base commit.
+            let record = proven[0];
+            assert_eq!(record.path.as_deref(), Some("known_red_base"), "{case}");
+            assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
+            assert_eq!(record.failing_check_names(), ["lint", "test"], "{case}");
+            for check in record.checks.as_ref().unwrap() {
+                assert_eq!(check["base_commit"], tip.as_str(), "{case}: {check}");
+                assert!(
+                    check["signature"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("broken_base")),
+                    "{case}: the matching signature is retained: {check}"
+                );
+            }
         } else if case == "skipped_tip_red_parent" {
             assert!(
                 base_red

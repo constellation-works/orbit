@@ -119,6 +119,13 @@ impl PrAutoFixBaseRed {
         names
     }
 
+    /// Whether the record names the failing checks the base-tip evidence
+    /// proved, as opposed to a minimal poll hold that only observed the base.
+    #[must_use]
+    pub fn retains_failure_evidence(&self) -> bool {
+        !self.failing_check_names().is_empty()
+    }
+
     /// Whether `other` records the same hold: the same failed head, landed
     /// base and failing checks. A hold with no named checks is told apart by
     /// its reason. Evidence payloads (job objects, log excerpts) do not
