@@ -2,8 +2,9 @@
 
 use super::rules::{
     CorpusDecisionRule, CorpusRuleStatus, OPERATOR_AUTO, fence_is_unclosed, rule_fences,
-    rules_section, valid_slug,
+    rules_section,
 };
+use crate::application::task::corpus_path;
 
 pub(super) fn rewrite_rules_section(markdown: &str, rules: &[CorpusDecisionRule]) -> String {
     let Some(section) = rules_section(markdown) else {
@@ -121,7 +122,7 @@ fn yaml_quote(value: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-/// Replace `auto` on the rule `rule_ref` (`stem` or `stem/id`) inside `markdown`.
+/// Replace `auto` on the rule `rule_ref` (`rule` or `topic/rule`) inside `markdown`.
 /// Returns the rewritten document and the rule. `auto_set_by` is `operator`
 /// only when `auto` is true; turning auto off clears it.
 pub fn set_rule_auto_in_markdown(
@@ -129,8 +130,8 @@ pub fn set_rule_auto_in_markdown(
     rule_ref: &str,
     auto: bool,
 ) -> Option<(String, CorpusDecisionRule)> {
-    let (stem_hint, rule_id) = rule_ref.split_once('/').unwrap_or((rule_ref, rule_ref));
-    if !valid_slug(rule_id) || (rule_ref.contains('/') && !valid_slug(stem_hint)) {
+    let (topic, rule_id) = rule_ref.split_once('/').unwrap_or((rule_ref, rule_ref));
+    if !corpus_path::valid_corpus_slug(rule_id) || !corpus_path::valid_corpus_slug(topic) {
         return None;
     }
     let section = rules_section(markdown)?;

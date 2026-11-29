@@ -5,6 +5,7 @@ No network, commits, task mutations or merges. Materialization leaves a batch
 of repository changes for normal review; replaying a batch is idempotent.
 """
 import argparse
+from datetime import date
 import hashlib
 import json
 import re
@@ -14,6 +15,7 @@ import sys
 import yaml
 
 KINDS = {"issue": "issues", "decision": "decisions", "guideline": "guidelines"}
+DOCUMENT_NAME = re.compile(r"(?:(?P<number>[0-9]{4})-)?(?P<slug>[a-z0-9][a-z0-9-]*)\.md")
 SECTIONS = {
     "issue": ["Signature", "Mechanism", "Resolution", "Fix task", "Occurrences"],
     "decision": ["Scope", "Entries"],
@@ -21,8 +23,23 @@ SECTIONS = {
 }
 
 
+def valid_first_seen(value):
+    if type(value) is date:
+        return True
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def corpus_documents(corpus):
     rows = []
+    slugs = set()
+    numbers = {kind: set() for kind in KINDS}
+    unnumbered = {}
     for path in sorted(corpus.rglob("*.md")):
         if path.name == "INDEX.md":
             continue
@@ -34,15 +51,34 @@ def corpus_documents(corpus):
         frontmatter, delimiter, body = raw[4:].partition("\n---\n")
         if not delimiter:
             raise ValueError(f"{path}: closing frontmatter delimiter required")
-        meta = yaml.safe_load(frontmatter)
+        try:
+            meta = yaml.safe_load(frontmatter)
+        except (ValueError, yaml.YAMLError) as error:
+            raise ValueError(f"{path}: invalid frontmatter: {error}") from error
         if not isinstance(meta, dict):
             raise ValueError(f"{path}: frontmatter must be a mapping")
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.md", path.name):
+        name = DOCUMENT_NAME.fullmatch(path.name)
+        if name is None:
             raise ValueError(f"{path}: filename must be a lowercase mechanism or topic slug")
+        number, slug = name.groups()
         kind = meta.get("type")
         relative = path.relative_to(corpus).as_posix()
         if kind not in KINDS or path.parent != corpus / KINDS[kind]:
             raise ValueError(f"{path}: type must match its direct type directory")
+        slug_key = (kind, slug)
+        if slug_key in slugs:
+            raise ValueError(f"{path}: duplicate corpus slug {slug}")
+        slugs.add(slug_key)
+        if number is None:
+            unnumbered.setdefault(kind, path)
+        else:
+            if number == "0000":
+                raise ValueError(f"{path}: corpus numbers start at 0001")
+            if number in numbers[kind]:
+                raise ValueError(f"{path}: duplicate corpus number {number}")
+            numbers[kind].add(number)
+            if not valid_first_seen(meta.get("first_seen")):
+                raise ValueError(f"{path}: numbered documents require a valid first_seen (YYYY-MM-DD)")
         if meta.get("status") not in {"active", "draft", "resolved", "superseded"}:
             raise ValueError(f"{path}: invalid status")
         for key in ("applies_to", "links"):
@@ -63,6 +99,9 @@ def corpus_documents(corpus):
                 raise ValueError(f"{path}: invalid engine infrastructure match")
             row["match_infra_class"] = meta["match_infra_class"]
         rows.append(row)
+    for kind, path in unnumbered.items():
+        if numbers[kind]:
+            raise ValueError(f"{path}: cannot mix numbered and unnumbered corpus documents")
     return rows
 
 
@@ -105,7 +144,12 @@ def outbox_records(value):
                 yield json.loads(event["note"])
 
 
-def materialize(repo, corpus, sources):
+def materialize(repo, corpus, sources, rows):
+    destinations = {}
+    for row in rows:
+        path = Path(row["path"])
+        slug = DOCUMENT_NAME.fullmatch(path.name)["slug"]
+        destinations[(corpus / path.parent, slug)] = corpus / path
     proposals = {}
     for source in sources:
         for record in outbox_records(json.loads(source.read_text(encoding="utf-8"))):
@@ -120,19 +164,21 @@ def materialize(repo, corpus, sources):
             if target.is_symlink() or not target.resolve().is_relative_to(corpus.resolve()):
                 raise ValueError("corpus append destination escapes corpus")
             kind = {"Occurrences": "issues", "Entries": "decisions"}.get(record["section"])
-            if kind is None or target.parent != corpus / kind or target.suffix != ".md":
+            name = DOCUMENT_NAME.fullmatch(target.name)
+            if kind is None or target.parent != corpus / kind or name is None:
                 raise ValueError("corpus append has invalid section or destination")
-            if not target.exists():
+            destination = destinations.get((target.parent, name["slug"]))
+            if destination is None:
                 raise ValueError(f"{target}: create and review the topic doc before materializing appends")
             key = record["id"]
-            if key in proposals and proposals[key] != record:
+            proposal = (destination, record)
+            if key in proposals and proposals[key] != proposal:
                 raise ValueError(f"conflicting corpus append {key}")
-            proposals[key] = record
+            proposals[key] = proposal
     # Validate all destinations before touching any file; changes are one
     # reviewable batch. Source outbox entries are retained indefinitely.
     updates = {}
-    for identity, record in sorted(proposals.items()):
-        target = repo / record["path"]
+    for identity, (target, record) in sorted(proposals.items()):
         raw = updates.get(target, target.read_text(encoding="utf-8"))
         marker = "<!-- corpus-append:" + hashlib.sha256(identity.encode()).hexdigest() + " -->"
         if marker in raw:
@@ -171,8 +217,7 @@ def main():
         if args.records:
             if args.check:
                 parser.error("--check cannot materialize appends")
-            corpus_documents(corpus)
-            materialize(repo, corpus, args.records)
+            materialize(repo, corpus, args.records, corpus_documents(corpus))
         generate_index(corpus, args.check)
     except (ValueError, OSError, yaml.YAMLError) as error:
         print(f"agent-corpus: {error}", file=sys.stderr)

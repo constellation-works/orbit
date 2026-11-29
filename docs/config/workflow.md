@@ -418,6 +418,14 @@ The host reads generated rows at the run's base revision, selects only matching
 note when rows are omitted, and records `activity.agent_corpus_applied` with
 paths, revision, digest and truncation in the run audit trail. A claimed run
 uses the owner's captured rows. Unmapped activities receive nothing.
+
+Each corpus type directory uses either `<slug>.md` or `NNNN-<slug>.md`.
+Numbered documents require `first_seen: YYYY-MM-DD`. The slug identifies the
+document for decision references and append proposals. When issues are
+numbered, current decision rule lines and guidelines are injected first in
+index order, followed by issues from highest to lowest number. Unnumbered
+issues keep index order.
+
 The task pilot receives this effective mapping, or an explicit statement that
 none is set, for a task whose description depends on the corpus and for a
 pilot-block-patterns pass. It does not read this file itself. A

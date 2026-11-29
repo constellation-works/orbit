@@ -23,7 +23,7 @@ Live task progress is in Orbit; this board records what the feature lead last se
 | [Resident Orchestrator](./resident-orchestrator/1_overview.md) | Re-file slice 10 pilot (ORB-21251 archived) once mandate, authority grant & manager are ready | claude |
 | [Script Steps](./script-steps/1_overview.md) | File the explicit script_grant raise surface for orbit-office proposals (phase 4 part; unfiled) | claude |
 | [Standing Drain](./standing-drain/1_overview.md) | Phases 1 (intent and surfaces) and 2 (the opt-in keeper) are built; enabling the keeper is Daniel's; next is the deploy hold, ORB-25992 | claude |
-| [Workspace Agent Corpus](./workspace-agent-corpus/1_overview.md) | Build numbered corpus names and newest-first issues [ORB-30379] | Orbit |
+| [Workspace Agent Corpus](./workspace-agent-corpus/1_overview.md) | Rename Orbit's corpus files and add first_seen [ORB-30380] | Orbit |
 
 ### Designing (7)
 

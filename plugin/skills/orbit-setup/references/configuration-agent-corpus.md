@@ -60,6 +60,10 @@ triage_escalation = "docs/agents/corpus/INDEX.md"
   `issues/`, `decisions/` or `guidelines/`, `status`, `applies_to`, `title`,
   `links` and optional `match_infra_class`); a missing, oversized or malformed
   index refuses dispatch for the mapped activity.
+- **Document names:** each type directory uses either `<slug>.md` or
+  `NNNN-<slug>.md`. Numbered documents start at `0001` per directory and
+  require `first_seen: YYYY-MM-DD`. Slugs and numbers are unique within a
+  directory. Use the slug in `topic/rule` decision references.
 - **Claimed runs:** at claim admission, the owner resolves each mapped
   activity's corpus injection at the claim's authoritative base revision
   alongside tag instructions and records the result in the claim receipt. A
@@ -79,8 +83,10 @@ triage_escalation = "docs/agents/corpus/INDEX.md"
   is skipped without failing dispatch, and raw decision history entries are
   never injected as rules.
 
-  Whole selected rows are appended in index order
-  under `Workspace agent corpus (<index> at <revision>)`. The injected text is
+  With numbered issues, decision rule lines and guidelines keep index
+  order at the top, followed by issues from highest to lowest number. The
+  opening line says issues are listed newest first. With unnumbered issues,
+  all selected rows keep index order. The injected text is
   capped at `8 KiB` (`8,192` bytes) independently of tag instructions: when
   the next row would exceed `8,192` bytes (including room for the truncation
   notice), remaining rows are omitted, `truncated` is set to `true`, and
@@ -129,7 +135,8 @@ record structured `agent_corpus_append` entries in task history (`orbit task sho
   (`decision_answered`, excluding automated or precedent answers, model-answer
   reviews and resident-authority grants), the same task update records an
   `agent_corpus_append` proposal targeting `decisions/orbit-requests.md`
-  (`Entries` section).
+  (`Entries` section). Materialization resolves that path by slug, including
+  when the document has a numbered filename.
 - **Typed recovery matches:** when `final_recovery` is mapped and the engine's
   typed `TransientInfraBlock` classification matches an unresolved `issue`
   row's `match_infra_class` for `final_recovery`, the task update records an

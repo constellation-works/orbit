@@ -1,6 +1,8 @@
 //! Curated decision rules: consolidation proposes markdown and writes nothing,
 //! and only an operator-approved current auto rule answers a matching request.
 
+mod numbered_document;
+
 use std::path::PathBuf;
 
 use orbit_common::OrbitError;
