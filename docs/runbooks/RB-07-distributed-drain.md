@@ -1515,8 +1515,9 @@ their release kept a typed class; the task's history note carries the reason.
 
 Each settlement's `accounting` (`outcome`, `counts_as_failure`, `reason`) is how
 the scan counts it, derived from the typed kind, class,
-`review_decision_pending` flag and the leaf's recorded step code, never from the
+`review_decision_pending` flag and the leaf's recorded step code and blocker evidence, never from the
 reason text [ORB-21840].
+`policy_decision_hold` (a failed `candidate` with a recorded `task_blocked_by_agent` root and valid `unresolved_policy_decision` evidence),
 `review_decision_hold` (a failed `candidate` settlement awaiting a recorded
 landing decision), `evidence_hold`, `operator_cancel`, `upgrade_paused` (a
 `transient` settlement whose leaf recorded `upgrade_quiesce`), `delivery_hold` (an

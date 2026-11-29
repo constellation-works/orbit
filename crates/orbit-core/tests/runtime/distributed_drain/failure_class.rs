@@ -653,6 +653,85 @@ fn provider_limit_settlement_accounting_uses_recorded_root() {
     );
 }
 
+/// Policy holds require a failed candidate and a valid recorded blocker root.
+#[test]
+fn policy_decision_settlement_accounting_uses_recorded_root() {
+    if !isolated(
+        module_path!(),
+        "policy_decision_settlement_accounting_uses_recorded_root",
+    ) {
+        return;
+    }
+    for (code, message, expected) in [
+        (
+            Some("task_blocked_by_agent"),
+            "[task_blocked_by_agent] kind=unresolved_policy_decision\nNeed an approved policy",
+            true,
+        ),
+        (
+            Some("task_blocked_by_agent"),
+            "[task_blocked_by_agent] kind=unresolved_policy_decision\n   ",
+            false,
+        ),
+        (
+            Some("task_blocked_by_agent"),
+            "[task_blocked_by_agent] kind=unresolved_policy_decision!\nBad kind",
+            false,
+        ),
+        (
+            Some("other_error"),
+            "[task_blocked_by_agent] kind=unresolved_policy_decision\nNeed policy",
+            false,
+        ),
+        (
+            Some("task_blocked_by_agent"),
+            "ordinary candidate failure",
+            false,
+        ),
+    ] {
+        let (pair, drain, leaf, _) = claimed_sol();
+        end_leaf_at(
+            &pair,
+            &leaf,
+            (0, "implement_one"),
+            JobRunState::Failed,
+            code,
+            message.into(),
+        );
+        settle_only(&pair, &drain);
+        let records =
+            orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false).unwrap();
+        let record = &records[0];
+        assert_eq!(record.kind, Some(ClaimSettlementKind::Fail));
+        assert_eq!(record.failure_class, Some(ClaimFailureClass::Candidate));
+        let accounting = serde_json::to_value(record).unwrap()["accounting"].clone();
+        let wanted = if expected {
+            json!({
+                "outcome": "policy_decision_hold", "counts_as_failure": false,
+                "reason": "unresolved_policy_decision"
+            })
+        } else {
+            json!({"outcome": "failure", "counts_as_failure": true, "reason": "candidate_failure"})
+        };
+        assert_eq!(accounting, wanted, "{code:?}: {message:?}");
+        if expected {
+            pair.wire.owner.sqlite_store().unwrap().connection().lock().unwrap().execute(
+                "DELETE FROM task_coordination_rows WHERE kind = 'distributed-leaf-run-evidence-v1'",
+                (),
+            ).unwrap();
+            let records =
+                orbit_core::unit::distributed::leaf_settlements(&pair.wire.owner, None, false)
+                    .unwrap();
+            assert_eq!(
+                serde_json::to_value(&records[0]).unwrap()["accounting"],
+                json!({
+                    "outcome": "failure", "counts_as_failure": true, "reason": "candidate_failure"
+                })
+            );
+        }
+    }
+}
+
 /// [ORB-14439] The owner's run history never holds a follower's leaf, so the
 /// owner keeps what the leaf's settlement said: a failure scan on the owner
 /// reads a follower's provider outage, typed, from the owner's own store.
