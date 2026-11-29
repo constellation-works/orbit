@@ -171,7 +171,7 @@ The payload carries:
 
 ## 4. Pipeline
 
-`task_gate_pipeline` already chooses `task_{{ input.mode }}_pipeline` by default. A `delivery:<job>` tag on a bundled task can instead select another active job that declares the mode in `task_delivery.modes` (`crates/orbit-core/assets/jobs/task_gate_pipeline.yaml:10-13`). A new `task_cloud_pipeline` slots in beside
+`task_gate_pipeline` already chooses `task_{{ input.mode }}_pipeline` by default. A `delivery:<job>` tag on a bundled task can instead select another active job that declares the mode in `task_delivery.modes` (`crates/orbit-core/assets/jobs/task_gate_pipeline.yaml`). A new `task_cloud_pipeline` slots in beside
 `task_pr_pipeline` and reuses the gate's locks and eligibility checks unchanged. Its steps
 are deterministic actions. None of them is an `agent_loop`, so the envelope contract doesn't
 apply.
@@ -267,8 +267,8 @@ Cloud runs do not count against the drain's slots. Today they would:
 - `classify_workspace_auto_tasks` counts every live `task_auto_pipeline` run against
   `max_active_leaf_runs` (default 5);
 - `task_auto_pipeline` declares `max_active_runs: 0`, so the job has no ceiling of its own
-  (`crates/orbit-core/assets/jobs/task_auto_pipeline.yaml:43`); the number of live runs is the drain's bound
-  (`crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml:7-14`, `orbit run auto --concurrency`).
+  (`crates/orbit-core/assets/jobs/task_auto_pipeline.yaml`); the number of live runs is the drain's bound
+  (`crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`, `orbit run auto --concurrency`).
 
 A cloud task waiting six hours in `cloud_await_pr` would hold one of those slots while the
 host does nothing for it. Phase 1 therefore:
@@ -322,10 +322,10 @@ chooses `mode: cloud`. Phase 3 lets task-pilot mark candidates as `cloud-eligibl
      PR stays open, and no `github-pr` ref is stamped. This is cloud-specific validation. It
      is not part of `reject_failed_delivery`.
    - **Unchanged gate.** `reject_failed_delivery`
-     (`crates/orbit-engine/src/executor/automation/vcs/handoff.rs:120-137`) refuses a missing or placeholder summary, and otherwise only when
+     (`crates/orbit-engine/src/executor/automation/vcs/handoff.rs`) refuses a missing or placeholder summary, and otherwise only when
      the first nonblank line is exactly `Outcome: failed`, so `Outcome: failed — reason` on one
      line passes it. It does not refuse `Outcome: blocked`, and `meaningful_execution_summary`
-     (`crates/orbit-engine/src/executor/automation/vcs/conventions.rs:136`) does not treat that
+     (`crates/orbit-engine/src/executor/automation/vcs/conventions.rs`) does not treat that
      line as a placeholder. `load_handoff_context` runs the same predicate at `pr_promote`
      (`docs/design/activity-job/2_design.md`, the `reject_failed_delivery` paragraph), so an
      exact `Outcome: failed` line is refused there too, as a second barrier. The cloud check's

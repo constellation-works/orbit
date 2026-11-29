@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-27
 updated_date: 2026-11-28
 last_validated: 2026-11-28
-status: Accepted
+status: Implemented
 feature: plugin-pages
 doc_role: design
 type: design
@@ -21,8 +21,8 @@ and 2 was revised after it was measured in two browser engines ([ORB-29532]), an
 approved the revision the same day ([ORB-29573]).
 Section 1 (the manifest), section 2 (serving), section 3 (the bridge, kit and actions) and
 section 4 (Plugins sub-tabs, frame strip and diagnostics) and section 5 (other hosts) are built
-([ORB-29534], [ORB-29536], [ORB-29537], [ORB-29538], [ORB-29539]). The rest describes what later
-phases make true.
+([ORB-29534], [ORB-29536], [ORB-29537], [ORB-29538], [ORB-29539]). The first Formation and
+Scribe pages are outside this repository’s scope.
 The problem, the goal and the build tasks are in the [overview](./1_overview.md). The plugin
 manifest, grants and tool dispatch it builds on are the
 [plugin standard](../plugins/2_design.md)'s.
@@ -333,8 +333,9 @@ whose manifest has pages lists them in the report of the consent it records; the
 
 ## 8. Phasing
 
-1. **Local read-only pages.** The manifest key, validation, the bundle digest, the document
-   and call routes, the frame, the bridge, the kit and the secondary tabs. The three-engine
+1. **Local read-only pages** (built by [ORB-29534], [ORB-29536] and [ORB-29537]). The manifest
+   key, validation, the bundle digest, the document and call routes, the frame, the bridge,
+   the kit and the secondary tabs. The three-engine
    probe for this phase was completed in Chromium, WebKit and Firefox
    ([browser evidence](#10-concerns--honest-limitations)). The plugin standard's dashboard
    section and its non-goal are amended in the same change.
@@ -345,8 +346,8 @@ whose manifest has pages lists them in the report of the consent it records; the
    `actions` list. Each call needs the operator session and a confirmation the dashboard
    draws outside the frame, naming the plugin, the tool and the input, and is audited with
    the web session. Enabling such a plugin records consent for the list.
-4. **First pages.** A Formation page and a Scribe page, each from its own repository, once
-   their plugins exist.
+4. **First pages (outside Orbit scope).** A Formation page and a Scribe page, each from its
+   own repository, once their plugins exist.
 
 ## 9. Acceptance
 
@@ -444,7 +445,7 @@ whose manifest has pages lists them in the report of the consent it records; the
 ## Task References
 
 - [ORB-14679] — added `/api/on/<host>/…` forwarding to another host's dashboard API.
-- [ORB-29504] — this design.
+- [ORB-29504] — designed plugin pages, approved by the operator.
 - [ORB-29534] — built the manifest key, validation, the bundle digest and the listings.
 - [ORB-29536] — built the document and call routes and the kit.
 - [ORB-29537] — built the Plugins sub-tabs, the sandboxed page frame, the strip and the bridge relay.
