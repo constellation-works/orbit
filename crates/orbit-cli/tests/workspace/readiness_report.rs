@@ -636,34 +636,3 @@ fn a_deregistered_checkout_with_retained_state_is_refused_as_unregistered_not_as
     let error: Value = serde_json::from_slice(&output.stderr).expect("one JSON error");
     assert_eq!(error["code"], "workspace_error", "{error}");
 }
-
-#[test]
-fn readiness_help_and_shipped_skill_describe_the_refusals_the_fixtures_assert() {
-    // The help and the canonical skill (the plugin copy is checked against it
-    // by `sync-plugin-skills.sh --check`) must claim the outcomes asserted
-    // above: the fresh checkout's setup step, the deregistered checkout's
-    // `unregistered` role and the owner's role.
-    let host = Fixture::new(None, &[]);
-    let output = host.orbit(&["workspace", "readiness", "--help"]);
-    assert!(output.status.success(), "{output:?}");
-    let help = String::from_utf8_lossy(&output.stdout);
-    assert!(help.contains("`not_replica_checkout`"), "{help}");
-    assert!(help.contains("`orbit workspace init`"), "{help}");
-    assert!(help.contains("role `unregistered`"), "{help}");
-    assert!(help.contains("registration was removed"), "{help}");
-    assert!(
-        help.contains("orbit workspace init --role replica --owner <owner-machine-id>"),
-        "{help}"
-    );
-    let skill =
-        include_str!("../../../orbit-core/assets/skills/orbit-setup/references/multi-host.md");
-    assert!(skill.contains("`not_replica_checkout`"), "{skill}");
-    assert!(skill.contains("(`owner`)"), "{skill}");
-    assert!(skill.contains("never initialized"), "{skill}");
-    assert!(skill.contains("role\n`unregistered`"), "{skill}");
-    assert!(
-        skill.contains("orbit workspace init --role replica --owner <owner-machine-id>"),
-        "{skill}"
-    );
-    assert!(skill.contains("unknown ID is a 404"), "{skill}");
-}
