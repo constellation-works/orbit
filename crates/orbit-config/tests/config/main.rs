@@ -82,6 +82,10 @@ mod machine_web_setting;
 mod operation;
 #[path = "config_paths/plugin_enablement.rs"]
 mod plugin_enablement;
+
+#[path = "regression_layer.rs"]
+mod regression_layer;
+
 #[path = "default_crew/seed.rs"]
 mod seed;
 
