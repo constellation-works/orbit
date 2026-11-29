@@ -43,22 +43,23 @@ mod write_back;
 pub(crate) use admission::{
     AdmissionTaskWrites, crew_admission_task_id, strip_auto_crew_admission,
 };
-#[cfg(feature = "test-support")]
-pub use auto_effort_exploration::without_auto_effort_exploration;
 pub(crate) use draw::{
     complexity_crews_key, complexity_of_crews_key, random_crew_ticket, seeded_crew_ticket,
 };
-#[cfg(feature = "test-support")]
-pub use draw_quantile::with_crew_draw_quantile;
 pub(crate) use model_access::{
     AdmissionModelAccessPass, MUSE_MODEL_REFUSAL_WINDOW_HOURS, is_muse_crew,
 };
+pub(crate) use types::{CapturedCrewPools, PoolHost};
+pub use write_back::{TaskCrewBackfill, TaskCrewChange};
+
+#[cfg(feature = "test-support")]
+pub use auto_effort_exploration::without_auto_effort_exploration;
+#[cfg(feature = "test-support")]
+pub use draw_quantile::with_crew_draw_quantile;
 #[cfg(feature = "test-support")]
 pub use selection_checkpoint::with_crew_selection_checkpoint;
-pub(crate) use types::CapturedCrewPools;
 #[cfg(feature = "test-support")]
 pub use write_back::with_crew_backfill_checkpoint;
-pub use write_back::{TaskCrewBackfill, TaskCrewChange};
 
 impl crate::OrbitRuntime {
     /// Positive-weight complexity and type pool members, before host filters.
