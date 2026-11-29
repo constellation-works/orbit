@@ -1,5 +1,5 @@
 // Observe › Fleet presentation. Registry mutation and probe state stay in hosts.js.
-import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime, requestJson } from './common.js';
+import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime, requestJson, runHref } from './common.js';
 import { describeResource, hostVerdict } from './host-resources.js';
 
 export function fleetButton(label, help, click, cls = '') {
@@ -103,16 +103,62 @@ function readinessReport(payload) {
   ])));
 }
 
+// A replica does no work until a pull drain runs on it, and registering never
+// starts one. This step shows the command and sends the pull start the
+// dashboard already has (`POST /api/workflows/auto` with a `pull` selector) to
+// the target, through the forward or locally. State is keyed like readiness so
+// a re-render keeps the result; the latest render's node is the one updated.
+const pulls = new Map();
+const PULL_WINDOW = '1h';
+
+function pullStart(target, workspaceId, selector, register) {
+  const key = `${target.machine_id}\u0000${workspaceId}`;
+  const state = pulls.get(key) || { phase: 'idle' };
+  pulls.set(key, state);
+  const body = el('div', { class: 'fleet-pull', 'aria-live': 'polite' });
+  const reason = register?.authorized !== true
+    ? `Read-only: ${register?.reason || 'starting a pull drain requires the operator session'}`
+    : selector ? '' : "The owner's selector is unavailable, so the pull cannot start from here.";
+  const start = () => {
+    const attempt = (state.attempt || 0) + 1;
+    Object.assign(state, { attempt, phase: 'starting', error: null, result: null });
+    state.show();
+    requestJson(`/api/on/${encodeURIComponent(target.name)}/workflows/auto?workspace=${encodeURIComponent(workspaceId)}`, 'POST', { for_duration: PULL_WINDOW, pull: selector })
+      .then(result => { if (state.attempt === attempt) Object.assign(state, { phase: 'started', result }); })
+      .catch(error => { if (state.attempt === attempt) Object.assign(state, { phase: 'idle', error: error.message || 'The pull did not start' }); })
+      .finally(() => { if (state.attempt === attempt) state.show(); });
+  };
+  state.show = () => {
+    const nodes = [];
+    if (selector) nodes.push(el('p', { text: 'Registering does not start a drain. Run this on the host, or use Start:' }), el('code', { text: `orbit run auto --pull ${shellArg(selector)} --for ${PULL_WINDOW}` }));
+    if (reason) nodes.push(el('p', { class: 'muted', text: reason }));
+    if (state.error) nodes.push(el('p', { class: 'fleet-membership-conflict', text: `Not started: ${state.error}` }));
+    if (state.phase === 'started') {
+      const runId = state.result?.run_id;
+      const link = runId ? el('a', { text: runId }) : null;
+      if (link) link.href = runHref(runId, { host: target.local ? null : target.name, workspace: workspaceId });
+      nodes.push(el('p', {}, [`Run ${runId ? '' : '(no run id) '}${state.result?.state || 'submitted'}, pulling from ${state.result?.selector || selector}. `, link]));
+    } else {
+      const button = fleetButton(state.phase === 'starting' ? 'Starting…' : `Start pulling (${PULL_WINDOW})`, `Start a pull drain on ${target.name}`, start);
+      button.disabled = Boolean(reason) || state.phase === 'starting';
+      nodes.push(button);
+    }
+    body.replaceChildren(...nodes);
+  };
+  state.show();
+  return body;
+}
+
 // A replica cell opens that host's own report, read through the forward. Each
 // opening reads it again; a re-render restores the open cell and its result.
-function replicaCell(host, workspaceId) {
+function replicaCell(host, workspaceId, ownerMachineId, register) {
   const key = `${host.machine_id}\u0000${workspaceId}`;
   const state = readiness.get(key) || { open: false };
   readiness.set(key, state);
   const body = el('div', { 'aria-live': 'polite' });
   // The latest render's cell is the one a pending read updates.
   state.show = () => {
-    if (state.payload) body.replaceChildren(readinessReport(state.payload));
+    if (state.payload) body.replaceChildren(readinessReport(state.payload), pullStart(host, workspaceId, state.payload.pull_selector || (ownerMachineId ? `${ownerMachineId}/${workspaceId}` : ''), register));
     else if (state.error) body.replaceChildren(el('p', { class: 'fleet-membership-conflict', text: state.error }));
     else body.replaceChildren(el('p', { class: 'muted', text: 'Reading readiness…' }));
   };
@@ -219,6 +265,7 @@ function registerForm(target, owner, source, workspaceId, register) {
     if (state.phase === 'done') {
       nodes.push(el('p', { text: state.done.outcome === 'registered' ? `Registered ${state.done.root}${state.done.host_entry_added ? `, with a host entry for ${owner.name}` : ''}.` : `${state.done.root} was already registered.` }));
       nodes.push(state.report ? readinessReport(state.report) : el('p', { class: 'fleet-membership-conflict', text: state.reportError }));
+      nodes.push(pullStart(target, workspaceId, state.report?.pull_selector || `${owner.machine_id}/${workspaceId}`, register));
     }
     if (state.root !== null && state.phase !== 'done') {
       const reviewed = state.phase === 'review' && state.plan;
@@ -266,7 +313,7 @@ export function fleetMembership(hosts, register = null) {
     const source = owner && row.members.get(owner.machine_id);
     const cells = hosts.map(host => {
       const member = row.members.get(host.machine_id);
-      if (member?.role === 'replica') return replicaCell(host, id);
+      if (member?.role === 'replica') return replicaCell(host, id, member.owner_machine_id, register);
       if (member) return el('td', { text: member.role });
       if (host.offline || (!host.local && (host.reachable !== true || host.error))) {
         return el('td', {}, [el('span', { text: 'unknown' }), host.offline ? null : el('div', { class: 'muted', text: host.error?.message || (host.checking ? 'Checking connection' : 'Host unavailable') })]);

@@ -16,7 +16,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Decisions
 
-Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". The membership view, the readiness report and the register action are built; the pull start remains.
+Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The first and the third were put to him as questions, and he answered both together: asked "Approve host onboarding as recommended: the full flow, view first, and the owner host entry added?", he said "Approve both". The membership view, the readiness report and the register action and the pull start are built.
 
 ## The full flow, view first
 
@@ -97,7 +97,7 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 
 ## Starting to pull is a separate click
 
-**Recorded:** 2026-11 · [ORB-30319] · approved with the design, not built
+**Recorded:** 2026-11 · [ORB-30319] · approved with the design, built in [ORB-30352]
 
 **Context.** A registered replica does no work until a pull drain runs on it. The registration could start one.
 
@@ -113,5 +113,6 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 - [ORB-30319] — Designed host onboarding from the dashboard.
 - [ORB-30349] — Recorded the offline-host clarification while building the membership view.
 - [ORB-30351] — Built the register action and the owner host-entry exception.
+- [ORB-30352] — Built the Start control that begins pulling.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

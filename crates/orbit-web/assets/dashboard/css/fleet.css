@@ -106,3 +106,6 @@
 .fleet-register label { display: grid; gap: var(--space-4); }
 .fleet-register label span { color: var(--fg-soft); }
 .fleet-register .settings-btn { justify-self: start; }
+.fleet-pull { display: grid; gap: var(--space-8); margin-top: var(--space-8); }
+.fleet-pull code { font-family: var(--font-mono); font-size: var(--text-xs); }
+.fleet-pull .settings-btn { justify-self: start; }

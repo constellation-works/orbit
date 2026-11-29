@@ -17,7 +17,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Design
 
-Daniel approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] are built; the pull start remains. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+Daniel approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] and the pull start [ORB-30352] are built. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 
@@ -113,6 +113,7 @@ The form opens from a `not registered` cell with the host and the workspace fixe
 1. `POST /api/on/<target>/workspaces` with `dry_run`, and shows what it will write.
 2. The same request without `dry_run`, on the operator's confirmation.
 3. `GET /api/on/<target>/workspaces/<id>/replica-readiness`, and shows the report.
+4. Shows `orbit run auto --pull <owner>/<workspace> --for 1h` and a Start control. Start sends `POST /api/on/<target>/workflows/auto?workspace=<id>` with `pull` and a one-hour `for_duration`, as the Tasks dock does, and links the run it returns. A refusal shows the owner's reason. Registration starts nothing, and Start is disabled with the reason for a session without the operator capability. A replica cell shows the same step under its readiness report.
 
 When the target is the serving host itself, the same requests go to the local router with no tunnel, as the forward already does.
 
@@ -149,7 +150,7 @@ Each step lands alone and is useful without the next.
 1. **Membership view — done** [ORB-30349]. The table, the conflict mark, and the command in `not registered` cells.
 2. **Readiness report — done** [ORB-30350]. The operation, the route, `orbit workspace readiness`, and the report in replica cells.
 3. **Register action — done** [ORB-30351]. The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form. Route fields, codes and the audit row: [host commands](../host-registry/specs/host-commands.md#replica-registration-and-the-owners-host-entry).
-4. **Start pulling** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.
+4. **Start pulling — done** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.
 
 Verification:
 
