@@ -153,6 +153,7 @@ export function buildAnsweredDecisions(task) {
   const path = taskShared.taskWorkspacePath(task, `/api/decisions?task_id=${encodeURIComponent(task.id)}&state=answered`);
   let offset = 0;
   let hasAnswers = false;
+  const shown = new Set();
   const load = () => {
     const pendingBlock = wrap.closest(".field-block"); if (pendingBlock && !hasAnswers) pendingBlock.hidden = true;
     wrap.querySelector(".decision-history-control")?.remove();
@@ -169,6 +170,10 @@ export function buildAnsweredDecisions(task) {
       if (!hasAnswers && !payload.truncated) { const block = wrap.closest(".field-block"); const container = block?.parentElement; if (block) block.remove(); if (container && !container.children.length) container.remove(); return; }
       const shownBlock = wrap.closest(".field-block"); if (shownBlock) shownBlock.hidden = false;
       for (const request of answered) {
+        // New answers can shift an already-read row into this offset page.
+        // Advance by the raw page length above, but render each request once.
+        if (shown.has(request.id)) continue;
+        shown.add(request.id);
         const res = request.resolution;
         const picked = (Array.isArray(request.answers) ? request.answers : []).find((a) => String(a.id) === String(res.answer_id));
         const label = picked ? picked.label : res.answer_id;
