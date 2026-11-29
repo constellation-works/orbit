@@ -46,23 +46,34 @@ pub fn decision_channel_store_dir(global_root: &Path) -> PathBuf {
 }
 
 /// The workspace's pin file, when it has one.
+///
+/// `Ok(None)` means the pin file or its root does not exist. Every other
+/// failure (an unreadable or non-regular file, a symlinked leaf, a bad root)
+/// is an error naming the path: an unknown pin set is never an empty one.
 pub fn read_pin_file(orbit_dir: &Path) -> Result<Option<PluginPinFile>, OrbitError> {
-    let Ok(path) = validated_pin_file_path(orbit_dir) else {
+    let Some(path) = validated_pin_file_path(orbit_dir)? else {
         return Ok(None);
     };
-    let Ok(mut file) = orbit_common::fs::io::open_read_only_no_follow(&path) else {
-        return Ok(None);
+    let unreadable = |what: &str, error: &dyn std::fmt::Display| {
+        OrbitError::Io(format!(
+            "cannot {what} plugin pin file {}: {error}",
+            path.display()
+        ))
     };
-    let Ok(metadata) = file.metadata() else {
-        return Ok(None);
+    let mut file = match orbit_common::fs::io::open_read_only_no_follow(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(unreadable("open", &error)),
     };
+    let metadata = file
+        .metadata()
+        .map_err(|error| unreadable("inspect", &error))?;
     if !metadata.is_file() {
-        return Ok(None);
+        return Err(unreadable("read", &"not a regular file"));
     }
     let mut raw = String::new();
-    if file.read_to_string(&mut raw).is_err() {
-        return Ok(None);
-    }
+    file.read_to_string(&mut raw)
+        .map_err(|error| unreadable("read", &error))?;
     let pins: PluginPinFile = serde_yaml::from_str(&raw).map_err(|error| {
         OrbitError::InvalidInput(format!("invalid {}: {error}", path.display()))
     })?;
@@ -73,20 +84,26 @@ pub fn read_pin_file(orbit_dir: &Path) -> Result<Option<PluginPinFile>, OrbitErr
 
 /// Resolve the runtime-selected `.orbit` directory before appending the fixed
 /// pin filename. The leaf is opened with no-follow semantics by the caller.
-fn validated_pin_file_path(orbit_dir: &Path) -> std::io::Result<PathBuf> {
-    let root = crate::base::config::validated_existing_config_root(orbit_dir)
-        .map_err(|error| std::io::Error::other(error.to_string()))?
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "plugin pin root does not exist",
-            )
-        })?;
-    if !std::fs::metadata(&root)?.is_dir() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotADirectory,
-            "plugin pin root is not a directory",
-        ));
+/// `None` means the root does not exist.
+fn validated_pin_file_path(orbit_dir: &Path) -> Result<Option<PathBuf>, OrbitError> {
+    let Some(root) = crate::base::config::validated_existing_config_root(orbit_dir)? else {
+        return Ok(None);
+    };
+    match std::fs::metadata(&root) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => {
+            return Err(OrbitError::Io(format!(
+                "plugin pin root {} is not a directory",
+                root.display()
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(OrbitError::Io(format!(
+                "cannot inspect plugin pin root {}: {error}",
+                root.display()
+            )));
+        }
     }
-    Ok(root.join(orbit_types::plugin::PIN_FILE_NAME))
+    Ok(Some(root.join(orbit_types::plugin::PIN_FILE_NAME)))
 }
