@@ -15,7 +15,8 @@ handwritten source. The checker's rules are per file and per path, so any other
 untouched file reports the same findings on both sides and cancels out.
 
 The findings are compared by identity: the file (followed across a rename), the
-rule, the message and the text of the line it names. The first findings the merge
+rule, the message and the text of the line it names, except that the R12
+module-doc boundary finding omits line text. The first findings the merge
 base holds for an identity are recorded debt, and each further finding in this
 checkout is new. Two moves lose that identity, so a finding the first pass calls
 new gets a second look against the base findings no head finding matched:
@@ -286,7 +287,7 @@ def identify(tree, findings, mapping=None, moved=None):
     identified = []
     for path, row, rule, message in findings:
         text = ""
-        if row:
+        if row and not (rule == "R12" and message == "no blank line after the module documentation"):
             if path not in cache:
                 try:
                     with open(tree / path, encoding="utf-8") as handle:
