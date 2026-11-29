@@ -10,20 +10,18 @@ doc_role: decisions
 type: design
 summary: Carry recency through schema-1 row order so older dispatch readers can load the same index.
 tags: [corpus-issue-recency]
-related_features: [workspace-agent-corpus]
 ---
 
 # Corpus Issue Recency — Decisions
 
-This record explains the compatibility choice proposed in
+This record explains the compatibility choice for the former dispatch reader, proposed in
 [2_design.md §2](./2_design.md#2-generated-order-and-mixed-version-dispatch).
 
 ## Recency in schema-1 row order
 
 **Recorded:** 2026-11 · [ORB-30470]
 
-**Code anchors:** `scripts/agent-corpus.py::generate_index`,
-`crates/orbit-core/src/app/agent/corpus_outbox.rs::read_agent_corpus_at`
+**Code anchor:** `scripts/agent-corpus.py::generate_index`
 
 ### Context
 

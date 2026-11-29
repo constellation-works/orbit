@@ -23,7 +23,7 @@ use super::revision::FinalRecoveryTaskRevision;
 use super::verify::verify_on_base;
 use super::{FINAL_RECOVERY_REQUEUED_EVENT, FINAL_RECOVERY_RESUMED_EVENT};
 use crate::OrbitRuntime;
-use crate::application::task::{TaskCorpusPort, TaskJobPort, TaskRecords};
+use crate::application::task::{TaskJobPort, TaskRecords};
 
 pub(in super::super) const FINAL_RECOVERY_COMPLETED_EVENT: &str = "final_recovery_completed";
 const REJECTED_EVENT: &str = "final_recovery_rejected";
@@ -841,18 +841,6 @@ impl OrbitRuntime {
         // backlog. Its event must guard cleanup and count toward the bound.
         let record_status = !plan.readmitted
             && (transition || matches!(plan.outcome, FinalRecoveryOutcome::Requeued));
-        let corpus_appends = plan
-            .infra
-            .as_ref()
-            .map(|infra| {
-                crate::app::port::TaskCorpus { rt: self }.task_corpus_appends_for_recovery(
-                    &task.id,
-                    infra,
-                    "escalated",
-                )
-            })
-            .transpose()?
-            .unwrap_or_default();
         let append_comments = if raised.is_some() {
             Vec::new()
         } else {
@@ -874,7 +862,6 @@ impl OrbitRuntime {
                     .into_iter()
                     .chain(published.clone())
                     .chain(infra.clone())
-                    .chain(corpus_appends.clone())
                     .chain(plan.history.clone())
                     .collect(),
                 append_comments,

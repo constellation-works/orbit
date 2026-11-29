@@ -317,30 +317,6 @@ const RULE_AUTO: OperationSpec<DecisionVerb> = OperationSpec {
     id_route: McpIdRouteDeclaration::Unspecified,
 };
 
-const CONSOLIDATE_PARAMS: &[ParamSpec] = &[both(
-    "since",
-    ParamType::String,
-    "Include human answers on or after this YYYY-MM-DD date. Omit to include every human answer.",
-    CliArgKind::flag("since"),
-    "Include human answers on or after this YYYY-MM-DD date",
-)];
-
-const CONSOLIDATE: OperationSpec<DecisionVerb> = OperationSpec {
-    verb: DecisionVerb::Consolidate,
-    cli_path: &["consolidate"],
-    tool_name: "orbit.decision.consolidate",
-    tool_description: "Propose corpus decision-rule edits from human answers. Operator CLI only: this operation has no MCP scope. It prints the proposed files and writes nothing. The proposal is what a pull request carries; a rule is never edited outside that pull request.",
-    cli_about: "Propose corpus decision-rule edits without writing them",
-    cli_help: CliHelp::NONE,
-    effect: Effect::Read,
-    params: &[CONSOLIDATE_PARAMS],
-    at_least_one_of: &[],
-    retired_fields: &[],
-    unknown_fields: UnknownFields::Warn,
-    mcp_scope: None,
-    id_route: McpIdRouteDeclaration::Unspecified,
-};
-
 const SUBMIT_PARAMS: &[ParamSpec] = &[
     required(both(
         "channel",
@@ -685,8 +661,6 @@ operation_registry! {
         Reverse => REVERSE,
         /// Set auto on one current corpus rule (operator CLI only).
         RuleAuto => RULE_AUTO,
-        /// Propose corpus rule edits without writing them (operator CLI only).
-        Consolidate => CONSOLIDATE,
         /// Submit a human's answer through a registered decision channel.
         Submit => SUBMIT,
         /// Raise missing approval requests and return the decision digest.

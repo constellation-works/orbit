@@ -341,7 +341,7 @@ per request:
   records who, when and which option, comments the option's consequence, moves the human-crew
   task to `done` as the operator (the human-crew bypass) and so satisfies its `blocked_by`
   dependents. An answer that changes lasting behaviour is carried by the task it unblocks into
-  the owning doc, config or code. The corpus append of an answered request carries its `topic`.
+  the owning doc, config or code.
 - **Proposed / review approval:** `approve` / `reject`, applied through the
   screened approval / the existing reject path. A proposed `approve` first
   passes the pilot preparation and admission screening above; a review
@@ -1441,8 +1441,7 @@ default in v1
   `script_grant`.
 - Curated-rule precedent auto-answer (`auto_answer_from_precedent`,
   `crates/orbit-core/src/application/task/decision/precedent.rs`) runs only for
-  `agent_request`, and `consolidate_decision_precedent` never turns `plugin_request`
-  answers into precedent rules.
+  `agent_request`.
 - `answer_decision_request_as_human` already refuses `precedent` and every automation
   actor. A channel submission writes as the registered human only after §3.3 and §4.
 

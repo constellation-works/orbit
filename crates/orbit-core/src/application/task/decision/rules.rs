@@ -1,26 +1,16 @@
-//! Curated corpus decision rules: parse, consolidate, and cite.
-//!
-//! A rule lives in a decision document's optional `## Rules` section, one
-//! fenced YAML document per rule. Consolidation returns proposed file text.
-//! It never writes the corpus. Only a `current` rule whose review date has
-//! not passed and whose `depends_on` digests still match may be cited or
-//! auto-answer. `auto` is never turned on here.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! Parse curated corpus decision rules and match operator-approved precedent.
 
 use chrono::NaiveDate;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use orbit_types::identity::lower_hex;
 
-use super::rendering::rewrite_rules_section;
 use crate::application::task::corpus_path;
 
 pub use super::rendering::set_rule_auto_in_markdown;
 
 const RULES_HEADING: &str = "## Rules";
-const REVIEW_WINDOW_DAYS: i64 = 90;
 pub(super) const OPERATOR_AUTO: &str = "operator";
 
 /// Status of one curated rule. Document frontmatter status is a different field.
@@ -41,14 +31,6 @@ impl CorpusRuleStatus {
             "stale" => Some(Self::Stale),
             "superseded" => Some(Self::Superseded),
             _ => None,
-        }
-    }
-
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::Current => "current",
-            Self::Stale => "stale",
-            Self::Superseded => "superseded",
         }
     }
 }
@@ -95,13 +77,13 @@ pub struct CorpusDecisionRule {
     pub status: CorpusRuleStatus,
     /// `YYYY-MM-DD`. Past this date the rule is stale.
     pub review_by: String,
-    /// Operator opt-in. Consolidation never sets this true.
+    /// Operator opt-in.
     pub auto: bool,
     /// `operator` when the operator set [`Self::auto`]. Absent otherwise.
     pub auto_set_by: Option<String>,
 }
 
-/// A corpus decision document the consolidator reads. `path` is relative to
+/// A curated decision document. `path` is relative to
 /// `docs/agents/corpus/`, such as `decisions/pricing.md`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorpusDecisionDocument {
@@ -109,23 +91,6 @@ pub struct CorpusDecisionDocument {
     pub path: String,
     /// Full markdown, including frontmatter.
     pub markdown: String,
-}
-
-/// One human answer eligible to merge into a rule. Precedent answers are not.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConsolidationAnswer {
-    /// Task the answer completed.
-    pub task_id: String,
-    /// Structured topic or `file/rule` id.
-    pub topic: String,
-    /// Question text.
-    pub question: String,
-    /// Chosen option id.
-    pub answer_id: String,
-    /// Operator note, when they left one.
-    pub note: Option<String>,
-    /// `YYYY-MM-DD`.
-    pub answered_on: String,
 }
 
 /// Current digest of one dependency, supplied by the caller so a test is
@@ -140,16 +105,7 @@ pub struct CorpusDigest {
     pub digest: String,
 }
 
-/// A file the consolidation pass would put in its pull request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProposedCorpusDocument {
-    /// Path relative to the corpus root.
-    pub path: String,
-    /// Proposed markdown. The caller opens the pull request; nothing here writes.
-    pub markdown: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct RuleYaml {
     id: String,
     question: String,
@@ -167,14 +123,14 @@ struct RuleYaml {
     auto_set_by: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct CitationYaml {
     task: String,
     date: String,
     option: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct DependencyYaml {
     kind: String,
     name: String,
@@ -195,7 +151,7 @@ pub fn corpus_config_digest(key: &str, value: Option<&str>) -> String {
     corpus_content_digest(rendered.as_bytes())
 }
 
-/// Rules in `markdown` that may be injected or cited on `today` (`YYYY-MM-DD`).
+/// Rules in `markdown` that may serve as precedent on `today` (`YYYY-MM-DD`).
 ///
 /// A rule qualifies only when its status is `current`, `review_by` is a date
 /// that has not passed, and every `depends_on` digest equals the matching
@@ -273,196 +229,6 @@ pub fn match_auto_decision_rule(
         .then_some(rule)
 }
 
-/// Merge `answers` into `documents` and re-check every rule. Returns only
-/// the files a pull request would change, including new topic files. The
-/// input documents are not modified.
-pub fn consolidate_decision_corpus(
-    documents: &[CorpusDecisionDocument],
-    answers: &[ConsolidationAnswer],
-    digests: &[CorpusDigest],
-    today: &str,
-) -> Vec<ProposedCorpusDocument> {
-    let mut by_path: BTreeMap<String, String> = documents
-        .iter()
-        .map(|document| (document.path.clone(), document.markdown.clone()))
-        .collect();
-    let mut rules_by_path: BTreeMap<String, Vec<CorpusDecisionRule>> = BTreeMap::new();
-    for (path, markdown) in &by_path {
-        rules_by_path.insert(path.clone(), parse_decision_rules(markdown));
-    }
-    let mut confirmed: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut ordered: Vec<ConsolidationAnswer> = answers
-        .iter()
-        .filter(|answer| answer.answered_on.len() == 10)
-        .cloned()
-        .collect();
-    ordered.sort_by(|left, right| {
-        left.answered_on
-            .cmp(&right.answered_on)
-            .then_with(|| left.task_id.cmp(&right.task_id))
-    });
-    for answer in ordered {
-        apply_answer(
-            &mut by_path,
-            &mut rules_by_path,
-            &mut confirmed,
-            &answer,
-            digests,
-        );
-    }
-    for (path, rules) in rules_by_path.iter_mut() {
-        for rule in rules.iter_mut() {
-            if confirmed.contains(&(path.clone(), rule.id.clone())) {
-                continue;
-            }
-            mark_stale(rule, today, digests);
-        }
-        if let Some(markdown) = by_path.get(path) {
-            let rewritten = rewrite_rules_section(markdown, rules);
-            by_path.insert(path.clone(), rewritten);
-        }
-    }
-    let mut proposals = Vec::new();
-    for (path, markdown) in by_path {
-        let original = documents
-            .iter()
-            .find(|document| document.path == path)
-            .map(|document| document.markdown.as_str());
-        if original == Some(markdown.as_str()) {
-            continue;
-        }
-        proposals.push(ProposedCorpusDocument { path, markdown });
-    }
-    proposals.sort_by(|left, right| left.path.cmp(&right.path));
-    proposals
-}
-
-fn apply_answer(
-    documents: &mut BTreeMap<String, String>,
-    rules_by_path: &mut BTreeMap<String, Vec<CorpusDecisionRule>>,
-    confirmed: &mut BTreeSet<(String, String)>,
-    answer: &ConsolidationAnswer,
-    digests: &[CorpusDigest],
-) {
-    let Some((path, rule_id)) = answer_target(documents, rules_by_path, &answer.topic) else {
-        return;
-    };
-    let rules = rules_by_path.entry(path.clone()).or_default();
-    if !documents.contains_key(&path) {
-        let Some((slug, _)) = topic_file_and_rule(&answer.topic) else {
-            return;
-        };
-        let first_seen =
-            (decision_document_stem(&path) != Some(slug)).then_some(answer.answered_on.as_str());
-        documents.insert(path.clone(), new_topic_document(slug, first_seen));
-    }
-    let citation = CorpusRuleCitation {
-        task: answer.task_id.clone(),
-        date: answer.answered_on.clone(),
-        option: answer.answer_id.clone(),
-    };
-    let why = answer
-        .note
-        .as_deref()
-        .map(str::trim)
-        .filter(|note| !note.is_empty())
-        .unwrap_or("The operator chose this option.")
-        .to_string();
-    // A replayed answer is history, not a new confirmation. It must not
-    // refresh authority or replace a choice with a later citation in its
-    // current or superseded history.
-    let superseded_prefix = format!("{rule_id}--superseded-");
-    if rules.iter().any(|rule| {
-        (rule.id == rule_id || rule.id.starts_with(&superseded_prefix))
-            && rule
-                .citations
-                .iter()
-                .any(|citation| citation.date.as_str() > answer.answered_on.as_str())
-    }) {
-        return;
-    }
-    if rules.iter().any(|rule| {
-        (rule.id == rule_id || rule.id.starts_with(&superseded_prefix))
-            && rule.citations.contains(&citation)
-    }) {
-        return;
-    }
-    if let Some(index) = rules.iter().position(|rule| rule.id == rule_id) {
-        if rules[index].status == CorpusRuleStatus::Superseded {
-            return;
-        }
-        if rules[index].answer == answer.answer_id {
-            let rule = &mut rules[index];
-            rule.citations.push(citation);
-            rule.why = why;
-            rule.status = CorpusRuleStatus::Current;
-            rule.review_by = review_by_from(&answer.answered_on);
-            refresh_digests(&mut rule.depends_on, digests);
-            confirmed.insert((path, rule_id));
-            return;
-        }
-        let previous = rules[index].clone();
-        let mut taken = BTreeSet::new();
-        for rule in rules.iter() {
-            taken.insert(rule.id.clone());
-        }
-        rules[index].id = superseded_id(&taken, &rule_id, &answer.answered_on);
-        rules[index].status = CorpusRuleStatus::Superseded;
-        rules[index].auto = false;
-        rules[index].auto_set_by = None;
-        let mut depends_on = previous.depends_on;
-        refresh_digests(&mut depends_on, digests);
-        rules.push(CorpusDecisionRule {
-            id: rule_id.clone(),
-            question: collapse(&answer.question),
-            answer: answer.answer_id.clone(),
-            why,
-            citations: vec![citation],
-            depends_on,
-            status: CorpusRuleStatus::Current,
-            review_by: review_by_from(&answer.answered_on),
-            auto: false,
-            auto_set_by: None,
-        });
-        confirmed.insert((path, rule_id));
-        return;
-    }
-    rules.push(CorpusDecisionRule {
-        id: rule_id.clone(),
-        question: collapse(&answer.question),
-        answer: answer.answer_id.clone(),
-        why,
-        citations: vec![citation],
-        depends_on: Vec::new(),
-        status: CorpusRuleStatus::Current,
-        review_by: review_by_from(&answer.answered_on),
-        auto: false,
-        auto_set_by: None,
-    });
-    confirmed.insert((path, rule_id));
-}
-
-fn mark_stale(rule: &mut CorpusDecisionRule, today: &str, digests: &[CorpusDigest]) {
-    if rule.status == CorpusRuleStatus::Superseded {
-        return;
-    }
-    let review_past = NaiveDate::parse_from_str(&rule.review_by, "%Y-%m-%d")
-        .ok()
-        .and_then(|review| {
-            NaiveDate::parse_from_str(today, "%Y-%m-%d")
-                .ok()
-                .map(|today| review < today)
-        })
-        .unwrap_or(true);
-    let dependency_changed = rule.depends_on.iter().any(|dependency| {
-        digest_of(digests, &dependency.kind, &dependency.name)
-            .is_none_or(|digest| digest != dependency.digest)
-    });
-    if review_past || dependency_changed {
-        rule.status = CorpusRuleStatus::Stale;
-    }
-}
-
 fn rule_is_citable(rule: &CorpusDecisionRule, today: &str, digests: &[CorpusDigest]) -> bool {
     if rule.status != CorpusRuleStatus::Current {
         return false;
@@ -489,47 +255,6 @@ fn digest_of<'a>(digests: &'a [CorpusDigest], kind: &str, name: &str) -> Option<
         .map(|digest| digest.digest.as_str())
 }
 
-fn refresh_digests(dependencies: &mut [CorpusRuleDependency], digests: &[CorpusDigest]) {
-    for dependency in dependencies {
-        if let Some(digest) = digest_of(digests, &dependency.kind, &dependency.name) {
-            dependency.digest = digest.to_string();
-        }
-    }
-}
-
-fn review_by_from(answered_on: &str) -> String {
-    NaiveDate::parse_from_str(answered_on, "%Y-%m-%d")
-        .ok()
-        .and_then(|date| date.checked_add_signed(chrono::Duration::days(REVIEW_WINDOW_DAYS)))
-        .map(|date| date.format("%Y-%m-%d").to_string())
-        .unwrap_or_else(|| answered_on.to_string())
-}
-
-/// The `(document path, rule id)` an answer's topic names. A bare topic
-/// uses the document with the unique matching rule, otherwise `topic/topic`.
-fn answer_target(
-    documents: &BTreeMap<String, String>,
-    rules_by_path: &BTreeMap<String, Vec<CorpusDecisionRule>>,
-    topic: &str,
-) -> Option<(String, String)> {
-    let (slug, rule_id) = topic_file_and_rule(topic)?;
-    if !topic.contains('/') {
-        let mut holders = rules_by_path.iter().filter(|(path, rules)| {
-            decision_document_stem(path).is_some() && rules.iter().any(|rule| rule.id == rule_id)
-        });
-        if let (Some((path, _)), None) = (holders.next(), holders.next()) {
-            return Some((path.clone(), rule_id));
-        }
-    }
-    let path = match rules_by_path.keys().find(|path| {
-        decision_document_slug(path, documents.get(*path).map_or("", String::as_str)) == Some(slug)
-    }) {
-        Some(path) => path.clone(),
-        None => new_topic_path(documents, slug)?,
-    };
-    Some((path, rule_id))
-}
-
 pub(super) fn decision_document_slug<'a>(path: &'a str, markdown: &str) -> Option<&'a str> {
     let stem = decision_document_stem(path)?;
     Some(if corpus_path::has_numbering_metadata(markdown) {
@@ -541,50 +266,6 @@ pub(super) fn decision_document_slug<'a>(path: &'a str, markdown: &str) -> Optio
 
 fn decision_document_stem(path: &str) -> Option<&str> {
     path.strip_prefix("decisions/")?.strip_suffix(".md")
-}
-
-fn new_topic_path(documents: &BTreeMap<String, String>, slug: &str) -> Option<String> {
-    let last_number = documents
-        .iter()
-        .filter(|(_, markdown)| corpus_path::has_numbering_metadata(markdown))
-        .map(|(path, _)| path)
-        .filter_map(|path| decision_document_stem(path))
-        .filter_map(corpus_path::numbered_corpus_stem)
-        .map(|(number, _)| number)
-        .max();
-    match last_number {
-        None => Some(format!("decisions/{slug}.md")),
-        Some(9999) => {
-            tracing::warn!(slug, "no corpus decision numbers remain for a new topic");
-            None
-        }
-        Some(number) => Some(format!("decisions/{:04}-{slug}.md", number + 1)),
-    }
-}
-
-fn topic_file_and_rule(topic: &str) -> Option<(&str, String)> {
-    let topic = topic.trim();
-    if topic.is_empty() || topic.matches('/').count() > 1 {
-        return None;
-    }
-    let (slug, rule) = topic.split_once('/').unwrap_or((topic, topic));
-    (corpus_path::valid_corpus_slug(slug) && corpus_path::valid_corpus_slug(rule))
-        .then(|| (slug, rule.to_string()))
-}
-
-fn superseded_id(taken: &BTreeSet<String>, id: &str, date: &str) -> String {
-    let base = format!("{id}--superseded-{date}");
-    if !taken.contains(&base) {
-        return base;
-    }
-    let mut suffix = 2u32;
-    loop {
-        let candidate = format!("{base}-{suffix}");
-        if !taken.contains(&candidate) {
-            return candidate;
-        }
-        suffix += 1;
-    }
 }
 
 fn collapse(value: &str) -> String {
@@ -736,31 +417,4 @@ pub(super) fn rule_fences(section: &str) -> Vec<(usize, usize, CorpusDecisionRul
         fences.push((fence_start, section.len(), rule));
     }
     fences
-}
-
-pub(super) fn fence_is_unclosed(section: &str, start: usize, end: usize) -> bool {
-    section[start..end]
-        .trim_end_matches(['\r', '\n'])
-        .lines()
-        .last()
-        .map(|line| line.trim() != "```")
-        .unwrap_or(true)
-}
-
-fn new_topic_document(slug: &str, first_seen: Option<&str>) -> String {
-    let title = slug
-        .split('-')
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let date = first_seen.map_or_else(String::new, |date| format!("first_seen: {date}\n"));
-    format!(
-        "---\ntype: decision\napplies_to: [agent_implement]\nstatus: active\nlinks: []\n{date}---\n\n# {title}\n\n## Scope\n\nCurated rules for this topic. Only a current rule may be cited. A rule answers a new request only when the operator has set auto on it and a human has merged that edit.\n\n## Entries\n\nRaw decision history is not a rule. Human answers land here only as citations on a rule under Rules.\n\n"
-    )
 }

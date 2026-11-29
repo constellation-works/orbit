@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::compatibility::{
-    CompatibilityKeys, deprecated_keys_present, reject_retired_backend_overrides,
-    removed_keys_present,
+    CompatibilityKeys, deprecated_keys_present, legacy_pilot_corpus_mapping,
+    reject_retired_backend_overrides, removed_keys_present,
 };
 use super::crew::{
     IgnoredCrewProperty, crews_from_raw, explain_human_crew_reference, human_crews_from_raw,
@@ -111,9 +111,10 @@ pub struct ResolvedConfig {
     /// inherits the host state. Always empty for the global layer, which
     /// refuses the table.
     pub plugin_enablement: BTreeMap<String, bool>,
-    /// Trusted file mappings: `[workflow.tag_instructions.<tag>]` for tag
-    /// instructions and `[workflow.agent_corpus]` for activity index rows.
+    /// Trusted repository files mapped by `[workflow.tag_instructions.<tag>]`.
     pub tag_instructions: crate::TagInstructionSettings,
+    /// Compatibility lookup for workspace-local corpus audits.
+    pub legacy_pilot_corpus_mapping: BTreeMap<String, String>,
     /// `[workflow.pilot_notes.<label>]`: repository instruction files mapped
     /// for the `task_pilot` prompt.
     pub pilot_notes: crate::PilotNoteSettings,
@@ -208,6 +209,7 @@ impl ResolvedConfig {
             plugins: BTreeMap::new(),
             plugin_enablement: BTreeMap::new(),
             tag_instructions: crate::TagInstructionSettings::default(),
+            legacy_pilot_corpus_mapping: BTreeMap::new(),
             pilot_notes: crate::PilotNoteSettings::default(),
             review_skip_tags: crate::ReviewSkipSettings::default(),
         }
@@ -436,6 +438,7 @@ impl ResolvedConfig {
             plugins,
             plugin_enablement,
             tag_instructions,
+            legacy_pilot_corpus_mapping: legacy_pilot_corpus_mapping(&document).unwrap_or_default(),
             pilot_notes,
             review_skip_tags,
         })

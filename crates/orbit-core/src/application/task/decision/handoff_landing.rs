@@ -116,7 +116,6 @@ impl OrbitRuntime {
         request: &DecisionRequest,
         resolution: &DecisionResolution,
         answered: TaskHistoryEntry,
-        corpus: Option<TaskHistoryEntry>,
     ) -> Result<(), OrbitError> {
         if self.actor().kind != crate::runtime::context::ActorKind::Human || self.role().is_worker()
         {
@@ -251,7 +250,6 @@ impl OrbitRuntime {
         };
         let actor = &resolution.answered_by;
         let mut history = vec![answered];
-        history.extend(corpus);
         if let Some(hold) = hold {
             history.push(TaskHistoryEntry {
                 at: resolution.answered_at,

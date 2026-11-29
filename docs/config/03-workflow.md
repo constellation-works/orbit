@@ -401,43 +401,12 @@ affected file first, or delete the lines by hand from the `config.toml` that
 sets them. Explorer delegation and its MCP tool have been removed. Stored runs
 and experiment readouts remain readable.
 
-### `[workflow.agent_corpus]` — activity-scoped workspace knowledge
+### Deprecated `workflow.agent_corpus`
 
-```toml
-[workflow.agent_corpus]
-agent_implement = "docs/agents/corpus/INDEX.md"
-final_recovery = "docs/agents/corpus/INDEX.md"
-task_pilot = "docs/agents/corpus/INDEX.md"
-triage_escalation = "docs/agents/corpus/INDEX.md"
-```
-
-Unset by default. Map exact activity names to the same repository-relative
-corpus index (at most 32 activities; absolute and traversal paths are refused).
-The host reads generated rows at the run's base revision, selects only matching
-`applies_to` rows, and omits resolved issues. It injects at most 8 KiB, with a
-note when rows are omitted, and records `activity.agent_corpus_applied` with
-paths, revision, digest and truncation in the run audit trail. A claimed run
-uses the owner's captured rows. Unmapped activities receive nothing.
-
-Each corpus type directory uses either `<slug>.md` or `NNNN-<slug>.md`.
-Numbered documents require `first_seen: YYYY-MM-DD`. The slug identifies the
-document for decision references and append proposals. When issues are
-numbered, current decision rule lines and guidelines are injected first in
-index order, followed by issues from highest to lowest number. Unnumbered
-issues keep index order.
-
-The task pilot receives this effective mapping, or an explicit statement that
-none is set, for a task whose description depends on the corpus and for a
-pilot-block-patterns pass. It does not read this file itself. A
-pilot-block-patterns pass is tagged `no-diff-expected` only when no corpus
-is mapped.
-
-Human decision answers and typed engine recovery matches create deterministic
-append proposals in task history. Batch materialization creates ordinary
-reviewed corpus changes; it never commits or merges automatically. Generate
-and check the index with `scripts/agent-corpus.py` and `--check`, respectively.
-See [workspace agent corpus](../design/workspace-agent-corpus/2_design.md) for document
-schema, append materialization and the orbit-office Library boundary.
+Orbit no longer adds corpus guidance to activity prompts. Existing
+`[workflow.agent_corpus]` tables load with a deprecation warning. The
+legacy mapping is used only by workspace-local pilot audits that locate
+their issue corpus through it.
 
 ### Path leases
 

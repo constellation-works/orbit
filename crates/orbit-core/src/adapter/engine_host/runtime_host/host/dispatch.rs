@@ -105,15 +105,6 @@ impl Dispatch for EngineHost<'_> {
         task_context::task_context_for_agent_input(self.runtime, run_id, step_id, input)
     }
 
-    fn agent_corpus_for_activity(
-        &self,
-        run_id: &str,
-        activity_name: &str,
-    ) -> Result<Option<orbit_types::workflow::AgentCorpusInjection>, DispatchError> {
-        crate::app::agent::agent_corpus_for_activity(self.runtime, run_id, activity_name)
-            .map_err(DispatchError::CliInvocationPermanent)
-    }
-
     fn tag_instructions_for_activity(
         &self,
         run_id: &str,

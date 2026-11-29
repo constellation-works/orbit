@@ -1,7 +1,6 @@
 //! Activity-job, automation, auto-task, routine, experiment, and delivery workflow contracts; imports sibling `orbit-types` modules only (I/O-free).
 
 pub mod activity_job;
-mod agent_corpus;
 mod auto_concurrency;
 mod auto_task;
 pub mod automation;
@@ -56,7 +55,6 @@ pub use activity_job::{
     validate_activity_tool_allowlist, validate_activity_tool_allowlist_against_registered_tools,
     validate_tool_allowlist, validate_tool_allowlist_against_registered_tools,
 };
-pub use agent_corpus::*;
 pub use auto_concurrency::*;
 pub use auto_task::*;
 pub use child_dispatch::*;

@@ -241,6 +241,11 @@ impl RuntimeKernel {
         self.base().settings().tag_instructions()
     }
 
+    /// Legacy issue-directory mapping for workspace-local corpus audits.
+    pub fn legacy_pilot_corpus_mapping(&self) -> &std::collections::BTreeMap<String, String> {
+        self.base().settings().legacy_pilot_corpus_mapping()
+    }
+
     /// `[workflow.pilot_notes]` as admitted.
     pub fn pilot_note_settings(&self) -> &orbit_config::PilotNoteSettings {
         self.base().settings().pilot_notes()

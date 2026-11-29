@@ -1,4 +1,4 @@
-//! Effective `[workflow.agent_corpus]` mapping for a corpus-dependent task.
+//! Legacy `[workflow.agent_corpus]` lookup for corpus-dependent pilot audits.
 //!
 //! The mapping lives in workspace configuration, outside the revision the
 //! pilot reads. Prepare states it on the task snapshot and the partition, so

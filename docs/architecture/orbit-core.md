@@ -130,7 +130,6 @@ Callers were checked at base `2f18287`, by module path and by inherent-method na
 - `task_bundle`: corrected from `migrate`. Only its `migration.rs` is legacy. The rest is the `orbit task` bundle group (export, import, publication, reindex), called from `orbit-cli`.
 - Single files, decided because the starting table left them open:
   - `application_authority.rs` → `app::auto_task`: its only operations are auto-task add and update under application consent.
-  - `agent_corpus.rs` → `app::agent`: implements `task`'s `TaskCorpusPort`, so the higher app implements it.
   - `change_watch.rs` → `unit::change_watch`: reads task and run stamps, so it spans two apps; the dashboard is its only caller.
   - `executor.rs` → `unit::executor`: used by `job`, `vision_probe` (agents) and bootstrap seeding.
   - `host_labels.rs` → `unit::host_labels`: used by `task` and `job`.
@@ -138,7 +137,7 @@ Callers were checked at base `2f18287`, by module path and by inherent-method na
   - `seeding_policy.rs` → `unit::seeding_policy`: used by `health`, `app::auto_task`, `workspace` and `app::routine`.
   - `statistics.rs` → `unit::statistics`: used by `agents`, `experiment`, `resident` and `backlog_forecast`.
   - `store_opener.rs` → `unit::store_opener`: composition supplies the opener used by both `app::routine` and `workspace`.
-  - `tag_instructions.rs` → `unit::tag_instructions`: used by `experiment`, `agent_corpus` and `distributed`.
+  - `tag_instructions.rs` → `unit::tag_instructions`: used by `experiment` and `distributed`.
   - `vision_probe.rs` → `app::agent`: backs `orbit agents vision-probe`.
   - `workflow.rs` → `app::run`: the ship and auto workflow and drain-window rules; `job` is the only app user, and `distributed` and `workspace_auto` are units above `run` that reach it downward.
 - Kept as units without a command surface of their own: `distributed`, `pull_drain`, `admission`, `workspace_auto`, `sweep_filing` and `backlog_forecast`. Their callers include apps, units and the engine action dispatcher. `workspace_auto` stays above `admission` and `pull_drain`, which it calls.

@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: "Approved design in build: a config table that maps a note label to an instruction file, the section the pilot's prompt gains, `notes` in the assessment and what apply does with them, and where a note is read"
 tags: [pilot-notes, task-pilot]
-related_features: [task-pilot, plugins, workspace-agent-corpus]
+related_features: [task-pilot, plugins]
 related_artifacts: [ORB-29567]
 ---
 

@@ -42,7 +42,7 @@ See the [configuration reference index](config/README.md#orbit-configuration) fo
 ### [`[workflow.standing_drain]` — the opt-in drain keeper](config/03-workflow.md#workflowstanding_drain--the-opt-in-drain-keeper)
 ### [Task riskiness scores](config/03-workflow.md#task-riskiness-scores)
 ### [Retired explorer configuration](config/03-workflow.md#retired-explorer-configuration)
-### [`[workflow.agent_corpus]` — activity-scoped workspace knowledge](config/03-workflow.md#workflowagent_corpus--activity-scoped-workspace-knowledge)
+### [Deprecated `workflow.agent_corpus`](config/03-workflow.md#deprecated-workflowagent_corpus)
 ### [`[workflow.tag_instructions.<tag>]` — extra instructions for tagged tasks](config/04-workflow-tags.md#workflowtag_instructionstag--extra-instructions-for-tagged-tasks)
 ### [`[workflow.pilot_notes.<label>]` — per-task notes for the task pilot](config/04-workflow-tags.md#workflowpilot_noteslabel--per-task-notes-for-the-task-pilot)
 ### [`[workflow.validation_env]` — the toolchain required validation runs with](config/05-workflow-validation.md#workflowvalidation_env--the-toolchain-required-validation-runs-with)

@@ -217,7 +217,6 @@ impl OrbitRuntime {
             revision: None,
             instructions: Vec::new(),
             refusals: Vec::new(),
-            agent_corpus: Default::default(),
         };
         let mut bytes = 0;
         for (tag, role) in pairs {
@@ -245,12 +244,6 @@ impl OrbitRuntime {
                     error: error.to_string(),
                 }),
             }
-        }
-        for (activity, index) in self.tag_instruction_settings().agent_corpus() {
-            let injection = revision.get().and_then(|revision| {
-                crate::app::agent::read_agent_corpus_at(self, activity, index, &revision)
-            });
-            captured.agent_corpus.insert(activity.clone(), injection);
         }
         captured.revision = revision.resolved();
         captured

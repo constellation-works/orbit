@@ -153,7 +153,7 @@ What reaches an implementer besides the task, and what replay does about each:
 | Input | Source today | Replay |
 |---|---|---|
 | Task plan, comments, summary, PR link, status | Live record (`task_context.rs:360-427`) | Absent: the candidate is a fresh task |
-| Repository guide (`CLAUDE.md`, `AGENTS.md`), tag-instruction files, agent corpus | The worktree, or files read at the run base | Pinned by the base commit |
+| Repository guide (`CLAUDE.md`, `AGENTS.md`), tag-instruction files | The worktree, or files read at the run base | Pinned by the base commit |
 | Tag selection | Live tags | Tags copied from the snapshot, under the OS rule (§1.3) |
 | Crew memory | Newest revision at dispatch | Off in the evaluation workspace |
 | Mid-run steering, workspace notices, experiments | Live | Off or empty in the evaluation workspace |

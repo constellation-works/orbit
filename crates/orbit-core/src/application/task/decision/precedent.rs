@@ -1,16 +1,8 @@
-//! Precedent auto-answer, reversal, and the consolidation proposal.
+//! Precedent auto-answer and reversal.
 //!
-//! Auto-answer runs from an agent raise when one current rule the operator
-//! marked `auto` matches the request's topic exactly. The answer is a
-//! precedent record, not a human answer, and it does not append a corpus
-//! outbox entry. Reversal re-opens that request, and re-opens a model answer
-//! the same way (see `decision_model`). Consolidation returns
-//! proposed markdown and writes no rule file.
+//! An operator-approved current rule can answer a matching agent request.
+//! Reversal reopens the request after a precedent or a historical model answer.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use chrono::NaiveDate;
 use orbit_common::fs::io::atomic_write_text;
 use orbit_common::{DecisionRefusalCode, OrbitError};
 use orbit_types::identity::is_automation_actor;
@@ -19,19 +11,20 @@ use orbit_types::task::{
     DecisionRequest, DecisionRequestState, DecisionResolution, MODEL_ANSWER_ACTOR, PRECEDENT_ACTOR,
     PrecedentCitation, PrecedentSource, TaskHistoryEntry, TaskStatus,
 };
-use serde_json::{Value, json};
+use serde_json::json;
+use std::fs;
+use std::path::PathBuf;
 
 use super::super::TaskRecordUpdateParams;
 use super::super::params::TaskUpdateParams;
 use super::rules::{
-    ConsolidationAnswer, CorpusDecisionDocument, CorpusDigest, CorpusRuleDependency,
-    consolidate_decision_corpus, corpus_config_digest, corpus_content_digest,
-    decision_document_slug, match_auto_decision_rule, parse_decision_rules,
+    CorpusDecisionDocument, CorpusDigest, CorpusRuleDependency, corpus_config_digest,
+    corpus_content_digest, decision_document_slug, match_auto_decision_rule, parse_decision_rules,
     set_rule_auto_in_markdown,
 };
 use crate::OrbitRuntime;
+use crate::application::task::TaskRecords;
 use crate::application::task::base_revision::{list_blob_paths_at, read_blob_at};
-use crate::application::task::{TaskCorpusPort, TaskRecords};
 
 const CORPUS_REL: &str = "docs/agents/corpus";
 
@@ -41,9 +34,8 @@ impl OrbitRuntime {
     /// the request open. The caller holds the task write lock.
     ///
     /// Rules and path dependency digests are read at the workspace's pinned
-    /// base revision (see `workspace_base_revision`), the same revision
-    /// corpus injection reads at, never from the live working tree: an
-    /// uncommitted or unmerged rule cannot answer a request.
+    /// integration revision (see `workspace_base_revision`). An uncommitted
+    /// or unmerged rule cannot answer a request.
     pub(crate) fn auto_answer_from_precedent(
         &self,
         task_status: TaskStatus,
@@ -318,65 +310,6 @@ impl OrbitRuntime {
         Ok(())
     }
 
-    /// Propose corpus edits for human answers on or after `since` (`YYYY-MM-DD`).
-    /// `since` is an inclusive UTC date matched against each answer's UTC answer
-    /// date; `since` omitted includes every human answer. The result is proposal
-    /// text. This writes no corpus file.
-    pub fn consolidate_decision_precedent(&self, since: Option<&str>) -> Result<Value, OrbitError> {
-        let since = since
-            .map(|value| {
-                NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| {
-                    OrbitError::InvalidInput("`since` must be a YYYY-MM-DD date".to_string())
-                })
-            })
-            .transpose()?;
-        let requests = self.list_decision_requests(Some(DecisionGate::AgentRequest), None, true)?;
-        let mut answers = Vec::new();
-        for request in requests {
-            if request.state != DecisionRequestState::Answered {
-                continue;
-            }
-            let Some(resolution) = request.resolution else {
-                continue;
-            };
-            if resolution.is_automation_answer() {
-                continue;
-            }
-            let answered_on = resolution.answered_at.date_naive();
-            if since.is_some_and(|since| answered_on < since) {
-                continue;
-            }
-            let Some(topic) = request.topic else {
-                continue;
-            };
-            let Some(question) = request.summary else {
-                continue;
-            };
-            answers.push(ConsolidationAnswer {
-                task_id: request.task_id,
-                topic,
-                question,
-                answer_id: resolution.answer_id,
-                note: resolution.note,
-                answered_on: answered_on.format("%Y-%m-%d").to_string(),
-            });
-        }
-        let documents = self.read_corpus_decision_documents();
-        let digests = self.corpus_digests_for(&documents);
-        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-        let proposals = consolidate_decision_corpus(&documents, &answers, &digests, &today);
-        Ok(json!({
-            "count": proposals.len(),
-            "proposals": proposals
-                .into_iter()
-                .map(|proposal| json!({
-                    "path": format!("{CORPUS_REL}/{}", proposal.path),
-                    "markdown": proposal.markdown,
-                }))
-                .collect::<Vec<_>>(),
-        }))
-    }
-
     fn ensure_operator_precedent_actor(
         &self,
         actor_label: &str,
@@ -469,59 +402,11 @@ impl OrbitRuntime {
                     }) {
                         continue;
                     }
-                    digests.push(
-                        crate::app::port::TaskCorpus { rt: self }
-                            .task_corpus_digest_at_revision(revision, &dependency),
-                    );
+                    digests.push(corpus_digest_at_revision(self, revision, &dependency));
                 }
             }
         }
         digests
-    }
-
-    fn corpus_digests_for(&self, documents: &[CorpusDecisionDocument]) -> Vec<CorpusDigest> {
-        let mut digests = Vec::new();
-        for document in documents {
-            for rule in parse_decision_rules(&document.markdown) {
-                for dependency in rule.depends_on {
-                    if digests.iter().any(|digest: &CorpusDigest| {
-                        digest.kind == dependency.kind && digest.name == dependency.name
-                    }) {
-                        continue;
-                    }
-                    digests.push(self.digest_for_dependency(&dependency));
-                }
-            }
-        }
-        digests
-    }
-
-    fn digest_for_dependency(&self, dependency: &CorpusRuleDependency) -> CorpusDigest {
-        let digest = match dependency.kind.as_str() {
-            "path" => {
-                let path = self.paths().repo_root.join(&dependency.name);
-                match fs::read(&path) {
-                    Ok(bytes) if path_stays_in(&self.paths().repo_root, &path) => {
-                        corpus_content_digest(&bytes)
-                    }
-                    _ => corpus_content_digest(b"missing"),
-                }
-            }
-            "config" => {
-                let text = fs::read_to_string(self.paths().orbit_dir.join("config.toml"))
-                    .unwrap_or_default();
-                let value = toml::from_str::<toml::Value>(&text)
-                    .ok()
-                    .and_then(|document| dotted_toml(&document, &dependency.name));
-                corpus_config_digest(&dependency.name, value.as_deref())
-            }
-            _ => corpus_content_digest(b"missing"),
-        };
-        CorpusDigest {
-            kind: dependency.kind.clone(),
-            name: dependency.name.clone(),
-            digest,
-        }
     }
 
     fn locate_rule_file(&self, rule_ref: &str) -> Result<PathBuf, OrbitError> {
@@ -556,8 +441,31 @@ impl OrbitRuntime {
     }
 }
 
-fn path_stays_in(root: &Path, path: &Path) -> bool {
-    path.starts_with(root)
+fn corpus_digest_at_revision(
+    rt: &OrbitRuntime,
+    revision: &str,
+    dependency: &CorpusRuleDependency,
+) -> CorpusDigest {
+    let digest = match dependency.kind.as_str() {
+        "path" => match read_blob_at(&rt.paths().repo_root, revision, &dependency.name) {
+            Ok(bytes) => corpus_content_digest(&bytes),
+            Err(_) => corpus_content_digest(b"missing"),
+        },
+        "config" => {
+            let text = std::fs::read_to_string(rt.paths().orbit_dir.join("config.toml"))
+                .unwrap_or_default();
+            let value = toml::from_str::<toml::Value>(&text)
+                .ok()
+                .and_then(|document| dotted_toml(&document, &dependency.name));
+            corpus_config_digest(&dependency.name, value.as_deref())
+        }
+        _ => corpus_content_digest(b"missing"),
+    };
+    CorpusDigest {
+        kind: dependency.kind.clone(),
+        name: dependency.name.clone(),
+        digest,
+    }
 }
 
 fn dotted_toml(document: &toml::Value, key: &str) -> Option<String> {

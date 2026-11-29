@@ -197,14 +197,6 @@ pub trait Dispatch: Send + Sync {
         input: &Value,
     ) -> Option<PilotNotesResolution>;
 
-    /// Pinned generated corpus rows selected by exact activity name.
-    /// Hosts without this capability answer with no guidance.
-    fn agent_corpus_for_activity(
-        &self,
-        run_id: &str,
-        activity_name: &str,
-    ) -> Result<Option<orbit_types::workflow::AgentCorpusInjection>, DispatchError>;
-
     /// The `fleet_notices` brief `activity_name` of `run_id` adds to its
     /// task context: the bounded block marked `untrusted_data` and the
     /// `id@revision` of each notice it carries. The engine asks only

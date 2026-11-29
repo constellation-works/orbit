@@ -286,3 +286,33 @@ fn warn_retired_routines_config(config_path: &Path) {
         RETIRED_ROUTINES_CONFIG_WARNING,
     );
 }
+
+/// Legacy lookup for local pilot-block-patterns templates that use the old
+/// mapping to find an issue directory. Invalid values are ignored at load.
+pub(super) fn legacy_pilot_corpus_mapping(
+    document: &toml::Value,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    let table = document.get("workflow")?.get("agent_corpus")?.as_table()?;
+    if table.len() > 32 {
+        return None;
+    }
+    let mut mapping = std::collections::BTreeMap::<String, String>::new();
+    for (activity, value) in table {
+        if activity.is_empty()
+            || !activity
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return None;
+        }
+        let index = crate::tag_instructions::repository_path(value.as_str()?).ok()?;
+        if index.len() > 512
+            || !index.ends_with("/INDEX.md")
+            || mapping.values().next().is_some_and(|first| first != &index)
+        {
+            return None;
+        }
+        mapping.insert(activity.clone(), index);
+    }
+    Some(mapping)
+}

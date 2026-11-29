@@ -103,7 +103,13 @@ fn config_get_toml_only_table_names_the_config_files_to_read() {
     let fixture = Fixture::layered();
     let root = fixture.root.to_string_lossy().into_owned();
     for json in [true, false] {
-        let mut args = vec!["--root", &root, "config", "get", "workflow.agent_corpus"];
+        let mut args = vec![
+            "--root",
+            &root,
+            "config",
+            "get",
+            "workflow.tag_instructions",
+        ];
         if json {
             args.push("--json");
         }
@@ -115,7 +121,7 @@ fn config_get_toml_only_table_names_the_config_files_to_read() {
             assert_eq!(error["code"], "invalid_input");
         }
         for fact in [
-            "workflow.agent_corpus",
+            "workflow.tag_instructions",
             "TOML-only table",
             "<workspace>/.orbit/config.toml",
             "~/.orbit/config.toml",

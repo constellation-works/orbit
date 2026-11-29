@@ -169,7 +169,6 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             // apply-tool consent are the human's.
             DecisionVerb::Reverse
             | DecisionVerb::RuleAuto
-            | DecisionVerb::Consolidate
             | DecisionVerb::Submit
             | DecisionVerb::PluginRaise
             | DecisionVerb::ChannelRegister

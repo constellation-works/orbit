@@ -44,9 +44,6 @@ impl GuardedModes for DecisionVerb {
             Self::RuleAuto => Some(Err(OrbitError::PolicyDenied(
                 "setting auto on a decision rule is the operator's: use `orbit decision rule-auto`".into(),
             ))),
-            Self::Consolidate => Some(Err(OrbitError::PolicyDenied(
-                "a consolidation proposal is a CLI read: use `orbit decision consolidate`".into(),
-            ))),
             Self::ChannelRegister
             | Self::ChannelList
             | Self::ChannelRevoke
@@ -77,7 +74,6 @@ impl GuardedModes for DecisionVerb {
             | Self::Answer
             | Self::Reverse
             | Self::RuleAuto
-            | Self::Consolidate
             | Self::Submit
             | Self::Digest
             | Self::PluginRaise
@@ -99,7 +95,6 @@ impl GuardedModes for DecisionVerb {
             | Self::Answer
             | Self::Reverse
             | Self::RuleAuto
-            | Self::Consolidate
             | Self::Submit
             | Self::Digest
             | Self::PluginRaise
@@ -121,7 +116,6 @@ impl GuardedModes for DecisionVerb {
             | Self::Answer
             | Self::Reverse
             | Self::RuleAuto
-            | Self::Consolidate
             | Self::Submit
             | Self::Digest
             | Self::PluginRaise

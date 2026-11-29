@@ -25,8 +25,8 @@ use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::application::task::lifecycle::is_application_consent_actor;
 use crate::application::task::params::TaskUpdateParams;
 use crate::application::task::{
-    ApplyToolAllowlist, PilotAdmissionHold, TaskCorpusPort, TaskJobPort, TaskPluginApplyPort,
-    TaskRecords, TaskResidentPort, TaskReviewPort, TriageTarget,
+    ApplyToolAllowlist, PilotAdmissionHold, TaskJobPort, TaskPluginApplyPort, TaskRecords,
+    TaskResidentPort, TaskReviewPort, TriageTarget,
 };
 
 /// Longest one-line apply outcome summary a `decision_applied` entry keeps.
@@ -232,7 +232,7 @@ impl OrbitRuntime {
                 let rejects_blocked = request.gate == DecisionGate::BlockTriage
                     && chosen_option
                         .is_some_and(|option| option.action == Some(DecisionAction::Reject));
-                let compose = |apply: Option<DecisionApplyRecord>| -> Result<_, OrbitError> {
+                let compose = |apply: Option<DecisionApplyRecord>| {
                     let now = chrono::Utc::now();
                     let resolution = DecisionResolution {
                         request_id: request.id.clone(),
@@ -258,20 +258,9 @@ impl OrbitRuntime {
                         surface: None,
                         caller: None,
                     };
-                    let corpus_append = crate::app::port::TaskCorpus { rt: self }
-                        .task_corpus_append_for_decision(&request, &resolution)?;
-                    Ok((resolution, entry, corpus_append))
+                    (resolution, entry)
                 };
-                let early = if rejects_blocked {
-                    let (_, entry, corpus_append) = compose(None)?;
-                    Some(
-                        std::iter::once(entry)
-                            .chain(corpus_append)
-                            .collect::<Vec<_>>(),
-                    )
-                } else {
-                    None
-                };
+                let early = rejects_blocked.then(|| vec![compose(None).1]);
                 let effects = if lands_handoff {
                     DecisionAnswerEffects::default()
                 } else {
@@ -288,17 +277,15 @@ impl OrbitRuntime {
                 plugin_apply = effects.plugin_apply;
                 if early.is_none() {
                     let apply = plugin_apply.as_ref().map(|call| call.record.clone());
-                    let (resolution, entry, corpus_append) = compose(apply)?;
+                    let (resolution, entry) = compose(apply);
                     if lands_handoff {
-                        self.land_handoff_decision(&request, &resolution, entry, corpus_append)?;
+                        self.land_handoff_decision(&request, &resolution, entry)?;
                     } else {
                         self.stores().task_records().update(
                             &task_id,
                             TaskRecordUpdateParams {
                                 actor: actor_label.clone(),
-                                append_history: std::iter::once(entry)
-                                    .chain(corpus_append)
-                                    .collect(),
+                                append_history: vec![entry],
                                 ..Default::default()
                             },
                         )?;
