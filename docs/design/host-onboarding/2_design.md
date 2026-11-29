@@ -73,7 +73,7 @@ Asked of a checkout that is not a replica, the read refuses. A checkout no regis
 | Registration | Answer |
 |---|---|
 | Unknown ID | 404 |
-| Retained but inactive, such as a checkout whose path is gone (the dashboard lists it with `active: false`) | 400 `workspace_unavailable`, whatever its role; an inactive owner is not refused with 409 |
+| Retained but inactive, such as a checkout whose path is gone (`GET /api/workspaces` lists it with `status: "invalid"`) | 400 `workspace_unavailable`, whatever its role; an inactive owner is not refused with 409 |
 | Active owner | 409 `not_replica_checkout`, naming role `owner` |
 | Active replica, initialized | the report |
 | Active replica, never initialized | 500, with the setup step the open fails with |
