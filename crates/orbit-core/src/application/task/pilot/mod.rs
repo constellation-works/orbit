@@ -71,6 +71,8 @@ mod promotion;
 mod recheck;
 mod skip;
 pub(crate) mod source;
+
+mod ui_qa;
 mod validation_tools;
 
 pub(crate) use admission::{
