@@ -2,7 +2,7 @@
 title: Distributed Drain — Design
 owner: claude
 created_date: 2026-09-18
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 last_validated: 2026-11-16
 status: Draft
 feature: distributed-drain
@@ -265,13 +265,16 @@ run stays in the backlog with the wait named rather than being claimed and faile
 records a `ui` candidate it skips in `browser_kit_unavailable`. A request without the field
 declares no kit. The field is part of the request fingerprint, so a follower built before it is
 refused as `protocol_skew` until it upgrades, and is never offered a `ui` task. The crew
-filter [ORB-13941]: each
-request carries the executor's crew capability (`AdmissionRequest::crews`), and the owner skips a
-ready candidate whose crew the executor cannot run — its own `task.crew`, or the executor's
-`default_crew` for a task naming none — recording it in the receipt's `crew_unavailable`
-diagnostics. A skipped task stays in the backlog for the owner or another follower; the owner's
-order is otherwise unchanged. The capability comes from two sources, both scoped to the drain's
-window (one `workspace_pull_pipeline` run):
+filter [ORB-13941]: each request carries the executor's crew capability
+(`AdmissionRequest::crews`), and the owner skips a ready candidate whose crew the executor cannot
+run — its own `task.crew`, or the executor's `default_crew` for a task naming none — recording it
+in the receipt's `crew_unavailable` diagnostics. The exception is a crew the executor excludes
+because its provider is over a usage limit (the first matching exclusion has source
+`provider_limit`): the owner records that task in `provider_limited` instead, with the reading and
+reset, so the executor can say what it waits for and until when. An older owner lists those tasks
+under `crew_unavailable`. A skipped task stays in the backlog for the owner or another follower; the
+owner's order is otherwise unchanged. The capability comes from two sources, both scoped to the
+drain's window (one `workspace_pull_pipeline` run):
 
 - *Window preflight.* The first refill pass resolves every configured crew the way dispatch would
   — enabled, its provider's executor resolvable, and that executor's CLI found where a leaf would
