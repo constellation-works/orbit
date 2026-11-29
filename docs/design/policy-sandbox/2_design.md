@@ -426,11 +426,13 @@ traversal and may vary.
 The sandbox reports a verified object-store link escape as a typed refusal.
 Task-pilot records it as `git_object_link_escape` and holds the run before
 provider launch. The run diagnostic carries the refused path and its remedy.
-A scheduled pilot keeps its batch pending while a read-only scan of the
-registered checkout still reports the escape. When it clears, the routine
-releases the unfinished members for fresh admission without spending retry
-budget. A drain whose pilot encountered the hold reports the checkout remedy
-and leaves the proposals eligible after repair. Other metadata refusals keep
+A scheduled pilot keeps its batch pending until a read-only scan of the
+registered checkout succeeds; a scan that stops on another refusal or an I/O
+error may not have reached the escape, so it is logged and the batch stays
+pending. When the scan is clean, the routine releases the unfinished members
+for fresh admission without spending retry budget. A drain whose pilot
+encountered the hold keeps its proposals held, with the checkout remedy or the
+scan failure as detail, until the same scan succeeds. Other metadata refusals keep
 their existing failure classification.
 
 Host Git operations can remove a transient entry such as `maintenance.lock`
