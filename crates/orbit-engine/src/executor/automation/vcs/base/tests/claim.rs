@@ -981,6 +981,17 @@ fn lint_base_replays_confirm_only_the_same_warning() {
             false,
         ),
         (
+            // Not Cargo progress: a diagnostic line that only starts with a
+            // Cargo verb still distinguishes the base from the candidate.
+            "lookalike-diagnostic",
+            format!(
+                "{honours}\n{}\n{}",
+                summary("$selection", "1"),
+                fails(&warm(&format!("Checking policy B\n{WARNING}")))
+            ),
+            false,
+        ),
+        (
             "different-selection",
             format!(
                 "{}\n{}",
