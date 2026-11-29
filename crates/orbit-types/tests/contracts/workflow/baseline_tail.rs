@@ -9,13 +9,20 @@ fn tail(output: &str) -> Vec<String> {
 #[test]
 fn the_tail_skips_trailing_guard_phase_records_and_make_errors() {
     let output = format!(
-        "checking\n{FINDING}\nci-guardrails-phase: lint wall_seconds=3 exit=0\n\
+        "checking\nmake: Entering directory '/workspace'\n{FINDING}\n\
+         make[1]: Leaving directory '/workspace/subdir'\n\
+         ci-guardrails-phase: lint wall_seconds=3 exit=0\n\
          ci-guardrails-phase: style wall_seconds=1 exit=1\n\
          make: *** [Makefile:9: ci-guards] Error 1\n"
     );
     assert_eq!(
         tail(&output),
-        vec!["checking".to_string(), FINDING.to_string()]
+        vec![
+            "checking".to_string(),
+            "make: Entering directory '/workspace'".to_string(),
+            FINDING.to_string(),
+            "make[1]: Leaving directory '/workspace/subdir'".to_string(),
+        ]
     );
 }
 
@@ -51,6 +58,31 @@ fn the_tail_keeps_the_recipe_footer_when_it_is_the_only_diagnostic() {
         tail(&output),
         vec!["checking prerequisites".to_string(), footer.to_string()]
     );
+
+    let output = format!(
+        "make: Entering directory '/workspace'\n\
+         make[1]: Entering directory '/workspace/subdir'\n\
+         make[1]: Leaving directory '/workspace/subdir'\n\
+         make: Leaving directory '/workspace'\n\
+         {footer}\n"
+    );
+    let failures = BaselineRedFailures::new(Vec::new(), &output);
+    let summary = failures.describe().expect("failure tail summary");
+    assert!(summary.contains("Makefile:2: all"), "{summary}");
+    assert!(summary.contains("Error 7"), "{summary}");
+    assert_eq!(
+        failures.tail,
+        [
+            "make: Entering directory '/workspace'",
+            "make[1]: Entering directory '/workspace/subdir'",
+            "make[1]: Leaving directory '/workspace/subdir'",
+            "make: Leaving directory '/workspace'",
+            footer,
+        ]
+        .map(String::from)
+        .to_vec()
+    );
+    assert!(failures.tail.len() <= 5, "{:?}", failures.tail);
 }
 
 #[test]

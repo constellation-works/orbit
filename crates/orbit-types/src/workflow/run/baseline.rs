@@ -128,9 +128,11 @@ pub struct BaselineRedFailures {
     /// Identities the run named beyond those kept.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The last non-blank lines of the output, at most 5 and without trailing
-    /// guard phase records or make's error line, kept only when it names no
-    /// failure.
+    /// The last non-blank output lines, at most 5, kept only when it names no
+    /// failure. Trailing guard phase records and make's recipe-error footer
+    /// are omitted when another retained line is diagnostic. The footer stays
+    /// when it is the only diagnostic; GNU Make directory banners do not
+    /// count as diagnostics.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tail: Vec<String>,
 }
@@ -407,9 +409,29 @@ fn is_tail_bookkeeping(line: &str) -> bool {
 }
 
 /// Whether `line` reads as a diagnostic (`tool: message`, `path: message`)
-/// rather than a progress line such as `checking prerequisites`.
+/// rather than progress text such as `checking prerequisites` or GNU Make's
+/// entering/leaving directory banners.
 fn is_tail_diagnostic(line: &str) -> bool {
-    line.contains(": ")
+    line.contains(": ") && !is_make_directory_banner(line)
+}
+
+/// Whether `line` is a GNU Make entering/leaving directory progress banner.
+fn is_make_directory_banner(line: &str) -> bool {
+    let Some((program, message)) = line.split_once(": ") else {
+        return false;
+    };
+    let is_make = ["make", "gmake"].iter().any(|name| {
+        program == *name
+            || program
+                .strip_prefix(name)
+                .and_then(|suffix| suffix.strip_prefix('['))
+                .and_then(|depth| depth.strip_suffix(']'))
+                .is_some_and(|depth| {
+                    !depth.is_empty() && depth.chars().all(|ch| ch.is_ascii_digit())
+                })
+    });
+    is_make
+        && (message.starts_with("Entering directory ") || message.starts_with("Leaving directory "))
 }
 
 /// The last [`BASELINE_RED_TAIL_LINES`] non-blank lines of `output` without
