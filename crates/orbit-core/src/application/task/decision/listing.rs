@@ -656,6 +656,7 @@ pub(crate) fn open_decision_json(request: &DecisionRequest) -> Value {
     let mut entry = json!({
         "id": request.id,
         "gate": request.gate.as_str(),
+        "binding": request.binding,
         "risk_tier": request.risk_tier,
         "category": request.category,
         "answers": request

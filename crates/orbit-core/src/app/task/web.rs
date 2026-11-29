@@ -118,7 +118,7 @@ fn apply(
                 .map(ScreenedTaskWrite::from),
         ),
         DashboardAction::Approve { id, note, comment } => {
-            screened(runtime.approve_task_screened(&id, note, comment, None, None))
+            screened(runtime.approve_task_dashboard_screened(&id, note, comment, None, None))
         }
         DashboardAction::Reject { id, note, comment } => screened(
             runtime

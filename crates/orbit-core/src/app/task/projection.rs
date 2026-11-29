@@ -136,6 +136,21 @@ impl TaskListProjection {
                 ),
             );
         }
+        if row
+            .history
+            .iter()
+            .any(|entry| entry.event == orbit_types::task::DECISION_REQUESTED_EVENT)
+        {
+            let open = runtime.observe_open_decisions_json_in(
+                task,
+                &row.history,
+                &row.comments,
+                &row.artifacts,
+            )?;
+            if open.as_array().is_some_and(|items| !items.is_empty()) {
+                object.insert("open_decisions".into(), open);
+            }
+        }
         object.insert(
             "pilot_warnings".into(),
             json!(runtime.observe_task_pilot_warning_findings(task, &row.comments)),

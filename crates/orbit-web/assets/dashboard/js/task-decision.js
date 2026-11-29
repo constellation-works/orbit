@@ -13,6 +13,12 @@ function openDecisions(task) {
   return Array.isArray(task.open_decisions) ? task.open_decisions : [];
 }
 
+// Open revision-bound requests already reflect supersession on the server.
+export function approvalDecision(task) {
+  if (task.status !== "proposed" && task.status !== "review") return null;
+  return openDecisions(task).find(request => request.binding?.kind === "task_revision") || null;
+}
+
 // The open block decision on a blocked task: final recovery's decision card,
 // shown by the block callout.
 export function blockDecision(task) {
@@ -23,13 +29,13 @@ export function blockDecision(task) {
 // The open decision card on a proposed task a pilot warning holds: the pilot
 // warning triage's summary and options, shown by the pilot-hold callout.
 export function pilotHoldDecision(task) {
-  if (task.status !== "proposed") return null;
+  if (task.status !== "proposed" || approvalDecision(task)) return null;
   return openDecisions(task).find((request) => request.gate === "proposed_approval" && request.summary) || null;
 }
 
 // The open requests no callout card shows: they list under "Decision needed".
 export function disclosedDecisions(task) {
-  const card = [blockDecision(task), pilotHoldDecision(task)];
+  const card = [blockDecision(task), pilotHoldDecision(task), approvalDecision(task)];
   return openDecisions(task).filter((request) => !card.includes(request));
 }
 

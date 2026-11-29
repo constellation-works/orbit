@@ -34,6 +34,7 @@ struct ApprovalRequest {
     guard_run_ownership: bool,
     /// The decision was answered through an application consent.
     application_consent: bool,
+    guard_open_decision: bool,
 }
 
 impl OrbitRuntime {
@@ -112,6 +113,7 @@ impl OrbitRuntime {
                 model,
                 guard_run_ownership: false,
                 application_consent: false,
+                guard_open_decision: false,
             },
         )
     }
@@ -136,6 +138,7 @@ impl OrbitRuntime {
                 model: None,
                 guard_run_ownership: false,
                 application_consent: false,
+                guard_open_decision: false,
             },
         )
     }
@@ -163,6 +166,31 @@ impl OrbitRuntime {
                 model,
                 guard_run_ownership: true,
                 application_consent: false,
+                guard_open_decision: false,
+            },
+        )
+    }
+
+    /// Dashboard approval refuses to supersede a current revision-bound decision.
+    pub(crate) fn approve_task_for_dashboard(
+        &self,
+        id: &str,
+        note: Option<String>,
+        comment: Option<String>,
+        agent: Option<String>,
+        model: Option<String>,
+    ) -> Result<Task, OrbitError> {
+        self.approve_task_locked(
+            id,
+            ApprovalRequest {
+                note,
+                decision: None,
+                comment,
+                agent,
+                model,
+                guard_run_ownership: true,
+                application_consent: false,
+                guard_open_decision: true,
             },
         )
     }
@@ -195,6 +223,7 @@ impl OrbitRuntime {
                 model: None,
                 guard_run_ownership: true,
                 application_consent,
+                guard_open_decision: false,
             },
         )
     }
@@ -235,6 +264,7 @@ impl OrbitRuntime {
             model,
             guard_run_ownership,
             application_consent,
+            guard_open_decision,
         } = request;
         self.ensure_coordination_task_write_permitted()?;
         let note = note.map(|value| redact_all(&value));
@@ -258,6 +288,29 @@ impl OrbitRuntime {
             let task = self.get_task(id)?;
             #[cfg(test)]
             self.apply_transition_read_hook(id)?;
+            if guard_open_decision
+                && matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)
+            {
+                use orbit_types::task::{DecisionBinding, DecisionRequestState};
+                if let Some(request) = self
+                    .task_decision_requests_in(
+                        &task,
+                        &self.get_task_history(id)?,
+                        &self.get_task_comments(id)?,
+                        chrono::Utc::now(),
+                    )?
+                    .into_iter()
+                    .find(|request| {
+                        request.state == DecisionRequestState::Open
+                            && matches!(request.binding, DecisionBinding::TaskRevision { .. })
+                    })
+                {
+                    return Err(OrbitError::InvalidInput(format!(
+                        "Answer decision request `{}` before approving this task",
+                        request.id
+                    )));
+                }
+            }
             if guard_run_ownership
                 && matches!(task.status, TaskStatus::Proposed | TaskStatus::Review)
             {

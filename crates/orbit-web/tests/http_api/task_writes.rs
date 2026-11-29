@@ -480,6 +480,109 @@ fn dashboard_approval_refuses_while_a_local_run_owns_the_task() {
     );
 }
 
+#[test]
+fn dashboard_approval_preserves_open_revision_decisions() {
+    isolated(
+        "task_writes::dashboard_approval_preserves_open_revision_decisions",
+        || {
+            use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdate};
+            use orbit_types::task::{
+                DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest,
+            };
+            let fixture = Fixture::new();
+            let proposed = seed(&fixture, "Decision on proposal", TaskStatus::Proposed);
+            let review = seed(&fixture, "Decision on review", TaskStatus::Backlog);
+            for status in [TaskStatus::InProgress, TaskStatus::Review] {
+                fixture
+                    .runtime
+                    .update_task_as_human(
+                        &review,
+                        TaskUpdateParams {
+                            status: Some(status),
+                            execution_summary: Some("Delivered for review.".into()),
+                            ..Default::default()
+                        },
+                        "dashboard-fixture".into(),
+                    )
+                    .expect("move review fixture");
+            }
+            let server = fixture.server(true);
+            for id in [&proposed, &review] {
+                let task = fixture.runtime.get_task(id).expect("task");
+                let request = DecisionRequest::new(
+                    id.clone(),
+                    DecisionGate::AgentRequest,
+                    vec![
+                        DecisionAnswer {
+                            id: "approve".into(),
+                            label: "Approve".into(),
+                            consequence: "Accept".into(),
+                            option: None,
+                            risk_tier: Default::default(),
+                        },
+                        DecisionAnswer {
+                            id: "reject".into(),
+                            label: "Reject".into(),
+                            consequence: "Decline".into(),
+                            option: None,
+                            risk_tier: Default::default(),
+                        },
+                    ],
+                    DecisionBinding::for_task(&task, None),
+                    "agent_request".into(),
+                    chrono::Utc::now(),
+                );
+                orbit_core::test_support::EngineHost::new(&fixture.runtime)
+                    .apply_task_automation_update(
+                        id,
+                        TaskAutomationUpdate {
+                            append_history: vec![request.history_entry("system")],
+                            ..Default::default()
+                        },
+                    )
+                    .expect("record decision");
+                let path = format!("/api/tasks/{id}{WORKSPACE}");
+                let before = json_ok(server.get(&path));
+                assert_eq!(
+                    before["open_decisions"][0]["binding"]["kind"],
+                    "task_revision"
+                );
+                let listed = json_ok(server.get(&format!("/api/tasks{WORKSPACE}")));
+                let row = listed["items"]
+                    .as_array()
+                    .expect("items")
+                    .iter()
+                    .find(|row| row["id"] == *id)
+                    .expect("task row");
+                assert_eq!(row["open_decisions"][0]["id"], request.id);
+                let refused = server.send(
+                    "POST",
+                    &format!("/api/tasks/{id}/approve{WORKSPACE}"),
+                    json!({"comment":"must not persist"}),
+                );
+                assert!(!refused.status().is_success());
+                let body: Value = refused.json().expect("refusal");
+                let error = body["error"].as_str().expect("error");
+                assert!(
+                    error.contains(&request.id) && error.to_lowercase().contains("answer"),
+                    "{body}"
+                );
+                let after = json_ok(server.get(&path));
+                for field in ["status", "comments", "history"] {
+                    assert_eq!(after[field], before[field], "{field}");
+                }
+            }
+            let plain = seed(&fixture, "No decision", TaskStatus::Proposed);
+            let approved = json_ok(server.send(
+                "POST",
+                &format!("/api/tasks/{plain}/approve{WORKSPACE}"),
+                json!({}),
+            ));
+            assert_eq!(approved["status"], "backlog");
+        },
+    );
+}
+
 fn own_pending(fixture: &Fixture, task_id: &str) -> orbit_types::workflow::JobRun {
     let mut run = fixture.seed_run(
         &format!("jrun-owner-{task_id}"),
