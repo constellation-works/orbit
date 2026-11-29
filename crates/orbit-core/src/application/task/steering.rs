@@ -44,6 +44,7 @@ use serde_json::{Value, json};
 
 use super::SYSTEM_ACTOR_LABEL;
 use super::helpers::is_automation_actor;
+use super::requeue::is_requeue_record;
 use crate::OrbitRuntime;
 use crate::runtime::run::transport::ClaimOwner;
 use crate::runtime::run_input::carried_task_ids;
@@ -307,7 +308,7 @@ impl OrbitRuntime {
         Ok(comments
             .iter()
             .enumerate()
-            .filter(|(_, comment)| comment.at > started && !is_automation_actor(&comment.by))
+            .filter(|(_, comment)| comment.at > started && is_steering(comment))
             .filter_map(|(position, _)| comment_mark(comments, position))
             .collect())
     }
@@ -532,20 +533,25 @@ fn pending_operator_comments(
         .enumerate()
         .filter_map(|(position, comment)| {
             let mark = comment_mark(comments, position)?;
-            (!watermark.covers(mark.position) && !is_automation_actor(&comment.by)).then(|| {
-                PendingComment {
-                    mark,
-                    text: format!(
-                        "[comment {} by {} at {}]\n{}",
-                        mark.position,
-                        comment.by,
-                        comment.at.to_rfc3339_opts(SecondsFormat::Secs, true),
-                        comment.message
-                    ),
-                }
+            (!watermark.covers(mark.position) && is_steering(comment)).then(|| PendingComment {
+                mark,
+                text: format!(
+                    "[comment {} by {} at {}]\n{}",
+                    mark.position,
+                    comment.by,
+                    comment.at.to_rfc3339_opts(SecondsFormat::Secs, true),
+                    comment.message
+                ),
             })
         })
         .collect()
+}
+
+/// Whether `comment` is operator guidance a run must deliver: not an
+/// automation's, and not the reason a requeue recorded for the run it
+/// started ([`is_requeue_record`]).
+fn is_steering(comment: &TaskComment) -> bool {
+    !is_automation_actor(&comment.by) && !is_requeue_record(comment)
 }
 
 fn newest_mark(comments: &[TaskComment]) -> Option<CommentLogMark> {

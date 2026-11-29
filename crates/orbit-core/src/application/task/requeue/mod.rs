@@ -66,8 +66,6 @@
 mod authentication;
 mod candidate;
 mod operator;
-#[cfg(test)]
-mod tests;
 
 use orbit_types::task::{TaskComment, TaskHistoryEntry};
 
@@ -76,6 +74,15 @@ use operator::operator_discard_hint;
 
 /// Status event of an operator's requeue of a blocked task.
 pub(crate) const OPERATOR_REQUEUED_EVENT: &str = "operator_requeued";
+
+/// The label opening an operator's requeue comment.
+pub(super) const OPERATOR_REQUEUE_LABEL: &str = "operator requeue";
+
+/// The label opening a resident cycle's requeue comment.
+pub(super) const RESIDENT_REQUEUE_LABEL: &str = "resident requeue";
+
+/// What follows the label when the requeue discarded the candidate.
+pub(super) const DISCARDED_SUFFIX: &str = " (candidate discarded)";
 
 /// The publication a failure handoff recorded, read from its receipt without
 /// authenticating it. It names what a requeue would resume; the requeue
@@ -102,3 +109,22 @@ pub(crate) struct CandidateRequeue {
     pub(crate) preserved: Option<TaskHistoryEntry>,
     pub(crate) history: Vec<TaskHistoryEntry>,
 }
+
+/// Whether `comment` is the record a requeue wrote with its reason
+/// (`<label>[ (candidate discarded)]: <reason>`). It explains the decision
+/// that starts the next run rather than amending the task, so mid-run
+/// steering does not deliver it: a run that carries a published candidate
+/// past its implementer would otherwise reimplement it for its own requeue.
+pub(crate) fn is_requeue_record(comment: &TaskComment) -> bool {
+    [OPERATOR_REQUEUE_LABEL, RESIDENT_REQUEUE_LABEL]
+        .iter()
+        .filter_map(|label| comment.message.strip_prefix(label))
+        .any(|rest| {
+            rest.strip_prefix(DISCARDED_SUFFIX)
+                .unwrap_or(rest)
+                .starts_with(": ")
+        })
+}
+
+#[cfg(test)]
+mod tests;

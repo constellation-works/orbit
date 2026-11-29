@@ -13,6 +13,8 @@
 //! the candidate. `PATH` is process-global, so each body runs in an isolated
 //! copy of this binary.
 
+#[path = "completion.rs"]
+mod completion;
 #[path = "final_recovery.rs"]
 mod final_recovery;
 

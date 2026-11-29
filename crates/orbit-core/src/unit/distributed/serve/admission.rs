@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::application::host_labels;
+use crate::application::job::PublishedResume;
 use crate::application::task::{PilotAdmissionHold, standing_baseline_hold_from_history};
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
@@ -139,6 +140,17 @@ pub(crate) fn admit_pull_request(
                 }
             }
             _ => {}
+        }
+        // A requeue preserved the owner-local publication this task's next
+        // run adopts and completes. A claim carries only candidates claims
+        // kept, so a claimed leaf would implement it again and open a second
+        // pull request beside the published one.
+        if let Some(hold) = published_resume_pull_hold(rt.published_resume(task)) {
+            admission_holds.insert(task.id.clone(), hold);
+            if let Some(cached) = history_cache.borrow().as_ref() {
+                history_by_task.insert(task.id.clone(), cached.clone());
+            }
+            continue;
         }
         // Exclude unsatisfiable requirements before candidate bundle reads;
         // the transaction checks newly added tasks again below.
@@ -397,6 +409,34 @@ fn live_local_delivery_runs(rt: &OrbitRuntime) -> Result<BTreeMap<String, String
         }
     }
     Ok(carried)
+}
+
+/// The pull hold for a task whose next run resumes the owner-local
+/// publication a requeue preserved (`resume`, read by
+/// `OrbitRuntime::published_resume`): only
+/// the owner's own run adopts that branch and pull request. A record that
+/// cannot be read holds the task too, since claiming it could duplicate the
+/// published pull request; the owner's run refuses what it cannot
+/// authenticate.
+fn published_resume_pull_hold(
+    resume: Result<Option<PublishedResume>, OrbitError>,
+) -> Option<String> {
+    match resume {
+        Ok(None) => None,
+        Ok(Some(resume)) => Some(format!(
+            "published_resume: the next owner-local run adopts and completes pull request {} \
+             that run {} published; a claim would open a second one",
+            resume
+                .pull_request
+                .as_deref()
+                .map_or_else(|| "(unrecorded)".to_string(), |pr| format!("#{pr}")),
+            resume.source_run_id
+        )),
+        Err(error) => Some(format!(
+            "published_resume: its preserved publication could not be read ({error}); the \
+             owner-local run decides it"
+        )),
+    }
 }
 
 /// The pull hold for a task assigned to a human crew: operator work no

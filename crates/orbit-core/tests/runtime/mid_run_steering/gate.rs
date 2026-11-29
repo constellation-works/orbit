@@ -666,6 +666,47 @@ fn a_fresh_run_carrying_a_candidate_delivers_guidance_written_after_its_source_p
     }
 }
 
+// A requeue's own reason, written after the source's prompt, explains why
+// the carried candidate runs again; it is no steering, so the carried run
+// commits without a round. Guidance beside it is still delivered, alone.
+fn a_requeue_reason_is_not_steering_for_the_candidate_it_carries() {
+    for pipeline in PIPELINES {
+        let fx = admitted(ENABLED);
+        let source = fx.run(None);
+        fx.prompt(&source, "implement_one");
+        fx.operator_comment("operator requeue: PR #17 checks finished; re-run completion");
+        fx.operator_comment("operator requeue (candidate discarded): implement it again");
+        let run = fx.run(None);
+        let mut host = Pipeline::new(&fx, &run);
+        host.carry(&source);
+        let outcome = host.execute(&pipeline_head(pipeline), None);
+        assert!(outcome.success, "{pipeline}: {outcome:?}");
+        let mut expected = head_labels(pipeline);
+        expected.pop();
+        assert_eq!(
+            host.labels(),
+            with(expected, &["commit"]),
+            "{pipeline}: no steering round reimplements the carried candidate"
+        );
+        assert_eq!(rounds(&fx, &run), 0, "{pipeline}");
+
+        fx.operator_comment("STEER-AFTER: guidance beside the requeue.");
+        let run = fx.run(None);
+        let mut host = Pipeline::new(&fx, &run);
+        host.carry(&source);
+        let outcome = host.execute(&pipeline_head(pipeline), None);
+        assert!(outcome.success, "{pipeline}: {outcome:?}");
+        assert_eq!(rounds(&fx, &run), 1, "{pipeline}");
+        let prompts = host.prompts.lock().unwrap();
+        let block = prompts[0]["steering"]["comments"].as_str().unwrap();
+        assert!(block.contains("STEER-AFTER"), "{pipeline}: {block}");
+        assert!(
+            !block.contains("operator requeue"),
+            "{pipeline}: the requeue reasons are not delivered: {block}"
+        );
+    }
+}
+
 // The carried candidate's source built its prompt before a comment too long
 // for any block. The first round's prompt can only cut it, so it stays
 // outstanding and the task is held rather than committed.
@@ -959,6 +1000,7 @@ crate::scenario_table!(
     a_refusal_spends_one_round_whose_prompt_delivers_and_then_commits,
     a_first_prompt_steering_round_delivers_comments_omitted_from_task_context,
     a_fresh_run_carrying_a_candidate_delivers_guidance_written_after_its_source_prompt,
+    a_requeue_reason_is_not_steering_for_the_candidate_it_carries,
     a_first_prompt_steering_round_keeps_truncated_guidance_outstanding,
     a_carried_candidate_without_a_resolvable_source_fails_closed,
     an_unresolved_resume_lineage_fails_closed_instead_of_forgetting_steering,
