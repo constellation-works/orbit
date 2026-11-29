@@ -138,6 +138,7 @@ source scan, enforces the runtime direction.
 | Backlog forecast, above `workspace_auto` | `crates/orbit-core/src/unit/backlog_forecast/`; `BacklogForecastHistory` at the crate root and the budget override in `test_support`, both directly from `backlog_forecast` | [ORB-22287], [ORB-24548] |
 | Job review-admission hook | `crates/orbit-core/src/application/job/review_hook.rs` | [ORB-17924] |
 | Job-owned drain and pull-settlement ports | `crates/orbit-core/src/application/job/drain_port.rs`, implemented in `distributed/job_port.rs` and, bound in `app/port.rs`, `unit/pull_drain/job_port.rs` | [ORB-17937] |
+| Crew-pool-owned drain and experiment ports | `crates/orbit-core/src/unit/crew_pool/port.rs` (`CrewPoolDrainPort`, `CrewPoolExperimentPort`), implemented in `distributed/job_port.rs` and `experiment/job_port.rs`, bound in `app/port.rs` | [ORB-30484] |
 | Job-owned automation, admission and auto-concurrency ports | `crates/orbit-core/src/application/job/{automation,admission,auto_concurrency}_port.rs`, implemented in `automation/job_port.rs`, `admission/job_port.rs` and `workspace_auto/job_port.rs` | [ORB-17938] |
 | Run-owned audit writer, worker-exit evidence and definition reads, below `job/pipeline` | `crates/orbit-core/src/application/job/run/` (`audit_record.rs`, `worker_exit/`, `worker_scope.rs`, `definition.rs`); pipeline imports them | [ORB-24781], [ORB-25303] |
 | Automation-, review- and distributed-owned ports to the modules above them | `crates/orbit-core/src/app/automation/review_port.rs`, `review/distributed_port.rs` and `distributed/admission_port.rs`, implemented in `review/automation_port.rs`, `distributed/review_port.rs` and `admission/distributed_port.rs` | [ORB-17939] |
@@ -252,11 +253,10 @@ moved the backlog forecast out of `task` to its own place in the order:
   consumer; [ORB-22808] removed both with decision assistance.
   [ORB-17937] added two job-owned ports in `job/drain_port.rs`:
   `job::JobDrainPort` (the explicit drain entry decision, the Git protection
-  preflight, the admission resource throttle, host provider holds, a pull
-  drain's claimed leaves and carried admissions, the owner's handoff
-  completion authority and commit boundary, and since [ORB-22003] a claim's
-  admission receipt and the claimed-leaf stage this host holds for a task),
-  which `distributed` implements, and `job::JobPullSettlementPort` (the
+  preflight, the admission resource throttle, a pull drain's claimed leaves
+  and carried admissions, the owner's handoff completion authority and commit
+  boundary, and since [ORB-22003] the claimed-leaf stage this host holds for a
+  task), which `distributed` implements, and `job::JobPullSettlementPort` (the
   settle-only passes, a claimed leaf's delivery and worker retry, a stopped
   leaf's release, and since [ORB-22003] the orphaned-admission settlement
   after a reconciling run read), which `pull_drain` implements. [ORB-17938] added three more job-owned ports:
@@ -291,16 +291,26 @@ moved the backlog forecast out of `task` to its own place in the order:
   `task` and `job`, whose tasks, crew source and claimed leaf it reads back.
   Task show's assignment readout and the provider-limit gate's experiment-pool
   check go through `task::TaskExperimentPort`
-  (`task_experiment_assignment_readout`, `task_has_experiment_crew_pool`), and
-  job's crew admission, fresh claim routing, claimed-leaf crew installation and
-  claimed-leaf capture validation go through `job::JobExperimentPort`
-  (`job_experiment_crew_pool`, `job_existing_experiment_capture`,
-  `install_job_experiment_capture`, `install_job_claimed_experiment_crew`,
-  `validate_job_experiment_capture`). `experiment` implements both on
-  `OrbitRuntime` in `experiment/task_port.rs` and `experiment/job_port.rs` and
-  keeps enrollment, override resolution, digest validation and every authority
-  check; the pool job draws from is the lower-owned
-  `contracts::ExperimentCrewPool`. The public `task_experiments` readout and the
+  (`task_experiment_assignment_readout`, `task_has_experiment_crew_pool`).
+  [ORB-30484] moved the experiment and drain reads that crew selection uses
+  into `unit::crew_pool`, which owns two ports. `crew_pool::CrewPoolExperimentPort`
+  supplies the four selection operations: `job_experiment_crew_pool`,
+  `job_existing_experiment_capture`, `install_job_experiment_capture` and
+  `install_job_experiment_memory`. `crew_pool::CrewPoolDrainPort` supplies the
+  provider-hold read (`host_provider_holds`), which final recovery's crew draw
+  uses, and the claim's admission-receipt read (`claim_admission_receipt`),
+  which claimed-leaf write-back uses. Job keeps only two claimed-leaf
+  operations on `job::JobExperimentPort`: `install_job_claimed_experiment_crew`
+  freezes a claimed leaf's treatment crew on the executing host, and
+  `validate_job_experiment_capture` refuses a missing or invalid owner capture.
+  Two adapters in `app/port.rs` bind these ports: `experiment/job_port.rs`
+  (`JobExperiment`) implements `CrewPoolExperimentPort` and `JobExperimentPort`,
+  and `distributed/job_port.rs` (`JobDrain`) implements `CrewPoolDrainPort`
+  beside `JobDrainPort`. `experiment` implements its task port on
+  `OrbitRuntime` in `experiment/task_port.rs` and keeps enrollment, override
+  resolution, digest validation and every authority check; the pool job draws
+  from is the lower-owned `contracts::ExperimentCrewPool`. The public
+  `task_experiments` readout and the
   adapter's `experiment::validate_experiment_capture` call are unchanged
   [ORB-23015]. `experiment` also sits above `tag_instructions`: its overlays
   read `LazyRevision`, `TagInstructionFailure` and `read_blob_at`, and call
