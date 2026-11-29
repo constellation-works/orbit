@@ -40,6 +40,23 @@ def corpus_documents(corpus):
     slugs = set()
     numbers = {kind: set() for kind in KINDS}
     unnumbered = {}
+    # A date-bearing numbered name establishes numbering for that kind.
+    # Without that evidence, digit-prefixed names remain legacy slugs.
+    numbered_kinds = set()
+    for path in corpus.rglob("*.md"):
+        if path.name == "INDEX.md" or path.is_symlink():
+            continue
+        raw = path.read_text(encoding="utf-8")
+        if raw.startswith("---\n"):
+            frontmatter, delimiter, _ = raw[4:].partition("\n---\n")
+            if delimiter:
+                try:
+                    meta = yaml.safe_load(frontmatter)
+                except (ValueError, yaml.YAMLError):
+                    continue
+                name = DOCUMENT_NAME.fullmatch(path.name)
+                if isinstance(meta, dict) and "first_seen" in meta and name and name["number"]:
+                    numbered_kinds.add(meta.get("type"))
     for path in sorted(corpus.rglob("*.md")):
         if path.name == "INDEX.md":
             continue
@@ -65,6 +82,8 @@ def corpus_documents(corpus):
         relative = path.relative_to(corpus).as_posix()
         if kind not in KINDS or path.parent != corpus / KINDS[kind]:
             raise ValueError(f"{path}: type must match its direct type directory")
+        if kind not in numbered_kinds:
+            number, slug = None, path.stem
         slug_key = (kind, slug)
         if slug_key in slugs:
             raise ValueError(f"{path}: duplicate corpus slug {slug}")
@@ -94,6 +113,8 @@ def corpus_documents(corpus):
             raise ValueError(f"{path}: expected sections {SECTIONS[kind]}")
         row = {"path": relative, "type": kind, "status": meta["status"],
                "applies_to": sorted(set(meta["applies_to"])), "title": title, "links": meta["links"]}
+        if number is not None:
+            row["number"] = int(number)
         if "match_infra_class" in meta:
             if kind != "issue" or meta["match_infra_class"] not in {"lock_busy", "store_locked"}:
                 raise ValueError(f"{path}: invalid engine infrastructure match")
@@ -117,7 +138,7 @@ def generate_index(corpus, check):
     for row in rows:
         # Single-line JSON is the versioned runtime read boundary. Escape HTML
         # delimiters so frontmatter cannot terminate the enclosing comment.
-        encoded = json.dumps(row, sort_keys=True, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e")
+        encoded = json.dumps({key: value for key, value in row.items() if key != "number"}, sort_keys=True, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e")
         lines.append(f"<!-- agent-corpus-row {encoded} -->")
     expected = "\n".join(lines) + "\n"
     target = corpus / "INDEX.md"
@@ -148,7 +169,7 @@ def materialize(repo, corpus, sources, rows):
     destinations = {}
     for row in rows:
         path = Path(row["path"])
-        slug = DOCUMENT_NAME.fullmatch(path.name)["slug"]
+        slug = DOCUMENT_NAME.fullmatch(path.name)["slug"] if "number" in row else path.stem
         destinations[(corpus / path.parent, slug)] = corpus / path
     proposals = {}
     for source in sources:
@@ -167,7 +188,9 @@ def materialize(repo, corpus, sources, rows):
             name = DOCUMENT_NAME.fullmatch(target.name)
             if kind is None or target.parent != corpus / kind or name is None:
                 raise ValueError("corpus append has invalid section or destination")
-            destination = destinations.get((target.parent, name["slug"]))
+            destination = destinations.get((target.parent, target.stem))
+            if destination is None:
+                destination = destinations.get((target.parent, name["slug"]))
             if destination is None:
                 raise ValueError(f"{target}: create and review the topic doc before materializing appends")
             key = record["id"]

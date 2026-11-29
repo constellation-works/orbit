@@ -535,10 +535,11 @@ impl OrbitRuntime {
             ));
         }
         let mut holders = documents.iter().filter(|document| {
-            topic.is_none_or(|slug| decision_document_slug(&document.path) == Some(slug))
-                && parse_decision_rules(&document.markdown)
-                    .iter()
-                    .any(|rule| rule.id == rule_id)
+            topic.is_none_or(|slug| {
+                decision_document_slug(&document.path, &document.markdown) == Some(slug)
+            }) && parse_decision_rules(&document.markdown)
+                .iter()
+                .any(|rule| rule.id == rule_id)
         });
         match (holders.next(), holders.next()) {
             (Some(document), None) => Ok(self.corpus_root().join(&document.path)),

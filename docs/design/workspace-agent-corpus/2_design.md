@@ -93,7 +93,7 @@ is number order. The row JSON keeps its keys and the schema marker stays `1`.
 The runtime row type refuses unknown fields
 (`crates/orbit-types/src/workflow/agent_corpus.rs::AgentCorpusRow`), so a new
 row field would make an older binary refuse dispatch. Order is therefore read
-from the path, and `first_seen` is not in the row.
+from the path after checking `first_seen` in document frontmatter, and `first_seen` is not in the row. A directory with a digit-prefixed filename and no `first_seen` evidence is treated as legacy: the filename alone cannot distinguish a legacy slug from a numbered name with a missing date. Once any numbered filename carries `first_seen`, all numbered names in that directory require a valid date and mixed forms are refused.
 
 ## 3. Pinned injection
 
@@ -123,7 +123,7 @@ With numbered issues the order changes ([ORB-30379]): decision rule lines and
 guidelines come first in index order, then issues newest first, highest number
 first. An agent meets the most recent mechanisms first, and the 8 KiB limit
 omits the oldest issues. The opening line of the injected text says that issues
-are listed newest first. Rows carry no date. Unnumbered issues keep index order.
+are listed newest first. Rows carry no date. The reader checks the pinned issue frontmatter for `first_seen` before treating digit-prefixed paths as numbered; unnumbered issues keep index order.
 Age alone never removes a row: an old mechanism that is still active is still
 delivered, and `resolved` already excludes the fixed ones. Listing issues oldest
 first would let the limit omit the newest ones; at 37 rows and about 5.2 KiB,
