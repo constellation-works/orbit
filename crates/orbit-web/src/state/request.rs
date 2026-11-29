@@ -14,6 +14,11 @@ use super::*;
 /// recorded. Mirrors the `workspace_unavailable` code in task creation.
 pub(crate) const WORKSPACE_UNAVAILABLE_CODE: &str = "workspace_unavailable";
 
+/// Stable code for the 404 when the selected workspace is not registered in
+/// the pinned snapshot, so a client can tell it from a route this build does
+/// not serve without reading the message.
+pub(crate) const UNKNOWN_WORKSPACE_CODE: &str = "unknown_workspace";
+
 /// A request-pinned view of dashboard state: one immutable [`Snapshot`]
 /// generation plus shared access to the runtime cache. Every read and every
 /// runtime resolution is evaluated against this single snapshot, so one response
@@ -123,7 +128,7 @@ impl WsRejection {
         Self {
             status: StatusCode::NOT_FOUND,
             message: format!("unknown workspace: {id}"),
-            code: None,
+            code: Some(UNKNOWN_WORKSPACE_CODE),
         }
     }
 

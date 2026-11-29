@@ -261,6 +261,11 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
   return body;
 }
 
+// Readiness refusals that withhold the pull command and Start: a typed
+// non-replica checkout, a workspace the target no longer registers, and one it
+// holds inactive.
+const PULL_WITHHELD_CODES = new Set(['not_replica_checkout', 'unknown_workspace', 'workspace_unavailable']);
+
 // A replica cell opens that host's own report, read through the forward. Each
 // opening reads it again; a re-render restores the open cell and its result.
 function replicaCell(host, workspaceId, ownerMachineId, register, conflict = false) {
@@ -274,7 +279,11 @@ function replicaCell(host, workspaceId, ownerMachineId, register, conflict = fal
     if (state.payload) body.replaceChildren(readinessReport(state.payload), pullStart(host, workspaceId, host.machine_id && workspaceId ? (state.payload.pull_selector || selector) : '', register, conflict));
     else if (state.error) {
       const nodes = [el('p', { class: 'fleet-membership-conflict', text: state.error.message || 'Readiness unavailable' })];
-      if (state.error.code !== 'not_replica_checkout') nodes.push(pullStart(host, workspaceId, selector, register, conflict));
+      // The target's own refusals say the controls cannot work for this
+      // workspace, and its start would resolve the same binding and refuse it. A
+      // route-missing 404 or a transient read failure says nothing about the
+      // workspace, so those keep the fallback.
+      if (!PULL_WITHHELD_CODES.has(state.error.code)) nodes.push(pullStart(host, workspaceId, selector, register, conflict));
       body.replaceChildren(...nodes);
     }
     else body.replaceChildren(el('p', { class: 'muted', text: 'Reading readiness…' }));
