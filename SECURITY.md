@@ -72,4 +72,4 @@ Agent filesystem access is scoped by an `fsProfile` (`read` and `modify` globs) 
 
 **Race conditions.** There is an inherent time-of-check-to-time-of-use gap between a policy decision and the filesystem operation that follows. On Linux, Landlock binds to inodes that exist at spawn, so a denied file created afterward is readable. Treat a workspace an attacker can modify concurrently as untrusted.
 
-Details are in [docs/design/policy-sandbox/](docs/design/policy-sandbox/) and the [Linux sandbox runbook](docs/runbooks/linux-sandbox.md).
+Details are in [docs/design/policy-sandbox/](docs/design/policy-sandbox/) and the [Linux sandbox runbook](docs/runbooks/RB-11-linux-sandbox.md).

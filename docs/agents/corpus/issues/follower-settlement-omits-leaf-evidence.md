@@ -17,7 +17,7 @@ In the recorded incident, a claimed leaf ran on a follower and the owner kept it
 
 ## Resolution
 
-Read `orbit run settlements --no-reconcile --json` on the owner and inspect `run_evidence`; `orbit run show` still need not find the follower-local run. ORB-20906 implemented owner-side retention of the leaf's recorded job, build and root cause. Legacy records need the bounded operator-only `orbit run settlements-hydrate` route, and a build or cause never recorded by the leaf remains `unrecorded`. Requeueing the scan alone cannot recover it. See [the distributed-drain runbook](../../../runbooks/distributed-drain.md).
+Read `orbit run settlements --no-reconcile --json` on the owner and inspect `run_evidence`; `orbit run show` still need not find the follower-local run. ORB-20906 implemented owner-side retention of the leaf's recorded job, build and root cause. Legacy records need the bounded operator-only `orbit run settlements-hydrate` route, and a build or cause never recorded by the leaf remains `unrecorded`. Requeueing the scan alone cannot recover it. See [the distributed-drain runbook](../../../runbooks/RB-07-distributed-drain.md).
 
 The original pass read ORB-20906 as done (`updated_at` 2026-11-01T10:38:42Z), under three days before its scan end, and classified effectiveness as too early to judge. That dated observation is not a current effectiveness verdict.
 

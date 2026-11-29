@@ -4,7 +4,7 @@
 //! own Cargo workspace and depends on no Orbit crate. Every key's id,
 //! `not_after`, `revoked_at` and PEM must match that set byte for byte;
 //! `scripts/check-installer-pubkey.sh` fails CI when they drift. Rotation
-//! edits both, as `docs/runbooks/release.md` describes.
+//! edits both, as `docs/runbooks/RB-15-release.md` describes.
 
 use rsa::RsaPublicKey;
 use rsa::pkcs1v15::{Signature, VerifyingKey};

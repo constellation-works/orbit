@@ -124,7 +124,7 @@ authority merely because a machine can clone or push.
 - [Task Artifacts design](../task-artifacts/2_design.md)
 - [Remote Access design](../remote-access/2_design.md)
 - [Federated MCP design](../federated-mcp/2_design.md)
-- [State and backup runbook](../../runbooks/state-and-backup.md)
+- [State and backup runbook](../../runbooks/RB-17-state-and-backup.md)
 - [Owner Failover overview](../owner-failover/1_overview.md) (proposed)
 
 **External**

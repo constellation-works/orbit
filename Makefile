@@ -61,7 +61,7 @@ help:
 	@echo "  make goldens      Pre-handoff golden gate (CLI/MCP, CI logs, and sandbox profiles; UPDATE=1 regenerates)"
 	@echo "  make docs-index   Regenerate docs/INDEX.md and docs/design/FEATURES.md"
 	@echo "  make stability    Verify per-crate stability tier markers"
-	@echo "  make release-check  Verify Cargo/npm/release version lockstep (see docs/runbooks/release.md)"
+	@echo "  make release-check  Verify Cargo/npm/release version lockstep (see docs/runbooks/RB-15-release.md)"
 	@echo "  make install      Install CLI locally (INSTALL_PROFILE=debug optional)"
 	@echo "  make uninstall    Remove installed binary"
 	@echo "  make clean        Clean build artifacts"
@@ -261,7 +261,7 @@ clean:
 cleanup-branches:
 	./scripts/cleanup-branches.sh
 
-# Cooperative host-wide build admission. See docs/runbooks/build-budget.md.
+# Cooperative host-wide build admission. See docs/runbooks/RB-02-build-budget.md.
 build-budget-test:
 	./scripts/test-build-budget.sh
 	./scripts/test-bench-build-budget.py
@@ -271,7 +271,7 @@ build-budget-bench:
 
 # Opt-in host compiler cache shared across worktrees (sccache). Falls back to
 # ordinary rustc when the cache is missing or unwritable. See
-# docs/runbooks/compiler-cache.md. [ORB-11259]
+# docs/runbooks/RB-05-compiler-cache.md. [ORB-11259]
 compiler-cache-status:
 	./scripts/compiler-cache.sh status
 
@@ -282,12 +282,12 @@ compiler-cache-bench:
 	./scripts/bench-compiler-cache.sh
 
 # Provenance-safe before/after validation across two revisions. See
-# docs/runbooks/compiler-cache.md. [ORB-11981]
+# docs/runbooks/RB-05-compiler-cache.md. [ORB-11981]
 cross-revision-check-test:
 	./scripts/test-cross-revision-check.sh
 
 # Dashboard resident-memory soak on a large disposable store (Linux only). See
-# docs/runbooks/web-memory-soak.md. [ORB-14723]
+# docs/runbooks/RB-21-web-memory-soak.md. [ORB-14723]
 web-memory-soak:
 	@set -eu; \
 	json="$$(mktemp)"; \

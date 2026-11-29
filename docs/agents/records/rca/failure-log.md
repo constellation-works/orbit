@@ -71,7 +71,7 @@ entries.
   14-core Mac), timing-bound tests go red on the candidate and the base alike,
   and implementers spend their wall clock proving base failures. Set
   `test-threads` so that slots × threads fits the cores; see
-  [build budget](../../runbooks/build-budget.md). On 2026-10-11 the Mac was
+  [build budget](../../runbooks/RB-02-build-budget.md). On 2026-10-11 the Mac was
   capped instead by starting pull drains with `NEXTEST_TEST_THREADS=4` and
   `RUST_TEST_THREADS=4`, which its ws_orbit `execution.env.pass` lists.
 - **Release bump without the follower.** Drain admission requires the exact owner

@@ -88,7 +88,7 @@ explicitly.
 Orbit-internal:
 
 - [2_design.md](./2_design.md) — the implemented mechanism.
-- [Upgrade Orbit Safely](../../runbooks/upgrades.md) — the operator path.
+- [Upgrade Orbit Safely](../../runbooks/RB-20-upgrades.md) — the operator path.
 
 External:
 

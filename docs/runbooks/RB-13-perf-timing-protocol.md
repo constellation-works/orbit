@@ -1,4 +1,5 @@
 ---
+id: RB-13-perf-timing-protocol
 type: runbook
 summary: Produce hard-timing evidence for a perf task — frozen store fixture, exact release build pair, serial base/candidate/control runs — and attach it for review.
 tags: [performance, development, validation]
@@ -614,7 +615,7 @@ manifest-summary path), `round_p95_ms` and
 
 Paste this into the brief and fill the slots:
 
-> **Measurement protocol.** Evidence follows `docs/runbooks/perf-timing-protocol.md` on the
+> **Measurement protocol.** Evidence follows `docs/runbooks/RB-13-perf-timing-protocol.md` on the
 > ws_orbit owner host; the implementing leaf owns the serial run and holds the perf lane.
 > Fixture: `scripts/perf/fixture.py snapshot --workspace ws_orbit --git-metadata <checkout>
 > --out <scratch>/perf-<slug>/snapshot` taken at the start of the run. `paired.py` restores
@@ -666,7 +667,7 @@ command, the suspected cause with code pointers, and a concrete target. Acceptan
 criteria are observable and no behaviour changes.
 
 For a hard timing criterion, use the paired timing protocol in
-`docs/runbooks/perf-timing-protocol.md` as the evidence route: paste its "Measurement
+`docs/runbooks/RB-13-perf-timing-protocol.md` as the evidence route: paste its "Measurement
 protocol" paragraph into the description and fill its slots (surface `cli` or `http`,
 the command or GET path, the parity command, mask fields and any row selectors, the bound in ms, and the
 artifact slug). Set the bound so the target holds with margin over the unchanged-build
@@ -683,7 +684,7 @@ Tasks land in `proposed`. Do not approve them.
 | Exit 2 message | Cause | Fix |
 |---|---|---|
 | `refusing to restore into … live Orbit root …` | Target is, resolves under or contains `~/.orbit` or a registered `.orbit/` | Restore under the run's scratch dir |
-| `cannot read … workspaces.json: …`, `… workspaces.json is not valid JSON …`, `… workspaces.json is not a registry object`, or `… workspaces.json: checkouts …` (restore, prepare, clean) | `~/.orbit/workspaces.json` exists but cannot be read or parsed, or its `checkouts` is not a list of objects each naming an `orbit_dir` | Repair the live registry so it reads as a valid registry (see [state-and-backup](state-and-backup.md)). Do not delete it to get past the refusal: a missing file names no checkouts, so no `.orbit/` is protected |
+| `cannot read … workspaces.json: …`, `… workspaces.json is not valid JSON …`, `… workspaces.json is not a registry object`, or `… workspaces.json: checkouts …` (restore, prepare, clean) | `~/.orbit/workspaces.json` exists but cannot be read or parsed, or its `checkouts` is not a list of objects each naming an `orbit_dir` | Repair the live registry so it reads as a valid registry (see [state-and-backup](RB-17-state-and-backup.md)). Do not delete it to get past the refusal: a missing file names no checkouts, so no `.orbit/` is protected |
 | `… failed digest verification, refusing to restore: …` | A snapshot file was changed, removed or added after the snapshot | Take a fresh snapshot |
 | `workspace … has no initialized identity: …` (snapshot) | The registered checkout's `.orbit/config.yaml` is missing or names no `workspace_id` | Initialize that checkout with `orbit workspace init --force`, then snapshot again |
 | `snapshot … records no workspace identity …` (restore) | The snapshot was taken from an identity-less source | Take a fresh snapshot of an initialized workspace |
@@ -705,5 +706,5 @@ Tasks land in `proposed`. Do not approve them.
 ## Related references
 
 - [Task authoring guide: timing criteria](../../crates/orbit-core/assets/skills/orbit/references/task-authoring-contract.md)
-- [Build budget](./build-budget.md) — the admission `build-pair.sh` builds under.
-- [Soak-test dashboard memory](./web-memory-soak.md) — a synthetic-fixture harness for memory, not timing.
+- [Build budget](./RB-02-build-budget.md) — the admission `build-pair.sh` builds under.
+- [Soak-test dashboard memory](./RB-21-web-memory-soak.md) — a synthetic-fixture harness for memory, not timing.

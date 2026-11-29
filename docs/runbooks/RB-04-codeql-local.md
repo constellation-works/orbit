@@ -1,4 +1,5 @@
 ---
+id: RB-04-codeql-local
 type: runbook
 summary: Run local Rust CodeQL once per delivery for code-scanning repairs, security-tagged tasks and CodeQL setup changes, with a verified host toolchain cache, bounded concurrency, threaded evaluation and exact-input reuse, and reject incomplete semantic extraction.
 tags: [rust, codeql, security, validation]
@@ -149,7 +150,7 @@ Run again while nothing edits the checkout.
 The pinned toolchain is installed once per host, not once per run, into
 `$ORBIT_CODEQL_CACHE_DIR/rust-<version>/rustup` (default
 `~/.orbit/cache/codeql-rust-local`, the host cache that Linux implementer
-sandboxes may write; see [compiler cache](compiler-cache.md)). The script
+sandboxes may write; see [compiler cache](RB-05-compiler-cache.md)). The script
 points `RUSTUP_HOME` at it; `CARGO_HOME`, `TMPDIR` and Cargo output stay per
 run. Installation uses `--profile minimal --component rust-src
 --no-self-update` and never writes to the user's `~/.rustup`. The minimal
@@ -494,7 +495,7 @@ may set `hosted_check` to that check's name as the forge reports it (for
 example `hosted_check = "CodeQL / Analyze (rust)"` for a job named so). The
 requirement is then owed to the owner and that check (`owner_owed_evidence`)
 and does not hold the review; the owner's landing merges only after the check
-passed ([runbook](review-gate.md#sandboxed-reviewers-on-a-claimed-leaf)). Orbit
+passed ([runbook](RB-16-review-gate.md#sandboxed-reviewers-on-a-claimed-leaf)). Orbit
 compares the check's name, not the queries it runs, so declaring it for a job
 that runs the default query suite instead of `rust-security-extended.qls` is
 the operator's judgement that the run is equivalent enough. Leave `hosted_check`
@@ -510,7 +511,7 @@ dispatches `review_evidence_fulfilment_pipeline` for each in-progress task
 whose latest decision is a hold with only `codeql` (and Linux
 `host_sandbox_test`) requirements and no result yet, one run at a time. A
 held sandbox test is admitted, run and judged as the
-[review gate runbook](review-gate.md#host-sandbox-tests) describes. A claimed leaf's hold reaches the owner too: the leaf
+[review gate runbook](RB-16-review-gate.md#host-sandbox-tests) describes. A claimed leaf's hold reaches the owner too: the leaf
 pushes the held candidate to `orbit-evidence/<branch>` on `origin`, and its
 settlement keeps the owner's task in progress under the hold.
 
@@ -573,7 +574,7 @@ only the first 4 KiB, and reads the whole artifact through its run's
 coordinator: the coordinator answers that read for the claimed leaf only when
 the artifact is the system's findings on the held run and commit the claim
 was offered to resume
-([claimed-review artifacts runbook](claimed-review-artifacts.md#2-refusals-and-recovery)). The
+([claimed-review artifacts runbook](RB-03-claimed-review-artifacts.md#2-refusals-and-recovery)). The
 repaired candidate has a new tree, so its review needs CodeQL on it again. When another
 check of the same hold failed for a different reason, the findings are still
 attached, but the hold stays for that decision.

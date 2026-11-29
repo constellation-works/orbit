@@ -224,7 +224,7 @@ compare_version "latest gh release tag" "$gh_tag_version"
 if [[ "$drift" -ne 0 ]]; then
   cat >&2 <<EOF
 
-release-check failed. See docs/runbooks/release.md for the procedure.
+release-check failed. See docs/runbooks/RB-15-release.md for the procedure.
 Cargo, npm package, npm registry, and GitHub Release versions must agree.
 EOF
   exit 1

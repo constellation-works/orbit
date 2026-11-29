@@ -1,4 +1,5 @@
 ---
+id: RB-22-website-validation
 type: runbook
 summary: Build, preview, and validate Orbit website changes with Playwright inside a job-run sandbox.
 tags: [operations, website, sandbox, playwright, validation]
@@ -527,5 +528,5 @@ found'` output and the host package candidates for escalation.
 ## Related references
 
 - [Runbook conventions](./CONVENTIONS.md)
-- [Prepare a Linux host for sandboxed dispatch](./linux-sandbox.md)
+- [Prepare a Linux host for sandboxed dispatch](./RB-11-linux-sandbox.md)
 - [Orbit website README](../../website/README.md)

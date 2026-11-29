@@ -62,7 +62,7 @@ retry, then reconnect.
 Rerunning the
 same command is idempotent and finishes partial convergence; `needs_recovery`
 (exit 4) carries the exact retry command in `local_candidate.retry_command`.
-See the [upgrades runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/upgrades.md) for the full procedure.
+See the [upgrades runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-20-upgrades.md) for the full procedure.
 
 ### Reclaim what deploys leave behind
 
@@ -85,4 +85,4 @@ store copies named `~/.orbit/orbit.db.bak*`. The installed executable, every
 binary), and any deployment whose `orbit-local-candidate` manifest names the
 bytes of the installed or rollback executable are always kept and do not count
 toward `--keep`. Links are removed, never followed. See the ["Reclaim old deployments and backups"
-section of the upgrades runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/upgrades.md#reclaim-old-deployments-and-backups) for the full rule.
+section of the upgrades runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-20-upgrades.md#reclaim-old-deployments-and-backups) for the full rule.

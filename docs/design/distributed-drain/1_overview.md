@@ -39,7 +39,7 @@ reassignment; recovery is deliberate and merge completion requires explicit auth
 
 Both of the operator's hosts saturate at roughly ten concurrent `task_auto_pipeline` runs on the
 Orbit repository, and the ceiling is Cargo, not the agent. The build budget
-([runbooks/build-budget.md](../../runbooks/build-budget.md)) bounds heavy phases per host; it
+([runbooks/RB-02-build-budget.md](../../runbooks/RB-02-build-budget.md)) bounds heavy phases per host; it
 cannot create capacity. Buying a larger machine was rejected as premature. Hosted cloud sessions
 were evaluated and rejected for v1: no completion signal, no reach to the owner store, no Orbit
 envelope or audit trail, and concurrency that is a plan rate limit rather than a capacity that

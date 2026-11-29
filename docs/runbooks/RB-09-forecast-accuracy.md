@@ -1,4 +1,5 @@
 ---
+id: RB-09-forecast-accuracy
 type: runbook
 summary: Select a forecast cohort, compare raw and attributed errors, and distinguish idle, partial and missing measurements without changing host policy.
 ---

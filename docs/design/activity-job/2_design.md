@@ -863,7 +863,7 @@ A branch push whose budget the forge exhausts with transient refusals does not
 fail its step: the run ends `held` with a typed `ForgeUnavailableHold` in its
 state, bypassing step recovery, final recovery and `failure_activity`, and the
 clock resumes it from its checkpoints for two hours from the lineage's first
-hold ([stuck job runs](../../runbooks/stuck-job-runs.md#a-delivery-held-for-the-forge)).
+hold ([stuck job runs](../../runbooks/RB-18-stuck-job-runs.md#a-delivery-held-for-the-forge)).
 A `forge_retry.window_ms` (at most two hours) keeps a branch push retrying past
 its attempt budget, at the backoff cap, until that long after the first transient
 refusal; the hold's `held_since` is that first refusal. `task_claimed_pr_pipeline`

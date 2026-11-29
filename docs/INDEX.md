@@ -113,36 +113,36 @@ CLI behavior, state layout, or recovery semantics change.
 
 | Runbook | Purpose |
 | --- | --- |
-| [Inspect the Audit Trail](./runbooks/audit-trail.md) | Query and interpret Orbit invocation, run, step, and activity audit history. |
-| [Verify and Recover Claimed-Review Artifacts](./runbooks/claimed-review-artifacts.md) | Verify and recover a distributed-drain follower's before-PR reviewer, whose review-artifact reads and report write reach the owner through the run's coordinator instead of SSH inside the sandbox. |
-| [Recover a Corrupted Database](./runbooks/database-recovery.md) | Recover a corrupted Orbit SQLite database from backup, salvage, or regeneration. |
-| [Set Up and Recover a Single-Owner Distributed Drain](./runbooks/distributed-drain.md) | Set up, migrate, run, and recover a single-owner distributed drain — follower pull with owner-only landing, no follower merges. |
-| [Onboard an Executor](./runbooks/executor-onboarding.md) | Add and validate a CLI-agent or deterministic local-shell executor without changing existing users' routing or state. |
-| [Evaluate a forecast cohort](./runbooks/forecast-accuracy.md) | Select a forecast cohort, compare raw and attributed errors, and distinguish idle, partial and missing measurements without changing host policy. |
-| [Check Orbit Health](./runbooks/health-checks.md) | Check Orbit workspace, database, dashboard, log-sink, job-run, and routine-clock health. |
-| [Linux sandbox onboarding and diagnostics](./runbooks/linux-sandbox.md) | Explain automatic Linux Bubblewrap onboarding, distro eligibility, readiness, and native validation status. |
-| [Inspect and Retain Logs](./runbooks/logging.md) | Locate, filter, rotate, and retain Orbit process and routine-sweep logs. |
-| [Operate the Review Gate](./runbooks/review-gate.md) | Inspect before-PR and before-landing review verdicts, findings, and evidence holds, then decide how to resume a task. |
-| [Inventory and Protect Orbit State](./runbooks/state-and-backup.md) | Locate Orbit state and perform WAL-safe backups, explicit task publication, restores, and task migrations. |
-| [Recover Stuck Job Runs](./runbooks/stuck-job-runs.md) | Diagnose, cancel, resume, or replay pending and running Orbit job runs. |
-| [Publish Orbit Tasks to a Dedicated Repository](./runbooks/task-publication.md) | Bind, authenticate, publish, verify, inspect, and recover an Orbit task-publication repository. |
-| [Upgrade Orbit Safely](./runbooks/upgrades.md) | Install a new Orbit release with `orbit update`, then review, apply, and verify workspace-layout and store-schema migrations safely, including what an older binary may still do with a newer workspace. |
-| [Run Orbit on Windows through WSL2](./runbooks/windows-wsl2.md) | Run Orbit on Windows inside a WSL2 Linux distribution, with sandbox, MCP, clock and filesystem limits and an explicit not-verified-on-Windows matrix. |
-| [Reclaim kept worktree output](./runbooks/worktree-reclaim.md) | Reclaim declared rebuildable outputs from kept terminal run worktrees and their host validation output. |
+| [Inspect the Audit Trail](./runbooks/RB-01-audit-trail.md) | Query and interpret Orbit invocation, run, step, and activity audit history. |
+| [Verify and Recover Claimed-Review Artifacts](./runbooks/RB-03-claimed-review-artifacts.md) | Verify and recover a distributed-drain follower's before-PR reviewer, whose review-artifact reads and report write reach the owner through the run's coordinator instead of SSH inside the sandbox. |
+| [Recover a Corrupted Database](./runbooks/RB-06-database-recovery.md) | Recover a corrupted Orbit SQLite database from backup, salvage, or regeneration. |
+| [Set Up and Recover a Single-Owner Distributed Drain](./runbooks/RB-07-distributed-drain.md) | Set up, migrate, run, and recover a single-owner distributed drain — follower pull with owner-only landing, no follower merges. |
+| [Onboard an Executor](./runbooks/RB-08-executor-onboarding.md) | Add and validate a CLI-agent or deterministic local-shell executor without changing existing users' routing or state. |
+| [Evaluate a forecast cohort](./runbooks/RB-09-forecast-accuracy.md) | Select a forecast cohort, compare raw and attributed errors, and distinguish idle, partial and missing measurements without changing host policy. |
+| [Check Orbit Health](./runbooks/RB-10-health-checks.md) | Check Orbit workspace, database, dashboard, log-sink, job-run, and routine-clock health. |
+| [Linux sandbox onboarding and diagnostics](./runbooks/RB-11-linux-sandbox.md) | Explain automatic Linux Bubblewrap onboarding, distro eligibility, readiness, and native validation status. |
+| [Inspect and Retain Logs](./runbooks/RB-12-logging.md) | Locate, filter, rotate, and retain Orbit process and routine-sweep logs. |
+| [Operate the Review Gate](./runbooks/RB-16-review-gate.md) | Inspect before-PR and before-landing review verdicts, findings, and evidence holds, then decide how to resume a task. |
+| [Inventory and Protect Orbit State](./runbooks/RB-17-state-and-backup.md) | Locate Orbit state and perform WAL-safe backups, explicit task publication, restores, and task migrations. |
+| [Recover Stuck Job Runs](./runbooks/RB-18-stuck-job-runs.md) | Diagnose, cancel, resume, or replay pending and running Orbit job runs. |
+| [Publish Orbit Tasks to a Dedicated Repository](./runbooks/RB-19-task-publication.md) | Bind, authenticate, publish, verify, inspect, and recover an Orbit task-publication repository. |
+| [Upgrade Orbit Safely](./runbooks/RB-20-upgrades.md) | Install a new Orbit release with `orbit update`, then review, apply, and verify workspace-layout and store-schema migrations safely, including what an older binary may still do with a newer workspace. |
+| [Run Orbit on Windows through WSL2](./runbooks/RB-23-windows-wsl2.md) | Run Orbit on Windows inside a WSL2 Linux distribution, with sandbox, MCP, clock and filesystem limits and an explicit not-verified-on-Windows matrix. |
+| [Reclaim kept worktree output](./runbooks/RB-24-worktree-reclaim.md) | Reclaim declared rebuildable outputs from kept terminal run worktrees and their host validation output. |
 
 ### Develop and release
 
 | Runbook | Purpose |
 | --- | --- |
 | [Runbook Conventions](./runbooks/CONVENTIONS.md) | Authoring and maintenance conventions for Orbit operator, contributor, and release runbooks. |
-| [Bound Concurrent Orbit Repository Builds](./runbooks/build-budget.md) | Run Cargo builds within Orbit's host-wide cross-worktree admission and compiler-job budget. |
-| [Run local Rust CodeQL for code-scanning repairs and security changes](./runbooks/codeql-local.md) | Run local Rust CodeQL once per delivery for code-scanning repairs, security-tagged tasks and CodeQL setup changes, with a verified host toolchain cache, bounded concurrency, threaded evaluation and exact-input reuse, and reject incomplete semantic extraction. |
-| [Share Rust dependency compilation across worker worktrees](./runbooks/compiler-cache.md) | Manage the opt-in host Rust compiler cache and understand hosted dependency and content-verified workspace-output caches. |
-| [Measure a Perf Task With the Paired Timing Protocol](./runbooks/perf-timing-protocol.md) | Produce hard-timing evidence for a perf task — frozen store fixture, exact release build pair, serial base/candidate/control runs — and attach it for review. |
-| [Full pre-release QA sweep](./runbooks/qa-full-sweep.md) | Mint, execute, and judge the workspace-local complete pre-release Orbit QA sign-off. |
-| [Release Orbit](./runbooks/release.md) | Cut and verify an Orbit release across agent plugins, Cargo, GitHub artifacts, Homebrew, npm, and the human Cursor marketplace follow-up. |
-| [Soak-Test Dashboard Memory](./runbooks/web-memory-soak.md) | Measure orbit web serve resident memory under the dashboard polling mix on a large disposable store (Linux). |
-| [Validate Website Changes in a Job-Run Sandbox](./runbooks/website-validation.md) | Build, preview, and validate Orbit website changes with Playwright inside a job-run sandbox. |
+| [Bound Concurrent Orbit Repository Builds](./runbooks/RB-02-build-budget.md) | Run Cargo builds within Orbit's host-wide cross-worktree admission and compiler-job budget. |
+| [Run local Rust CodeQL for code-scanning repairs and security changes](./runbooks/RB-04-codeql-local.md) | Run local Rust CodeQL once per delivery for code-scanning repairs, security-tagged tasks and CodeQL setup changes, with a verified host toolchain cache, bounded concurrency, threaded evaluation and exact-input reuse, and reject incomplete semantic extraction. |
+| [Share Rust dependency compilation across worker worktrees](./runbooks/RB-05-compiler-cache.md) | Manage the opt-in host Rust compiler cache and understand hosted dependency and content-verified workspace-output caches. |
+| [Measure a Perf Task With the Paired Timing Protocol](./runbooks/RB-13-perf-timing-protocol.md) | Produce hard-timing evidence for a perf task — frozen store fixture, exact release build pair, serial base/candidate/control runs — and attach it for review. |
+| [Full pre-release QA sweep](./runbooks/RB-14-qa-full-sweep.md) | Mint, execute, and judge the workspace-local complete pre-release Orbit QA sign-off. |
+| [Release Orbit](./runbooks/RB-15-release.md) | Cut and verify an Orbit release across agent plugins, Cargo, GitHub artifacts, Homebrew, npm, and the human Cursor marketplace follow-up. |
+| [Soak-Test Dashboard Memory](./runbooks/RB-21-web-memory-soak.md) | Measure orbit web serve resident memory under the dashboard polling mix on a large disposable store (Linux). |
+| [Validate Website Changes in a Job-Run Sandbox](./runbooks/RB-22-website-validation.md) | Build, preview, and validate Orbit website changes with Playwright inside a job-run sandbox. |
 
 Authoring rules live in [runbook conventions](./runbooks/CONVENTIONS.md).
 

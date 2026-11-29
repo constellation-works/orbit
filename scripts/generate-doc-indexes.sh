@@ -241,11 +241,30 @@ check_docs_root() {
   return "$failed"
 }
 
+# Check every runbook file, including untracked files; templates and metadata are exempt.
+check_runbook_names() {
+  local file name stem id
+  while IFS= read -r -d '' file; do
+    name="${file##*/}"
+    case "$name" in CONVENTIONS.md | *.json | _template*) continue ;; esac
+    if [[ ! "$name" =~ ^RB-[0-9]{2}-[a-z0-9-]+\.md$ ]]; then
+      echo "error: invalid runbook filename: $file" >&2
+      return 1
+    fi
+    stem="${name%.md}"
+    id="$(frontmatter_value "$file" id)"
+    if [[ "$id" != "$stem" ]]; then
+      echo "error: runbook id in $file must equal $stem" >&2
+      return 1
+    fi
+  done < <(find "$runbooks_dir" -maxdepth 1 -type f -print0)
+}
+
 # Audience mapping and the default for new runbooks are documented in
 # docs/runbooks/CONVENTIONS.md; no per-runbook frontmatter field is needed.
 runbook_group() {
   case "$(basename "$1")" in
-    CONVENTIONS.md | build-budget.md | codeql-local.md | compiler-cache.md | perf-timing-protocol.md | qa-full-sweep.md | release.md | web-memory-soak.md | website-validation.md)
+    CONVENTIONS.md | RB-02-build-budget.md | RB-04-codeql-local.md | RB-05-compiler-cache.md | RB-13-perf-timing-protocol.md | RB-14-qa-full-sweep.md | RB-15-release.md | RB-21-web-memory-soak.md | RB-22-website-validation.md)
       printf '%s\n' 'Develop and release'
       ;;
     *)
@@ -263,7 +282,7 @@ render_runbook_rows() {
   local relative
 
   while IFS= read -r file; do
-    if ! is_versioned "$file"; then
+    if [[ "${file##*/}" == _template* ]] || ! is_versioned "$file"; then
       continue
     fi
 
@@ -540,6 +559,7 @@ write_or_check() {
 }
 
 check_docs_root || exit 1
+check_runbook_names || exit 1
 
 # Git's view of docs/: tracked files, plus untracked files Git does not ignore. It is read
 # here, outside any conditional, so a failed query stops the run before anything renders

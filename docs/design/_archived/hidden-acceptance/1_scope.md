@@ -15,7 +15,7 @@ tags: [hidden-acceptance, qa, auto-tasks, plugins]
 # Scope: Hidden acceptance for unattended delivery
 
 Status: deprecated. Parked as reference only (PR #5842); revisit only if regressions keep slipping past CI and review.
-Bearing: The [full pre-release QA sweep](../../../runbooks/qa-full-sweep.md) already
+Bearing: The [full pre-release QA sweep](../../../runbooks/RB-14-qa-full-sweep.md) already
 builds an attested candidate (`--build-candidate` binds every result to HEAD, the
 tracked diff and untracked inputs), runs an inventory of end-to-end scenarios in an
 isolated Orbit root, records NOT_RUN and BLOCKED honestly, and files deduplicated

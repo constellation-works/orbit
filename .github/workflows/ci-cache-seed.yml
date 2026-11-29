@@ -92,7 +92,7 @@ jobs:
           persist-credentials: false
 
       # Every dependency-cache producer and seeder takes its prefix from this
-      # helper, so keys stay identical (docs/runbooks/compiler-cache.md).
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
         run: python3 scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml
@@ -174,7 +174,7 @@ jobs:
           components: clippy
 
       # Every dependency-cache producer and seeder takes its prefix from this
-      # helper, so keys stay identical (docs/runbooks/compiler-cache.md).
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
         run: python3 scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml

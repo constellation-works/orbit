@@ -29,7 +29,7 @@ The watermark lives on the run, not the task: two runs of one task (a retry, a c
 
 ## 2. Delivery at safe points
 
-Headless executors are one-shot subprocesses in the generic lane contract (see [docs/runbooks/executor-onboarding.md](../../runbooks/executor-onboarding.md)). The generic engine has no portable way to write into a provider process mid-turn, so version one delivers only where the host already builds a fresh prompt:
+Headless executors are one-shot subprocesses in the generic lane contract (see [docs/runbooks/RB-08-executor-onboarding.md](../../runbooks/RB-08-executor-onboarding.md)). The generic engine has no portable way to write into a provider process mid-turn, so version one delivers only where the host already builds a fresh prompt:
 
 - the executor's single post-recovery attempt and step-failure recovery,
 - validation-repair rounds,

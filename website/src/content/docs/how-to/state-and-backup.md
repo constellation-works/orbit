@@ -29,7 +29,7 @@ cannot regenerate them.
 
 You can lose `<repo>/.orbit/state/semantic.db` (rebuilt by
 `orbit search reindex`) and `~/.orbit/state/logs/`. The
-[state and backup runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/state-and-backup.md)
+[state and backup runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-17-state-and-backup.md)
 has the complete inventory.
 
 [Task publication](/how-to/task-publication/) is not a full backup: it covers

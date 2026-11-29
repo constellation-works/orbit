@@ -1,4 +1,5 @@
 ---
+id: RB-18-stuck-job-runs
 type: runbook
 summary: Diagnose, cancel, resume, or replay pending and running Orbit job runs.
 tags: [operations, jobs, runs, recovery, debugging]
@@ -609,7 +610,7 @@ claim/run binding, so the command refuses and names deliberate recovery.
 Inspect the claim on the owner with
 `ORBIT_OPERATOR=1 orbit tool run orbit.drain.claims`, reconcile any uncertain
 merge, and do not ship the same task again. See
-[distributed-drain setup](./distributed-drain.md).
+[distributed-drain setup](./RB-07-distributed-drain.md).
 
 When final recovery of a claimed leaf escalated an exhausted review budget,
 the task comment names the owner host and the exact `orbit task requeue`
@@ -991,7 +992,7 @@ the same discard exit:
   next run would refuse to start from. A claimed delivery keeps its own
   candidate contract and is not refused this way: the requeue resumes the
   candidate the owner kept from the claim, as the
-  [distributed drain runbook](distributed-drain.md) describes;
+  [distributed drain runbook](RB-07-distributed-drain.md) describes;
 - a stopped run whose publication an earlier requeue already preserved on the
   task, when the task has changed since in what its digest covers (its
   meaning, required tools, crew or complexity). That record no longer
@@ -1123,19 +1124,19 @@ request only when all of these hold, and otherwise refuses with nothing written:
   followed through any recorded `pr_auto_fix_pushed` entries and, only for a
   review-decision hold (a before-landing review that did not approve, which ends
   its run `held` with `review_decision_pending`), the host-attested reviewer
-  fast-forward its failure handoff pushed ([review-gate.md](review-gate.md)).
+  fast-forward its failure handoff pushed ([review-gate.md](RB-16-review-gate.md)).
   That published identity must match the remote branch and pull request exactly.
   The retained local branch matches that published head, a host-certified clean
   base-chase tip, or, for a stopped failed run or review-decision hold, the
   attested reviewer repair its failure handoff preserved: a commit `R` above the
   published head `P`, recorded as `reviewer_preservation` with decision
   `preserved` and kept on `refs/orbit/candidates/<task>/<run>`
-  ([review-gate.md](review-gate.md#before-landing-review)). The requeue answer's
+  ([review-gate.md](RB-16-review-gate.md#before-landing-review)). The requeue answer's
   `resumes` object reports `P` as `head_sha`, `R` as `candidate_head_sha` and the
   ref as `candidate_ref`. `P` stays the remote branch and pull request head, and
   the successor adopts `R` and publishes it under a lease on `P`. A
   `preserve_failed` or `commit_refused` handoff preserves no such commit and is
-  not a candidate (see [review-gate.md](review-gate.md));
+  not a candidate (see [review-gate.md](RB-16-review-gate.md));
 - the pull request does not conflict with its base, and the forge reports every
   required check on exactly that published head as passed: none failed, none
   unfinished, and none configured by classic branch protection or a readable
@@ -1263,7 +1264,7 @@ fast-forward. An incomplete before-landing review pushes its reviewer commit in 
 failure handoff, but that run ends `held` with `review_decision_pending`, not
 `failed`, and this in-place repair admits only a `failed` run. That push belongs to
 the stopped review-decision hold route, where requeue resumes the pull request at the
-attested reviewer head ([review-gate.md](review-gate.md)).
+attested reviewer head ([review-gate.md](RB-16-review-gate.md)).
 Submit with the usual explicit `unmet_acceptance` and inspected `policy_digest`.
 The repair is review-only: `completion: "review"`, `auto_fix: false`, no merge or
 completion authority, no historical deadline renewed and no auto-fix ledger entry
@@ -2040,7 +2041,7 @@ refusal. When the forge accepts, the leaf continues to the pull request. When th
 window closes first, the run holds and the leaf releases its claim to the owner as a
 `transient` failure naming the head it kept. That release does not stop the drain
 offering the crew or the host, and the task's next claim on that follower continues
-the kept candidate ([distributed drain](distributed-drain.md)).
+the kept candidate ([distributed drain](RB-07-distributed-drain.md)).
 
 ## A delivery held at the landing review gate
 
@@ -2124,7 +2125,7 @@ An operator attempting to recover a held or blocked delivery may meet two common
   that case, `orbit task requeue <task-id>` authenticates the candidate and resumes its pull
   request when it remains open at the authenticated published head — the recorded head, or a
   head advanced by recorded auto-fix (`pr_auto_fix_pushed`) or an attested reviewer commit
-  ([review-gate.md](review-gate.md)) — with every required check passed (or a forge-confirmed
+  ([review-gate.md](RB-16-review-gate.md)) — with every required check passed (or a forge-confirmed
   zero-required-check base). An unfinished run, an
   unexplained moved head, or a held run without that recorded decision still refuses candidate
   preservation. **Workaround:** If the candidate should be retired, save its patch first as a
@@ -2254,7 +2255,7 @@ or requeue the task. When an operator moves the task back to `backlog`, any of i
 pull requests that no live run is delivering are closed
 ([`[pr]` rules](../config/delivery.md#pr--pull-requests)). A claimed leaf on a follower is
 never adopted this way: its claim's release keeps the candidate and pull request,
-and the task's next claim continues them ([distributed drain](distributed-drain.md)).
+and the task's next claim continues them ([distributed drain](RB-07-distributed-drain.md)).
 
 ## A conflicting or red pull request no run is watching
 
@@ -2664,5 +2665,5 @@ Use `orbit run show <new_run_id>` and `orbit run events <new_run_id>` to confirm
 attempt is linked, expected completed steps were skipped on resume, and the run reached the
 intended terminal state.
 
-Related: [Inspect the audit trail](./audit-trail.md) ·
-[Check Orbit health](./health-checks.md).
+Related: [Inspect the audit trail](./RB-01-audit-trail.md) ·
+[Check Orbit health](./RB-10-health-checks.md).

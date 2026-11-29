@@ -330,7 +330,7 @@ jobs:
           targets: aarch64-apple-darwin
 
       # Every dependency-cache producer and seeder takes its prefix from this
-      # helper, so keys stay identical (docs/runbooks/compiler-cache.md).
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
         run: python3 .orbit/tmp/workflow-ci/scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml
@@ -584,7 +584,7 @@ jobs:
           components: rustfmt, clippy
 
       # Every dependency-cache producer and seeder takes its prefix from this
-      # helper, so keys stay identical (docs/runbooks/compiler-cache.md).
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
         run: python3 .orbit/tmp/workflow-ci/scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml
@@ -807,7 +807,7 @@ jobs:
       # directly. Every unit this job compiles is a workspace member chained
       # through clippy-driver, which sccache cannot cache, and rust-cache
       # restores every dependency, so a compiler-object cache had no work
-      # (docs/runbooks/compiler-cache.md#ordinary-linux-ci).
+      # (docs/runbooks/RB-05-compiler-cache.md#ordinary-linux-ci).
       ORBIT_COMPILER_CACHE: "0"
     steps:
       - name: Admit runner disk space
@@ -857,7 +857,7 @@ jobs:
           components: clippy
 
       # Every dependency-cache producer and seeder takes its prefix from this
-      # helper, so keys stay identical (docs/runbooks/compiler-cache.md).
+      # helper, so keys stay identical (docs/runbooks/RB-05-compiler-cache.md).
       - name: Derive Rust dependency cache identity
         id: rust-dependency-key
         run: python3 .orbit/tmp/workflow-ci/scripts/ci-rust-dependency-cache-key.py --manifest Cargo.toml

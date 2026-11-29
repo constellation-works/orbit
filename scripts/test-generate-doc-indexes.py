@@ -128,6 +128,29 @@ def commit_all(repo):
 
 
 class GenerateDocIndexesFixture(unittest.TestCase):
+    def test_runbook_name_and_id_are_enforced(self):
+        scratch = ROOT / ".orbit/tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="runbook-names-", dir=scratch) as directory:
+            repo = make_repo(directory)
+            runbooks = repo / "docs/runbooks"
+            invalid = runbooks / "invalid.md"
+            invalid.write_text("---\nid: invalid\n---\n", encoding="utf-8")
+            result = run_generator(repo, "--check")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("invalid runbook filename", result.stderr)
+            invalid.rename(runbooks / "RB-01-valid.md")
+            result = run_generator(repo, "--check")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("runbook id", result.stderr)
+            (runbooks / "RB-01-valid.md").write_text(
+                "---\nid: RB-01-valid\ntype: runbook\nsummary: Fixture\n---\n# Valid\n",
+                encoding="utf-8",
+            )
+            (runbooks / "_template.md").write_text("template\n", encoding="utf-8")
+            self.assertEqual(run_generator(repo).returncode, 0)
+            self.assertEqual(run_generator(repo, "--check").returncode, 0)
+
     def test_ignored_notes_change_nothing(self):
         scratch = ROOT / ".orbit/tmp"
         scratch.mkdir(parents=True, exist_ok=True)

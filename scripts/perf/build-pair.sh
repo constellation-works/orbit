@@ -19,7 +19,7 @@
 # `make install INSTALL_PROFILE=release` plus `--locked`, under
 # scripts/build-budget.py. Writes <builds-dir>/{base,candidate}/orbit and
 # <builds-dir>/provenance.json. Holds the host-wide perf lane for the whole
-# run. See docs/runbooks/perf-timing-protocol.md.
+# run. See docs/runbooks/RB-13-perf-timing-protocol.md.
 set -euo pipefail
 
 usage() {

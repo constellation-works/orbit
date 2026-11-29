@@ -1,4 +1,5 @@
 ---
+id: RB-08-executor-onboarding
 type: runbook
 summary: Add and validate a CLI-agent or deterministic local-shell executor without changing existing users' routing or state.
 last_validated: 2026-11-10
@@ -208,5 +209,5 @@ Stop and seek a scoped design/task decision when the provider requires a new cro
 
 - [Orbit Configuration](../config/README.md) — current crews, provider identity, configuration inheritance, and shipped provider contracts.
 - [Local-shell executor reference](../design/executors/specs/local-shell.md) — deterministic activity schema and output shape.
-- [Linux sandbox runbook](linux-sandbox.md) — host prerequisite for Linux CLI-agent dispatch.
+- [Linux sandbox runbook](RB-11-linux-sandbox.md) — host prerequisite for Linux CLI-agent dispatch.
 - [Runbook conventions](CONVENTIONS.md) — maintenance and index generation rules.

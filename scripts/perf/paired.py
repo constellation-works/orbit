@@ -23,7 +23,7 @@ cap; a stalled or flooding command is killed with its group and refuses the
 run. A parity command that hits a bound is that arm's failed observation, so
 parity.json still names the arm and bound. SIGTERM, SIGHUP or SIGINT stops
 every child, `web serve` included.
-See docs/runbooks/perf-timing-protocol.md.
+See docs/runbooks/RB-13-perf-timing-protocol.md.
 """
 
 from __future__ import annotations

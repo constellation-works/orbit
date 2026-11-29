@@ -46,7 +46,7 @@ partial minutes, and mature sampling gaps. This is delivered reporting capabilit
 configuration retune. A selected cohort does not attest source/build-budget
 homogeneity, and does not turn sparse per-task profiles or wide spread into
 calibrated confidence. See [§8.1](2_design.md#81-the-accuracy-report) and the
-[forecast accuracy runbook](../../runbooks/forecast-accuracy.md).
+[forecast accuracy runbook](../../runbooks/RB-09-forecast-accuracy.md).
 
 A drain's concurrency today is a number the operator picks.
 **Auto-concurrency** admits tasks by predicted host load instead, up to that

@@ -981,7 +981,7 @@ integration scenarios) routes to `unreconciled_scenario_deferral`
 with its `qa-scenario-pass: <row>` marker when the row has one home in the
 candidate, or the uncovered command with a fresh-review route when it has
 none. See the scenario-row escalation in the
-[review-gate runbook](../../runbooks/review-gate.md#host-sandbox-tests).
+[review-gate runbook](../../runbooks/RB-16-review-gate.md#host-sandbox-tests).
 When a required library or package-wide record's remaining (non-row) deferral
 cannot be safely matched to named evidence, the `unreconciled_library_deferral`
 diagnostic identifies the record and uncovered tests and gives a runnable
@@ -1488,8 +1488,8 @@ review that needs CodeQL on its new tree again.
 The owner already runs its required validation on foreign heads under the
 same host trust and with no sandbox, so the fulfilment is no new trust in the
 candidate's own script or tests. Details are in the
-[CodeQL runbook](../../runbooks/codeql-local.md#owner-fulfilment) and the
-[review gate runbook](../../runbooks/review-gate.md).
+[CodeQL runbook](../../runbooks/RB-04-codeql-local.md#owner-fulfilment) and the
+[review gate runbook](../../runbooks/RB-16-review-gate.md).
 
 A claimed leaf fulfils its own `host_sandbox_test` requirements before it
 holds. An owner before-landing settlement also attempts this replay for an
@@ -1500,7 +1500,7 @@ accept it, and it blocks, but it still records each admitted Linux
 `host_sandbox_test` with a required unavailable record. A Linux owner fulfils
 that hold while the task is blocked and the decision is open, and the task
 returns to the backlog only once that decision is answered and the evidence is
-recorded ([runbook](../../runbooks/review-gate.md)). An explicit owner `reject` never
+recorded ([runbook](../../runbooks/RB-16-review-gate.md)). An explicit owner `reject` never
 enters replay. Every agent lane runs inside Orbit's sandbox, where a nested one cannot
 apply: macOS `sandbox_apply` fails with `EPERM`, and Bubblewrap cannot create
 its namespaces. So the reviewer cannot run Orbit's sandbox tests, nor an
@@ -1619,7 +1619,7 @@ each gate with the host's outcome:
 A review whose only blockers were those gates and owner-owed CodeQL, with no
 open finding and no pending evidence, settles `accept`. The certificate
 records the results in `host_validation`
-([runbook](../../runbooks/review-gate.md#sandboxed-reviewers-on-a-claimed-leaf)).
+([runbook](../../runbooks/RB-16-review-gate.md#sandboxed-reviewers-on-a-claimed-leaf)).
 
 When owed evidence arrives, a fresh reviewer is not needed. Receipt moves the
 task to backlog with `review_evidence_received`. The owner's own next run then

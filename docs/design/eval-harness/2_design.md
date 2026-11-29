@@ -357,7 +357,7 @@ Losing candidates are not a regression record and not an escaped defect. They ar
 
 - the evaluation drain's concurrency is small (default 2) and it runs in an operator-chosen window (`--for`), by default at night;
 - the host resource throttle zeroes free slots under CPU, memory, disk or I/O pressure for every drain on the host ([configuration reference](../../config/workflow.md#workflowresource_throttle--host-pressure));
-- builds from both workspaces queue in the one host-wide build budget, which also runs them at low CPU and I/O priority ([build-budget runbook](../../runbooks/build-budget.md));
+- builds from both workspaces queue in the one host-wide build budget, which also runs them at low CPU and I/O priority ([build-budget runbook](../../runbooks/RB-02-build-budget.md));
 - **gap:** when both drains want capacity at once, neither yields. If measurement shows replay slowing delivery, the generic fix is a drain option that admits only while the host's other drains have free slots; §14 Q5.
 
 **Spend.** Orbit has no per-run or per-job dollar cap. The only budget is `workflow.provider_limit_budgets`, a rolling window per provider account that removes a crew from delivery draws near its limit (`crates/orbit-config/src/provider_limit/budget.rs`). The plugin adds a cap of its own:

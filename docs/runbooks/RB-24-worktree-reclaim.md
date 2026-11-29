@@ -1,4 +1,5 @@
 ---
+id: RB-24-worktree-reclaim
 type: runbook
 summary: Reclaim declared rebuildable outputs from kept terminal run worktrees and their host validation output.
 tags: [disk, worktree, gc]
@@ -74,7 +75,7 @@ Workspaces opt into managed host output through
 `workflow.validation_env.build_output_env` ([contract](../config/workflow-validation.md#workspace-build-output)).
 Required validation and host evidence then build into
 `<primary-repository>/.orbit/state/host-validation-targets/<sha256(canonical-checkout)>`,
-outside the checkout ([host build isolation](compiler-cache.md#host-validation-builds-apart)).
+outside the checkout ([host build isolation](RB-05-compiler-cache.md#host-validation-builds-apart)).
 The descriptor-bound collector below runs on native Linux and macOS. The layout
 and canonical source keys remain compatible with historical implicit Cargo output;
 disabling bindings does not orphan or erase old output, leases or cache locks.

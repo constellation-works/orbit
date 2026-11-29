@@ -42,7 +42,7 @@ npm install -g @orbit-tools/cli
 ```
 
 WSL2 has not yet been verified on a Windows host. The
-[Windows WSL2 guide](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/windows-wsl2.md)
+[Windows WSL2 guide](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-23-windows-wsl2.md)
 covers setup.
 
 ## Install as an agent plugin
@@ -150,7 +150,7 @@ up the rest. Fix the cause the warning names, then run
 
 A run that fails with `bwrap: setting up uid map: Permission denied` points to
 this step, not your task. The
-[Linux sandbox runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/linux-sandbox.md)
+[Linux sandbox runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-11-linux-sandbox.md)
 has the fix for each failure.
 
 ### Configure and check

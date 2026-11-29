@@ -5,7 +5,7 @@
 | Key | Default | What it does |
 |---|---|---|
 | `pr.task_url_template` | unset | **Advanced.** Stable task URL template linking a task ID in PR descriptions (`{task_id}`). New pull requests use this URL or a plain task ID; historical PR and other external-reference URLs never select the link. An authenticated same-PR continuation may link its verified target when this is unset. |
-| `pr.delivery_authors` | `[]` | **Advanced.** Forge logins (case-insensitive) whose PRs count as Orbit-authored, for closing them and for settling a task from its delivery PR merged outside Orbit ([stuck job runs](../runbooks/stuck-job-runs.md#a-delivery-pull-request-merged-outside-orbit)). Empty: the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. |
+| `pr.delivery_authors` | `[]` | **Advanced.** Forge logins (case-insensitive) whose PRs count as Orbit-authored, for closing them and for settling a task from its delivery PR merged outside Orbit ([stuck job runs](../runbooks/RB-18-stuck-job-runs.md#a-delivery-pull-request-merged-outside-orbit)). Empty: the login `gh` is authenticated as on this machine. Add a follower's login if it opens PRs this owner has not accepted as a handoff. |
 | `pr.title_template` | unset | **Advanced.** Single-task PR title template ([delivery templates](#delivery-templates-pr-commit-and-branch)). Unset: the task title. |
 | `pr.body_template` | unset | **Advanced.** `"repo"` or a repository-relative path, read at the delivery's base revision. Unset: Orbit's layout. |
 | `pr.agent_sections` | `[]` | **Advanced.** Body headings the implementer may fill through the `pr-sections.json` task artifact. |

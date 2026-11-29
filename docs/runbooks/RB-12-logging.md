@@ -1,4 +1,5 @@
 ---
+id: RB-12-logging
 type: runbook
 summary: Locate, filter, rotate, and retain Orbit process and routine-sweep logs.
 tags: [operations, logs, tracing, rotation, routines]
@@ -212,4 +213,4 @@ remember that global JSONL rotation walks archives from long-lived processes (`m
 while sweep-log rotation runs opportunistically on each pass. Short-lived commands, including
 `orbit --help`, do not open the JSONL file.
 
-Related: [Inspect the audit trail](./audit-trail.md) for durable invocation and pipeline events.
+Related: [Inspect the audit trail](./RB-01-audit-trail.md) for durable invocation and pipeline events.

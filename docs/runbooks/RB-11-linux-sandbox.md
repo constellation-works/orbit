@@ -1,4 +1,5 @@
 ---
+id: RB-11-linux-sandbox
 type: runbook
 summary: Explain automatic Linux Bubblewrap onboarding, distro eligibility, readiness, and native validation status.
 tags: [operations, sandbox, linux, bubblewrap, apparmor]
