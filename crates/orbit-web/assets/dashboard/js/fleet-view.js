@@ -274,7 +274,9 @@ function pullStart(target, workspaceId, selector, register, conflict = false) {
 // holds inactive.
 const PULL_WITHHELD_CODES = new Set(['not_replica_checkout', 'unknown_workspace', 'workspace_unavailable']);
 
-// A replica cell opens that host's own report, read through the forward. Each
+// A replica cell opens that host's own report, read through the forward by
+// machine ID: the row's alias may name another host once it has been renamed
+// or reassigned, so the alias could read that host's answer instead. Each
 // opening reads it again; a re-render restores the open cell and its result.
 function replicaCell(host, workspaceId, ownerMachineId, register, conflict = false) {
   const key = `${host.machine_id}\u0000${workspaceId}`;
@@ -306,7 +308,7 @@ function replicaCell(host, workspaceId, ownerMachineId, register, conflict = fal
     const read = (state.read || 0) + 1;
     Object.assign(state, { read, payload: null, error: null });
     state.show();
-    fetchJson(`/api/on/${encodeURIComponent(host.name)}/workspaces/${encodeURIComponent(workspaceId)}/replica-readiness`)
+    fetchJson(`/api/on-id/${encodeURIComponent(host.machine_id)}/workspaces/${encodeURIComponent(workspaceId)}/replica-readiness`)
       .then(payload => { if (state.read === read) state.payload = payload; })
       .catch(error => { if (state.read === read) state.error = error; })
       .finally(() => { if (state.read === read) state.show(); });
