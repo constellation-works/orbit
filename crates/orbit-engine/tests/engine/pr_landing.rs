@@ -2558,6 +2558,24 @@ fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_err
             "{route}: the recipe footer stays in the tail: {message}"
         );
     }
+    // Five progress lines must not displace the only recipe diagnostic.
+    let command = format!(
+        "test ! -e src/feature.txt || {{ \
+         printf '%s\\n' 'checking toolchain' 'checking manifests' 'checking inputs' \
+         'checking prerequisites' 'checking build directory' >&2; \
+         echo \"{footer}\" >&2; exit 2; }}"
+    );
+    host.require_commands(&[&command]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert!(
+            message.contains(&format!(
+                "the output ends `checking manifests` / `checking inputs` / \
+                 `checking prerequisites` / `checking build directory` / `{footer}`"
+            )),
+            "{route}: the five-line tail keeps the recipe error: {message}"
+        );
+    }
     // Output made only of phase records keeps a non-empty tail.
     let command = "test ! -e src/feature.txt || { \
                    echo 'ci-guardrails-phase: style wall_seconds=1 exit=2' >&2; exit 2; }";

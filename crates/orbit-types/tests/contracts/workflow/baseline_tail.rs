@@ -83,6 +83,23 @@ fn the_tail_keeps_the_recipe_footer_when_it_is_the_only_diagnostic() {
         .to_vec()
     );
     assert!(failures.tail.len() <= 5, "{:?}", failures.tail);
+
+    let output = format!(
+        "checking toolchain\nchecking manifests\nchecking inputs\n\
+         checking prerequisites\nchecking build directory\n{footer}\n"
+    );
+    assert_eq!(
+        tail(&output),
+        [
+            "checking manifests",
+            "checking inputs",
+            "checking prerequisites",
+            "checking build directory",
+            footer,
+        ]
+        .map(String::from)
+        .to_vec()
+    );
 }
 
 #[test]
