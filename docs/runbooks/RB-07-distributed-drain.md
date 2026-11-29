@@ -605,11 +605,14 @@ entry alone (`orbit doctor`'s `hosts` row judges every registered host, so the
 two can disagree); `orbit doctor`'s `forge-remote`, `provider-auth`,
 `clock-unit` and `pull-*` rows; the owner preflight `orbit run auto --pull`
 runs (step 6); and live pull-window status. The `drain` row reads durable
-running pull-drain records and verifies that the recorded PID is alive and that
-the process start identity matches the identity saved with the run record before
-reporting a live window. A missing or unverifiable identity is a warning, and no
-live window is skipped. A failing row exits 1 and names its fix when the check
-has one.
+running pull-drain records and ignores workers whose recorded PIDs have exited.
+A verified live worker (its PID is alive and its process start identity matches
+the saved identity) reports a live window (`pass`), even if another worker's
+liveness is unresolved. If no live window can be verified but a running worker
+has unknown liveness or an unverifiable identity, the row warns (`warn`). If
+all recorded running workers have exited, or there are no running pull-drain
+records, the row is skipped (`skipped`) because no live window exists. A failing
+row exits 1 and names its fix when the check has one.
 The readiness owner preflight has one five-second budget for SSH, discovery
 and both protocol probes. If it times out, check the owner's SSH route and
 drain service and retry readiness. The other rows still report their results.
