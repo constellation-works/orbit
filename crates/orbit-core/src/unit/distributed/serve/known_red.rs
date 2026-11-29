@@ -64,6 +64,7 @@ pub(super) fn release_contradicted_known_red(
             provider_refusal: false,
             owner_busy: false,
             delivery_hold: false,
+            os_requirement: None,
         }),
         ..ClaimEvidence::default()
     };

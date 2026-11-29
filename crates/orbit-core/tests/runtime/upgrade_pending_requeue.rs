@@ -31,6 +31,7 @@ fn an_upgrade_refused_run_returns_its_task_to_the_backlog() {
     let blocker = AgentBlocker {
         kind: "orbit_upgrade_admission_refused".to_string(),
         evidence: "every orbit command was refused".to_string(),
+        requires_os: None,
     };
     fx.fail(&run, &blocker.step_failure_message());
 

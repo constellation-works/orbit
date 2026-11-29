@@ -10,14 +10,16 @@ use orbit_store::contract::{
     ClaimMutation, ClaimPullRequest, ClaimedReviewCarry, LeafRootCause, LeafRunReport,
     LocalPullAdmission, LocalPullPhase, ProviderUnavailable,
 };
+use orbit_types::task::HostOs;
 use orbit_types::workflow::{
-    BASELINE_RED_MARKER, BaselineRedHold, CandidateCarry, CandidateCarryOutput, ClaimFailureClass,
-    DeliveryRefusal, FORGE_UNAVAILABLE_MARKER, FinalRecoveryDecision, ForgeUnavailableHold,
-    JobRunState, OWNER_BUSY_MARKER, OWNER_ROUTE_UNAVAILABLE_MARKER, PROVIDER_CAPACITY_MARKER,
-    PROVIDER_LIMIT_MARKER, PROVIDER_UNAVAILABLE_MARKER, PipelineState,
+    AgentBlocker, BASELINE_RED_MARKER, BaselineRedHold, CandidateCarry, CandidateCarryOutput,
+    ClaimFailureClass, DeliveryRefusal, FORGE_UNAVAILABLE_MARKER, FinalRecoveryDecision,
+    ForgeUnavailableHold, JobRunState, OWNER_BUSY_MARKER, OWNER_ROUTE_UNAVAILABLE_MARKER,
+    PROVIDER_CAPACITY_MARKER, PROVIDER_LIMIT_MARKER, PROVIDER_UNAVAILABLE_MARKER, PipelineState,
     REVIEW_LANDING_DECISION_PENDING, ReviewEvidenceHold, TRANSIENT_FAILURE_MARKER,
     UPGRADE_PENDING_MARKER, VALIDATION_ENVIRONMENT_MARKER, is_baseline_red_failure,
     is_forge_unavailable, is_owner_busy, is_provider_limit, is_provider_refusal,
+    is_task_blocked_by_agent,
 };
 
 use super::super::candidate::{
@@ -262,7 +264,7 @@ pub(crate) fn leaf_failure_settlement(
             (None, None, None) => release_evidence(
                 record,
                 &release_reason(run, diagnostic, &failure),
-                failure.class.requires_operator_decision(),
+                failure.class.requires_operator_decision() && failure.required_os().is_none(),
             ),
         };
         evidence.baseline_red = hold;
@@ -430,6 +432,12 @@ fn leaf_failure(
             })
     };
     let stopped_at = state.and_then(|state| first_incomplete_step(run, state));
+    // A blocker naming an OS this host does not run is the task's
+    // requirement, not the candidate's failure.
+    let os_requirement = typed
+        .is_none()
+        .then(|| foreign_os_blocker(last_failed, diagnostic))
+        .flatten();
     // [ORB-14695] A provider's usage limit is read off its typed marker
     // before the reason drops it. [ORB-15573] A refusal keeps its marker,
     // which names the provider the owner's hold excludes.
@@ -455,7 +463,11 @@ fn leaf_failure(
             .and_then(|step| step.error_message.clone())
             .or_else(|| diagnostic.map(|(_, message)| message.to_string()))
             .unwrap_or_else(|| format!("leaf {} terminated as {}", run.run_id, run.state));
-        let class = if run.state == JobRunState::Interrupted || operator_stopped {
+        let class = if os_requirement.is_some() {
+            // `environment`, so an owner that predates the requirement
+            // holds the task for an operator as it always did.
+            ClaimFailureClass::Environment
+        } else if run.state == JobRunState::Interrupted || operator_stopped {
             ClaimFailureClass::Transient
         } else if matches!(
             final_recovery,
@@ -547,7 +559,30 @@ fn leaf_failure(
         provider_refusal,
         owner_busy,
         delivery_hold: is_stale_branch_hold(run, diagnostic),
+        os_requirement,
     }
+}
+
+/// The blocker the leaf's failed step (or the terminalizing caller's
+/// diagnostic) declared, when it names an OS this host does not run. Its
+/// evidence is redacted like the failure's reason.
+fn foreign_os_blocker(
+    last_failed: Option<&orbit_types::workflow::JobRunStep>,
+    diagnostic: Option<(&str, &str)>,
+) -> Option<AgentBlocker> {
+    let declared = |code: Option<&str>, message: &str| {
+        is_task_blocked_by_agent(code, Some(message))
+            .then(|| AgentBlocker::from_step_failure_message(message))
+            .flatten()
+    };
+    last_failed
+        .and_then(|step| declared(step.error_code.as_deref(), step.error_message.as_deref()?))
+        .or_else(|| diagnostic.and_then(|(code, message)| declared(Some(code), message)))
+        .filter(|blocker| blocker.foreign_os_requirement(HostOs::current()).is_some())
+        .map(|mut blocker| {
+            blocker.evidence = orbit_common::security::redaction::redact_all(&blocker.evidence);
+            blocker
+        })
 }
 
 /// The baseline hold a terminal leaf failed on: a failed step, or the
@@ -755,6 +790,17 @@ fn release_reason(
         );
     }
     let crew = failure.crew.as_deref().unwrap_or("its crew");
+    if let Some(os) = failure.required_os() {
+        return format!(
+            "leaf {} stopped because a required check needs a {os} host, and this host runs {} \
+             ({}); the owner limits the task to `{}` and returns it to the backlog{}",
+            run.run_id,
+            HostOs::current().map_or("another OS", HostOs::as_str),
+            failure.reason,
+            os.tag(),
+            candidate_note(failure)
+        );
+    }
     let mut why = match failure.class {
         ClaimFailureClass::Provider if failure.provider_limit => format!(
             "leaf {} ended on a `provider` failure: the provider of crew `{crew}` reported its \
@@ -794,7 +840,7 @@ fn release_reason(
             failure.reason
         ),
     };
-    if failure.class.suppresses_host() {
+    if crate::unit::distributed::claim_failure_suppresses_host(failure) {
         why.push_str(", and this drain claims no more work on this host in its window");
     } else if failure.provider_limit {
         why.push_str(", and this drain runs no more tasks on that provider's crews in its window");
@@ -839,6 +885,7 @@ pub(crate) fn operator_cancel_release(
         provider_refusal: false,
         owner_busy: false,
         delivery_hold: false,
+        os_requirement: None,
     };
     let mut evidence =
         release_evidence(record, &format!("{why}{}", candidate_note(&failure)), false);

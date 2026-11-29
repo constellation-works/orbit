@@ -67,6 +67,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub(crate) use updates::tags_changed_event;
 
 pub struct TaskV2Store {
     registry: TaskRegistryStore,

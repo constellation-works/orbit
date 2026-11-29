@@ -340,6 +340,7 @@ impl TaskCommitBoundary {
                 status_event,
                 status_note,
                 status_decision: None,
+                tags: None,
                 append_history,
                 reservation,
                 rows: admission_placeholder_rows(&key, &claim_id)?,

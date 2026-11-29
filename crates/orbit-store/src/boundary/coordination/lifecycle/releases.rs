@@ -38,7 +38,10 @@ impl TaskCommitBoundary {
             }) else {
                 continue;
             };
-            if record.class.suppresses_host() && released.host.is_none() {
+            if record.class.suppresses_host()
+                && record.requires_os.is_none()
+                && released.host.is_none()
+            {
                 released.host = Some(record.clone());
             }
             released.tasks.insert(state.claim.task_id, record);

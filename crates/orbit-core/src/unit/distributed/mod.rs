@@ -142,9 +142,9 @@ pub use serve::{
     compact_admission_receipts, serve_claim_bind, serve_claim_settle, serve_task_pull,
 };
 pub(crate) use settlement::{
-    OWNER_BUSY_EPISODE_LIMIT, claim_failure_excludes_crew, crew_window_from,
-    is_delivery_refusal_code, is_owner_refusal, is_owner_transport_failure, owner_refusal_code,
-    pull_drain_admissions, settlement_refusal_backoff,
+    OWNER_BUSY_EPISODE_LIMIT, claim_failure_excludes_crew, claim_failure_suppresses_host,
+    crew_window_from, is_delivery_refusal_code, is_owner_refusal, is_owner_transport_failure,
+    owner_refusal_code, pull_drain_admissions, settlement_refusal_backoff,
 };
 #[cfg_attr(
     not(feature = "test-support"),
