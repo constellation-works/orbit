@@ -459,8 +459,73 @@ fn claimed_evidence_contracts_1() {
                 "claimed_commit_revalidates_a_moved_block_after_a_disjoint_edit",
                 claimed_commit_revalidates_a_moved_block_after_a_disjoint_edit,
             ),
+            (
+                "claimed_commit_revalidates_an_adjacent_insertion",
+                claimed_commit_revalidates_an_adjacent_insertion,
+            ),
         ]);
     });
+}
+
+fn claimed_commit_revalidates_an_adjacent_insertion() {
+    let temp = tempdir().unwrap();
+    let repo = temp.path();
+    init_git_repo(repo);
+    let commit = |content: &str, message: &str| {
+        fs::write(repo.join("README.md"), content).unwrap();
+        git_output(repo, &["add", "README.md"]);
+        git_output(repo, &["commit", "-m", message]);
+        git_head(repo)
+    };
+    let before = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+    commit(before, "before");
+    let landed = before.replace("four\n", "four\ncovered\n");
+    let covering = commit(&landed, "add covered line [T1]");
+    let verify = |head: &str| {
+        let (mut report, logs) = mixed_evidence(head);
+        report["covering_commit"] = json!(covering);
+        claimed_action(repo, head, report, logs).1
+    };
+    let adjacent = landed.replace("covered\n", "covered\nadjacent\n");
+    let head = commit(&adjacent, "insert immediately after covered line");
+    assert_eq!(
+        verify(&head).unwrap()["decision"],
+        "verified_already_landed"
+    );
+    let changed = commit(
+        &adjacent.replace("covered\n", "changed\n"),
+        "change covered",
+    );
+    assert!(verify(&changed).is_err());
+    let restored = commit(&adjacent, "restore covered");
+    assert!(verify(&restored).is_err());
+
+    git_output(repo, &["checkout", "-B", "duplicate", &covering]);
+    let duplicate = commit(&format!("{landed}covered\n"), "duplicate covered image");
+    assert!(verify(&duplicate).is_err());
+
+    git_output(repo, &["checkout", "-B", "revision-cap", &covering]);
+    let mut content = landed.clone();
+    let mut head = covering.clone();
+    for index in 0..33 {
+        content.push_str(&format!("later {index}\n"));
+        head = commit(&content, "later revision");
+    }
+    assert!(verify(&head).is_err());
+
+    git_output(repo, &["checkout", "-B", "deletion", &covering]);
+    let deletion = commit(&landed.replace("four\n", ""), "delete line [T1]");
+    let changed_context = commit(
+        &landed.replace("four\n", "").replace("three\n", "changed\n"),
+        "change deletion context",
+    );
+    let (mut report, logs) = mixed_evidence(&changed_context);
+    report["covering_commit"] = json!(deletion);
+    assert!(
+        claimed_action(repo, &changed_context, report, logs)
+            .1
+            .is_err()
+    );
 }
 
 /// A declaration moved past the body remains covered after an independent
