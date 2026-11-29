@@ -50,15 +50,15 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use crate::OrbitRuntime;
+use crate::app::review::CargoOwners;
 use crate::application::contracts::EngineHostPort;
-use crate::application::review::CargoOwners;
 
 use super::context::GateContext;
 use super::judgement::{Judgement, write_artifact};
-use crate::application::review::evidence::{
+use crate::app::review::evidence::{
     canonical_requirements, covers_deferral, satisfied_external_evidence,
 };
-use crate::application::review::fulfilment_artifact_paths;
+use crate::app::review::fulfilment_artifact_paths;
 
 impl Judgement {
     /// Run each `host_sandbox_test` requirement this settlement's host can
@@ -102,7 +102,7 @@ impl Judgement {
         let owners = CargoOwners::at(&context.workspace_path, &candidate.tree);
         // [ORB-29978] An open owner question blocks instead of being answered
         // by a host run. Settlement still records the Linux requirements.
-        if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref())
+        if crate::app::review::evidence::asks_owner_question(self.escalation.as_deref())
             || !self.evidence_would_complete(&requirements, scope, &owners)
         {
             return Ok(satisfied);

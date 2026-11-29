@@ -160,7 +160,7 @@ fn submitted(runtime: &OrbitRuntime, job: &str) -> String {
 }
 
 fn layer(runtime: &OrbitRuntime, run_id: &str) -> Value {
-    runtime.run_review_layer(run_id).unwrap()
+    orbit_core::app::review::run_review_layer(runtime, run_id).unwrap()
 }
 
 fn runs(runtime: &OrbitRuntime) -> usize {

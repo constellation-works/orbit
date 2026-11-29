@@ -330,11 +330,14 @@ impl ReviewedLeaf {
             known_red: vec![],
             light_delivery,
         };
-        self.pair
-            .wire
-            .owner
-            .accept_task_handoff(&worker, "handoff", handoff, observation)
-            .map(|_| ())
+        orbit_core::app::review::accept_task_handoff(
+            &self.pair.wire.owner,
+            &worker,
+            "handoff",
+            handoff,
+            observation,
+        )
+        .map(|_| ())
     }
 
     /// A reviewer on a host that cannot run `command` reports everything
@@ -500,7 +503,7 @@ impl ReviewedLeaf {
         let owner = &self.pair.wire.owner;
         let (claim_id, _) = self.claim();
         let console = |owner: &OrbitRuntime| {
-            owner.distributed_claim_console().unwrap()["claims"]
+            orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -1078,9 +1081,8 @@ fn a_claimed_review_held_for_linux_codeql_is_fulfilled_by_the_owner() {
     .unwrap();
     let released = root.join("released");
     crate::worker_fixture::install(&released, "created");
-    let tick = owner
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let tick =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&owner, Utc::now()).unwrap();
     let probe = orbit_exec::probe_bwrap();
     if !probe.available {
         orbit_exec::report_bwrap_deferral(
@@ -1217,33 +1219,29 @@ fn a_claimed_reviewers_manifest_read_needs_the_owners_active_claim() {
     };
     let revoke: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();
-        leaf.pair
-            .wire
-            .owner
-            .recover_claim_as_operator(
-                &claim_id,
-                "running",
-                TaskStatus::Backlog,
-                "operator",
-                "The operator took the claim back.",
-                ("operator-recover", "recover"),
-            )
-            .expect("the operator revokes the claim");
+        orbit_core::app::review::recover_claim_as_operator(
+            &leaf.pair.wire.owner,
+            &claim_id,
+            "running",
+            TaskStatus::Backlog,
+            "operator",
+            "The operator took the claim back.",
+            ("operator-recover", "recover"),
+        )
+        .expect("the operator revokes the claim");
     };
     let recover_expired: Settle = |leaf| {
         let (claim_id, _) = leaf.claim();
-        leaf.pair
-            .wire
-            .owner
-            .recover_claim_as_operator(
-                &claim_id,
-                "running",
-                TaskStatus::Backlog,
-                "operator",
-                "The claim outlived its reservation.",
-                ("operator-recover", "recover"),
-            )
-            .expect("the operator recovers the expired claim");
+        orbit_core::app::review::recover_claim_as_operator(
+            &leaf.pair.wire.owner,
+            &claim_id,
+            "running",
+            TaskStatus::Backlog,
+            "operator",
+            "The claim outlived its reservation.",
+            ("operator-recover", "recover"),
+        )
+        .expect("the operator recovers the expired claim");
     };
     for (case, settle) in [
         ("released", release),
@@ -1397,7 +1395,8 @@ fn a_recovered_claim_replays_the_same_recovery_request() {
                    reason: &str,
                    request_id: &str|
      -> Result<Value, OrbitError> {
-        owner.recover_claim_as_operator(
+        orbit_core::app::review::recover_claim_as_operator(
+            owner,
             &claim_id,
             expected_phase,
             status,

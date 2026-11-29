@@ -11,10 +11,10 @@ use serde_json::Value;
 
 use super::super::context::GateContext;
 use crate::OrbitRuntime;
+use crate::app::review::ReviewCandidateSizePort;
+use crate::app::review::crew::{pool_source, pre_landing_review_crew_unset};
 use crate::application::contracts::AutoEffortSubject;
 use crate::application::job::crew_pools::seeded_crew_ticket;
-use crate::application::review::ReviewCandidateSizePort;
-use crate::application::review::crew::{pool_source, pre_landing_review_crew_unset};
 use crate::runtime::engine::crew::enforce_crew_allowlist;
 
 /// The reviewer crew must be explicitly configured, resolvable on this host,
@@ -42,8 +42,7 @@ pub(super) fn resolve_reviewer_crew(
             .map(|member| member.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        let candidates = runtime
-            .review_crew_candidates(&admission.crew_pool)
+        let candidates = crate::app::review::review_crew_candidates(runtime, &admission.crew_pool)
             .map_err(|error| {
                 OrbitError::CapabilityDenied(format!(
                     "review_crew_unavailable: no crew of the configured review pool [{names}] \
@@ -89,7 +88,8 @@ pub(super) fn resolve_reviewer_crew(
                     .map(str::to_string),
             )
             .collect();
-        let draw = runtime.draw_review_crew(
+        let draw = crate::app::review::draw_review_crew(
+            runtime,
             permitted,
             &implementers,
             &mut seeded_crew_ticket(format!("review:{}:{head}", context.run_id)),

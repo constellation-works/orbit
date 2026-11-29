@@ -13,11 +13,11 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
-use crate::application::review::CargoOwners;
-use crate::application::review::evidence::{
+use crate::app::review::CargoOwners;
+use crate::app::review::evidence::{
     covers_deferral, unreconciled_library_deferrals, unreconciled_opaque_deferrals,
 };
-use crate::application::review::unreconciled_scenario_deferrals;
+use crate::app::review::unreconciled_scenario_deferrals;
 
 use super::{Judgement, SettlementInputs};
 
@@ -33,10 +33,10 @@ impl Judgement {
     ) -> bool {
         // [ORB-29978] An owner question is still open. Counting the host
         // checks as passed must not accept the review or clear the question.
-        if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref()) {
+        if crate::app::review::evidence::asks_owner_question(self.escalation.as_deref()) {
             return false;
         }
-        crate::application::review::evidence::with_external_checks_passed(
+        crate::app::review::evidence::with_external_checks_passed(
             &self.validation,
             requirements,
             owners,
@@ -185,7 +185,7 @@ impl Judgement {
             return Ok(());
         }
         let Some(requirements) =
-            crate::application::review::evidence::canonical_requirements(&self.external_evidence)
+            crate::app::review::evidence::canonical_requirements(&self.external_evidence)
         else {
             if self.verdict == ReviewVerdict::Incomplete {
                 self.record_unreconciled_library_deferrals(&owners);
@@ -199,13 +199,13 @@ impl Judgement {
             }
             return Ok(());
         }
-        let mut satisfied = crate::application::review::evidence::satisfied_external_evidence(
+        let mut satisfied = crate::app::review::evidence::satisfied_external_evidence(
             runtime,
             &context.task_ids[0],
             candidate,
         )?;
         satisfied.extend(host);
-        let carried = crate::application::review::evidence::carried_external_evidence(
+        let carried = crate::app::review::evidence::carried_external_evidence(
             runtime,
             &context.task_ids[0],
             candidate,
@@ -278,7 +278,7 @@ impl Judgement {
     /// Settle as a pass with nothing left to escalate: `accept_with_fixes`
     /// over the reviewer's `repair`, `accept` without one.
     pub(in crate::app::review::gate) fn accept(&mut self, repair: Option<&CommitIdentity>) {
-        if crate::application::review::evidence::asks_owner_question(self.escalation.as_deref()) {
+        if crate::app::review::evidence::asks_owner_question(self.escalation.as_deref()) {
             return;
         }
         self.verdict = if repair.is_some() {

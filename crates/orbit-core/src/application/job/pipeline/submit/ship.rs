@@ -251,7 +251,7 @@ impl OrbitRuntime {
         if ignore_dependency_delivery && !task_ids.is_empty() {
             input["dependency_delivery"] = json!("ignore");
         }
-        self.admit_review_request(
+        crate::app::port::JobReview(self).admit_review_request(
             &mut input,
             review,
             mode == crate::application::workflow::ShipMode::Local,
@@ -332,7 +332,7 @@ impl OrbitRuntime {
             {
                 return Err(OrbitError::InvalidInput(format!(
                     "explicit ship task '{task_id}' is routed to local-only delivery: {}",
-                    self.local_route_review_refusal(layer)
+                    crate::app::port::JobReview(self).local_route_review_refusal(layer)
                 )));
             }
         }
@@ -425,7 +425,7 @@ impl OrbitRuntime {
         if request.strict_containment {
             input["__worker_containment_strict"] = json!(true);
         }
-        self.admit_review_request(
+        crate::app::port::JobReview(self).admit_review_request(
             &mut input,
             request.review,
             self.automatic_delivery_ship_mode() == crate::application::workflow::ShipMode::Local,

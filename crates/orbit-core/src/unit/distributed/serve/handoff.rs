@@ -46,7 +46,7 @@ pub(crate) fn observe_accepted_claim_handoff(
     rt: &OrbitRuntime,
     accepted: &orbit_types::workflow::handoff::AcceptedHandoff,
 ) -> Result<HandoffObservation, OrbitError> {
-    let current = rt.accepted_task_handoff(&accepted.handoff.claim_id)?;
+    let current = crate::app::review::accepted_task_handoff(rt, &accepted.handoff.claim_id)?;
     if current != *accepted {
         return Err(refusal::refused(
             "accepted handoff changed before observation",

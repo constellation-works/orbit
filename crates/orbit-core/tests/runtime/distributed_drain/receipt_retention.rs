@@ -87,7 +87,7 @@ fn failed_claims_kept_unaccepted_pr_settles_after_receipt_compaction() {
         )
         .unwrap();
     assert_eq!(pair.owner_status(task), "blocked");
-    assert!(owner.accepted_task_handoff(claim_id).is_err());
+    assert!(orbit_core::app::review::accepted_task_handoff(owner, claim_id).is_err());
     assert!(owner.get_task(task).unwrap().external_refs.is_empty());
     assert_eq!(
         pair.owner_claim(claim_id)["preserved_candidate"]["candidate"]["pull_request"],

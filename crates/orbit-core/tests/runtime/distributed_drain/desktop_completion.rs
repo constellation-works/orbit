@@ -20,7 +20,7 @@ use super::*;
 use orbit_engine::HostEnvironment;
 use orbit_engine::RunLifecycle;
 
-use orbit_core::application::review::ExpectedCandidate;
+use orbit_core::app::review::ExpectedCandidate;
 use orbit_store::contract::ClaimSettlementKind;
 use orbit_types::desktop::{
     DesktopCriterionOutcome, DesktopReviewDecision, DesktopReviewVerdict, DesktopTaskOperation,
@@ -111,9 +111,9 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
     assert!(settled["error"].is_null(), "{settled}");
     retain_legacy_missing_pr_ref(owner, task);
     let claims = owner.inspect_execution_claims().unwrap();
-    let requests = owner.landing_start_requests().unwrap();
+    let requests = orbit_core::app::review::landing_start_requests(owner).unwrap();
     assert_eq!(
-        owner.repair_missing_handoff_pr_refs().unwrap(),
+        orbit_core::app::review::repair_missing_handoff_pr_refs(owner).unwrap(),
         vec![task.clone()]
     );
     assert_eq!(
@@ -124,9 +124,16 @@ fn an_owner_repairs_a_legacy_missing_handoff_pr_ref_once() {
         ]
     );
     assert_eq!(owner.get_task(task).unwrap().status, TaskStatus::Review);
-    assert!(owner.repair_missing_handoff_pr_refs().unwrap().is_empty());
+    assert!(
+        orbit_core::app::review::repair_missing_handoff_pr_refs(owner)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(owner.inspect_execution_claims().unwrap(), claims);
-    assert_eq!(owner.landing_start_requests().unwrap(), requests);
+    assert_eq!(
+        orbit_core::app::review::landing_start_requests(owner).unwrap(),
+        requests
+    );
     assert_eq!(
         owner
             .get_task_history(task)
@@ -457,7 +464,10 @@ impl Delivery {
         let settled = pair.pass(&drain);
         assert!(settled["error"].is_null(), "{settled}");
         assert_eq!(pair.owner_status(&task), "review");
-        let claim = pair.wire.owner.distributed_claim_console().unwrap()["claims"][0].clone();
+        let claim =
+            orbit_core::app::review::distributed_claim_console(&pair.wire.owner).unwrap()["claims"]
+                [0]
+            .clone();
         std::fs::write(
             home().join("pr-branch"),
             claim["handoff"]["candidate"]["source_branch"]
@@ -588,26 +598,26 @@ impl Delivery {
             candidate_commit: "a".repeat(40),
             base_commit: "c".repeat(40),
         };
-        self.owner
-            .revoke_handoff_as_operator(
-                &self.handoff_id,
-                &expected,
-                "operator",
-                "merged by hand",
-                "operator-revoke",
-                "revoke",
-            )
-            .expect("revoke");
-        self.owner
-            .recover_claim_as_operator(
-                &self.claim_id,
-                "handed_off",
-                TaskStatus::Blocked,
-                "operator",
-                "landing stopped on a conflict; merged by hand",
-                ("operator-recover", "recover"),
-            )
-            .expect("recover");
+        orbit_core::app::review::revoke_handoff_as_operator(
+            &self.owner,
+            &self.handoff_id,
+            &expected,
+            "operator",
+            "merged by hand",
+            "operator-revoke",
+            "revoke",
+        )
+        .expect("revoke");
+        orbit_core::app::review::recover_claim_as_operator(
+            &self.owner,
+            &self.claim_id,
+            "handed_off",
+            TaskStatus::Blocked,
+            "operator",
+            "landing stopped on a conflict; merged by hand",
+            ("operator-recover", "recover"),
+        )
+        .expect("recover");
         back_to_review(&self.owner, &self.task, None);
     }
 
@@ -1204,7 +1214,7 @@ fn a_recovered_follower_delivery_completes_through_a_reconciled_merged_head() {
     assert_contains(&audit, &format!("pull_request={PR_URL}"), "recovered");
     assert_contains(&audit, &reconciliation, "recovered");
     assert_single_desktop_mutation(&completed, "recovered");
-    let retained = owner.distributed_claim_console().unwrap();
+    let retained = orbit_core::app::review::distributed_claim_console(owner).unwrap();
     assert_eq!(retained["claims"][0]["phase"], "revoked", "recovered");
     assert_eq!(
         retained["claims"][0]["handoff"]["handoff_id"].as_str(),
@@ -2221,17 +2231,18 @@ fn a_same_named_owner_run_never_stands_in_for_a_follower_run() {
     let live = owner.desktop_task_snapshot(&task, &operator).unwrap();
     assert_completion_refusal(&live, "recover the claim", "same-run");
 
-    let claim = owner.distributed_claim_console().unwrap()["claims"][0].clone();
-    owner
-        .recover_claim_as_operator(
-            claim["claim_id"].as_str().unwrap(),
-            "running",
-            TaskStatus::Blocked,
-            "operator",
-            "the follower went away",
-            ("operator-recover", "recover"),
-        )
-        .expect("recover");
+    let claim =
+        orbit_core::app::review::distributed_claim_console(owner).unwrap()["claims"][0].clone();
+    orbit_core::app::review::recover_claim_as_operator(
+        owner,
+        claim["claim_id"].as_str().unwrap(),
+        "running",
+        TaskStatus::Blocked,
+        "operator",
+        "the follower went away",
+        ("operator-recover", "recover"),
+    )
+    .expect("recover");
 
     // The owner's own job store gains a successful run with the leaf's id.
     let jobs = orbit_core::runtime::JobRuns::shared(

@@ -187,7 +187,12 @@ impl OrbitRuntime {
         )
         .map_err(|e| refuse(e.to_string()))?;
         let mut fresh = json!({"task_ids":[]});
-        self.install_review_admission(workflow::TASK_PR_PIPELINE_JOB, &mut fresh, None, false)?;
+        crate::app::port::JobReview(self).install_review_admission(
+            workflow::TASK_PR_PIPELINE_JOB,
+            &mut fresh,
+            None,
+            false,
+        )?;
         // Capture time is not policy; every inspection resolves it afresh.
         fresh[orbit_types::workflow::REVIEW_ADMISSION_KEY]
             .as_object_mut()
@@ -352,7 +357,7 @@ impl OrbitRuntime {
                     None
                 };
                 let mut fresh = json!({"task_ids":[request.task_id]});
-                self.install_review_admission(
+                crate::app::port::JobReview(self).install_review_admission(
                     workflow::TASK_PR_PIPELINE_JOB,
                     &mut fresh,
                     None,
@@ -609,7 +614,12 @@ impl OrbitRuntime {
         // before appending either reservation or fresh consent.
         let (ancestors, lineage) = self.resume_lineage_run_ids(&source)?;
         let mut fresh = json!({"task_ids":[task.id]});
-        self.install_review_admission(workflow::TASK_PR_PIPELINE_JOB, &mut fresh, None, false)?;
+        crate::app::port::JobReview(self).install_review_admission(
+            workflow::TASK_PR_PIPELINE_JOB,
+            &mut fresh,
+            None,
+            false,
+        )?;
         let mut current: ReviewAdmission =
             serde_json::from_value(fresh[orbit_types::workflow::REVIEW_ADMISSION_KEY].clone())
                 .map_err(|e| refuse(e.to_string()))?;

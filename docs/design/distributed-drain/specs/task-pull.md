@@ -744,7 +744,7 @@ published head; the final candidate and validation are then pinned. The handoff 
 non-approve verdict fails the leaf with the PR open and unmerged; an evidence-only gap after
 publication is not held.
 
-`OrbitRuntime::accept_task_handoff`, `approve_task_handoff`, `revoke_task_handoff`,
+`app::review::accept_task_handoff`, `approve_task_handoff`, `revoke_task_handoff`,
 `accepted_task_handoff` and `landing_start_requests` are internal owner-domain seams, not registered
 distributed tools. Trusted observations must come from provider/Git state and owner validation
 policy. No-diff observations additionally require the existing already-landed Git checks; their

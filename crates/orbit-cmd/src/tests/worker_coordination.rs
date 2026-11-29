@@ -376,17 +376,16 @@ fn seed_stopped_follower_repair_pending(
         known_red: Vec::new(),
         light_delivery: Vec::new(),
     };
-    owner
-        .accept_task_handoff(
-            &worker_context,
-            "handoff-follower",
-            handoff,
-            observation.clone(),
-        )
-        .expect("accept follower handoff");
+    orbit_core::app::review::accept_task_handoff(
+        owner,
+        &worker_context,
+        "handoff-follower",
+        handoff,
+        observation.clone(),
+    )
+    .expect("accept follower handoff");
 
-    let handoff_id = owner
-        .accepted_task_handoff(&claim.claim_id)
+    let handoff_id = orbit_core::app::review::accepted_task_handoff(owner, &claim.claim_id)
         .unwrap()
         .handoff_id;
     let landing = ClaimInvocation::trusted_operator(

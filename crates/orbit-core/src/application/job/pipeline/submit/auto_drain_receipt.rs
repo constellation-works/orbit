@@ -79,7 +79,7 @@ impl OrbitRuntime {
                     .captured_auto_concurrency(&invoke.run_id)?;
             }
             (AutoDrainSubmissionSource::Local, AutoDrainSubmissionProfile::Tool) => {
-                review = self
+                review = crate::app::port::JobReview(self)
                     .captured_review_admission(&invoke.run_id)?
                     .as_ref()
                     .map_or(
@@ -101,7 +101,7 @@ impl OrbitRuntime {
                 auto_fix = recorded_auto_drain_flag(&run, "auto_fix");
                 auto_concurrency = crate::app::port::JobAutoConcurrency(self)
                     .captured_auto_concurrency(&invoke.run_id)?;
-                review = self
+                review = crate::app::port::JobReview(self)
                     .captured_review_admission(&invoke.run_id)?
                     .as_ref()
                     .map_or(

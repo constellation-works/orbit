@@ -308,7 +308,7 @@ impl OrbitRuntime {
                 // reads as answered. Requeue only then: the receipt has to be
                 // the latest status decision for the held candidate.
                 if effects.resume_owner_evidence {
-                    self.resume_review_evidence(&task_id)?;
+                    crate::app::port::TaskReview(self).resume_review_evidence(&task_id)?;
                 }
                 if effects.requirements_rewritten {
                     self.request_pilot_after_decision_rewrite(&task_id, &actor_label);

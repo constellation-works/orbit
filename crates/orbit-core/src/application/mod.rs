@@ -5,7 +5,7 @@
 //! and root bootstrap live outside this module.
 //!
 //! - Tasks, jobs, and delivery: `task`, `task_bundle`, `job`, `workflow`,
-//!   `review`, `operator_input`.
+//!   `operator_input`.
 //! - Automation: `automation`, `seeding_policy`.
 //! - Agents and runs: `executor`, `vision_probe`, `statistics`.
 //! - Tool names: `tool_name_migration`.
@@ -25,7 +25,6 @@ pub mod operator_input;
 
 pub(crate) mod pilot_note;
 
-pub mod review;
 pub mod seeding_policy;
 pub(crate) mod statistics;
 pub mod store_opener;

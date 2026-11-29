@@ -236,7 +236,7 @@ Tests that call a supervisor directly are left out.
 | Caller | Entry point | What it needs |
 |--------|-------------|---------------|
 | `orbit-runtime/src/task/pr_forge.rs` | `run_process` | Deadline, fail-at-limit capture, signal fan-out |
-| `orbit-core/src/application/review/fulfilment/codeql.rs` | `run_process` (CodeQL evidence sandbox) | Sandbox spawn, deadline, capture, signal fan-out |
+| `orbit-core/src/app/review/fulfilment/codeql.rs` | `run_process` (CodeQL evidence sandbox) | Sandbox spawn, deadline, capture, signal fan-out |
 | `orbit-tools/src/external.rs`, `builtin/proc/spawn.rs` (`proc.spawn`) | `run_process` | Stdin payload, deadline, capture, debug echo |
 | `orbit-tools/src/builtin/github/{common,auth,logs}.rs` | `run_process` (`logs/stream.rs` metadata read and `logs/fallback.rs` run view: `run_process_kill_at_once`); `run_process_streaming_stdout` (logs) | Deadline, capture or stdout relay, typed capture-limit stop; budgeted metadata reads are killed at their deadline |
 | `orbit-tools/src/plugin/source.rs` | `run_process`; `run_process_streaming_stdout` | Deadline, stdout relay |

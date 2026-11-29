@@ -6,8 +6,8 @@
 //! review tasks it mints from `workflow.purpose_crews.review`. `review` owns
 //! the coverage rule and the reviewer pools, and it also reads automation
 //! state and sources, so a direct call from here would close a cycle. This
-//! port is the way in: `review` implements it on
-//! [`OrbitRuntime`](crate::OrbitRuntime), so composing the runtime binds it.
+//! port is the way in: `review` implements it on a runtime-backed adapter
+//! bound in `app::port`.
 
 use std::collections::BTreeSet;
 
@@ -24,7 +24,7 @@ use crate::application::contracts::{CrewCandidate, CrewPoolDraw};
 
 /// Review coverage and reviewer-pool reads automation code calls,
 /// implemented by `review`.
-pub(in crate::application) trait AutomationReviewPort {
+pub(crate) trait AutomationReviewPort {
     /// Add to `page` the exclusions of the landings an accepted before-PR
     /// certificate proves reviewed, or that need no review.
     /// A dry run defers mapped-tag decisions: they can run repository guards

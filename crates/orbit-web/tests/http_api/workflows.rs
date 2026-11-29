@@ -1522,7 +1522,7 @@ wf_test!(pull_starts_refuse_what_the_cli_refuses, {
         &uri,
         json!({"for_duration":"1m","pull":selector,"review":"before-pr"}),
     ));
-    eq!(review => orbit_core::application::review::pull_review_request_refusal());
+    eq!(review => orbit_core::app::review::pull_review_request_refusal());
     let (_, host) = refusal(server.send(
         "POST",
         &uri,

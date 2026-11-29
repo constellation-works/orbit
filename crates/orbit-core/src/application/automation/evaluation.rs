@@ -151,8 +151,12 @@ impl DeliveryHost for Host<'_> {
         // [ORB-11333] Accepted before-PR certificates become exclusions only
         // after the shared rule proves the landed trees; the evaluator then
         // applies them for review consumers alone.
-        self.runtime
-            .certified_review_exclusions(&self.source, state, &mut page, self.dry_run)?;
+        crate::app::port::AutomationReview(self.runtime).certified_review_exclusions(
+            &self.source,
+            state,
+            &mut page,
+            self.dry_run,
+        )?;
 
         Ok(page)
     }

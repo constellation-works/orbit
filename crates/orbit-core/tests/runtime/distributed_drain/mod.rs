@@ -320,8 +320,13 @@ impl Wire {
             light_delivery: Vec::new(),
         };
         let request = format!("handoff:{}", handoff.claim_id);
-        self.owner
-            .accept_task_handoff(&context, &request, handoff, observation)?;
+        orbit_core::app::review::accept_task_handoff(
+            &self.owner,
+            &context,
+            &request,
+            handoff,
+            observation,
+        )?;
         Ok(())
     }
 

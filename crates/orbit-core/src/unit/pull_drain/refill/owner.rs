@@ -126,7 +126,7 @@ fn reviewer_refusal(
 /// host's current setting.
 pub(super) fn captured_before_pr(runtime: &OrbitRuntime, run_id: &str) -> Result<bool, OrbitError> {
     Ok(
-        crate::application::review::run_review_admission(runtime, run_id)?.map_or_else(
+        crate::app::review::run_review_admission(runtime, run_id)?.map_or_else(
             || crate::unit::distributed::local_review_before_pr(runtime),
             |admission| admission.gates_pr(),
         ),

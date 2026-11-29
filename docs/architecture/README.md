@@ -40,7 +40,7 @@ unit coverage, path existence, first-line `//!` doc comments, and one destinatio
    `crates/orbit-policy/src/engine.rs`). `orbit-runtime` (`RuntimeKernel`)
    supplies stores, event bus, audit, claims and reservations.
 5. **PR, review and landing.** The engine owns candidate identity and
-   `pr_open`/`pr_complete` rechecks; `crates/orbit-core/src/application/review/` runs the before-PR
+   `pr_open`/`pr_complete` rechecks; `crates/orbit-core/src/app/review/` runs the before-PR
    review gate (admit, settle, certificates); `crates/orbit-core/src/unit/landing/` (above
    `crates/orbit-core/src/unit/distributed/`) consumes the authorized handoff outbox and lands.
 6. **Done.** Task state transitions close linked notices

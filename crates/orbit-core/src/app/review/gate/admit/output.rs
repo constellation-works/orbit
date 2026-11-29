@@ -12,12 +12,12 @@ use super::super::host_gates::HOST_VALIDATION_STEP_INPUT;
 use super::holds::SKIP_REVIEW_REASON;
 use super::{admission, holds, reviewer};
 use crate::OrbitRuntime;
+use crate::app::review::REVIEW_AUDIT;
 use crate::app::review::gate::context::{
     GateContext, admitted_run_id, completed_task_ids, not_applicable,
     reconcile_claimed_review_admission,
 };
-use crate::application::review::REVIEW_AUDIT;
-use crate::application::review::{apply_security_state_review, run_review_admission};
+use crate::app::review::{apply_security_state_review, run_review_admission};
 
 /// Admit a reviewer for the committed, base-synchronized candidate.
 ///
@@ -139,9 +139,11 @@ fn admission_output(
         },
         None => None,
     };
-    let security_review = runtime
-        .delivery_requires_security_state_review(completed_task_ids(input))
-        .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
+    let security_review = crate::app::review::delivery_requires_security_state_review(
+        runtime,
+        completed_task_ids(input),
+    )
+    .map_err(|error| DispatchError::action_failed(action, error.to_string()))?;
     let no_diff = input
         .get("skipped_no_diff_expected")
         .and_then(Value::as_bool)

@@ -19,7 +19,7 @@ use orbit_types::workflow::{
 use serde_json::json;
 
 use crate::OrbitRuntime;
-use crate::application::review::REVIEW_AUDIT;
+use crate::app::review::REVIEW_AUDIT;
 
 /// Release every review attempt a terminating run still holds, so no
 /// run ends with an attempt open — whether it failed, was cancelled or
@@ -33,7 +33,7 @@ pub(crate) fn best_effort_release_run_review_attempts(
     let released = rt.sqlite_store().and_then(|store| {
         let workspace_id = rt.workspace_id()?;
         store.write(|tx| {
-            crate::application::review::ledger::release_run(tx, &workspace_id, run_id, finished_at)
+            crate::app::review::ledger::release_run(tx, &workspace_id, run_id, finished_at)
         })
     });
     match released {
@@ -124,7 +124,7 @@ pub(crate) fn record_reviewer_invocation(
 ) -> Result<Option<u64>, OrbitError> {
     let now = Utc::now();
     let ledger = runtime.sqlite_store()?.write(|tx| {
-        crate::application::review::ledger::record_invocation(
+        crate::app::review::ledger::record_invocation(
             tx,
             &runtime.workspace_id()?,
             &ReviewInvocationRecord {
@@ -157,7 +157,7 @@ fn release(
     now: DateTime<Utc>,
 ) -> Result<(), OrbitError> {
     let released = runtime.sqlite_store()?.write(|tx| {
-        crate::application::review::ledger::release(
+        crate::app::review::ledger::release(
             tx,
             workspace_id,
             &ReviewRelease {

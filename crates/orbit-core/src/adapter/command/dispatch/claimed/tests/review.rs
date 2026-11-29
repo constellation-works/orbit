@@ -195,7 +195,7 @@ impl Fixture {
         let store = runtime.sqlite_store().unwrap();
         let (reservation, _) = store
             .write(|tx| {
-                crate::application::review::ledger::reserve(
+                crate::app::review::ledger::reserve(
                     tx,
                     &workspace,
                     &ReviewReserveRequest {
@@ -239,7 +239,7 @@ impl Fixture {
             .sqlite_store()
             .unwrap()
             .write(|tx| {
-                crate::application::review::ledger::record_invocation(
+                crate::app::review::ledger::record_invocation(
                     tx,
                     &self.runtime.workspace_id().unwrap(),
                     &ReviewInvocationRecord {
@@ -840,7 +840,7 @@ fn a_run_two_open_attempts_name_reaches_nothing() {
     let workspace = fixture.runtime.workspace_id().unwrap();
     let (reservation, _) = store
         .write(|tx| {
-            crate::application::review::ledger::reserve(
+            crate::app::review::ledger::reserve(
                 tx,
                 &workspace,
                 &ReviewReserveRequest {
@@ -863,7 +863,7 @@ fn a_run_two_open_attempts_name_reaches_nothing() {
     };
     store
         .write(|tx| {
-            crate::application::review::ledger::record_invocation(
+            crate::app::review::ledger::record_invocation(
                 tx,
                 &workspace,
                 &ReviewInvocationRecord {

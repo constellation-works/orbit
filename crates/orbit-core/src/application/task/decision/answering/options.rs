@@ -118,7 +118,7 @@ impl OrbitRuntime {
         let returns_to_backlog =
             blocked && !rewrites && option_returns_blocked_task_to_backlog(&option.action);
         let evidence = if returns_to_backlog {
-            self.owner_question_evidence(task_id)?
+            crate::app::port::TaskReview(self).owner_question_evidence(task_id)?
         } else {
             OwnerQuestionEvidence::Absent
         };

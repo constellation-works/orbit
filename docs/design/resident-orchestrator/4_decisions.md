@@ -421,7 +421,7 @@ decided by the formation chief on Daniel's request (2026-11-22)
 `crates/orbit-core/src/adapter/tool_host/resident_guard.rs` `resident_guard_class`;
 `crates/orbit-core/src/application/task/external_merge/refresh.rs` `OrbitRuntime::refresh_task_pull_request`;
 `crates/orbit-engine/src/executor/automation/vcs/checks/base_update.rs` `verify_refreshed_head_from_base`;
-`crates/orbit-core/src/application/review/task_port.rs` `OrbitRuntime::handoff_landing_review_ready`;
+`crates/orbit-core/src/app/review/task_port.rs` `TaskPort::handoff_landing_review_ready`;
 `crates/orbit-core/src/application/task/external_merge/land.rs` `OrbitRuntime::merge_delivery_pull_request`
 
 ### Context

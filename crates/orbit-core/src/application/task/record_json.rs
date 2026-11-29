@@ -203,7 +203,9 @@ impl OrbitRuntime {
             "artifacts".to_string(),
             task_artifact_manifest_json(&row.artifacts),
         );
-        if let Some(review) = self.task_review_evidence(task, &row.artifacts)? {
+        if let Some(review) =
+            crate::app::port::TaskReview(self).task_review_evidence(task, &row.artifacts)?
+        {
             object.insert("review".to_string(), review);
         }
         self.task_crew_read(task).insert_into(&mut object);

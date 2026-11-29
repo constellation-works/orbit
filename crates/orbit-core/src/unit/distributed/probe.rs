@@ -13,7 +13,7 @@ use super::contract::{
     DeclaredCallerContract, is_remote, owner_binary_version, session_machine_id, trusted_identity,
 };
 use crate::OrbitRuntime;
-use crate::application::review::{ReviewSwitches, review_switches};
+use crate::app::review::{ReviewSwitches, review_switches};
 use crate::runtime::authorization::resolved_caller_capabilities;
 
 /// What the owner reports about itself before a follower enables pull.

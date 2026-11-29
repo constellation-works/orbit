@@ -49,9 +49,7 @@ pub(super) fn report(core: &Core, report: Report<'_, '_>) -> Result<Outcome, Orb
         Ok(())
     };
     run(repairs.missing_pr_refs, &|| {
-        runtime
-            .repair_missing_handoff_pr_refs()
-            .map(Repaired::MissingPrRefs)
+        crate::app::review::repair_missing_handoff_pr_refs(runtime).map(Repaired::MissingPrRefs)
     })?;
     run(repairs.state_directory_permissions, &|| {
         runtime

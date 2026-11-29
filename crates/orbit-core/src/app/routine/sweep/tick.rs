@@ -743,7 +743,7 @@ fn run_post_scheduling_maintenance(
         if !workspaces::tick_allows_workspace(deadline, workspace, skipped) {
             continue;
         }
-        match runtime.run_review_evidence_fulfilment_tick(now_utc) {
+        match crate::app::review::run_review_evidence_fulfilment_tick(runtime, now_utc) {
             Ok(tick) => {
                 if !tick.dispatched.is_empty() {
                     tracing::info!(

@@ -113,17 +113,16 @@ fn refused_settlements_leave_review_ledgers_unchanged() {
                 )
                 .unwrap();
             } else if refusal == "revoked" {
-                pair.wire
-                    .owner
-                    .recover_claim_as_operator(
-                        &claim.claim_id,
-                        "running",
-                        orbit_types::task::TaskStatus::Backlog,
-                        "operator",
-                        "operator revoked attempt",
-                        ("operator-recover", "operator-recover"),
-                    )
-                    .unwrap();
+                orbit_core::app::review::recover_claim_as_operator(
+                    &pair.wire.owner,
+                    &claim.claim_id,
+                    "running",
+                    orbit_types::task::TaskStatus::Backlog,
+                    "operator",
+                    "operator revoked attempt",
+                    ("operator-recover", "operator-recover"),
+                )
+                .unwrap();
             }
             let mut incoming = original.clone();
             let carry = incoming.claimed_review.as_mut().unwrap();

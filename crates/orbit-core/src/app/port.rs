@@ -19,21 +19,26 @@ pub(crate) use super::notice::{
 };
 pub(crate) use super::plugin::TaskPort as TaskPluginApply;
 pub(crate) use super::resident::TaskPort as TaskResident;
+pub(crate) use super::review::{
+    AutomationPort as AutomationReview, JobPort as JobReview, TaskPort as TaskReview,
+};
 pub(crate) use super::routine::ResidentRoutineStatus;
 use crate::app::resident::ResidentRoutineStatusPort;
+use crate::app::review::{
+    ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
+};
 use crate::app::{agent, codebase};
-use crate::application::automation::{AutomationAutoTaskPort, AutomationBoardPort};
+use crate::application::automation::{
+    AutomationAutoTaskPort, AutomationBoardPort, AutomationReviewPort,
+};
 use crate::application::job::{
     JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobDrainLeafPort, JobDrainPort,
-    JobExperimentPort, JobPullSettlementPort,
-};
-use crate::application::review::{
-    ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
+    JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
 use crate::application::tag_instructions::TagInstructionExperimentPort;
 use crate::application::task::{
     TaskCodebasePort, TaskCorpusPort, TaskDistributedPort, TaskEvolutionPort, TaskExperimentPort,
-    TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskSweepFilingPort,
+    TaskNoticePort, TaskPluginApplyPort, TaskResidentPort, TaskReviewPort, TaskSweepFilingPort,
     TaskWorkspaceAutoPort,
 };
 pub(crate) use crate::unit::admission::{
@@ -68,6 +73,7 @@ const _: () = {
     const fn binds_task_notice<T: TaskNoticePort>() {}
     const fn binds_task_plugin_apply<T: TaskPluginApplyPort>() {}
     const fn binds_task_resident<T: TaskResidentPort>() {}
+    const fn binds_task_review<T: TaskReviewPort>() {}
     const fn binds_task_sweep_filing<T: TaskSweepFilingPort>() {}
     const fn binds_task_workspace_auto<T: TaskWorkspaceAutoPort>() {}
 
@@ -76,23 +82,28 @@ const _: () = {
     binds_task_notice::<TaskNotice<'_>>();
     binds_task_plugin_apply::<TaskPluginApply<'_>>();
     binds_task_resident::<TaskResident<'_>>();
+    binds_task_review::<TaskReview<'_>>();
     binds_task_sweep_filing::<TaskSweepFiling<'_>>();
     binds_task_workspace_auto::<TaskWorkspaceAuto<'_>>();
 };
 
 const _: () = {
     const fn binds_automation_board<T: AutomationBoardPort>() {}
+    const fn binds_automation_review<T: AutomationReviewPort>() {}
     const fn binds_job_auto_concurrency<T: JobAutoConcurrencyPort>() {}
     const fn binds_job_drain<T: JobDrainPort>() {}
     const fn binds_job_drain_leaf<T: JobDrainLeafPort>() {}
     const fn binds_job_pull_settlement<T: JobPullSettlementPort>() {}
+    const fn binds_job_review<T: ReviewAdmissionHook>() {}
     const fn binds_review_distributed<T: ReviewDistributedPort>() {}
 
     binds_automation_board::<AutomationBoard<'_>>();
+    binds_automation_review::<AutomationReview<'_>>();
     binds_job_auto_concurrency::<JobAutoConcurrency<'_>>();
     binds_job_drain::<JobDrain<'_>>();
     binds_job_drain_leaf::<JobDrainLeaf<'_>>();
     binds_job_pull_settlement::<JobPullSettlement<'_>>();
+    binds_job_review::<JobReview<'_>>();
     binds_review_distributed::<ReviewDistributed<'_>>();
 };
 

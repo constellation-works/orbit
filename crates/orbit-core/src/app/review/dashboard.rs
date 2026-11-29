@@ -70,7 +70,8 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
                 handoff_id,
                 expected,
                 request_id,
-            } => runtime.approve_handoff_as_operator(
+            } => super::handoff::approve_handoff_as_operator(
+                runtime,
                 &handoff_id,
                 &expected,
                 OPERATOR_ACTOR,
@@ -91,7 +92,8 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
                 expected,
                 reason,
                 request_id,
-            } => runtime.revoke_handoff_as_operator(
+            } => super::handoff::revoke_handoff_as_operator(
+                runtime,
                 &handoff_id,
                 &expected,
                 OPERATOR_ACTOR,
@@ -105,7 +107,8 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
                 status,
                 reason,
                 request_id,
-            } => runtime.recover_claim_as_operator(
+            } => super::handoff::recover_claim_as_operator(
+                runtime,
                 &claim_id,
                 &expected_phase,
                 status,
@@ -117,7 +120,7 @@ pub(super) fn write(core: &Core, action: DashboardAction) -> Result<DashboardWri
     );
     Ok(match outcome {
         Ok(value) => DashboardWritten::Applied(value),
-        Err(error) => match runtime.handoff_console_refusal(&error) {
+        Err(error) => match super::handoff::handoff_console_refusal(runtime, &error) {
             Some(refusal) => DashboardWritten::Refused {
                 refusal,
                 message: error.to_string(),

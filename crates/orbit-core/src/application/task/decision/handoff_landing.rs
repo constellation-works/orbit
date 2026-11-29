@@ -71,13 +71,13 @@ impl OrbitRuntime {
                     continue;
                 };
                 let review_ready = if observational {
-                    self.observe_handoff_landing_review_ready(
+                    crate::app::port::TaskReview(self).observe_handoff_landing_review_ready(
                         task,
                         Some(receipt.head_sha.as_str()),
                         manifest,
                     )?
                 } else {
-                    self.handoff_landing_review_ready(
+                    crate::app::port::TaskReview(self).handoff_landing_review_ready(
                         task,
                         Some(receipt.head_sha.as_str()),
                         manifest,
@@ -162,7 +162,11 @@ impl OrbitRuntime {
         }) {
             return Err(handoff_answer_refused("the candidate was discarded"));
         }
-        if !self.handoff_landing_review_ready(&task, Some(&receipt.head_sha), None)? {
+        if !crate::app::port::TaskReview(self).handoff_landing_review_ready(
+            &task,
+            Some(&receipt.head_sha),
+            None,
+        )? {
             return Err(handoff_answer_refused(
                 "required pre-landing review has not settled for this candidate; requeue it",
             ));

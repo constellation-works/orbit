@@ -13,7 +13,7 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
-use crate::application::review::automation_error;
+use crate::app::review::automation_error;
 
 use super::super::context::GateContext;
 

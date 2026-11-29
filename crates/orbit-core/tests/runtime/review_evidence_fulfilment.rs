@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 use orbit_common::security::release::sha256_hex;
-use orbit_core::application::review::{EVIDENCE_FULFILMENT_AUDIT, REVIEW_EVIDENCE_FULFILMENT_JOB};
+use orbit_core::app::review::{EVIDENCE_FULFILMENT_AUDIT, REVIEW_EVIDENCE_FULFILMENT_JOB};
 use orbit_engine::RunLifecycle;
 use orbit_engine::execute_deterministic_action;
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
@@ -235,10 +235,9 @@ pub(super) fn execute(fixture: &Fixture, run_id: &str) {
 
 /// Dispatch through the tick, then run the dispatched worker in process.
 pub(super) fn fulfil_once(fixture: &Fixture) -> (String, Value) {
-    let tick = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let tick =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
     let (task_id, run_id) = tick.dispatched[0].clone();
     assert_eq!(task_id, fixture.task_id);
@@ -337,10 +336,11 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
             "a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review",
             &probe.detail,
         );
-        let deferred = fixture
-            .runtime
-            .run_review_evidence_fulfilment_tick(Utc::now())
-            .unwrap();
+        let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+            &fixture.runtime,
+            Utc::now(),
+        )
+        .unwrap();
         assert!(deferred.dispatched.is_empty(), "{deferred:?}");
         assert!(
             deferred
@@ -353,16 +353,14 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
         return;
     }
 
-    let tick = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let tick =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert_eq!(tick.dispatched.len(), 1, "{tick:?}");
     let run_id = tick.dispatched[0].1.clone();
-    let busy = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let busy =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(
         busy.dispatched.is_empty(),
         "one fulfilment runs at a time: {busy:?}"
@@ -427,10 +425,9 @@ fn a_held_codeql_check_runs_at_the_held_commit_and_its_result_requeues_review() 
         "the scratch checkout is removed"
     );
 
-    let after = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let after =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(after.dispatched.is_empty(), "{after:?}");
 }
 
@@ -463,10 +460,11 @@ fn an_incomplete_failed_or_unadmitted_run_leaves_the_hold_with_a_typed_reason() 
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].0, AuditEventStatus::Failure, "{reason}");
         assert_eq!(rows[0].1["reason"], reason);
-        let again = fixture
-            .runtime
-            .run_review_evidence_fulfilment_tick(Utc::now())
-            .unwrap();
+        let again = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+            &fixture.runtime,
+            Utc::now(),
+        )
+        .unwrap();
         assert!(
             again.dispatched.is_empty(),
             "{reason} needs a new decision, not another run: {again:?}"
@@ -569,10 +567,9 @@ fn a_codeql_finding_is_attached_and_routes_the_kept_candidate_to_repair() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].0, AuditEventStatus::Failure);
     assert_eq!(rows[0].1["requeued"], true);
-    let again = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let again =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(again.dispatched.is_empty(), "{again:?}");
 
     // The task's next run resumes the held candidate for its implementer,
@@ -765,10 +762,9 @@ fn fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_time
     let (fixture, _) = held(Stub::Clean, CODEQL);
 
     configure_job(&fixture, UNREACHABLE_MIB, None);
-    let deferred = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let deferred =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(deferred.dispatched.is_empty(), "{deferred:?}");
     assert!(deferred.skipped.is_some(), "{deferred:?}");
 
@@ -782,10 +778,9 @@ fn fulfilment_waits_for_disk_and_retries_a_disk_refusal_a_bounded_number_of_time
         );
         assert_eq!(output["retryable"], true, "{output}");
     }
-    let exhausted = fixture
-        .runtime
-        .run_review_evidence_fulfilment_tick(Utc::now())
-        .unwrap();
+    let exhausted =
+        orbit_core::app::review::run_review_evidence_fulfilment_tick(&fixture.runtime, Utc::now())
+            .unwrap();
     assert!(exhausted.dispatched.is_empty(), "{exhausted:?}");
     assert!(
         stub_runs(&fixture).is_empty(),
@@ -934,10 +929,11 @@ fn a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_revi
             "a_held_host_sandbox_test_runs_at_the_held_commit_and_its_result_requeues_review",
             &probe.detail,
         );
-        let deferred = fixture
-            .runtime
-            .run_review_evidence_fulfilment_tick(Utc::now())
-            .unwrap();
+        let deferred = orbit_core::app::review::run_review_evidence_fulfilment_tick(
+            &fixture.runtime,
+            Utc::now(),
+        )
+        .unwrap();
         assert!(deferred.dispatched.is_empty(), "{deferred:?}");
         assert!(deferred.skipped.is_some(), "{deferred:?}");
         // Command admission precedes the host gate. Exercise the actual

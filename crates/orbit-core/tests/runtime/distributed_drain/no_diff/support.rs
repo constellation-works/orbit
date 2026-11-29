@@ -1397,10 +1397,7 @@ impl CleanLeaf {
         &self,
         handoff: &TaskHandoff,
     ) -> orbit_types::workflow::handoff::AcceptedHandoff {
-        self.pair
-            .wire
-            .owner
-            .accepted_task_handoff(&handoff.claim_id)
+        orbit_core::app::review::accepted_task_handoff(&self.pair.wire.owner, &handoff.claim_id)
             .unwrap()
     }
 

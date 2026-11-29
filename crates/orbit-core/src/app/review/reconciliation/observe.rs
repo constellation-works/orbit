@@ -17,8 +17,8 @@ use orbit_types::workflow::{
 };
 
 use crate::OrbitRuntime;
+use crate::app::review::crew::{configured_pool_members, pool_source};
 use crate::application::job::crew_pools::seeded_crew_ticket;
-use crate::application::review::crew::{configured_pool_members, pool_source};
 use crate::application::task::HandoffPullRequest;
 
 /// A merged foreign delivery whose head differs from its handed-off candidate.
@@ -261,8 +261,7 @@ pub(super) fn contract(
                     orbit_config::REVIEW_CREW_KEY
                 )
             };
-            let candidates = runtime
-                .review_crew_candidates(members)
+            let candidates = crate::app::review::crew::review_crew_candidates(runtime, members)
                 .map_err(unavailable)?;
             let implementers = runtime
                 .get_task(&accepted.handoff.task_id)
@@ -270,16 +269,16 @@ pub(super) fn contract(
                 .and_then(|task| task.crew)
                 .into_iter()
                 .collect::<BTreeSet<_>>();
-            let chosen = runtime
-                .draw_review_crew(
-                    candidates,
-                    &implementers,
-                    &mut seeded_crew_ticket(format!(
-                        "reconcile:{}:{}",
-                        accepted.handoff.task_id, accepted.handoff_id
-                    )),
-                )
-                .map_err(unavailable)?;
+            let chosen = crate::app::review::crew::draw_review_crew(
+                runtime,
+                candidates,
+                &implementers,
+                &mut seeded_crew_ticket(format!(
+                    "reconcile:{}:{}",
+                    accepted.handoff.task_id, accepted.handoff_id
+                )),
+            )
+            .map_err(unavailable)?;
             (chosen.crew.name, pool_source(crew.source.label()))
         }
     };

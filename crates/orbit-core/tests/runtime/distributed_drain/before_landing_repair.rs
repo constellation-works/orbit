@@ -14,9 +14,8 @@ use orbit_types::workflow::{ReviewAdmission, ReviewVerdict};
 fn stop_handoff_for_repair(leaf: &ReviewedLeaf, delivered_candidate: &HandoffCandidate) {
     let owner = &leaf.pair.wire.owner;
     let (claim_id, _) = leaf.claim();
-    let accepted = owner
-        .accepted_task_handoff(&claim_id)
-        .expect("accepted handoff");
+    let accepted =
+        orbit_core::app::review::accepted_task_handoff(owner, &claim_id).expect("accepted handoff");
     let handoff_id = accepted.handoff_id.clone();
     let local = leaf.pair.admission(&leaf.leaf);
     for mutation in [
@@ -155,7 +154,7 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
         },
     );
     assert_eq!(
-        leaf.pair.follower.run_review_layer(&leaf.drain).unwrap(),
+        orbit_core::app::review::run_review_layer(&leaf.pair.follower, &leaf.drain).unwrap(),
         json!({
             "timing": "before-landing",
             "source": "workspace",
@@ -168,14 +167,11 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
     leaf.owner_accepts_review(HandoffReview::not_required(), &first_head)
         .expect("owner-off initial handoff accepted");
     let (first_claim_id, _) = leaf.claim();
-    let first_candidate = leaf
-        .pair
-        .wire
-        .owner
-        .accepted_task_handoff(&first_claim_id)
-        .unwrap()
-        .handoff
-        .candidate;
+    let first_candidate =
+        orbit_core::app::review::accepted_task_handoff(&leaf.pair.wire.owner, &first_claim_id)
+            .unwrap()
+            .handoff
+            .candidate;
     stop_handoff_for_repair(&leaf, &first_candidate);
     assert_eq!(
         leaf.pair.owner_claim(&first_claim_id)["claim"]["phase"],
@@ -191,7 +187,8 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
     let (bound, repair_claim_id, mut gate_input) = bind_claimed_leaf(&leaf.pair, &repair_leaf);
 
     // Owner console and history capture the owner-off decision on the repair claim.
-    let console = leaf.pair.wire.owner.distributed_claim_console().unwrap();
+    let console =
+        orbit_core::app::review::distributed_claim_console(&leaf.pair.wire.owner).unwrap();
     let console_repair = console["claims"]
         .as_array()
         .unwrap()
@@ -237,7 +234,7 @@ fn claimed_landing_repair_reports_owner_off_decision_despite_follower_before_lan
     assert_eq!(admission.timing, ReviewTiming::None);
     assert_eq!(admission.timing_source, "claim");
     assert_eq!(
-        leaf.pair.follower.run_review_layer(&repair_leaf).unwrap(),
+        orbit_core::app::review::run_review_layer(&leaf.pair.follower, &repair_leaf).unwrap(),
         json!({"timing": "none", "source": "claim"})
     );
     let pull_claim =
@@ -370,14 +367,11 @@ fn claimed_landing_repair_retains_before_landing_contract_and_enforces_exact_rep
         .owner_accepts_review(landing_review(&first_evidence), &first_head)
         .expect("first reviewed handoff accepted");
     let (first_claim_id, _) = first.claim();
-    let first_candidate = first
-        .pair
-        .wire
-        .owner
-        .accepted_task_handoff(&first_claim_id)
-        .unwrap()
-        .handoff
-        .candidate;
+    let first_candidate =
+        orbit_core::app::review::accepted_task_handoff(&first.pair.wire.owner, &first_claim_id)
+            .unwrap()
+            .handoff
+            .candidate;
     stop_handoff_for_repair(&first, &first_candidate);
     assert_eq!(
         first.pair.owner_claim(&first_claim_id)["claim"]["phase"],
@@ -396,7 +390,8 @@ fn claimed_landing_repair_retains_before_landing_contract_and_enforces_exact_rep
     let (bound, repair_claim_id, gate_input) = bind_claimed_leaf(&first.pair, &repair_leaf_id);
 
     // Owner and follower retain the before-landing contract across the repair.
-    let console = first.pair.wire.owner.distributed_claim_console().unwrap();
+    let console =
+        orbit_core::app::review::distributed_claim_console(&first.pair.wire.owner).unwrap();
     let console_repair = console["claims"]
         .as_array()
         .unwrap()
@@ -426,11 +421,7 @@ fn claimed_landing_repair_retains_before_landing_contract_and_enforces_exact_rep
     assert_eq!(admission.timing_source, "claim");
     assert_eq!(admission.crew.as_deref(), Some(REVIEW_CREW));
     assert_eq!(
-        first
-            .pair
-            .follower
-            .run_review_layer(&repair_leaf_id)
-            .unwrap(),
+        orbit_core::app::review::run_review_layer(&first.pair.follower, &repair_leaf_id).unwrap(),
         json!({"timing": "before-landing", "source": "claim"})
     );
     let pull_claim =
