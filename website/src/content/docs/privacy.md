@@ -112,10 +112,13 @@ under their own terms.
   `orbit host list`, `orbit host show` and `orbit doctor` open an SSH session
   to each registered host to read its identity, version and workspaces.
   `orbit host list --no-probe` reads the stored registry locally.
-- `orbit workspace readiness`, run on a replica, opens the same SSH sessions as
-  `orbit doctor` to each registered host. It also opens one to the replica's
-  owner, for a read-only `orbit.drain.probe` that asks whether the owner admits
-  this replica. Its other rows read local state only.
+- `orbit workspace readiness`, run on a replica, performs the registered-host
+  SSH sweep used by `orbit doctor`. Separately, it runs a read-only admission
+  preflight with the replica's owner: it first asks whether the owner admits this
+  replica, then, if the response is compatible, sends a second probe to exchange
+  protocol fingerprints. A remote owner's probes use separate SSH sessions. If
+  the first response is incompatible or refuses the request, the preflight stops
+  there. Its other rows read local state only.
 
 ## Local servers
 
