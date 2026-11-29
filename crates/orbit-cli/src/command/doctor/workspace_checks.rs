@@ -50,7 +50,10 @@ impl DoctorCommand {
         if misplaced.is_none() && !missing_store && !needs_migration {
             return None;
         }
-        let remediation = if missing_store {
+        // A missing store that refuses only as lost (a missing task registry over
+        // retained partitions) is not first-time setup: its refusal names the
+        // recovery, so the listing is not offered here.
+        let remediation = if missing_store && bootstrap.owes_writable_store_open() {
             "Run `orbit task list` once to create the workspace stores, then rerun `orbit doctor`."
         } else if needs_migration {
             "Run `orbit task list` once to migrate the workspace stores, then rerun `orbit doctor`."
