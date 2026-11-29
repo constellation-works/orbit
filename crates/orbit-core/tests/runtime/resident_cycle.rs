@@ -38,7 +38,7 @@ use orbit_engine::HostEnvironment as _;
 use orbit_store::contract::KeyedJobRunAdmission;
 use orbit_tools::{ActivityBinding, ToolContext};
 use orbit_types::task::{TaskArtifact, TaskHistoryEntry, TaskStatus};
-use orbit_types::tool::{McpCapability, ToolSessionContext};
+use orbit_types::tool::{McpCapability, McpTransport, ToolSessionContext};
 use orbit_types::workflow::{
     JobRunState, RESIDENT_ACTION_EVENT, ResidentActionPhase, ResidentActionRow, ResidentComment,
     RoutineDefinition,
@@ -182,6 +182,31 @@ pub(super) fn call(
         .map_err(|error| error.to_string())
 }
 
+/// The local `orbit tool run` route a resident shell uses: no session
+/// capabilities, so authority is the process envelope, and the family name
+/// is what the caller sends.
+pub(super) fn call_cli(runtime: &OrbitRuntime, tool: &str, input: Value) -> Result<Value, String> {
+    let (tool, input) = orbit_types::tool::tool_family_call(tool, input);
+    let env = orbit_common::Env::capture();
+    orbit_core::test_support::with_runtime_env(runtime.clone(), env.clone())
+        .execute_tool_command_dispatch_with_session_context_and_env(
+            &env,
+            orbit_core::adapter::command::ToolCommandCall {
+                name: &tool,
+                input,
+                agent_override: None,
+                model_override: None,
+                entry_point: ToolEntryPoint::Cli,
+                session_context: ToolSessionContext {
+                    transport: Some(McpTransport::Local),
+                    ..Default::default()
+                },
+            },
+        )
+        .map(|outcome| outcome.value)
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(unix)]
 pub(super) fn resident_test_broker(
     runtime: &OrbitRuntime,
@@ -233,6 +258,21 @@ impl Fixture {
         let outer = self.cycle_run.replace(Some(run_id.to_string()));
         let result = self.with_cycle_environment(run_id, None, body);
         self.cycle_run.replace(outer);
+        result
+    }
+
+    /// `ORBIT_RUN_ID` and an agent name, without the managed-run marker.
+    /// Audit can still name the run; the resident binding cannot.
+    fn as_run_id_without_marker<T>(&self, run_id: &str, body: impl FnOnce() -> T) -> T {
+        self.env.borrow_mut().take();
+        let managed = orbit_common::test_env::scoped(TOOL_ENV.into_iter().map(|name| match name {
+            "ORBIT_RUN_ID" => (name, Some(run_id)),
+            "ORBIT_AGENT_NAME" => (name, Some("claude")),
+            _ => (name, None),
+        }));
+        let result = body();
+        drop(managed);
+        *self.env.borrow_mut() = Some(orbit_common::test_env::unset(TOOL_ENV));
         result
     }
 
