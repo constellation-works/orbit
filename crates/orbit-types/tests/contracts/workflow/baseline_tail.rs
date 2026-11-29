@@ -37,6 +37,25 @@ fn the_tail_keeps_a_primary_make_error_beside_progress_output() {
 }
 
 #[test]
+fn the_tail_skips_make_waiting_for_unfinished_jobs_notice() {
+    let output = "guard: first diagnostic\ndetail 1\ndetail 2\ndetail 3\ndetail 4\n\
+         make: *** [Makefile:9: ci-guards] Error 7\n\
+         make: *** Waiting for unfinished jobs....\n";
+    assert_eq!(
+        tail(output),
+        [
+            "guard: first diagnostic",
+            "detail 1",
+            "detail 2",
+            "detail 3",
+            "detail 4"
+        ]
+        .map(String::from)
+        .to_vec()
+    );
+}
+
+#[test]
 fn output_made_only_of_bookkeeping_keeps_its_unfiltered_tail() {
     let output = "ci-guardrails-phase: style wall_seconds=1 exit=1\n\
                   make: *** [Makefile:9: ci-guards] Error 1\n";

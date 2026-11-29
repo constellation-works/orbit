@@ -2506,6 +2506,26 @@ fn a_failing_guard_without_a_test_identity_names_the_output_tail_in_the_step_err
         );
         assert!(message.contains("Base verdict:"), "{route}: {message}");
     }
+    // Make's parallel-run notice after the recipe footer is bookkeeping too.
+    let command = format!(
+        "test ! -e src/feature.txt || {{ echo '{guard}' >&2; \
+         echo 'make: *** [Makefile:9: ci-guards] Error 7' >&2; \
+         echo 'make: *** Waiting for unfinished jobs....' >&2; exit 7; }}"
+    );
+    host.require_commands(&[&command]);
+    for (route, input) in validation_routes(&fx) {
+        let message = action_err(&host, route, &input).to_string();
+        assert!(
+            message.contains(&format!("no failing test named; the output ends `{guard}`")),
+            "{route}: the finding ends the tail: {message}"
+        );
+        let ends = message.split("the output ends").nth(1).unwrap_or_default();
+        let ends = ends.split(". Candidate log").next().unwrap_or_default();
+        assert!(
+            !ends.contains("Waiting for unfinished jobs"),
+            "{route}: make's wait notice is not in the tail: {message}"
+        );
+    }
     // A primary make error beside progress output stays in the tail.
     let make_error = "make: *** No rule to make target 'missing-input'.  Stop.";
     let command = format!(
