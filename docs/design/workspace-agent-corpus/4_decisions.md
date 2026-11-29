@@ -31,7 +31,7 @@ Two alternatives were offered. Making the number part of the id needs less looku
 **Consequences.**
 
 - An unnumbered corpus in another workspace keeps working, and the change is not breaking under `RELEASING.md`: no command, tool schema, index schema or layout changes.
-- A reader who sees `0001-orbit-requests.md` on disk and `orbit-requests` in a topic reference is looking at the same document.
+- A reader who sees `0002-orbit-requests.md` on disk and `orbit-requests` in a topic reference is looking at the same document.
 - Cost: lookup by slug in the generator, the materializer and the rule lookup, where a path was enough before.
 - Cost: two open changes can take the same next number, and the second must renumber when the generator refuses it.
 - Cost: order stands in for relevance. An old issue that recurred yesterday is still listed after newer ones.
