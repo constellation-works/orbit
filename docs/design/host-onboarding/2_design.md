@@ -56,7 +56,7 @@ Each row is produced by a check that exists today. The report adds no check of i
 | Row | Produced by | Passes when |
 |---|---|---|
 | `registered` | the registry | the checkout is a replica and names an owner |
-| `owner-host` | doctor's `hosts` row | this host has a host entry for the owner, reaches it, and matches its protocol |
+| `owner-host` | doctor's `hosts` row, judging the selected owner alone | this host has a host entry for the owner, reaches it, and matches its protocol; another owner's skew or absence does not count against this replica, and `orbit doctor` still reports every host |
 | `owner-probe` | `orbit.drain.probe` | the owner admits this replica |
 | `forge` | doctor's `forge-remote` row | a workspace that delivers by pull request has a Git remote naming a network host |
 | `providers` | doctor's `provider-auth` rows | no provider account is excluded from the pull drain after a login failure; says nothing before the first drain |

@@ -31,6 +31,9 @@ pub const READINESS_ROWS: [&str; 8] = [
     "drain",
 ];
 
+/// Doctor's check behind the `owner-host` row.
+const HOSTS_CHECK: &str = "hosts";
+
 /// Runs doctor's probe named by its argument, or `None` when this build has
 /// no probe of that name.
 type DoctorProbe<'a> = dyn Fn(&str) -> Option<Vec<WorkspaceDoctorResult>> + Sync + 'a;
@@ -143,6 +146,11 @@ pub(super) fn report(
     // The host and owner probes reach other machines; run every check at once
     // so the report takes about as long as the slowest.
     let probe = |check: &str| {
+        // `hosts` is judged for the selected owner alone: another owner's
+        // skew does not stop this replica pulling.
+        if let (HOSTS_CHECK, Some(owner)) = (check, owner.as_deref()) {
+            return Some(vec![host.hosts_row(&runtime.global_root(), Some(owner))]);
+        }
         doctor_report_probes()
             .find(|probe| probe.name == check)
             .map(|probe| probe.run(runtime, env, false, host))
@@ -152,7 +160,16 @@ pub(super) fn report(
         let doctor = |name: &'static str, check: &'static str| {
             scope.spawn(move || doctor_row(name, &[check], probe))
         };
-        let owner_host = doctor("owner-host", "hosts");
+        let owner_host = scope.spawn(|| match owner {
+            Some(_) => doctor_row("owner-host", &[HOSTS_CHECK], probe),
+            None => ReadinessRow {
+                name: "owner-host",
+                state: ReadinessState::Skipped,
+                message: "the registry names no owner to judge".to_string(),
+                fix: None,
+                checks: vec![HOSTS_CHECK.to_string()],
+            },
+        });
         let forge = doctor("forge", "forge-remote");
         let providers = doctor("providers", "provider-auth");
         let clock = doctor("clock", "clock-unit");

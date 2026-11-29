@@ -22,8 +22,8 @@ use crate::task_store::{
 pub(crate) struct DoctorHost;
 
 impl Host for DoctorHost {
-    fn hosts_row(&self, global_root: &Path) -> WorkspaceDoctorResult {
-        orbit_core::app::host::doctor_hosts_row(crate::hosts::ports().probe, global_root)
+    fn hosts_row(&self, global_root: &Path, owner: Option<&str>) -> WorkspaceDoctorResult {
+        orbit_core::app::host::doctor_hosts_row(crate::hosts::ports().probe, global_root, owner)
     }
 
     fn registered_mcp_clients(
