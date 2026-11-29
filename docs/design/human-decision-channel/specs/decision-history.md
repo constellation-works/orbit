@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec (approved; read contract, Knowledge › Decisions view, and search kind built): closed decision requests listed under the dashboard's Knowledge tab, the bounded read contract that serves them, and a `decision` kind in `orbit.search`"
-last_validated: 2026-11-28
+last_validated: 2026-11-29
 title: Spec — Decision history
 owner: claude
 status: Draft
@@ -9,7 +9,7 @@ feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
 related_features: [human-decision-channel, user-interface, orbit-search, workspace-agent-corpus]
 related_artifacts: [ORB-30021, ORB-30028, ORB-30029, ORB-30030]
-last_updated: 2026-11-28
+last_updated: 2026-11-29
 ---
 
 # Spec: Decision history
@@ -213,8 +213,9 @@ copy buttons:
   recommended one are each marked, so a difference between them is visible.
 - Note: the resolution's note text, when there is one.
 - Same topic: when the request has a topic, the other closed requests with exactly that
-  topic, newest first, each with its chosen answer. This is the only aid for seeing that a
-  later answer went another way.
+  topic, newest first, each with its chosen answer. The read follows `offset` until no
+  page remains. When it stops while more remain, the section says so. This is the only
+  aid for seeing that a later answer went another way.
 
 **Behaviour**
 
@@ -223,6 +224,10 @@ copy buttons:
 - A linked id of an open request shows the detail with a line "Open: answer it on its
   task" and the task link. The pane has no answer buttons.
 - An id that is not in the workspace shows "No decision `<id>` in this workspace".
+- Previous and Next walk the loaded rows eight at a time. The list reads pages of at
+  most 200. Next fetches the next page when more matches remain, so a match past the
+  first page stays reachable. A linked closed request on a later page is brought onto
+  its page.
 - A partial listing shows the `warnings` count above the list.
 - In **All workspaces** the sub-tab behaves as Frictions does there.
 - The view never reads the corpus and never shows a rule.
