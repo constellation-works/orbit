@@ -24,6 +24,42 @@ provider = \"claude\"
 model = \"claude-opus\"
 ";
 
+/// Owner and follower config for a low pool whose drawn member is almost
+/// surely `sol`: the weights make `opus` a real, positive-weight member that
+/// a creation-time draw all but never picks.
+const POOL_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"sol:1000000\", \"opus:1\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.opus]
+provider = \"claude\"
+model = \"claude-opus\"
+";
+
+/// A pool whose members all sit on Codex, so one reading limits them all.
+const CODEX_POOL_CREWS: &str = "\
+[workflow]
+default_crew = \"sol\"
+low_complexity_crews = [\"sol:1000000\", \"luna:1\"]
+
+[crews.sol]
+provider = \"codex\"
+model = \"gpt-sol\"
+
+[crews.luna]
+provider = \"codex\"
+model = \"gpt-luna\"
+
+[crews.opus]
+provider = \"claude\"
+model = \"claude-opus\"
+";
+
 /// A Codex usage-window reading of `used_percent` resetting at `resets_at`,
 /// as the Codex telemetry records one after a run.
 fn codex_reading(used_percent: f64, resets_at: chrono::DateTime<Utc>) -> ProviderLimitObservation {
@@ -207,9 +243,128 @@ fn an_allowlist_restriction_on_a_limited_crew_reports_provider_limit_refusal() {
     assert!(pair.owner_claims().is_empty());
 }
 
+/// The owner task's recorded crew and source.
+fn recorded_crew(pair: &Pair, task: &str) -> (String, Option<String>) {
+    let shown = pair.owner_task(task);
+    (
+        shown["crew"].as_str().unwrap_or_default().to_string(),
+        shown["crew_source"].as_str().map(str::to_string),
+    )
+}
+
+/// ORB-29720: a pool-drawn task whose drawn crew is over a provider limit on
+/// the follower is offered when another member of its pool can run there, on
+/// the member the follower draws.
+fn a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member() {
+    let pair = Pair::with_configs(POOL_CREWS, POOL_CREWS, &[None]);
+    let task = pair.tasks[0].clone();
+    let (drawn, source) = recorded_crew(&pair, &task);
+    assert_eq!(drawn, "sol", "the pool drew its heavy member: {source:?}");
+    assert_eq!(source.as_deref(), Some("pool:low"));
+    let resets_at = (Utc::now() + Duration::hours(2)).trunc_subsecs(6);
+    pair.follower
+        .record_provider_limit(&codex_reading(95.0, resets_at))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    assert_eq!(pair.claimed_task(&leaf), task);
+    let receipt = pair.admission(&leaf).receipt.expect("receipt");
+    assert!(receipt.crew_unavailable.is_empty(), "{receipt:#?}");
+    let offered = receipt.task.expect("the offered task");
+    assert_eq!(offered.crew.as_deref(), Some("opus"), "{offered:#?}");
+    assert_eq!(
+        offered.crew_source.as_ref().map(ToString::to_string),
+        Some("pool:low".to_string()),
+        "{offered:#?}"
+    );
+}
+
+/// An explicit crew over its limit is not redrawn on a pull: it keeps
+/// waiting for its own provider.
+fn an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull() {
+    let pair = Pair::with_configs(POOL_CREWS, POOL_CREWS, &[Some("sol")]);
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let pass = pair.pass(&drain);
+
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    assert_eq!(recorded_crew(&pair, &pair.tasks[0]).0, "sol");
+}
+
+/// Under `provider_limit_explicit_crews = "pool"` an explicit crew over its
+/// limit draws from the unlimited members of its complexity pool, as it does
+/// in the owner's own admission.
+fn an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting() {
+    let owner = POOL_CREWS.replacen(
+        "[workflow]\n",
+        "[workflow]\nprovider_limit_explicit_crews = \"pool\"\n",
+        1,
+    );
+    let pair = Pair::with_configs(&owner, POOL_CREWS, &[Some("sol")]);
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let leaf = pair.queued_leaf(&drain, 1);
+
+    let offered = pair.admission(&leaf).receipt.expect("receipt").task;
+    assert_eq!(
+        offered.and_then(|task| task.crew).as_deref(),
+        Some("opus"),
+        "the explicit crew is drawn again from its pool"
+    );
+}
+
+/// With every member of the pool limited there is nothing to redraw to, so
+/// the task is not offered.
+fn a_pool_drawn_task_waits_when_every_pool_member_is_limited() {
+    let pair = Pair::with_configs(CODEX_POOL_CREWS, CODEX_POOL_CREWS, &[None]);
+    assert_eq!(recorded_crew(&pair, &pair.tasks[0]).0, "sol");
+    pair.follower
+        .record_provider_limit(&codex_reading(
+            95.0,
+            (Utc::now() + Duration::hours(2)).trunc_subsecs(6),
+        ))
+        .expect("seed the follower's reading");
+    let drain = pair.run_drain();
+
+    let pass = pair.pass(&drain);
+
+    assert!(pair.owner_claims().is_empty(), "{pass:#}");
+    let skipped = pair
+        .follower_jobs
+        .local_pull_admissions()
+        .unwrap()
+        .into_iter()
+        .rev()
+        .find_map(|record| record.receipt)
+        .map(|receipt| receipt.crew_unavailable)
+        .unwrap_or_default();
+    assert!(
+        skipped.iter().any(|entry| entry.task_id == pair.tasks[0]),
+        "{skipped:#?}"
+    );
+}
+
 // Related boundary scenarios share the isolated table fixture.
 crate::scenario_table!(
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses_scenarios,
+    a_pool_drawn_task_over_the_limit_is_offered_on_a_runnable_pool_member,
+    an_explicit_crew_over_the_limit_is_not_redrawn_on_a_pull,
+    an_explicit_crew_over_the_limit_draws_from_its_pool_under_the_pool_setting,
+    a_pool_drawn_task_waits_when_every_pool_member_is_limited,
     an_owners_limit_does_not_hold_an_unlimited_executor,
     a_limited_provider_sits_out_the_window_only_until_its_reading_lapses,
     an_allowlist_restriction_with_an_unrelated_limited_crew_refuses_the_allowlist,
