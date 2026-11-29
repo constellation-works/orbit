@@ -103,10 +103,15 @@ What happens to the step and the task:
       `Orbit-Partial-Candidate-Run: <run-id>` trailer; it moves no branch, index or
       file. The note reads `durable at` or `only on`, then `stopped at <step>`.
     - Refused edits (protected or non-regular path, or unmerged changes): no partial
-      commit, so the edits are lost. The hook reports `carry: failed` with a
-      `reason` naming which of three refusals stopped it, and no branch or head.
-      Unmerged edits, checked first, give `task
-      worktree '<path>' has unresolved merge conflicts`.
+      commit, so the failed carry creates no resumable partial candidate. The hook
+      reports `carry: failed` with a `reason` naming which of three refusals stopped
+      it, and no branch or head. The edits are not carried to `origin` and no
+      `claim_candidate_kept` entry is written, but they stay uncommitted in the
+      original worktree at refusal: the branch, index and files are unchanged. While
+      that checkout is retained, the edits remain there locally. Ordinary worktree GC
+      keeps a dirty checkout; only a sweep that rescues dirty candidates removes one,
+      and only after saving its content to a verified rescue patch. Unmerged edits,
+      checked first, give `task worktree '<path>' has unresolved merge conflicts`.
 
       - An untracked protected path (`??` in `git status`), of any file type, is
         refused next while candidate paths are listed: `task delivery refused protected untracked paths: […]`.
