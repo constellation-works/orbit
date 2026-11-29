@@ -227,12 +227,14 @@ the rules, see [Post and retire fleet notices](/how-to/fleet-notices/).
 
 **Tasks** groups tasks in the order you act on them: **Awaiting approval**
 (`proposed`), review, blocked, in progress, then backlog. Each row carries the
-action its group waits on: **Approve** on a proposed task, **Ship** on a
-backlog task, and **View run** on a task in progress. On a proposed or review
-row, an open revision-bound decision takes the action cell; **Decision** opens
-the task detail. Otherwise, a review row links to its pull request when
-available and falls back to **Approve** when it has neither a decision nor a
-PR link.
+action its group waits on: **Approve** on a proposed task, **Ship** on an
+eligible backlog task, and **View run** on an in-progress task with a recorded
+run the dashboard can show or identify. Tasks assigned to a human crew have no
+**Ship** action in the list or task detail; other eligible backlog tasks can
+be shipped from either place. On a proposed or review row, an open
+revision-bound decision takes the action cell; **Decision** opens the task
+detail. Otherwise, a review row links to its pull request when available and
+falls back to **Approve** when it has neither a decision nor a PR link.
 
 To find work, search the top bar from any dashboard page. It covers every
 active workspace you own. Task ID-prefix matches rank before title or text
