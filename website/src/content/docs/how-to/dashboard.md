@@ -195,7 +195,7 @@ Confirm the selected workspace before you act.
 | **Health** | What is broken now: **Incidents** (grouped failures, with **Events** and **Errors** tabs) and **Doctor**. |
 | **[Analytics](#analytics)** | How delivery is trending: **Metrics**, **Reliability**, **Codebase**, **Resources**, **Forecast**, **Cost**, **[Agents](#agents)**, and **Experiments**. |
 | **[Automation](#automation)** | **Routines** (with the host scheduler clock), **Auto-tasks**, and **Scripts**. |
-| **Knowledge** | **Frictions** (friction records). |
+| **Knowledge** | **Frictions** (friction records) and **Decisions** (closed decision requests; read-only). Open requests are answered on their task. |
 | **[Plugins](#plugins)** | Installed plugins, their panels, and declared local pages. |
 | **[Fleet](#fleet)** | Registered hosts with their health and drains. |
 | **[Settings](#settings)** | Workflow, Execution, Review, Crews, Machine, and Other. |
@@ -917,6 +917,14 @@ the status filter. Select a row to open the full record and triage it:
 
 Nothing here files a task or moves a record to another workspace. For both,
 see [Report and triage friction](/how-to/friction/).
+
+## Knowledge › Decisions
+
+**Decisions** lists closed decision requests for the selected workspace as
+read-only evidence. Open requests are answered on their task and do not appear
+here. Search the list and filter by state (**Answered**, **Superseded or
+expired**, or **All closed**) and kind (**Questions and grants**, **Task
+handling**, or **All**).
 
 ## Plugins
 
