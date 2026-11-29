@@ -425,9 +425,9 @@ token fingerprint.
   (whose task records the drain owner holds, with no local stamp), and a task with an open or
   `plugin_request` record read the bundle each time; a corrupt bundle never yields a
   projection.
-  `GET /api/decisions/{id}` serves the `show` form read-only. Proposed ([ORB-30021]):
-  the dashboard's Knowledge › Decisions view and `orbit.search` kind `decision` on top
-  of it.
+  `GET /api/decisions/{id}` serves the `show` form read-only. Built ([ORB-30029]): the
+  dashboard's Knowledge › Decisions view on top of it, read-only. Proposed ([ORB-30021]):
+  `orbit.search` kind `decision`.
 
 Workspace decision listings and digests omit corrupt task bundles and return
 per-task `warnings` when the results are partial. The CLI displays those warnings;
@@ -1871,6 +1871,7 @@ and whether such a notice waits `notice_after` or is sent at once.
 
 - [ORB-30028] — builds the decision-history read contract: list filters, paging, the summary projection and `GET /api/decisions/{id}`.
 - [ORB-30021] — proposes the decision history view, its bounded listing and the `decision` search kind ([spec](./specs/decision-history.md)).
+- [ORB-30029] — builds the Knowledge › Decisions dashboard view.
 - [ORB-29998] — implements `NoticeStanding` and `[decision_channel] notice_after` (§13.2, §13.3, §13.8 slice 1).
 - [ORB-29992] — proposes delivering standing `warn` notices through the channel (§13).
 - [ORB-29946] — specifies request-level `DecisionRequested` identity (§7.1) and assigns it to §12.11 slice 4.

@@ -269,6 +269,11 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/friction-detail.js"),
     ),
     (
+        "/static/js/decision-history.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/decision-history.js"),
+    ),
+    (
         "/static/js/audit.js",
         JS,
         include_bytes!("../assets/dashboard/js/audit.js"),

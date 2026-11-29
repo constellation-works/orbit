@@ -1238,7 +1238,8 @@ main {
    sibling carries `hidden`; this rule only gives that state its native
    rendered and interaction semantics. */
 .tab-pane[data-tab="operations"] > main[hidden],
-.tab-pane[data-tab="jobs"] > main[hidden] { display: none !important; }
+.tab-pane[data-tab="jobs"] > main[hidden],
+.tab-pane[data-tab="knowledge"] > main[hidden] { display: none !important; }
 
 /* ORB-10972: the content column scrolls, not the document. The task
    pane's main fills the column so the dock beside it can be full height. */
