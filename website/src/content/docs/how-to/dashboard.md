@@ -1014,9 +1014,12 @@ The workspace selection does not filter Fleet.
 checkouts. After registering a replica from its **not registered** cell, the
 readiness report shows **Start pulling (1h)**. Registration does not start a
 drain. To start one on an existing replica, expand its **replica** cell and use
-the same button below its readiness report. Starting a pull requires an
-[operator session](#authorization). On success, the report shows the run state
-and selector, with the run ID linked to that run as the receipt.
+the same button below its readiness report. On a row with an ownership conflict,
+expanding the replica cell still shows its readiness report, but Fleet withholds
+the pull command and **Start pulling (1h)** until you resolve the owner claim.
+Starting a pull requires an [operator session](#authorization). On success, the
+report shows the run state and selector, with the run ID linked to that run as
+the receipt.
 
 ![Fleet: a local demo host and an unreachable remote shown as cards with health readings.](../../../assets/dashboard/dashboard-hosts.png)
 
