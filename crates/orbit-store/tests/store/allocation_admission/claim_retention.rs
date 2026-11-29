@@ -74,6 +74,55 @@ fn friction() -> ClaimMutation {
 }
 
 #[test]
+fn a_recorded_guarded_mutation_replays_before_its_guard() {
+    if !allocation_admission_isolated(
+        "claim_retention::a_recorded_guarded_mutation_replays_before_its_guard",
+    ) {
+        return;
+    }
+    let root = TempDir::new().unwrap();
+    let owner = Coordinated::open(root.path());
+    owner.create_task_in("guarded", &["src/a.rs"]);
+    let attempt = owner.bound_attempt("guarded");
+    let boundary = &owner.backends.commit_boundary;
+    let mutation = friction();
+    let refuse = || {
+        Err(orbit_common::OrbitError::InvalidInput(
+            "guard refuses".into(),
+        ))
+    };
+    let receipts = || rows_of(root.path(), RECEIPT);
+
+    // A first commit the guard refuses writes nothing.
+    let before = receipts();
+    let refused = boundary
+        .mutate_execution_claim_guarded(Some(&attempt.worker), "guarded", &mutation, refuse)
+        .unwrap_err();
+    assert!(refused.to_string().contains("guard refuses"), "{refused}");
+    assert_eq!(receipts(), before);
+
+    let first = boundary
+        .mutate_execution_claim_guarded(Some(&attempt.worker), "guarded", &mutation, || Ok(()))
+        .unwrap();
+    assert!(first.committed);
+    let recorded = receipts();
+
+    // A guard that now refuses does not stop the retry from replaying.
+    let retry = boundary
+        .mutate_execution_claim_guarded(Some(&attempt.worker), "guarded", &mutation, refuse)
+        .unwrap();
+    assert!(!retry.committed);
+    assert_eq!(retry.result, first.result);
+    assert_eq!(receipts(), recorded);
+
+    // A different mutation id is a first commit and meets the guard.
+    let fresh = boundary
+        .mutate_execution_claim_guarded(Some(&attempt.worker), "guarded-2", &mutation, refuse)
+        .unwrap_err();
+    assert!(fresh.to_string().contains("guard refuses"), "{fresh}");
+}
+
+#[test]
 fn friction_projection_follows_commit_and_silences_replays_and_rollbacks() {
     if !allocation_admission_isolated(
         "claim_retention::friction_projection_follows_commit_and_silences_replays_and_rollbacks",
