@@ -10,7 +10,7 @@ links: []
 
 ## Scope
 
-Human answers to Orbit task and run decision requests only. Each entry preserves
+Historical human answers to Orbit task and run decision requests only. Each entry preserves
 the question, options, chosen option, human note, task, run and binding. General
 product direction belongs in the orbit-office Library. This seed contains no
 invented human answers. These entries are raw history, not rules. Only a
@@ -20,5 +20,11 @@ rule. Nothing here grants lifecycle, merge or bypass authority.
 
 ## Entries
 
-Human-answered requests append here through the durable task-history outbox and
-the reviewed batch materializer.
+Entries here, if any, are historical: no current process appends to this document.
+Current human answers to decision requests are recorded in the task history of the
+task each request belongs to, as `decision_answered` entries, and are read with
+`orbit decision show <id>`.
+
+The reviewed batch materializer (`scripts/agent-corpus.py --records`) replays only
+`agent_corpus_append` events already recorded in supplied task-history JSON. It cannot
+turn `decision_answered` events into entries here.
