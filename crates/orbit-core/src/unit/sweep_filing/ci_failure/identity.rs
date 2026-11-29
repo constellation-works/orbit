@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use orbit_common::OrbitError;
-use orbit_types::task::{CiFailureIdentity, CiFailureSource, Task, TaskComment, TaskStatus};
+use orbit_types::task::{
+    CiFailureIdentity, CiFailureSource, Task, TaskComment, TaskHistoryEntry, TaskStatus,
+};
 
 use super::cluster::{COMPILER_CAUSE_LINE, FailureCluster, OPEN_COMPILER_SET_LINE, SIGNATURE_LINE};
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;
@@ -127,6 +129,10 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for CauseCheckedLookup
     }
     fn get_task_comments(&self, id: &str) -> Result<Rc<[TaskComment]>, OrbitError> {
         self.inner.get_task_comments(id)
+    }
+
+    fn get_task_history(&self, id: &str) -> Result<Rc<[TaskHistoryEntry]>, OrbitError> {
+        self.inner.get_task_history(id)
     }
     fn searchable_text(&self, task: &Task) -> Result<Rc<str>, OrbitError> {
         self.inner.searchable_text(task)
