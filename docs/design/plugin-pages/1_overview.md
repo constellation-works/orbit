@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-27
 updated_date: 2026-11-28
 last_validated: 2026-11-28
-status: Implemented
+status: Accepted
 stage: shipped
 next: "—"
 feature: plugin-pages
