@@ -100,12 +100,14 @@ message but no code. Fleet cannot tell that refusal from a failed read, so it
 keeps the pull command and **Start pulling (1h)** until that target is updated.
 Starting a pull requires the operator session. On success, the report
 shows the run state and selector, with the run ID linked to the run as the
-receipt. The receipt also lists each `Warning:` and `Note:` line the start
-returned, one paragraph per line; a start that returned none shows only the run
-and its link. A validation-gate `Warning:` names each of
+receipt. An info icon at the end of the receipt line holds the start's
+`Warning:` and `Note:` lines, one per line. Open it on hover, focus or tap to
+read them in full. After the run ends, the receipt reads as the last run and
+keeps the icon. A start that returned neither has no icon, and its receipt shows
+only the run and its link. A validation-gate `Warning:` names each of
 `workflow.required_validation_commands` and `review.baseline_commands` that
-differs from the owner's. Its remedy is in that line: copy the owner's values
-into this replica's `.orbit/config.toml`, then start a new pull;
+differs from the owner's. Its remedy is in that same icon: copy the owner's
+values into this replica's `.orbit/config.toml`, then start a new pull;
 `orbit config get` on the owner prints them. `orbit doctor` on the replica
 reports the same comparison as its `pull-gates` check for the latest drain. An
 owner on an older build reports no gates, and the warning says to upgrade the

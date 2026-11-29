@@ -1029,15 +1029,18 @@ message but no code. Fleet cannot tell that refusal from a failed read, so it
 keeps the pull command and **Start pulling (1h)** until that target is updated.
 Starting a pull requires an [operator session](#authorization). On success, the
 report shows the run state and selector, with the run ID linked to that run as
-the receipt. The receipt also lists each `Warning:` and `Note:` line the start
-returned, one paragraph per line; a start that returned none shows only the run
-and its link. A replica whose `workflow.required_validation_commands` or
-`review.baseline_commands` differ from the owner's gets a validation-gate
-`Warning:` that names each list that differs. Its remedy is in that line: copy
-the owner's values into this replica's `.orbit/config.toml`, then start a new
-pull; `orbit config get` on the owner prints them. `orbit doctor` on the replica
-reports the same comparison for the latest drain. An owner on an older build reports no
-gates, and its warning says to upgrade the owner or make the same copy. The
+the receipt. An info icon at the end of the receipt line holds the start's
+`Warning:` and `Note:` lines, one per line. Open it on hover, focus or tap to
+read them in full. After the run ends, the receipt reads as the last run and
+keeps the icon. A start that returned neither has no icon, and its receipt shows
+only the run and its link. A replica whose `workflow.required_validation_commands`
+or `review.baseline_commands` differ from the owner's gets a validation-gate
+`Warning:` that names each list that differs. Its remedy is in that same icon:
+copy the owner's values into this replica's `.orbit/config.toml`, then start a
+new pull; `orbit config get` on the owner prints them. `orbit doctor` on the
+replica reports the same comparison for the latest drain. An owner on an older
+build reports no gates, and its warning says to upgrade the owner or make the
+same copy. The
 [distributed drain guide](/how-to/distributed-drain/#how-it-fits-together) describes
 why a replica runs the owner's checks.
 
