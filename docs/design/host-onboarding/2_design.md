@@ -68,7 +68,15 @@ Each row is produced by a check that exists today. The report adds no check of i
 | `pull` | doctor's `pull-gates`, `pull-protocol` and `pull-settlements` rows | the last pull drain matched the owner's protocol and validation commands and owes no delivery; skipped before the first one |
 | `drain` | the fleet drains read | informational: whether a pull window is live |
 
-Asked of a checkout that is not a replica, the read refuses. A checkout no registration covers fails the write-free open first, with the `workspace_error` that tells the operator to run `orbit workspace init`, so the report never runs. An initialized owner is refused with `not_replica_checkout` naming its role `owner`. The dashboard route `GET /api/workspaces/<id>/replica-readiness` takes a registered workspace ID: an unknown ID returns 404, and a registered owner returns 409 with the same `not_replica_checkout` refusal, both before any workspace opens. A registered replica answers the report.
+Asked of a checkout that is not a replica, the read refuses. A checkout no registration covers fails the write-free open first, with the `workspace_error` that tells the operator to run `orbit workspace init`, so the report never runs. An initialized owner is refused with `not_replica_checkout` naming its role `owner`. The dashboard route `GET /api/workspaces/<id>/replica-readiness` takes the ID of an active registered workspace. The three refusals below come before any workspace opens:
+
+| Registration | Answer |
+|---|---|
+| Unknown ID | 404 |
+| Retained but inactive, such as a checkout whose path is gone (the dashboard lists it with `active: false`) | 400 `workspace_unavailable`, whatever its role; an inactive owner is not refused with 409 |
+| Active owner | 409 `not_replica_checkout`, naming role `owner` |
+| Active replica, initialized | the report |
+| Active replica, never initialized | 500, with the setup step the open fails with |
 
 The report only observes (STD-01 §R31). Both surfaces open the workspace write-free, as bare `orbit doctor` does: nothing is created, migrated or reconciled, the invocation writes no audit row, and the report answers from a read-only data directory. A store that was never initialized fails the open with its setup step. The dashboard refuses a non-replica from the registry's role before it opens anything, and on a cold runtime cache it reads through a write-free open that it does not cache.
 
