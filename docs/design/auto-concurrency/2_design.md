@@ -46,11 +46,19 @@ Open directions are in [3_vision.md](./3_vision.md), and the standing rules in
 **Ceiling.** Each drain carries `max_active_leaf_runs`. It defaults to 5,
 with a minimum of 1 and no maximum
 (`crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`). An operator
-changes it live with `orbit run concurrency <run> --set N`,
-`orbit run extend --concurrency` or the `orbit_workflow` action `auto` resize action,
-all through `set_drain_worker_limit`
-(`crates/orbit-core/src/app/run/record/worker_limit.rs`). Lowering it
-only stops new admission; nothing is cancelled.
+changes it live through one of two paths. The standalone resize path,
+`orbit run concurrency <run> --set N` and the `orbit_workflow` action `auto`
+resize action, calls `set_drain_worker_limit`
+(`crates/orbit-core/src/app/run/record/worker_limit.rs`), which checks liveness
+and writes the ceiling in its own transaction. The combined extension path,
+`orbit run extend <run> --for <window> --concurrency N`, calls
+`extend_drain_window`
+(`crates/orbit-core/src/app/run/record/window_extension.rs`). That path writes
+the new deadline and the new ceiling in one transaction, so they commit together
+or not at all. The ceiling is validated before the transaction opens, so a
+refused ceiling refuses the whole extension. The resize is audited under the
+extension's request id. Lowering it only stops new admission; nothing is
+cancelled.
 
 **Occupancy is per workspace.** `occupancy()`
 (`crates/orbit-runtime/src/stored/job_runs/pull.rs`) counts the
