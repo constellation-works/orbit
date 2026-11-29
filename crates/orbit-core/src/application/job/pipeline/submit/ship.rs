@@ -371,10 +371,13 @@ impl OrbitRuntime {
     /// gets. Windows over 24 hours are refused before submission. The window
     /// bounds only the *start* of new work — a child run
     /// already in flight when the deadline passes finishes normally.
-    /// `max_active_leaf_runs` is the drain's concurrency ceiling: how many
-    /// `task_auto_pipeline` children may be live at once. Omitted, the job's
-    /// own default applies — this only forwards an explicit override, so the
-    /// default lives in one place, next to the loop that reads it.
+    /// `max_active_leaf_runs` is the drain's shared occupancy budget for new
+    /// local admissions: a new leaf is admitted only while the occupied slots
+    /// are fewer than it. Occupied slots include a leaf still holding its slot
+    /// after its wrapper ended and admissions no run represents yet, so the
+    /// count is not the number of live wrappers. Omitted, the job's own default
+    /// applies — this only forwards an explicit override, so the default lives
+    /// in one place, next to the loop that reads it.
     ///
     /// [ORB-11242] `allowed_crews` is the run-scoped crew restriction. Empty
     /// means unrestricted, which is what every caller predating it gets. Names

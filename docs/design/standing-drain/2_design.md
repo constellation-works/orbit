@@ -75,7 +75,7 @@ satisfies the chief's gate: there is no dispatch path outside the ladder.
 |---|---|---|
 | `workflow.standing_drain.enabled` | `false` | Turns the keeper on for this workspace. When off, intent and holds are still recorded, but nothing is submitted |
 | `workflow.standing_drain.window` | `"24h"` | Window for each submitted drain (≤ 24 h) |
-| `workflow.standing_drain.concurrency` | unset | The worker ceiling (`max_active_leaf_runs`) of each submitted drain. Unset omits it, so the job default applies: 5, from `workspace_auto_pipeline` `default_input`. This matches a plain `run auto` without `--concurrency` |
+| `workflow.standing_drain.concurrency` | unset | The shared occupancy budget (`max_active_leaf_runs`, the worker ceiling) of each submitted drain. Unset omits it, so the job default applies: 5, from `workspace_auto_pipeline` `default_input`. This matches a plain `run auto` without `--concurrency` |
 | `workflow.standing_drain.complete` / `.approve_proposed` / `.auto_fix` | `false` | Same meaning as the `run auto` flags |
 | `workflow.standing_drain.min_resubmit_interval` | `"10m"` | Minimum time from one drain's end to the keeper's next submission |
 | `workflow.standing_drain.max_failed_resubmits` | `3` | Crash-breaker threshold: failures within one hour trip it, and it stays open until a hand start |
@@ -84,8 +84,11 @@ The `false` default applies to every workspace and every host, followers and wor
 never keep a drain included.
 
 The worker ceiling and the forecast mode are separate settings, and the keeper keeps them apart ([ORB-26009] corrected the worker-ceiling and forecast-mode claims in this section).
-The ceiling bounds how many `task_auto_pipeline` leaf runs are live at once. The forecast admission
-mode is `machine.auto_concurrency.mode` (default `off`), which `run auto --auto-concurrency` can
+The ceiling is the drain's shared occupancy budget for new local admissions: a new leaf is admitted
+only while the occupied slots are fewer than it. Occupied slots include a leaf still holding its
+slot after its wrapper ends and admissions no run represents yet, so the count is not the number
+of live wrappers. The forecast admission mode is `machine.auto_concurrency.mode`
+(default `off`), which `run auto --auto-concurrency` can
 override for one run. An unset `concurrency` never reads the forecast mode. The keeper has no
 forecast-mode flag, so each drain it submits inherits `machine.auto_concurrency.mode` with source
 `configured`, as a plain `run auto` without `--auto-concurrency` does. The drain reads the host's current
