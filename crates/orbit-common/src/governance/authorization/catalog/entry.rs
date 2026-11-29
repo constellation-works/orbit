@@ -283,6 +283,17 @@ pub const DASHBOARD_HOST_FORWARD: GovernedOperation = GovernedOperation {
     rationale: "a forwarded write changes another registered host's state through this host's SSH identity",
 };
 
+/// Register a checkout on this host as a replica of another host's workspace,
+/// from the dashboard's Fleet view [ORB-30351]. A forwarded registration
+/// reaches it through `host.forward` on the serving host first.
+pub const DASHBOARD_WORKSPACE_REGISTER: GovernedOperation = GovernedOperation {
+    id: "workspace.register",
+    surface: OperationSurface::Dashboard,
+    allowed: &[McpCapability::Operator],
+    rationale: "registering a replica writes this host's workspace registry and checkout, and \
+                may add a host entry for the owner",
+};
+
 /// Enable a plugin from the dashboard without changing recorded consent.
 pub const DASHBOARD_PLUGIN_ENABLE: GovernedOperation = GovernedOperation {
     id: "plugin.enable",

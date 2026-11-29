@@ -272,11 +272,18 @@ fn assert_doctor_parity(rows: &[Value], doctor: &[Value]) {
     ] {
         let source = doctor.iter().find(|row| row["check"] == check).unwrap();
         let row = row(rows, name);
-        assert_eq!(
-            row["state"],
-            doctor_state(doctor, check),
-            "{name}: {row} vs {source}"
-        );
+        // Judged for its one owner, a missing host entry stops this replica
+        // pulling, so the report fails what doctor only warns about.
+        let missing_owner_entry = name == "owner-host"
+            && source["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("has no host entry"));
+        let expected = if missing_owner_entry {
+            "fail"
+        } else {
+            doctor_state(doctor, check)
+        };
+        assert_eq!(row["state"], expected, "{name}: {row} vs {source}");
         assert_eq!(row["message"], source["message"], "{name}");
         assert_eq!(row["checks"], serde_json::json!([check]), "{name}");
         if row["state"] != "pass" {

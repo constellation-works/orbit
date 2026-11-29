@@ -1,14 +1,18 @@
+//! The checkout identity file (`.orbit/config.yaml`) and the registry claims
+//! a registration validates before it writes.
+
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_bytes;
-use orbit_core::app::routine::{
-    RoutineNameCollision, RoutineSeedIdentity, default_routine_name_collisions,
-};
+use orbit_common::fs::io::{atomic_write_bytes, atomic_write_text};
 use orbit_types::identity::canonicalize_workspace_id;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout, WorkspaceRegistry};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+use crate::app::routine::{
+    RoutineNameCollision, RoutineSeedIdentity, default_routine_name_collisions,
+};
 
 #[derive(Deserialize)]
 pub(super) struct StoredWorkspaceIdentity {
@@ -19,6 +23,12 @@ pub(super) struct StoredWorkspaceIdentity {
 pub(super) enum WorkspaceIdentityRecovery {
     Missing,
     Corrupt(Vec<u8>),
+}
+
+#[derive(Serialize)]
+struct WorkspaceIdentityDocument<'a> {
+    schema_version: u32,
+    workspace_id: &'a str,
 }
 
 /// Refuse to seed routines whose names another registered workspace on this
@@ -199,4 +209,16 @@ pub(super) fn validate_shared_root_identity(orbit_dir: &Path) -> Result<(), Orbi
         )));
     }
     Ok(())
+}
+
+pub(super) fn write_workspace_identity(
+    orbit_dir: &Path,
+    workspace_id: &str,
+) -> Result<(), OrbitError> {
+    let content = serde_yaml::to_string(&WorkspaceIdentityDocument {
+        schema_version: 1,
+        workspace_id,
+    })
+    .map_err(|error| OrbitError::Store(format!("serialize workspace identity: {error}")))?;
+    atomic_write_text(&orbit_dir.join("config.yaml"), &content).map_err(OrbitError::from)
 }

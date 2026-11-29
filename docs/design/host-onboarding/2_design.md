@@ -17,7 +17,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Design
 
-Daniel approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349] and the readiness report [ORB-30350] are built; the register action and the pull start remain. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+Daniel approved this design [ORB-30319] on 2026-11-29; the membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] are built; the pull start remains. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 
@@ -86,9 +86,9 @@ The body of `orbit workspace init` for a replica moves from the command-line cra
 
 | Field | Meaning |
 |---|---|
-| `root` | Absolute path of an existing checkout on this host |
+| `root` | Absolute path of an existing checkout on this host; `~/…` names one under this host's home directory, which is how the form's prefill reaches the target |
 | `owner` | The owner's `machine_id` |
-| `workspace` | The workspace id, name, base branch and ship mode, as the owner records them |
+| `workspace` | The workspace id, name, base branch, ship mode and Git remote, as the owner records them; the remote is what the `origin` check compares |
 | `owner_ssh` | Optional. The SSH target this host uses to reach the owner, when it has no host entry for the owner yet ([section 5](#5-the-owners-host-entry)) |
 | `dry_run` | Validate and report; write nothing |
 
@@ -100,7 +100,7 @@ The body of `orbit workspace init` for a replica moves from the command-line cra
 
 ### From the serving dashboard
 
-The form opens from a `not registered` cell with the host and the workspace fixed. The operator gives the checkout path, prefilled with the owner's checkout path under this host's home directory. The dashboard then sends:
+The form opens from a `not registered` cell with the host and the workspace fixed. The operator gives the checkout path, prefilled with the owner's checkout path under this host's home directory. The prefill and the remote come from the owner's `GET /api/workspaces`, which lists each checkout's path home-abbreviated and the workspace's credential-free `git_remote`. The dashboard then sends:
 
 1. `POST /api/on/<target>/workspaces` with `dry_run`, and shows what it will write.
 2. The same request without `dry_run`, on the operator's confirmation.
@@ -140,7 +140,7 @@ Each step lands alone and is useful without the next.
 
 1. **Membership view — done** [ORB-30349]. The table, the conflict mark, and the command in `not registered` cells.
 2. **Readiness report — done** [ORB-30350]. The operation, the route, `orbit workspace readiness`, and the report in replica cells.
-3. **Register action** [ORB-30351]. The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form.
+3. **Register action — done** [ORB-30351]. The operation moved into `orbit-core`, the route with `dry_run`, the governed operation and its audit row, the owner host entry, and the form. Route fields, codes and the audit row: [host commands](../host-registry/specs/host-commands.md#replica-registration-and-the-owners-host-entry).
 4. **Start pulling** [ORB-30352]. The form's last step shows the `orbit run auto --pull` command and a Start control that sends the existing pull start to the target.
 
 Verification:

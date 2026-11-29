@@ -18,7 +18,7 @@ use crate::child_guard::ChildGuard;
 use crate::git_repo;
 use crate::host_fleet::{Fleet, host_row};
 
-struct Dashboard {
+pub(crate) struct Dashboard {
     _server: ChildGuard,
     client: Client,
     origin: String,
@@ -27,7 +27,7 @@ struct Dashboard {
 impl Dashboard {
     /// Host-file edits are governed, so the operator's dashboard is served
     /// with `--operator`; without it the session has agent capability only.
-    fn start(fleet: &Fleet, operator: bool) -> Self {
+    pub(crate) fn start(fleet: &Fleet, operator: bool) -> Self {
         let mut args = vec!["web", "serve", "--port", "0", "--no-open"];
         if operator {
             args.push("--operator");
@@ -65,41 +65,41 @@ impl Dashboard {
         }
     }
 
-    fn request(&self, method: &str, path: &str) -> RequestBuilder {
-        self.client.request(
-            method.parse().expect("HTTP method"),
-            format!("{}{path}", self.origin),
-        )
-    }
-
-    fn get(&self, path: &str) -> (u16, Value) {
+    pub(crate) fn get(&self, path: &str) -> (u16, Value) {
         reply(self.request("GET", path).send().expect("GET"))
     }
 
     /// A mutation from the dashboard's own page: Origin matches the server.
-    fn send(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    pub(crate) fn send(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
         let mut request = self.request(method, path).header("origin", &self.origin);
         if let Some(body) = body {
             request = request.json(&body);
         }
         reply(request.send().expect("mutation"))
     }
+
+    fn request(&self, method: &str, path: &str) -> RequestBuilder {
+        self.client.request(
+            method.parse().expect("HTTP method"),
+            format!("{}{path}", self.origin),
+        )
+    }
 }
 
-fn reply(response: Response) -> (u16, Value) {
+pub(crate) fn reply(response: Response) -> (u16, Value) {
     let status = response.status().as_u16();
     let text = response.text().expect("response body");
     let body = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "raw": text }));
     (status, body)
 }
 
-fn ok(status_and_body: (u16, Value)) -> Value {
+pub(crate) fn ok(status_and_body: (u16, Value)) -> Value {
     let (status, body) = status_and_body;
     assert!((200..300).contains(&status), "HTTP {status}: {body}");
     body
 }
 
-fn refused(status_and_body: (u16, Value), status: u16, code: &str) -> Value {
+pub(crate) fn refused(status_and_body: (u16, Value), status: u16, code: &str) -> Value {
     let (actual, body) = status_and_body;
     assert_eq!(actual, status, "{body}");
     assert_eq!(body["code"], code, "{body}");

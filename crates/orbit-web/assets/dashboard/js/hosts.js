@@ -203,7 +203,7 @@ function view(payload) {
   if (!editable()) nodes.push(el("div", { class: "settings-callout warn", text: `Read-only: ${payload.host_edit?.reason || "registry editing requires operator capability"}` }));
   if (notice) nodes.push(el("div", { class: "host-notice", role: "status" }, [notice, fleetButton("Dismiss", "Dismiss this registry result", () => { notice = ""; render(); })]));
   nodes.push(fleetHostCards(hosts, health, id => { selectedHost = id; renderDialog(); }));
-  nodes.push(fleetMembership(hosts));
+  nodes.push(fleetMembership(hosts, payload.workspace_register));
   nodes.push(fleetDrainSection(hosts, health, selectScope));
   const local = hosts.find(row => row.local);
   const selected = getHost() || local?.name || "the serving host";

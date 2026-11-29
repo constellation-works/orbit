@@ -1,5 +1,5 @@
 // Observe › Fleet presentation. Registry mutation and probe state stay in hosts.js.
-import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime } from './common.js';
+import { el, fetchJson, formatDateTime, pinnedInfoHint, relativeTime, requestJson } from './common.js';
 import { describeResource, hostVerdict } from './host-resources.js';
 
 export function fleetButton(label, help, click, cls = '') {
@@ -135,7 +135,120 @@ function replicaCell(host, workspaceId) {
   return el('td', {}, [details]);
 }
 
-export function fleetMembership(hosts) {
+// The register form of a `not registered` cell, keyed like readiness so a
+// re-render keeps its inputs and result. The request goes to the target's own
+// dashboard through the forward; the serving host answers it locally.
+const registrations = new Map();
+const WRITE_LABELS = {
+  host_entry: 'a host entry for the owner',
+  registry: 'the workspace and checkout rows',
+  coordination: 'the coordination binding',
+  orbit_dir: 'the .orbit/ seed',
+  gitignore: 'one .orbit/ line in .gitignore, a tracked file',
+};
+
+function registerForm(target, owner, source, workspaceId, register) {
+  const key = `${target.machine_id}\u0000${workspaceId}`;
+  const state = registrations.get(key) || { open: false, root: null, ownerSsh: '', phase: 'idle' };
+  registrations.set(key, state);
+  const allowed = register?.authorized === true;
+  const body = el('div', { class: 'fleet-register', 'aria-live': 'polite' });
+  const forward = path => `/api/on/${encodeURIComponent(target.name)}/${path}`;
+  const request = dryRun => {
+    const payload = {
+      root: state.root,
+      owner: owner.machine_id,
+      workspace: { id: workspaceId, name: source.name, base_branch: source.base_branch, ship_mode: source.ship_mode, git_remote: state.remote },
+      dry_run: dryRun,
+    };
+    if (state.ownerSsh.trim()) payload.owner_ssh = state.ownerSsh.trim();
+    return requestJson(forward('workspaces'), 'POST', payload);
+  };
+  const run = (phase, work) => {
+    const attempt = (state.attempt || 0) + 1;
+    Object.assign(state, { attempt, phase, error: null });
+    state.show();
+    work()
+      .then(result => { if (state.attempt === attempt) Object.assign(state, result); })
+      .catch(error => { if (state.attempt === attempt) Object.assign(state, { phase: state.root === null ? 'idle' : 'edit', error: error.message || 'Request failed' }); })
+      .finally(() => { if (state.attempt === attempt) state.show(); });
+  };
+  const check = () => run('checking', async () => ({ phase: 'review', plan: await request(true) }));
+  const confirm = () => run('registering', async () => {
+    const done = await request(false);
+    let report = null;
+    let reportError = null;
+    try {
+      report = await fetchJson(forward(`workspaces/${encodeURIComponent(workspaceId)}/replica-readiness`));
+    } catch (error) {
+      reportError = error.message || 'Readiness unavailable';
+    }
+    return { phase: 'done', done, report, reportError };
+  });
+  const input = (label, field, placeholder) => {
+    const node = el('input', { type: 'text', class: 'settings-input', 'aria-label': label, placeholder });
+    node.value = state[field] || '';
+    node.disabled = !allowed || state.phase === 'checking' || state.phase === 'registering' || state.phase === 'done';
+    node.addEventListener('input', () => {
+      state[field] = node.value;
+      // A changed request needs a new check before it is sent.
+      if (state.phase === 'review') { state.phase = 'edit'; state.plan = null; state.show(); }
+    });
+    return el('label', {}, [el('span', { text: label }), node]);
+  };
+  const plan = result => {
+    const writes = (result.writes || []).map(item => WRITE_LABELS[item] || item);
+    const lines = [
+      el('p', { text: result.outcome === 'already_registered' ? `${result.root} is already registered with these values; nothing will be written.` : `Registers ${result.root} as a replica of ${owner.name}, writing ${writes.join(', ')}.` }),
+    ];
+    if (result.host_entry === 'missing') lines.push(el('p', { class: 'muted', text: `${target.name} has no host entry for ${owner.name}. Give its SSH target to add one, or the readiness owner-host row fails until \`orbit host add\` runs there.` }));
+    return el('div', {}, lines);
+  };
+  state.show = () => {
+    const nodes = [];
+    if (!allowed) nodes.push(el('p', { class: 'muted', text: `Read-only: ${register?.reason || 'registering requires the operator session'}` }));
+    if (state.phase === 'loading') nodes.push(el('p', { class: 'muted', text: "Reading the owner's checkout…" }));
+    if (state.root !== null) {
+      nodes.push(input('Checkout path', 'root', '~/path/to/checkout'));
+      nodes.push(input('Owner SSH target (optional)', 'ownerSsh', `ssh target ${target.name} uses for ${owner.name}`));
+    }
+    if (state.error) nodes.push(el('p', { class: 'fleet-membership-conflict', text: state.error }));
+    if (state.phase === 'checking') nodes.push(el('p', { class: 'muted', text: 'Checking…' }));
+    if (state.phase === 'review' && state.plan) nodes.push(plan(state.plan));
+    if (state.phase === 'registering') nodes.push(el('p', { class: 'muted', text: 'Registering…' }));
+    if (state.phase === 'done') {
+      nodes.push(el('p', { text: state.done.outcome === 'registered' ? `Registered ${state.done.root}${state.done.host_entry_added ? `, with a host entry for ${owner.name}` : ''}.` : `${state.done.root} was already registered.` }));
+      nodes.push(state.report ? readinessReport(state.report) : el('p', { class: 'fleet-membership-conflict', text: state.reportError }));
+    }
+    if (state.root !== null && state.phase !== 'done') {
+      const reviewed = state.phase === 'review' && state.plan;
+      const nothing = reviewed && state.plan.outcome === 'already_registered';
+      const button = fleetButton(reviewed && !nothing ? 'Register' : 'Check', reviewed ? 'Register this checkout as a replica' : 'Check what registering writes, without writing', reviewed && !nothing ? confirm : check);
+      button.disabled = !allowed || !state.root?.trim() || state.phase === 'checking' || state.phase === 'registering' || Boolean(nothing);
+      nodes.push(button);
+    }
+    body.replaceChildren(...nodes);
+  };
+  const details = el('details', {}, [el('summary', { text: 'Register…' }), body]);
+  details.open = state.open;
+  details.addEventListener('toggle', () => {
+    if (details.open === state.open) return;
+    state.open = details.open;
+    if (!details.open || state.root !== null || state.phase === 'loading') return;
+    run('loading', async () => {
+      const listed = await fetchJson(`/api/on/${encodeURIComponent(owner.name)}/workspaces`);
+      const ownerRow = (Array.isArray(listed) ? listed : []).find(row => row.id === workspaceId);
+      if (!ownerRow?.git_remote) throw new Error(`${owner.name} reports no remote for this workspace; register it from a terminal on ${target.name}.`);
+      // The owner lists a path under its home as `~/…`, which the target
+      // resolves under its own home directory.
+      return { phase: 'edit', root: ownerRow.root || '', remote: ownerRow.git_remote };
+    });
+  });
+  state.show();
+  return details;
+}
+
+export function fleetMembership(hosts, register = null) {
   const rows = new Map();
   for (const host of hosts) {
     for (const workspace of host.workspaces || []) {
@@ -161,7 +274,7 @@ export function fleetMembership(hosts) {
       const cell = el('td', {}, [el('span', { text: 'not registered' })]);
       if (!conflict && owner && source.base_branch && source.ship_mode) {
         const command = `orbit workspace init --role replica --name ${shellArg(source.name)} --owner ${shellArg(owner.machine_id)} --base-branch ${shellArg(source.base_branch)} --ship-mode ${shellArg(source.ship_mode)}`;
-        cell.append(el('p', { text: 'Run in the checkout on this host:' }), el('code', { text: command }));
+        cell.append(el('p', { text: 'Run in the checkout on this host:' }), el('code', { text: command }), registerForm(host, owner, source, id, register));
       } else if (!conflict) {
         cell.append(el('p', { text: 'Owner details unavailable.' }));
       }

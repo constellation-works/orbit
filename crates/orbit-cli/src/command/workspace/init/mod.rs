@@ -2,7 +2,6 @@ mod args;
 mod browser_kit;
 mod execute;
 mod report;
-mod validate;
 
 use std::path::PathBuf;
 

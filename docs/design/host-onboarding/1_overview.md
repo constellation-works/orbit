@@ -6,11 +6,11 @@ updated_date: 2026-11-29
 last_validated: 2026-11-29
 status: Accepted
 stage: building
-next: "Build step 3, the register action [ORB-30351]"
+next: "Build step 4, the control that starts pulling [ORB-30352]"
 feature: host-onboarding
 doc_role: overview
 type: design
-summary: An approved design, with the membership view and the readiness report built, to show on the dashboard which host is owner or replica of each workspace, and to register a host as a replica from there through the existing host forward.
+summary: An approved design, with the membership view, the readiness report and the register action built, to show on the dashboard which host is owner or replica of each workspace, and to register a host as a replica from there through the existing host forward.
 tags: [host-onboarding, dashboard, host-registry]
 paths: ["crates/orbit-web/**", "crates/orbit-core/src/app/**", "crates/orbit-cli/src/command/workspace/**"]
 related_features: [host-registry, remote-access, distributed-drain, user-interface]
@@ -19,7 +19,7 @@ related_artifacts: [ORB-30319, ORB-30349, ORB-30350, ORB-30351, ORB-30352]
 
 # Host onboarding — Overview
 
-Daniel approved this design on 2026-11-29. The membership view [ORB-30349] and the readiness report are built; registration and the pull start follow. It lets the operator see on the dashboard which registered host is the owner or a replica of each workspace, and make a host a replica from there. The registration runs on the host being onboarded, in that host's own Orbit, reached through the dashboard's existing host forward. No command is sent over SSH, and no credential is created, copied or stored.
+Daniel approved this design on 2026-11-29. The membership view [ORB-30349], the readiness report [ORB-30350] and the register action [ORB-30351] are built; the pull start follows. It lets the operator see on the dashboard which registered host is the owner or a replica of each workspace, and make a host a replica from there. The registration runs on the host being onboarded, in that host's own Orbit, reached through the dashboard's existing host forward. No command is sent over SSH, and no credential is created, copied or stored.
 
 ## 1. Motivation
 
@@ -31,7 +31,7 @@ A host joins a workspace only by hand today.
 | Joining took a terminal on the host: `orbit workspace init --role replica --owner <id> --base-branch <b> --ship-mode <m>`, with the owner's id, base branch and ship mode copied by hand | The dashboard has no route that registers a checkout. `/api/workspaces` is read-only |
 | Checking the result took three more commands: `orbit doctor`, `orbit host show` and a routed task read. That is the former workflow | No single read said whether a replica was ready to pull. The shipped replica readiness report now gives one, `orbit workspace readiness` (ORB-30350), which replaces those commands |
 
-The dashboard already holds most of what a flow needs. The Fleet view lists each host with its workspaces and their roles, and `/api/on/<host>/…` forwards a request to another host's dashboard with the operator session. The view across hosts and the readiness read are built; the readiness read is served by `orbit workspace readiness` and `/api/workspaces/<id>/replica-readiness`. One registration operation both surfaces can call remains.
+The dashboard already holds most of what a flow needs. The Fleet view lists each host with its workspaces and their roles, and `/api/on/<host>/…` forwards a request to another host's dashboard with the operator session. The view across hosts and the readiness read are built; the readiness read is served by `orbit workspace readiness` and `/api/workspaces/<id>/replica-readiness`. The registration is one orbit-core operation that `orbit workspace init` and `POST /api/workspaces` both call.
 
 ## 2. Core Concepts
 
@@ -49,7 +49,7 @@ The dashboard already holds most of what a flow needs. The Fleet view lists each
 | Why it is built this way | [4_decisions.md](4_decisions.md) | [ORB-30319] |
 | Membership view, done | [2_design.md](./2_design.md#8-build-order-and-verification) | [ORB-30349] |
 | Readiness report, done | [2_design.md](./2_design.md#8-build-order-and-verification) | [ORB-30350] |
-| Register action, queued | [2_design.md](./2_design.md#8-build-order-and-verification) | [ORB-30351] |
+| Register action, done | [2_design.md](./2_design.md#8-build-order-and-verification) | [ORB-30351] |
 | Start pulling, queued | [2_design.md](./2_design.md#8-build-order-and-verification) | [ORB-30352] |
 | The host file and the Fleet view it extends | [host-registry](../host-registry/1_overview.md) | — |
 | The forward it rides on | [remote-access host forward](../remote-access/specs/host-forward.md) | — |

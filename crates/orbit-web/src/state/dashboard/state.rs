@@ -161,6 +161,7 @@ impl DashboardState {
             active: true,
             checkout_role: None,
             owner_machine_id: None,
+            git_remote: None,
         };
         // Nothing refuses a dashboard read, so both answer.
         let monitor = run_read(&runtime, run::Command::host_resource_monitor()).ok();

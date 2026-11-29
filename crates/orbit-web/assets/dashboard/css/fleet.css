@@ -102,3 +102,7 @@
 .fleet-readiness dt { font-weight: 500; }
 .fleet-readiness dd { margin: 0; color: var(--fg-soft); }
 .fleet-readiness dd code { display: block; margin-top: var(--space-4); color: var(--fg); font-family: var(--font-mono); font-size: var(--text-xs); }
+.fleet-register { display: grid; gap: var(--space-8); margin-top: var(--space-8); }
+.fleet-register label { display: grid; gap: var(--space-4); }
+.fleet-register label span { color: var(--fg-soft); }
+.fleet-register .settings-btn { justify-self: start; }

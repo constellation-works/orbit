@@ -66,6 +66,7 @@ fn list_workspaces_json(state: &DashboardState) -> Vec<Value> {
                 "lease_enabled": lease_enabled,
                 "checkout_role": entry.checkout_role.map(|role| role.as_str()),
                 "owner_machine_id": entry.owner_machine_id,
+                "git_remote": entry.git_remote,
             })
         })
         .collect()
