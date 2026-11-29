@@ -4622,7 +4622,7 @@ fn open_moved_base_ci(row: &std::path::Path) {
 fn auto_fix_holds_an_inherited_failure_until_the_base_proves_it() {
     auto_fix_table(
         "auto_fix::auto_fix_holds_an_inherited_failure_until_the_base_proves_it",
-        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_stays_red pending_tip_new_red pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
+        "skipped_tip_green_parent skipped_tip_red_parent skipped_tip_unproven pending_tip_unreadable_tip pending_tip_stays_red pending_tip_new_red pending_tip_new_signature pending_tip_unreadable_fork_point pending_tip_unreadable_fork_point:legacy_rich pending_tip_unreadable_fork_point:legacy_minimal pending_tip_unreadable_fork_point:typed_conflicting_note",
         |case, row| {
             let _timer = RowTimer::start(case);
             inherited_failure_case(row, case);
@@ -4639,7 +4639,10 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
     // The tip stays red on both checks; `pending_tip_new_red` first reads only
     // `test` failing on the pull request, then `lint` as well, all on the
     // same head and base commits.
-    let stays_red = matches!(case, "pending_tip_stays_red" | "pending_tip_new_red");
+    let stays_red = matches!(
+        case,
+        "pending_tip_stays_red" | "pending_tip_new_red" | "pending_tip_new_signature"
+    );
     let failing: &[(&str, &str)] = if pair {
         &[("test", "failure"), ("lint", "failure")]
     } else {
@@ -4685,6 +4688,17 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
             } else {
                 stage_commit_jobs(&fx, &tip, 3, Some(failing));
                 fs::write(fx.forge.join("commit-ci").join(&tip).join("log"), shared).unwrap();
+                if case == "pending_tip_new_signature" {
+                    // A rerun on the same commits fails differently, on the
+                    // pull request and on the base alike, from the fifth read.
+                    for sha in [&fx.candidate, &fork_point, &tip] {
+                        fs::write(
+                            fx.forge.join("commit-ci").join(sha).join("log-from-5"),
+                            "error[E0599]: no method named `reran_base`\n",
+                        )
+                        .unwrap();
+                    }
+                }
             }
             tip
         }
@@ -4894,6 +4908,48 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
                     );
                 }
             }
+        } else if case == "pending_tip_new_signature" {
+            // The same failed head, landed base and job names are read again
+            // with another normalized signature and no new Git commit: both
+            // signed proofs reach durable history, each once.
+            let proven = base_red
+                .iter()
+                .filter(|record| record.retains_failure_evidence())
+                .collect::<Vec<_>>();
+            let signatures = proven
+                .iter()
+                .map(|record| {
+                    assert_eq!(record.failing_check_names(), ["lint", "test"], "{case}");
+                    assert_eq!(record.failed_head, fx.candidate, "{case}");
+                    assert_eq!(record.landed_base.as_deref(), Some(tip.as_str()), "{case}");
+                    record
+                        .checks
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .map(|check| {
+                            assert_eq!(check["base_commit"], tip.as_str(), "{case}: {check}");
+                            check["signature"].as_str().unwrap().to_owned()
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                signatures.len(),
+                2,
+                "{case}: one record per proof: {base_red:?}"
+            );
+            assert!(
+                signatures[0]
+                    .iter()
+                    .all(|text| text.contains("broken_base")),
+                "{case}: {signatures:?}"
+            );
+            assert!(
+                signatures[1].iter().all(|text| text.contains("reran_base")),
+                "{case}: {signatures:?}"
+            );
+            assert!(polls >= 6, "{case}: the new proof was repeated ({polls})");
         } else if case == "pending_tip_stays_red" {
             // The pending observation may write one minimal hold; the proven
             // matching failure on the same base must still write its evidence,

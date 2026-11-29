@@ -102,6 +102,11 @@ fn a_hold_covers_only_the_failures_it_proved() {
         !test.covers_failures(&proven(&[("test", "broken_base")], "5e5e5e5")),
         "another decisive commit is another proof"
     );
+    let another = proven(&[("test", "another")], "4d4b9eb");
+    assert!(
+        test.same_hold(&another),
+        "the same hold still carries the new proof the ledger must retain"
+    );
     let minimal = PrAutoFixBaseRed::for_failed_head("a".repeat(40), "base_red".into());
     assert!(
         test.covers_failures(&minimal),
