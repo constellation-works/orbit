@@ -327,15 +327,15 @@ existing recovery activities, final validation and push do the repair:
   the base has moved since the diagnosis. The two heads take separate paths.
   A reviewed head (one a before-PR review certified) is merged locally in its
   candidate checkout, validated on the exact base, and returned for independent
-  re-review before publication. An unreviewed head gets a forge update of its
-  branch, guarded by the head Orbit observed; the refreshed head is then adopted
-  into the local checkout by fast-forward, validated, and its checks are watched
-  on the new head. Both paths require the refreshed head to be one merge commit
-  whose first parent is the candidate head and whose second parent is the
-  diagnosed base commit. A conflict is not resolved by the refresh: on either
-  path it takes ordinary conflict recovery, which rebases onto the current base.
-  Any other forge refusal holds the run with its reason, and a forge that
-  reports the tip already in the head takes the ordinary repair path. A
+  re-review before publication. An unreviewed head also gets the diagnosed base
+  merged locally in its candidate checkout and required candidate validation
+  runs on that merge; completion publishes the validated commit with a lease on
+  the failed head. Each refreshed head is one merge commit whose first parent
+  is the candidate head and whose second parent is the diagnosed base commit. A
+  conflict is not resolved by the refresh: on either path it takes ordinary
+  conflict recovery, which rebases onto the current base. If the diagnosed base
+  is already an ancestor of the failed head, no merge is created and completion
+  takes the ordinary failed-check repair path. A
   matching failure on the base is known red: the watcher records it and waits
   within the completion deadline, spending no repair attempt. A failure the base
   already failed the same way at the head's fork point also waits, without
