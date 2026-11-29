@@ -18,7 +18,7 @@ use crate::app::doctor::{
     Host, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
 };
 use crate::unit::distributed::resolve_pull_destination;
-use crate::unit::workspace_auto::{fleet_readiness_facts, workspace_fleet_readiness};
+use crate::unit::workspace_auto::live_pull_drain;
 
 /// The report's rows, in order.
 pub const READINESS_ROWS: [&str; 8] = [
@@ -191,10 +191,10 @@ pub(super) fn report(
             })
         });
         let drain = scope.spawn(|| {
-            drain_row(workspace_fleet_readiness(
-                runtime,
-                &fleet_readiness_facts(runtime),
-            ))
+            drain_row(
+                live_pull_drain(runtime)
+                    .map(|window| window.map(|drain| (drain.run_id, drain.stop.is_some()))),
+            )
         });
         [
             owner_host,
@@ -377,35 +377,29 @@ fn owner_probe_row(
 
 /// `drain`: informational, from the fleet drains read: whether a pull window
 /// is live.
-fn drain_row(read: Result<serde_json::Value, OrbitError>) -> ReadinessRow {
+fn drain_row(read: Result<Option<(String, bool)>, OrbitError>) -> ReadinessRow {
     let checks = vec!["fleet-drains".to_string()];
     match read {
-        Ok(payload) => {
-            let capacity = &payload["capacity"];
-            match capacity["pull_drain_run_id"].as_str() {
-                Some(run_id) => {
-                    let stopped = capacity["pull_drain_admissions_stopped"] == true;
-                    ReadinessRow {
-                        name: "drain",
-                        state: ReadinessState::Pass,
-                        message: if stopped {
-                            format!("pull drain {run_id} is live with admissions stopped")
-                        } else {
-                            format!("pull drain {run_id} is live")
-                        },
-                        fix: None,
-                        checks,
-                    }
-                }
-                None => ReadinessRow {
-                    name: "drain",
-                    state: ReadinessState::Skipped,
-                    message: "no pull window is live".to_string(),
-                    fix: None,
-                    checks,
+        Ok(window) => match window {
+            Some((run_id, stopped)) => ReadinessRow {
+                name: "drain",
+                state: ReadinessState::Pass,
+                message: if stopped {
+                    format!("pull drain {run_id} is live with admissions stopped")
+                } else {
+                    format!("pull drain {run_id} is live")
                 },
-            }
-        }
+                fix: None,
+                checks,
+            },
+            None => ReadinessRow {
+                name: "drain",
+                state: ReadinessState::Skipped,
+                message: "no pull window is live".to_string(),
+                fix: None,
+                checks,
+            },
+        },
         Err(error) => ReadinessRow {
             name: "drain",
             state: ReadinessState::Warn,
