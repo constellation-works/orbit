@@ -18,6 +18,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
+use crate::git_repo;
+use crate::host_fleet::{Fleet, Install};
+
 const OWNER_MACHINE: &str = "hm_fixture_remote";
 
 const ROWS: [&str; 8] = [
@@ -346,6 +349,89 @@ fn replica_readiness_rows_carry_the_state_of_the_checks_they_read() {
     assert_eq!(doctor_state(&doctor, "forge-remote"), "pass");
     assert_eq!(row(&rows, "forge")["state"], "pass");
     assert_eq!(row(&rows, "providers")["state"], "pass");
+}
+
+/// Register a replica checkout of `owner` on the fleet's local host and
+/// return its readiness `owner-host` row.
+fn owner_host_row(fleet: &Fleet, name: &str, owner: &Install) -> Value {
+    let replica = fleet.temp.path().join(name);
+    git_repo::init(&replica);
+    fleet.orbit_ok(
+        &replica,
+        &[
+            "workspace",
+            "init",
+            "--name",
+            name,
+            "--role",
+            "replica",
+            "--owner",
+            &owner.machine_id,
+            "--format",
+            "json",
+        ],
+    );
+    // The report opens the store write-free; a writable command creates it.
+    fleet.orbit(&fleet.local_repo, &["task", "list"]);
+    let output = fleet.orbit(&replica, &["workspace", "readiness", "--json"]);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "readiness is JSON ({error}): {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
+    row(report["rows"].as_array().expect("rows"), "owner-host").clone()
+}
+
+#[test]
+fn owner_host_judges_only_the_selected_owner() {
+    let fleet = Fleet::new();
+    let alpha = fleet.install("alpha", "alpha", "AL");
+    let beta = fleet.install("beta", "beta", "BE");
+    fleet.route("alpha", &alpha, "plain");
+    fleet.route("beta", &beta, "plain");
+    fleet.json(&["host", "add", "alpha", "--json"]);
+    fleet.json(&["host", "add", "beta", "--json"]);
+    // This host pulls from both; beta then runs a skewed build.
+    let healthy = owner_host_row(&fleet, "alpha-replica", &alpha);
+    assert_eq!(healthy["state"], "pass", "{healthy}");
+    let skewed = owner_host_row(&fleet, "beta-replica", &beta);
+    assert_eq!(skewed["state"], "pass", "{skewed}");
+    fleet.route("beta", &beta, "skew");
+
+    // Healthy owner A is not failed by incompatible owner B.
+    let alpha_row = owner_host_row_of(&fleet, "alpha-replica");
+    assert_eq!(alpha_row["state"], "pass", "{alpha_row}");
+    assert!(
+        !alpha_row["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("beta"),
+        "{alpha_row}"
+    );
+    // B's own replica shows B's failure and its remediation.
+    let beta_row = owner_host_row_of(&fleet, "beta-replica");
+    assert_eq!(beta_row["state"], "fail", "{beta_row}");
+    assert!(
+        beta_row["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("beta differs in binary_version"),
+        "{beta_row}"
+    );
+    assert!(beta_row["fix"].is_string(), "{beta_row}");
+    // Doctor still reports the whole host.
+    let doctor = fleet.doctor_hosts_row();
+    assert_eq!(doctor["status"], "error", "{doctor}");
+}
+
+/// The `owner-host` row of the replica `name` already registered in `fleet`.
+fn owner_host_row_of(fleet: &Fleet, name: &str) -> Value {
+    let replica = fleet.temp.path().join(name);
+    let output = fleet.orbit(&replica, &["workspace", "readiness", "--json"]);
+    let report: Value = serde_json::from_slice(&output.stdout).expect("readiness JSON");
+    row(report["rows"].as_array().expect("rows"), "owner-host").clone()
 }
 
 #[test]

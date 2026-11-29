@@ -16,8 +16,9 @@ use crate::bootstrap::browser_kit::{KitInspection, KitLayout};
 
 /// What the doctor reads from the host through the composition tier.
 pub trait Host: Send + Sync {
-    /// The `hosts` row: every registered remote host and its reachability.
-    fn hosts_row(&self, global_root: &Path) -> WorkspaceDoctorResult;
+    /// The `hosts` row: every registered remote host and its reachability, or
+    /// with `owner` set only that machine as the host this one pulls from.
+    fn hosts_row(&self, global_root: &Path, owner: Option<&str>) -> WorkspaceDoctorResult;
 
     /// The MCP clients that register Orbit for this workspace, as labels.
     fn registered_mcp_clients(

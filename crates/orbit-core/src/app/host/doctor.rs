@@ -1,5 +1,6 @@
 //! The `hosts` row of `orbit doctor`.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::app::doctor::{WorkspaceDoctorResult, WorkspaceDoctorStatus};
@@ -19,7 +20,16 @@ const CHECK: &str = "hosts";
 /// reachable host that reports no version or protocol fingerprint (an unknown
 /// is never a match, and fails like a difference on a host pulled from), a
 /// replica owner with no entry.
-pub fn doctor_hosts_row(probe: &dyn Probe, global_root: &Path) -> WorkspaceDoctorResult {
+///
+/// With `owner` set, the row judges only that machine as the host this
+/// machine pulls from: other registered hosts are not probed and other
+/// replica owners are not read, so skew on an unrelated owner leaves it
+/// untouched. `None` is the fleet-wide row `orbit doctor` reports.
+pub fn doctor_hosts_row(
+    probe: &dyn Probe,
+    global_root: &Path,
+    owner: Option<&str>,
+) -> WorkspaceDoctorResult {
     let registry = match load_host_registry(global_root) {
         Ok(registry) => registry,
         Err(error) => {
@@ -46,8 +56,16 @@ pub fn doctor_hosts_row(probe: &dyn Probe, global_root: &Path) -> WorkspaceDocto
             None,
         );
     };
-    let pulls_from = replica_owners(global_root);
-    let targets = registry.hosts().entries();
+    let pulls_from = match owner {
+        Some(owner) => BTreeSet::from([owner.to_string()]),
+        None => replica_owners(global_root),
+    };
+    let targets = registry
+        .hosts()
+        .entries()
+        .iter()
+        .filter(|target| owner.is_none_or(|owner| target.machine_id.as_str() == owner))
+        .collect::<Vec<_>>();
     let mut failures = Vec::new();
     let mut warnings = Vec::new();
     let mut acknowledged = Vec::new();
@@ -62,7 +80,7 @@ pub fn doctor_hosts_row(probe: &dyn Probe, global_root: &Path) -> WorkspaceDocto
             ));
         }
     }
-    let rows = in_parallel(targets, |target| probe.doctor_row(target, &local.id));
+    let rows = in_parallel(&targets, |target| probe.doctor_row(target, &local.id));
     for (target, host) in targets.iter().zip(&rows) {
         if let Some(mark) = &host.offline {
             let name = &target.name;
