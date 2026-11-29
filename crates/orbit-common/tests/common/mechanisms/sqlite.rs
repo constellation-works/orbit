@@ -349,7 +349,6 @@ mod read_only_observation {
 }
 
 use orbit_common::storage::sqlite::open_private;
-#[cfg(unix)]
 use rusqlite::Connection;
 
 #[test]
