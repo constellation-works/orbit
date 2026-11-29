@@ -254,6 +254,57 @@ template:
         self.run_generator("--check", code=1)
         self.assertEqual(self.snapshot(), before)
 
+    def test_removed_corpus_links_are_generic_without_changing_body_digest(self):
+        legacy = self.root / ASSETS / "legacy.yaml"
+        original = (
+            "schemaVersion: 1\n"
+            "name: legacy\n"
+            "schedule:\n"
+            "  every_minutes: 60\n"
+            "template:\n"
+            "  title: Original body\n"
+            "  description: Use docs/agents/corpus/retired-kind/example.md and "
+            "docs/agents/corpus/decisions/example.md here.\n"
+        )
+        decisions = self.root / "docs/agents/corpus/decisions"
+        decisions.mkdir(parents=True)
+        (decisions / "example.md").write_text("Current corpus document\n")
+        legacy.write_text(original)
+        self.git("add", str(ASSETS / "legacy.yaml"), "docs/agents/corpus/decisions/example.md")
+        self.git("commit", "-qm", "Ship legacy body")
+        revision = self.git("rev-parse", "HEAD").strip()
+        legacy.write_text(original.replace("Original body", "Successor body"))
+        self.git("add", str(ASSETS / "legacy.yaml"))
+        self.git("commit", "-qm", "Supersede legacy body")
+
+        self.run_generator()
+        history = json.loads(self.history.read_text())["legacy"]
+        sources = json.loads(self.sources.read_text())["legacy"]
+        expected = self.record_for(original, revision)
+        self.assertIn(expected["digest"], [entry["digest"] for entry in history])
+        self.assertIn("<mapped-corpus-directory>/example.md", sources[revision])
+        self.assertNotIn("docs/agents/corpus/retired-kind/", sources[revision])
+        self.assertIn("docs/agents/corpus/decisions/example.md", sources[revision])
+        self.run_generator("--check")
+
+        self.git("add", ".")
+        self.git("commit", "-qm", "Record generic source fixture")
+        clone = self.root.parent / "shallow-corpus"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+        before = (
+            (clone / ASSETS / "body-history.json").read_bytes(),
+            (clone / SOURCES).read_bytes(),
+        )
+        self.run_generator(root=clone)
+        self.assertEqual(
+            ((clone / ASSETS / "body-history.json").read_bytes(),
+             (clone / SOURCES).read_bytes()),
+            before,
+        )
+
     def test_deleted_entry_and_unreadable_blob_are_distinct(self):
         self.run_generator()
         self.successor()
