@@ -752,6 +752,26 @@ class SourceStyleDiffGate(unittest.TestCase):
         self.assertEqual(edited.returncode, 1, edited.stdout + edited.stderr)
         self.assertIn("src/ledger.rs:4: R12", edited.stderr)
 
+    def test_untracked_colon_filename_is_read_literally(self):
+        root, base = make_repo(self)
+        write(root, {":notes.txt": "unrelated\n"})
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+
+    def test_untracked_move_of_colon_named_rust_file_keeps_debt_and_catches_edits(self):
+        root, _ = make_repo(self)
+        commit(root, {":debt.rs": DEBT}, "record debt in a colon-named file")
+        base = run_git(root, "rev-parse", "HEAD")
+        (root / ":debt.rs").rename(root / ":ledger.rs")
+        result = gate(root, base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("no new findings", result.stdout)
+        write(root, {":ledger.rs": DEBT.replace("fn beta", "fn delta")})
+        edited = gate(root, base)
+        self.assertEqual(edited.returncode, 1, edited.stdout + edited.stderr)
+        self.assertIn(":ledger.rs:4: R12", edited.stderr)
+
     def test_ignored_file_is_excluded(self):
         root, base = make_repo(self)
         write(root, {".gitignore": ".orbit/\nsrc/ignored.rs\n", "src/ignored.rs": DEBT})

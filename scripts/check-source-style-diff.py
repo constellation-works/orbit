@@ -148,9 +148,12 @@ def renamed_from(fork):
         alternates = [str(objects.resolve())]
         if os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES"):
             alternates.append(os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"])
+        # Literal pathspecs: an untracked name such as `:notes.txt` or `a*.rs` is one file,
+        # not pathspec magic or a glob.
         env = dict(os.environ, GIT_INDEX_FILE=str(index_path),
                    GIT_OBJECT_DIRECTORY=str(isolated_objects),
-                   GIT_ALTERNATE_OBJECT_DIRECTORIES=os.pathsep.join(alternates))
+                   GIT_ALTERNATE_OBJECT_DIRECTORIES=os.pathsep.join(alternates),
+                   GIT_LITERAL_PATHSPECS="1")
         # The copied index keeps the real split-index link, and a write under
         # `core.splitIndex` would add a `sharedindex.*` file to the real Git
         # directory. Writing a whole index there leaves that directory untouched.
