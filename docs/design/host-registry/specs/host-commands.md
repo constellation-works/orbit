@@ -313,6 +313,10 @@ operation `orbit workspace init --role replica` runs, as the governed dashboard 
   `origin_missing`, `origin_mismatch` and `owner_is_local` answer 422; `path_registered` (the
   path is registered with other values) and `workspace_registered` (the workspace is
   registered here at another path) answer 409; `invalid_input` and `role_not_replica` 400.
+  `invalid_input` also covers a checkout `origin` that carries credentials and a workspace name
+  whose seeded routine names another workspace on this host already defines, so a dry run
+  refuses both before the host entry is written. A request that fails after adding the entry
+  still records `host_entry_added: true` in its row.
 - The answer names the `outcome` (`would_register`, `registered`, 201, or
   `already_registered` for a request identical to the existing registration, which writes
   nothing), the absolute `root`, `gitignore_entry_added`, `host_entry` (`present`, `added`,
