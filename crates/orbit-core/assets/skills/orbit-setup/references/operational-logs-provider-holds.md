@@ -13,10 +13,14 @@ does not. Diagnose read-only: the hold lifts by itself and the next run
 resumes the kept candidate. Do not clear state files, unblock or replay the
 task, file a duplicate, or redispatch to force it.
 
+This table describes owner-local runs. Claimed leaves use claim settlement:
+`provider_unavailable` releases the claim to its owner instead of applying
+the owner-local task hold.
+
 | Marker | Meaning | Run outcome | Excluded crews | Base backoff |
 | --- | --- | --- | --- | --- |
 | `[provider_capacity]` | Selected model at capacity. | `held` (`provider_capacity`) | The run's crew; if the step ran on another provider or account, only the named account's crew (`account=<crew>`); for a default-login failure, the provider's crews without their own credentials. | 15 minutes |
-| `[provider_unavailable]` | Unusable on this host, e.g. failed login. | `failed`; the task is still held | As for `[provider_capacity]`. | 30 minutes |
+| `[provider_unavailable]` | Unusable on this host, e.g. failed login. | Owner-local run: `held` (`provider_unavailable`) | As for `[provider_capacity]`. | 30 minutes |
 | `[provider_refusal]` | Content policy refused the task. | `failed`; the task is still held | Every crew of the refusing provider. | 24 hours |
 | `[provider_limit]` | Account hit a usage limit. | `held` (`provider_limit`) | The failing account's crews on that provider; if the failure names a model and some of them run a model containing it (case-insensitive), only those. | Until the reported reset (below) |
 
