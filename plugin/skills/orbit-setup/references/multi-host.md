@@ -89,7 +89,17 @@ conflict, expanding the replica cell still shows its readiness report, but Fleet
 withholds the pull command and **Start pulling (1h)** until you resolve the owner
 claim. Starting a pull requires the operator session. On success, the report
 shows the run state and selector, with the run ID linked to the run as the
-receipt. The terminal equivalent, which scopes itself to the replica from any directory, is
+receipt. The receipt also lists each `Warning:` and `Note:` line the start
+returned, one paragraph per line; a start that returned none shows only the run
+and its link. A validation-gate `Warning:` names each of
+`workflow.required_validation_commands` and `review.baseline_commands` that
+differs from the owner's. Its remedy is in that line: copy the owner's values
+into this replica's `.orbit/config.toml`, then start a new pull;
+`orbit config get` on the owner prints them. `orbit doctor` on the replica
+reports the same comparison as its `pull-gates` check for the latest drain. An
+owner on an older build reports no gates, and the warning says to upgrade the
+owner or make the same copy. The terminal equivalent, which scopes itself to
+the replica from any directory, is
 `orbit --workspace <ws_id> run auto --pull '<selector>' --for 1h` on the replica.
 
 `workspace role` validates or reasserts an existing role; it is not a takeover
