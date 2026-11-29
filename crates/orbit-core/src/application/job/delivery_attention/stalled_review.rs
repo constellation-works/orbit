@@ -29,6 +29,9 @@ struct Stop {
 pub(crate) struct ReviewDeliveryRead {
     pub(crate) stalled: BTreeMap<String, StalledReviewDelivery>,
     pub(super) cleared: BTreeSet<String>,
+    /// Open heads without a projected stall, keyed by task and mapped to
+    /// the latest observed push of the head ref.
+    pub(super) unstalled: BTreeMap<String, Option<DateTime<Utc>>>,
     pub(crate) errors: Vec<(String, OrbitError)>,
 }
 

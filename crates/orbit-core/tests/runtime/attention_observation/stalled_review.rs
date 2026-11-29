@@ -81,6 +81,7 @@ fn open_head(at: DateTime<Utc>, minutes_idle: i64) -> ReviewDeliveryHead {
         pending_required_checks: false,
         base_green: false,
         observed_at: at,
+        pushed_at: Some(at - Duration::minutes(minutes_idle)),
         activity_at: Some(at - Duration::minutes(minutes_idle)),
     }
 }
@@ -288,17 +289,31 @@ fn base_holds_are_immediate_and_bound_to_the_current_head() {
 
 fn failed_delivery_clears_on_repaired_open_head() {
     let now = Utc::now();
-    let (_root, runtime, id, forge) = fixture(open_head(now, 31));
-    fail_run(&runtime, Some(&id));
+    let original = open_head(now, 31);
+    let (_root, runtime, id, forge) = fixture(original.clone());
+    let run_id = fail_run(&runtime, Some(&id));
+    let mut state = PipelineState::new(
+        run_id.clone(),
+        "task_pr_pipeline".into(),
+        json!({"task_id": id}),
+    );
+    state.record_failure_activity(
+        "preserve_completion_failure".into(),
+        "landing_review".into(),
+        json!({}),
+    );
+    runtime.write_run_state(&run_id, &state).unwrap();
     assert_eq!(attention(&runtime, &id).as_array().unwrap().len(), 1);
     assert_eq!(
         projection(&runtime, &id).unwrap()["stalled_kind"],
         "failed_checks"
     );
 
+    // A head pushed after the failed run supersedes its warning.
+    let pushed = Utc::now() + Duration::seconds(5);
     let fresh = ReviewDeliveryHead {
         head_sha: "a507dfa418a79bf69ec840499e87e1f3a05b8e5d".into(),
-        ..open_head(now, 3)
+        ..open_head(pushed, 0)
     };
     *forge.0.lock().unwrap() = ReviewDelivery::Open(fresh.clone());
     assert_eq!(attention(&runtime, &id), json!([]));
@@ -306,11 +321,32 @@ fn failed_delivery_clears_on_repaired_open_head() {
 
     *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
         failed_required_checks: Vec::new(),
-        activity_at: Some(now - Duration::minutes(31)),
-        ..fresh
+        activity_at: None,
+        ..fresh.clone()
     });
     assert_eq!(attention(&runtime, &id), json!([]));
     assert_eq!(projection(&runtime, &id), None);
+
+    // A check can finish after the run without a new push of its head.
+    let unchanged = ReviewDeliveryHead {
+        failed_required_checks: Vec::new(),
+        activity_at: Some(pushed),
+        ..original
+    };
+    *forge.0.lock().unwrap() = ReviewDelivery::Open(unchanged.clone());
+    assert_eq!(attention(&runtime, &id), json!([]));
+    let board = projection(&runtime, &id).unwrap();
+    assert_eq!(board["run_id"], run_id);
+    assert_eq!(board["run_state"], "failed");
+    assert_eq!(board["failed_step_id"], "landing_review");
+    assert_eq!(board["pr_number"], PR.to_string());
+
+    // A head whose last movement is unknown cannot prove a repair.
+    *forge.0.lock().unwrap() = ReviewDelivery::Open(ReviewDeliveryHead {
+        pushed_at: None,
+        ..unchanged
+    });
+    assert_eq!(projection(&runtime, &id).unwrap()["run_id"], run_id);
 }
 
 crate::scenario_table!(
