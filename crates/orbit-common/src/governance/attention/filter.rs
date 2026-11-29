@@ -119,20 +119,27 @@ impl AttentionFilter {
         {
             return false;
         }
+        self.matches_task(item.task.as_ref(), item.refs["task_id"].as_str())
+    }
+
+    /// Apply the task filters before reading a task-backed source.
+    pub fn matches_task(
+        &self,
+        task: Option<&orbit_types::tool::AttentionTask>,
+        task_id: Option<&str>,
+    ) -> bool {
         for key in ["status", "tag", "task", "crew", "orchestrator"] {
             let values = attention_strings(&self.input, key);
             if values.is_empty() {
                 continue;
             }
-            let Some(task) = &item.task else {
+            let Some(task) = task else {
                 return false;
             };
             let matches = match key {
                 "status" => values.iter().any(|value| value == &task.status.to_string()),
                 "tag" => values.iter().any(|value| task.tags.contains(value)),
-                "task" => values
-                    .iter()
-                    .any(|value| item.refs["task_id"].as_str() == Some(value)),
+                "task" => values.iter().any(|value| task_id == Some(value)),
                 "crew" => task
                     .crew
                     .as_ref()

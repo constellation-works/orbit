@@ -3,12 +3,18 @@
 ## What attention lists
 
 `orbit attention` / `orbit.attention` is a read-only derived view. It lists
-`pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`, `run_failed`,
+`pilot_warning`, `pilot_hold`, `blocked`, `decision_open`, `review_waiting`,
+`review_delivery_stalled`, `run_failed`,
 `run_stuck`, `claim_stale`, `delivery_stale_base`, `ci_red`, `friction_untriaged`,
 `host_unhealthy`, `notice_open`, `resident_stalled`, `routine_tripped`, `drain_paused`,
 `drain_breaker_open` and `held_ready`.
 
 Reading it never dispatches or approves work. Open decisions fold into the hold, block or review they decide. `next` suggests a command and, when available, its exact tool/input; `needs` names arguments the operator must supply.
+
+`review_delivery_stalled` names the owner-side PR, blocker and next action
+when landing stopped or its current head has been conflicting or failing a
+required check for 30 minutes without an active delivery or repair. The task
+board shows the same warning. See [Review waits](attention-kinds.md#review-waits).
 
 ## Kind filters and scope
 

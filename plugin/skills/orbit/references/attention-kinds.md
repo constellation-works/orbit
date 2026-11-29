@@ -26,6 +26,17 @@ A completion hold names the rule (`detail.rule`), the field, the configured valu
 
 A completion hold is low severity; a delivery hold is medium. Reading attention does not resume a run, merge a pull request or approve a task. The settled-certificate cases are unchanged: `waiting_on` `approval` (approve the review) or `review_budget` (reset the budget).
 
+`review_delivery_stalled` lists a task in `review` with an open delivery PR
+and no active delivery or repair. An owner landing stop or a recorded
+base-suspect or base-red hold can appear immediately. A conflicting PR or a
+failed required check qualifies after 30 minutes, measured from the later of
+the head ref update and the last completed check on that head. Severity
+starts at medium and rises through the regular age thresholds. The item
+names the PR, head and blocker. Check the suggested action to re-dispatch
+stopped landing when the base is green or repair the PR otherwise. The
+same state supplies the task board pill and detail banner. It clears
+when repair starts, the PR closes or merges, or the task leaves review.
+
 ## Red CI
 
 `ci_red` reads the provider behind `github.run.list` for the workspace base branch, cached per workspace for 60 seconds and bounded by a 10-second source timeout. The current base-branch head is the fetched remote-tracking branch (`origin/<base>`), not the local branch, which can lag behind it; advancing that head invalidates the cache. When no fetched head is available the source degrades as `source_unavailable` instead of treating any reported head as current.

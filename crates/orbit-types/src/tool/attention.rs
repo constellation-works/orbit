@@ -30,6 +30,8 @@ pub enum AttentionKind {
     DecisionOpen,
     /// The `review_waiting` source condition.
     ReviewWaiting,
+    /// A review task whose delivery PR has stalled.
+    ReviewDeliveryStalled,
     /// The `run_failed` source condition.
     RunFailed,
     /// The `run_stuck` source condition.
@@ -73,6 +75,7 @@ impl AttentionKind {
         "blocked",
         "decision_open",
         "review_waiting",
+        "review_delivery_stalled",
         "run_failed",
         "run_stuck",
         "claim_stale",
@@ -96,6 +99,7 @@ impl AttentionKind {
         "blocked",
         "decision_open",
         "review_waiting",
+        "review_delivery_stalled",
         "run_failed",
         "run_stuck",
         "claim_stale",
@@ -110,14 +114,14 @@ impl AttentionKind {
         "drain_breaker_open",
         "held_ready",
     ];
-    /// Kinds derived from one workspace's task, decision and review records,
-    /// which only the workspace's owner host reports.
+    /// Task conditions reported by the workspace's owner host.
     pub const TASK_LEVEL_NAMES: &'static [&'static str] = &[
         "pilot_warning",
         "pilot_hold",
         "blocked",
         "decision_open",
         "review_waiting",
+        "review_delivery_stalled",
         "held_ready",
     ];
     /// Stable wire name.
@@ -128,6 +132,7 @@ impl AttentionKind {
             Self::Blocked => "blocked",
             Self::DecisionOpen => "decision_open",
             Self::ReviewWaiting => "review_waiting",
+            Self::ReviewDeliveryStalled => "review_delivery_stalled",
             Self::RunFailed => "run_failed",
             Self::RunStuck => "run_stuck",
             Self::ClaimStale => "claim_stale",

@@ -16,6 +16,8 @@
 pub mod refresh;
 mod rerun;
 
+mod review_delivery;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,6 +30,7 @@ use orbit_types::workflow::MergeMessage;
 use serde_json::Value;
 
 pub use refresh::{BaseMergeInspection, inspect_base_merge};
+pub use review_delivery::{ReviewDelivery, ReviewDeliveryHead};
 
 /// How a request to refresh a pull request's head with its base branch ended;
 /// shared with the delivery pipeline's base-inherited refresh [ORB-26860].
@@ -237,6 +240,17 @@ pub trait TaskPrForge: Send + Sync {
         self.pull_request_blockers(repo_root, number)
     }
 
+    /// Current PR evidence for the owner-side review attention read. An
+    /// unsupported forge returns no observation.
+    fn review_delivery(
+        &self,
+        _repo_root: &Path,
+        _number: u64,
+        _deadline: std::time::Instant,
+    ) -> Result<Option<ReviewDelivery>, OrbitError> {
+        Ok(None)
+    }
+
     /// Re-request the checks that failed on exactly commit `head_sha` of pull
     /// request `number`, returning acknowledged requests and any uncertain
     /// request. Errors must occur before a request is attempted; once one is
@@ -345,15 +359,29 @@ impl TaskPrForge for NoTaskPrForge {
 #[derive(Debug, Clone)]
 pub struct GhTaskPrForge {
     env: orbit_common::Env,
+    review_deliveries: review_delivery::ReviewDeliveryCache,
 }
 
 impl GhTaskPrForge {
     pub fn new(env: &orbit_common::Env) -> Self {
-        Self { env: env.clone() }
+        Self {
+            env: env.clone(),
+            review_deliveries: Default::default(),
+        }
     }
 }
 
 impl TaskPrForge for GhTaskPrForge {
+    fn review_delivery(
+        &self,
+        repo_root: &Path,
+        number: u64,
+        deadline: std::time::Instant,
+    ) -> Result<Option<ReviewDelivery>, OrbitError> {
+        self.review_deliveries
+            .read(&self.env, repo_root, number, deadline)
+    }
+
     fn lease_pull_request(
         &self,
         repo_root: &Path,

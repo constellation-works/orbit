@@ -13,7 +13,9 @@ checklist. An injected task snapshot is your starting context.
 
 Start an orchestrator or on-call inspection with `orbit attention --json` or the read-only `orbit.attention` tool.
 
-Task-level kinds report pilot warnings and holds, human-waiting blocks, open decisions, settled reviews and ready backlog tasks only `no-drain` holds; runtime kinds report failed or stuck runs, possibly stale claims, and stale owner-base deliveries (Operator capability required, or a live resident cycle for its covered workspaces; see [Attention](references/attention-reading.md)); `ci_red` reports a red base branch and `friction_untriaged` lists open friction records; `host_unhealthy` reports failing doctor checks and, across registered hosts, hosts that cannot be read.
+Task-level kinds cover pilot warnings and holds, human-waiting blocks, open decisions, settled reviews, stalled review deliveries and ready backlog tasks held only by `no-drain`.
+Runtime kinds report failed or stuck runs, possibly stale claims and stale owner-base deliveries. They require Operator capability or a live resident cycle for its covered workspaces.
+Other kinds cover red base CI, open friction records and unhealthy or unreachable hosts.
 
 Read `degraded` before interpreting an empty result. See [Attention](references/attention-reading.md) for filters, local scopes, suggested actions and the delta cursor.
 

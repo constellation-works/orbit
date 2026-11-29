@@ -2,6 +2,8 @@
 //! an `orbit.attention` query untouched and be reported as degraded, while
 //! an ordinary operational metadata read still recovers it.
 
+mod stalled_review;
+
 use chrono::{Duration, SecondsFormat, Utc};
 use orbit_core::adapter::command::ToolEntryPoint;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};

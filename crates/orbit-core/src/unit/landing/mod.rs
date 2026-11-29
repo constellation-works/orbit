@@ -41,6 +41,8 @@ mod review_port;
 
 mod waiting;
 
+pub use orbit_types::workflow::TASK_LANDING_PIPELINE_JOB as LANDING_JOB;
+
 #[cfg(feature = "test-support")]
 pub use attempt::{landing_attempt_record, landing_attempts};
 pub(crate) use context::{
@@ -56,6 +58,3 @@ pub(crate) use review_port::ReviewPort;
 
 #[cfg(feature = "test-support")]
 pub use retry::retry_reservation_hook::with_landing_retry_reservation_hook;
-
-/// The owner-local job that lands one authorized handoff.
-pub const LANDING_JOB: &str = "task_landing_pipeline";

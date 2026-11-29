@@ -1,0 +1,217 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use chrono::{DateTime, Utc};
+use orbit_common::OrbitError;
+use orbit_types::task::{TaskHistoryEntry, TaskStatus};
+use orbit_types::workflow::handoff::{
+    EXTERNAL_MERGE_SETTLED_EVENT, LANDING_COMPLETED_EVENT, LANDING_WAITING_FOR_BASE_EVENT,
+};
+use orbit_types::workflow::{
+    self, CI_BASE_SUSPECT_EVENT, CI_BASE_SUSPECT_RECLASSIFIED_EVENT, CI_CHECK_RERUN_EVENT,
+    CiBaseSuspectReclassification, CiBaseSuspectRecord, CiCheckRerunRecord,
+    PR_AUTO_FIX_ADMITTED_EVENT, PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixAttempt, PrAutoFixBaseRed,
+    PrAutoFixPush,
+};
+use serde_json::{Value, json};
+
+use crate::application::task::TaskRow;
+use crate::runtime::task_pr_forge::ReviewDeliveryHead;
+
+const STALLED_AFTER: chrono::Duration = chrono::Duration::minutes(30);
+
+struct Stop {
+    reason: String,
+    at: DateTime<Utc>,
+    owner_landing: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct ReviewDeliveryRead {
+    pub(crate) stalled: BTreeMap<String, StalledReviewDelivery>,
+    pub(super) cleared: BTreeSet<String>,
+    pub(crate) errors: Vec<(String, OrbitError)>,
+}
+
+pub(crate) struct StalledReviewDelivery {
+    pub(crate) number: u64,
+    pub(crate) since: DateTime<Utc>,
+    pub(crate) head: ReviewDeliveryHead,
+    pub(crate) reason: String,
+    pub(crate) kind: &'static str,
+    pub(crate) owner_landing: bool,
+}
+
+impl StalledReviewDelivery {
+    pub(crate) fn retry_landing(&self) -> bool {
+        self.kind == "landing_stopped" && self.head.base_green
+    }
+
+    pub(super) fn projection(&self) -> Value {
+        json!({
+            "blocker": self.reason,
+            "stalled_kind": self.kind,
+            "head_sha": self.head.head_sha,
+            "repairing": false,
+            "pr_number": self.number.to_string(),
+            "observed_at": self.since.to_rfc3339(),
+            "as_of": self.head.observed_at.to_rfc3339(),
+        })
+    }
+}
+
+pub(super) fn live_check_repair(row: &TaskRow, number: u64, head: &ReviewDeliveryHead) -> bool {
+    head.pending_required_checks
+        && row.history.iter().rev().any(|entry| {
+            entry.event == CI_CHECK_RERUN_EVENT
+                && head.activity_at.is_none_or(|activity| entry.at >= activity)
+                && CiCheckRerunRecord::from_history_note(entry.note.as_deref()).is_some_and(
+                    |receipt| {
+                        receipt.head.as_deref() == Some(&head.head_sha)
+                            && receipt.reran_pull_request()
+                            && (receipt.pull_request_numbers().next().is_none()
+                                || receipt.pull_request_numbers().any(|found| found == number))
+                    },
+                )
+        })
+}
+
+pub(super) fn stalled_review(
+    row: &TaskRow,
+    number: u64,
+    head: ReviewDeliveryHead,
+    now: DateTime<Utc>,
+) -> Result<Option<StalledReviewDelivery>, OrbitError> {
+    let stop = latest_stop(&row.history, number, &head.head_sha);
+    let (kind, reason, since, owner_landing) = if let Some(stop) = stop {
+        ("landing_stopped", stop.reason, stop.at, stop.owner_landing)
+    } else if head.conflicting || !head.failed_required_checks.is_empty() {
+        let since = head.activity_at.ok_or_else(|| {
+            OrbitError::Execution(format!(
+                "GitHub did not establish when PR #{number}'s current head was pushed and checked"
+            ))
+        })?;
+        if now - since < STALLED_AFTER {
+            return Ok(None);
+        }
+        if head.conflicting {
+            (
+                "conflict",
+                "Pull request conflicts with its base".into(),
+                since,
+                false,
+            )
+        } else {
+            (
+                "failed_checks",
+                format!(
+                    "Required checks failed: {}",
+                    head.failed_required_checks.join(", ")
+                ),
+                since,
+                false,
+            )
+        }
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(StalledReviewDelivery {
+        number,
+        since,
+        head,
+        reason,
+        kind,
+        owner_landing,
+    }))
+}
+
+fn latest_stop(history: &[TaskHistoryEntry], number: u64, head: &str) -> Option<Stop> {
+    let pr = number.to_string();
+    let mut reclassified = Vec::<CiBaseSuspectReclassification>::new();
+    for entry in history.iter().rev() {
+        match entry.event.as_str() {
+            "landing_stopped" | LANDING_WAITING_FOR_BASE_EVENT => {
+                let note = entry.note.as_deref().filter(|note| !note.trim().is_empty());
+                return Some(Stop {
+                    reason: note.unwrap_or("Owner landing stopped").to_owned(),
+                    at: entry.at,
+                    owner_landing: true,
+                });
+            }
+            CI_BASE_SUSPECT_EVENT => {
+                if let Some(record) = CiBaseSuspectRecord::from_history_note(entry.note.as_deref())
+                    && record.head.as_deref() == Some(head)
+                    && (record.pull_request_numbers().next().is_none()
+                        || record.pull_request_numbers().any(|found| found == number))
+                    && !reclassified.iter().any(|later| {
+                        record.check.as_deref() == Some(&later.check)
+                            && record.signature.as_deref() == Some(&later.signature)
+                    })
+                {
+                    let reason = record.reason.unwrap_or_else(|| {
+                        format!(
+                            "Landing held on a possible base failure ({})",
+                            record.check.as_deref().unwrap_or("required check")
+                        )
+                    });
+                    return Some(Stop {
+                        reason,
+                        at: entry.at,
+                        owner_landing: false,
+                    });
+                }
+            }
+            CI_BASE_SUSPECT_RECLASSIFIED_EVENT => {
+                if let Some(record) =
+                    CiBaseSuspectReclassification::from_history_note(entry.note.as_deref())
+                    && record.head == head
+                    && record.pr_number.is_none_or(|found| found == number)
+                {
+                    reclassified.push(record);
+                }
+            }
+            workflow::PR_AUTO_FIX_BASE_RED_EVENT => {
+                if let Some(record) = PrAutoFixBaseRed::from_entry(entry)
+                    && record.failed_head == head
+                {
+                    return Some(Stop {
+                        reason: record
+                            .reason
+                            .clone()
+                            .unwrap_or_else(|| record.history_note()),
+                        at: entry.at,
+                        owner_landing: false,
+                    });
+                }
+            }
+            PR_AUTO_FIX_ADMITTED_EVENT => {
+                if entry
+                    .note
+                    .as_deref()
+                    .and_then(|note| serde_json::from_str::<PrAutoFixAttempt>(note).ok())
+                    .is_some_and(|attempt| attempt.pr_number == pr)
+                {
+                    return None;
+                }
+            }
+            PR_AUTO_FIX_PUSHED_EVENT => {
+                if entry
+                    .note
+                    .as_deref()
+                    .and_then(|note| serde_json::from_str::<PrAutoFixPush>(note).ok())
+                    .is_some_and(|push| push.pr_number == pr)
+                {
+                    return None;
+                }
+            }
+            "landing_dispatched"
+            | "landing_retry_reserved"
+            | LANDING_COMPLETED_EVENT
+            | EXTERNAL_MERGE_SETTLED_EVENT => return None,
+            _ => {}
+        }
+        if entry.to_status == Some(TaskStatus::Review) && entry.from_status != entry.to_status {
+            return None;
+        }
+    }
+    None
+}

@@ -103,8 +103,10 @@ export function buildActiveTriageBadges(task) {
 
 function deliveryAttentionLabel(attention) {
   if (!attention) return null;
-  if (attention.blocker === "failed_checks") return "CI failed";
-  if (attention.blocker === "conflict") return "conflict";
+  const kind = attention.stalled_kind || attention.blocker;
+  if (kind === "failed_checks") return "CI failed";
+  if (kind === "conflict") return "conflict";
+  if (kind === "landing_stopped") return "delivery stuck";
   if (attention.blocker) return String(attention.blocker).replaceAll("_", " ");
   if (attention.run_state) return "run failed";
   return "delivery stuck";
