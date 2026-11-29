@@ -360,7 +360,17 @@ commit_ci_log() {
                     exit 1
                 fi
             fi
-            if [ -f "$dir/log-$job" ]; then cat "$dir/log-$job"; else cat "$dir/log"; fi
+            # `log-from-<n>` replaces the log from status read <n> on, as a
+            # rerun of the same job would.
+            log="$dir/log"
+            [ -f "$dir/log-$job" ] && log="$dir/log-$job"
+            status_reads=$(cat "$forge/reads" 2>/dev/null || echo 0)
+            poll=1
+            while [ "$poll" -le "$status_reads" ]; do
+                [ -f "$dir/log-from-$poll" ] && log="$dir/log-from-$poll"
+                poll=$((poll + 1))
+            done
+            cat "$log"
             return
         fi
     done

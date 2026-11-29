@@ -139,11 +139,13 @@ pub(in crate::executor::automation::vcs::pr) fn record_base_path<H: RunLifecycle
 
 /// Persist the inherited-failure hold: a one-line note and the full record as
 /// the decision. A hold already recorded for the same failed head, landed
-/// base and failing checks, in any storage shape, is not recorded again, nor
-/// is a re-read whose proven failures an earlier hold on that head and base
-/// already retains. A minimal hold never stands in for the proven failure on
-/// the same base, and a hold never stands in for a check it did not prove: the
-/// evidence-bearing record is written after it.
+/// base and failing checks, in any storage shape, is not recorded again when
+/// it already retains every proof the record carries, nor is a re-read whose
+/// proven failures an earlier hold on that head and base already retains. A
+/// minimal hold never stands in for the proven failure on the same base, and a
+/// hold never stands in for a check or proof it did not carry: a later
+/// normalized signature or decisive base commit for the same check is new
+/// proof, and the evidence-bearing record is written after it.
 pub(in crate::executor::automation::vcs::pr) fn record_base_red<H: RunLifecycle + ?Sized>(
     host: &H,
     auto_fix: &admission::AutoFix,
@@ -157,7 +159,7 @@ pub(in crate::executor::automation::vcs::pr) fn record_base_red<H: RunLifecycle 
         Some(TaskDecision::PrAutoFixBaseRed(record.clone())),
         &|entry| {
             PrAutoFixBaseRed::from_entry(entry).is_some_and(|held| {
-                held.same_hold(record)
+                (held.same_hold(record) && held.covers_failures(record))
                     || (held.failed_head == record.failed_head
                         && held.landed_base.is_some()
                         && held.landed_base == record.landed_base

@@ -156,7 +156,9 @@ impl PrAutoFixBaseRed {
     /// Whether `other` records the same hold: the same failed head, landed
     /// base and failing checks. A hold with no named checks is told apart by
     /// its reason. Evidence payloads (job objects, log excerpts) do not
-    /// count, so a re-read of the same red base is a repeat.
+    /// count. This is the hold's identity, not proof equivalence: a record
+    /// that is the same hold can still carry a new normalized signature or
+    /// decisive base commit, which [`Self::covers_failures`] tells apart.
     #[must_use]
     pub fn same_hold(&self, other: &Self) -> bool {
         let names = self.failing_check_names();
