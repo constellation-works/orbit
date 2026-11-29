@@ -925,10 +925,9 @@ owns delivery:
   branch, when the object is not already local, squash-applies it onto the new base and hands the
   implementer a `continuation` repair (`review` when the before-PR review refused it, `conflict`
   when it no longer applies cleanly); the implementer runs, and the leaf's own validation
-  judges the result. A candidate whose stop came at completion (`complete_pr` or later), whose
-  pull request is open on its branch at exactly its head and whose branch the leaf adopts, is
-  `resumed_carried`: the leaf skips its implementer and republishes through that pull request;
-  a refused adoption falls back to `continuation`. A candidate that is not on `origin` or in the executing host's object store
+  judges the result. Even a completion stop runs the implementer again because the claim does not
+  carry the earlier implementer's deferred sandbox record. A candidate that is not on `origin`
+  or in the executing host's object store
   is implemented fresh with the reason in the step's output. Carried refs are not deleted by
   Orbit; the runbook covers pruning them.
 - *Held owner-local candidates* ([ORB-14905]). An owner-local run whose failure handoff holds a

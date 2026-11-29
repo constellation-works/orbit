@@ -67,12 +67,9 @@
 //! clean apply is `resumed_repaired` with trigger `implementation` for a
 //! partial implementation, otherwise `continuation` (or `review` when the
 //! before-PR review refused it), and the leaf's own validation judges the
-//! result. The one exception is a candidate whose stop came at completion
-//! (`complete_pr` or later): when its published pull request is still open on
-//! its branch at exactly the carried head, and the leaf adopts that branch, a
-//! clean apply is `resumed_carried` and the leaf goes on to commit, validate
-//! and republish through the same pull request without implementing again. A
-//! failed adoption falls back to `continuation`. [ORB-15314] When that claim's leaf was
+//! result. The claim does not carry the earlier implementer's deferred
+//! sandbox record, so even a completion stop must run the implementer again.
+//! [ORB-15314] When that claim's leaf was
 //! stopped inside a review, the candidate also names the reviewer's kept
 //! partial-repair commit on its head: that commit is squash-merged in the
 //! head's place once it is proven to be that run's repair on that head, and
@@ -179,31 +176,6 @@ const COMPLETED_IMPLEMENTATION_STEPS: &[&str] = &[
     "complete_one",
 ];
 
-/// The completed steps from `complete_pr` on: the candidate was delivered and
-/// published, and only its pull request's completion stopped. A claimed
-/// candidate stopped here whose pull request is still open at the carried
-/// head resumes at completion without the implementer (`completion_ready`).
-const COMPLETION_STEPS: &[&str] = &[
-    "complete_pr",
-    "re_review_gate_admit",
-    "re_review",
-    "re_review_gate_settle",
-    "re_review_validate",
-    "re_push",
-    "complete_reviewed_pr",
-    "re_review_gate_admit_2",
-    "re_review_2",
-    "re_review_gate_settle_2",
-    "re_review_validate_2",
-    "re_push_2",
-    "complete_reviewed_pr_2",
-    "complete_no_diff",
-    "merge",
-    "mark_review",
-    "mark_review_one",
-    "complete_tasks",
-    "complete_one",
-];
 /// Largest failure output handed to the implementer; the tail is kept, where
 /// compilers and test runners report.
 const MAX_REPAIR_OUTPUT_BYTES: usize = 32 * 1024;

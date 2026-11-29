@@ -14,9 +14,8 @@
 //! record replaces the handoff in the step's output, and an owner run keeps
 //! it on the task as [`DEFERRED_SANDBOX_ARTIFACT`]: a resumed candidate skips
 //! the implementer, so the obligation must outlive the run that created it.
-//! A later implementation that deferred nothing clears it. A claimed leaf
-//! always runs its implementer, so its validation reads this attempt's output
-//! instead.
+//! A later implementation that deferred nothing clears it. Claimed validation
+//! reads the current implementer output; claims do not carry the prior record.
 //!
 //! [`deferred_replays`] and [`claimed_deferred_replays`] name the commands the
 //! validation steps replay outside any agent sandbox after the required ones,
