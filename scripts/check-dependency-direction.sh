@@ -1806,8 +1806,8 @@ fi
 # blocks [ORB-22003]) is a reintroduced edge. Their free functions are
 # reachable only by the paths these checks refuse. `app::experiment` sits above
 # `job` [ORB-23015]: crew admission, fresh claim routing, claimed-leaf crew
-# installation and claimed-leaf capture validation reach it only through
-# `JobExperimentPort`, and the pool they read is the
+# installation and claimed-leaf capture validation reach it through
+# `CrewPoolExperimentPort` and `JobExperimentPort`, and the pool they read is the
 # `contracts::ExperimentCrewPool` value.
 for job_consumer in application/job unit/crew_pool; do
   if ! inherent_calls_into "$core_src" "$job_consumer" app/review '' '' ||
@@ -1895,6 +1895,12 @@ for lower_module in application/contracts application/task application/job unit/
     fail=1
   fi
 done
+
+# Crew pools are below job; all higher services enter through pool-owned ports.
+if ! super_chains_into "$core_src" unit/crew_pool 'crate::application::job' named-path; then
+  echo "orbit-core unit::crew_pool must not import application::job"
+  fail=1
+fi
 
 # Crew pools sit between task and run. Task still reaches crew selection
 # through TaskJobPort, whose job adapter delegates to unit::crew_pool.

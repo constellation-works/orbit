@@ -1,5 +1,5 @@
 //! The crew pool an experiment arm's overlay supplies, as `job` reads it
-//! through `job::JobExperimentPort` [ORB-23015].
+//! through `crew_pool::CrewPoolExperimentPort` [ORB-23015].
 //!
 //! `experiment` builds it from an existing assignment's frozen overlay; `job`
 //! draws a crew from it. Neither names the other's types, so the value lives

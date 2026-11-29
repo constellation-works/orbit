@@ -1,4 +1,4 @@
-//! The distributed drain's side of the job-owned port [ORB-17937].
+//! The distributed drain's adapters for crew-pool and job operations [ORB-17937].
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
@@ -12,6 +12,7 @@ use crate::application::contracts::{
     PullLeafClaim, RefusedPullSettlement,
 };
 use crate::application::job::JobDrainPort;
+use crate::unit::crew_pool::CrewPoolDrainPort;
 
 pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
 
@@ -32,10 +33,6 @@ impl JobDrainPort for JobPort<'_> {
 
     fn admission_throttle(&self) -> Option<ResourceThrottle> {
         super::entry::admission_resource_throttle(self.0).throttle
-    }
-
-    fn host_provider_holds(&self, now: DateTime<Utc>) -> Vec<HostProviderHold> {
-        super::host_provider_hold::standing_host_provider_holds(self.0, now)
     }
 
     fn drain_claimed_leaves(
@@ -79,10 +76,6 @@ impl JobDrainPort for JobPort<'_> {
         super::serve::admission_boundary(self.0)
     }
 
-    fn claim_admission_receipt(&self, claim_id: &str) -> Result<AdmissionReceipt, OrbitError> {
-        super::serve::claim_receipt(self.0, claim_id)
-    }
-
     fn held_claimed_leaf_stage(
         &self,
         task_id: &str,
@@ -92,5 +85,15 @@ impl JobDrainPort for JobPort<'_> {
 
     fn drain_pull_gate_drift(&self, drain_run_id: &str) -> Result<Option<String>, OrbitError> {
         super::follower::pull_gate_drift(self.0, drain_run_id)
+    }
+}
+
+impl CrewPoolDrainPort for JobPort<'_> {
+    fn host_provider_holds(&self, now: DateTime<Utc>) -> Vec<HostProviderHold> {
+        super::host_provider_hold::standing_host_provider_holds(self.0, now)
+    }
+
+    fn claim_admission_receipt(&self, claim_id: &str) -> Result<AdmissionReceipt, OrbitError> {
+        super::serve::claim_receipt(self.0, claim_id)
     }
 }

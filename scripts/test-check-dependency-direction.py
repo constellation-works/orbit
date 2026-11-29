@@ -973,13 +973,19 @@ class RelativeImportTests(unittest.TestCase):
                 "        crate::app::port::TaskExperiment(self).task_has_experiment_crew_pool();\n"
                 "    }\n}\n",
             "unit/crew_pool/admission.rs":
-                "use crate::application::job::JobExperimentPort;\n"
+                "use crate::unit::crew_pool::CrewPoolExperimentPort;\n"
                 "fn admit(rt: &OrbitRuntime) {\n"
                 "    crate::app::port::JobExperiment(rt).job_experiment_crew_pool();\n"
                 "}\n",
             "app/experiment/assignment.rs":
                 "use crate::application::task::TaskRecords;\n",
         }, rejected=False, base=self.app.parent)
+
+    def test_crew_pool_cannot_import_job(self):
+        self.check_files({
+            "unit/crew_pool/admission.rs":
+                "use crate::application::job::JobExperimentPort;\n",
+        }, rejected=True, base=self.app.parent)
 
     def test_run_cannot_reach_pipeline(self):
         # [ORB-24781] `job::run` sat on top of `job::pipeline` for its audit

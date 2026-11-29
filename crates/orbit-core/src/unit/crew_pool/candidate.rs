@@ -9,6 +9,7 @@ use orbit_types::task::{
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use super::CrewPoolExperimentPort;
 use super::auto_effort::{
     candidate_holds_assignment, merge_same_crew, pool_entry_candidate, reresolve_auto_candidates,
     task_auto_effort_subject,
@@ -29,7 +30,6 @@ use super::purpose::{
 use super::task_type::{task_type_pool_route, type_assignment_candidates, type_pool_candidates};
 use crate::OrbitRuntime;
 use crate::application::contracts::{CrewCandidate, INSPECTION_CREW_UNAVAILABLE, InspectionPool};
-use crate::application::job::JobExperimentPort;
 use crate::runtime::engine::crew::CrewAllowlist;
 use crate::runtime::run_input::non_empty;
 

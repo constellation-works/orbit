@@ -34,6 +34,7 @@ mod draw_quantile;
 mod host_os_wait;
 mod model_refusal;
 mod pool;
+mod port;
 mod purpose;
 #[cfg(feature = "test-support")]
 mod selection_checkpoint;
@@ -71,6 +72,7 @@ pub(crate) use model_refusal::{
     pass_workspace_muse_model_refusals, workspace_muse_model_refusals,
 };
 pub(crate) use pool::{CapturedCrewPools, PoolHost};
+pub(crate) use port::{CrewPoolDrainPort, CrewPoolExperimentPort};
 pub(crate) use purpose::{purpose_assignment_candidates, purpose_pool_candidates};
 pub(crate) use task_type::type_assignment_candidates;
 pub(crate) use write_back::write_back_claimed_leaf_crew;
