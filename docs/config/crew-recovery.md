@@ -321,17 +321,31 @@ existing recovery activities, final validation and push do the repair:
   newest commit whose same job ran to success or failure, and judges the
   failure there. If every failed required job succeeds on the base and the PR
   is behind, it refreshes the branch onto the current tip, which contains
-  those green commits, through the existing pinned rebase, validation and
-  lease-checked publication path, then watches checks on the new head. This
-  spends no agent repair attempt. A reviewed head returns for independent
-  re-review before publication. A matching failure on the base is known red:
-  the watcher records it and waits within the completion deadline, spending no
-  repair attempt. A failure the base already failed the same way at the head's
-  fork point also waits, without spending a repair attempt, while the moved
-  tip cannot prove it fixed: its same job is still pending, skipped or not
-  listed, no commit within the bound ran it, or its jobs cannot be read. Each
-  poll evaluates it again, so the wait ends once the tip's job concludes. Once
-  a head is recorded that way (`pr_auto_fix_base_red`), a later poll that
+  those green commits, by a clean merge of the diagnosed base commit. It spends
+  no agent repair attempt, and it stops before any checkout or forge write if
+  the base has moved since the diagnosis. The two heads take separate paths.
+  A reviewed head (one a before-PR review certified) is merged locally in its
+  candidate checkout, validated on the exact base, and returned for independent
+  re-review before publication. An unreviewed head gets a forge update of its
+  branch, guarded by the head Orbit observed; the refreshed head is then adopted
+  into the local checkout by fast-forward, validated, and its checks are watched
+  on the new head. Both paths require the refreshed head to be one merge commit
+  whose first parent is the candidate head and whose second parent is the
+  diagnosed base commit. A conflict is not resolved by the refresh: on either
+  path it takes ordinary conflict recovery, which rebases onto the current base.
+  Any other forge refusal holds the run with its reason, and a forge that
+  reports the tip already in the head takes the ordinary repair path. A
+  matching failure on the base is known red: the watcher records it and waits
+  within the completion deadline, spending no repair attempt. A failure the base
+  already failed the same way at the head's fork point also waits, without
+  spending a repair attempt, while the moved tip cannot prove it fixed: its same
+  job is still pending, skipped or not listed, no commit within the bound ran
+  it, or its jobs cannot be read. Each poll evaluates the hold again. It is
+  released only when the same job succeeds for every held check, judged on the
+  tip or on the newest earlier first-parent commit within the bound that ran it;
+  the refresh above then runs when the head is behind. A red result with the
+  same signature keeps the hold, and so does a pending or unreadable tip job.
+  Once a head is recorded that way (`pr_auto_fix_base_red`), a later poll that
   cannot read the base evidence again keeps waiting instead of repairing. A
   distinct candidate failure keeps the ordinary repair path and three-attempt
   budget. When a check repair is admitted, every watched task records
