@@ -14,9 +14,11 @@ spec:
     `in-progress` task excludes exactly the leaves that overlap it, except a
     task tagged `no-diff-expected`, which holds no context lock.
     Conflict-free chores keep shipping alongside it. Leaves are capped at the
-    number of free leaf-run slots (`max_active_leaf_runs` minus the live
-    `task_auto_pipeline` runs), and tasks a live child is already carrying are
-    excluded. A detached leaf stays `backlog` until its child moves it to
+    free slots of the shared occupancy budget: `max_active_leaf_runs` minus the
+    slots already occupied, counting a live wrapper as its live leaves, a leaf
+    still holding its slot after its wrapper ended, and admissions no run
+    represents yet. Tasks a live child is already carrying are excluded. A
+    detached leaf stays `backlog` until its child moves it to
     `in-progress`. Until then the child's run input is the claim record for the
     task it carries, while the owner-wave row this pass writes before dispatch
     is a temporary reservation, not a claim: it keeps pull admission off the
