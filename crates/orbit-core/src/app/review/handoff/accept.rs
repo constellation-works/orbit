@@ -112,14 +112,17 @@ pub(crate) fn approve_task_handoff(
     observation: HandoffObservation,
 ) -> Result<ClaimMutationResult, OrbitError> {
     let context = context.clone().with_handoff_observation(observation);
-    let result = rt.mutate_execution_claim(
-        Some(&context),
-        request_id,
-        &ClaimMutation::ApproveHandoff {
-            handoff_id,
-            candidate,
-        },
-    )?;
+    let result = rt
+        .mutate_execution_claim_guarded(
+            Some(&context),
+            request_id,
+            &ClaimMutation::ApproveHandoff {
+                handoff_id,
+                candidate,
+            },
+            || rt.guard_open_approval_decision(&rt.get_task(context.task_id())?),
+        )?
+        .result;
     ReviewLandingDispatch(rt).dispatch_recorded_landing_authority();
     Ok(result)
 }

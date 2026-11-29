@@ -401,42 +401,17 @@ impl crate::OrbitRuntime {
         mutation_id: &str,
         mutation: &orbit_store::contract::ClaimMutation,
     ) -> Result<orbit_store::contract::ClaimMutationOutcome, OrbitError> {
-        let context_with_limits = match (context, mutation) {
-            (Some(context), orbit_store::contract::ClaimMutation::Release(evidence))
-                if evidence
-                    .failure
-                    .as_ref()
-                    .is_some_and(|failure| failure.required_os().is_some()) =>
-            {
-                Some(
-                    context
-                        .clone()
-                        .with_executor_host_os(self.executor_host_os_limits()?),
-                )
-            }
-            _ => None,
-        };
-        let context = context_with_limits.as_ref().or(context);
-        let tasks = self.stored().task().writer()?;
-        let outcome = tasks.mutate_execution_claim_outcome(context, mutation_id, mutation)?;
-        // A committed claim mutation writes searchable text (evidence
-        // summary, comments, artifact paths, plan, external refs, and any
-        // deferred branch observation it lands in the same commit) outside
-        // `TaskRecordService::update`, so its recorded sidecar coverage
-        // would otherwise vouch for chunks the index does not hold. Refresh
-        // this task's chunks from its settled row before returning, so an
-        // ordinary owner search sees the evidence without a reindex or a
-        // later ordinary write. A replay committed nothing and leaves the
-        // index untouched; indexing is best-effort, so a refresh failure
-        // (read-only index, unreadable row) never fails the committed
-        // mutation — the next reindex repairs it, as for ordinary writes.
-        if outcome.committed
-            && let Some(task_id) = context.map(|invocation| invocation.task_id())
-            && let Ok(Some(task)) = tasks.get_task(task_id)
-        {
-            self.stores().task_records().index_task(&task);
-        }
-        Ok(outcome)
+        self.mutate_execution_claim_inner(context, mutation_id, mutation, None)
+    }
+
+    pub(crate) fn mutate_execution_claim_guarded(
+        &self,
+        context: Option<&orbit_store::contract::ClaimInvocation>,
+        mutation_id: &str,
+        mutation: &orbit_store::contract::ClaimMutation,
+        guard: impl Fn() -> Result<(), OrbitError>,
+    ) -> Result<orbit_store::contract::ClaimMutationOutcome, OrbitError> {
+        self.mutate_execution_claim_inner(context, mutation_id, mutation, Some(&guard))
     }
 
     /// Refuse a worker whose claim could no longer take its own update: the
@@ -525,6 +500,56 @@ impl crate::OrbitRuntime {
             outcome,
             orbit_store::contract::BranchObservationOutcome::Retained
         ) && let Ok(Some(task)) = tasks.get_task(&observation.task_id)
+        {
+            self.stores().task_records().index_task(&task);
+        }
+        Ok(outcome)
+    }
+
+    fn mutate_execution_claim_inner(
+        &self,
+        context: Option<&orbit_store::contract::ClaimInvocation>,
+        mutation_id: &str,
+        mutation: &orbit_store::contract::ClaimMutation,
+        guard: Option<&dyn Fn() -> Result<(), OrbitError>>,
+    ) -> Result<orbit_store::contract::ClaimMutationOutcome, OrbitError> {
+        let context_with_limits = match (context, mutation) {
+            (Some(context), orbit_store::contract::ClaimMutation::Release(evidence))
+                if evidence
+                    .failure
+                    .as_ref()
+                    .is_some_and(|failure| failure.required_os().is_some()) =>
+            {
+                Some(
+                    context
+                        .clone()
+                        .with_executor_host_os(self.executor_host_os_limits()?),
+                )
+            }
+            _ => None,
+        };
+        let context = context_with_limits.as_ref().or(context);
+        let tasks = self.stored().task().writer()?;
+        let outcome = match guard {
+            Some(guard) => {
+                tasks.mutate_execution_claim_guarded(context, mutation_id, mutation, guard)?
+            }
+            None => tasks.mutate_execution_claim_outcome(context, mutation_id, mutation)?,
+        };
+        // A committed claim mutation writes searchable text (evidence
+        // summary, comments, artifact paths, plan, external refs, and any
+        // deferred branch observation it lands in the same commit) outside
+        // `TaskRecordService::update`, so its recorded sidecar coverage
+        // would otherwise vouch for chunks the index does not hold. Refresh
+        // this task's chunks from its settled row before returning, so an
+        // ordinary owner search sees the evidence without a reindex or a
+        // later ordinary write. A replay committed nothing and leaves the
+        // index untouched; indexing is best-effort, so a refresh failure
+        // (read-only index, unreadable row) never fails the committed
+        // mutation — the next reindex repairs it, as for ordinary writes.
+        if outcome.committed
+            && let Some(task_id) = context.map(|invocation| invocation.task_id())
+            && let Ok(Some(task)) = tasks.get_task(task_id)
         {
             self.stores().task_records().index_task(&task);
         }
