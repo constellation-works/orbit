@@ -84,7 +84,22 @@ pub(crate) fn read_agent_corpus_at(
     revision: &str,
 ) -> Result<Option<AgentCorpusInjection>, String> {
     let mut rows = read_agent_corpus_rows(rt, index, revision)?;
-    let newest_first = rows.iter().any(|row| numbered_issue_order(row).is_some());
+    let issue_is_numbered = rows.iter().any(|row| {
+        if numbered_issue_order(row).is_none() {
+            return false;
+        }
+        let parent = index.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let path = if parent.is_empty() {
+            row.path.clone()
+        } else {
+            format!("{parent}/{}", row.path)
+        };
+        read_blob_at(&rt.paths().repo_root, revision, &path)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .is_some_and(|markdown| corpus_path::has_numbering_metadata(&markdown))
+    });
+    let newest_first = issue_is_numbered;
     if newest_first {
         rows.sort_by_key(numbered_issue_order);
     }

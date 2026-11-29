@@ -224,7 +224,7 @@ pub fn match_auto_decision_rule(
     let candidates: Vec<(&str, CorpusDecisionRule)> = documents
         .iter()
         .flat_map(|document| {
-            let slug = decision_document_slug(&document.path).unwrap_or("");
+            let slug = decision_document_slug(&document.path, &document.markdown).unwrap_or("");
             citable_decision_rules(&document.markdown, today, digests)
                 .into_iter()
                 .filter(|rule| rule.auto && rule.auto_set_by.as_deref() == Some(OPERATOR_AUTO))
@@ -235,7 +235,9 @@ pub fn match_auto_decision_rule(
         if rule_id.contains('/')
             || documents
                 .iter()
-                .filter(|document| decision_document_slug(&document.path) == Some(slug))
+                .filter(|document| {
+                    decision_document_slug(&document.path, &document.markdown) == Some(slug)
+                })
                 .nth(1)
                 .is_some()
         {
@@ -342,17 +344,17 @@ fn apply_answer(
     answer: &ConsolidationAnswer,
     digests: &[CorpusDigest],
 ) {
-    let Some((path, rule_id)) = answer_target(rules_by_path, &answer.topic) else {
+    let Some((path, rule_id)) = answer_target(documents, rules_by_path, &answer.topic) else {
         return;
     };
     let rules = rules_by_path.entry(path.clone()).or_default();
-    if let Some(slug) = decision_document_slug(&path) {
-        documents.entry(path.clone()).or_insert_with(|| {
-            let first_seen = decision_document_stem(&path)
-                .and_then(corpus_path::numbered_corpus_stem)
-                .map(|_| answer.answered_on.as_str());
-            new_topic_document(slug, first_seen)
-        });
+    if !documents.contains_key(&path) {
+        let Some((slug, _)) = topic_file_and_rule(&answer.topic) else {
+            return;
+        };
+        let first_seen =
+            (decision_document_stem(&path) != Some(slug)).then_some(answer.answered_on.as_str());
+        documents.insert(path.clone(), new_topic_document(slug, first_seen));
     }
     let citation = CorpusRuleCitation {
         task: answer.task_id.clone(),
@@ -506,6 +508,7 @@ fn review_by_from(answered_on: &str) -> String {
 /// The `(document path, rule id)` an answer's topic names. A bare topic
 /// uses the document with the unique matching rule, otherwise `topic/topic`.
 fn answer_target(
+    documents: &BTreeMap<String, String>,
     rules_by_path: &BTreeMap<String, Vec<CorpusDecisionRule>>,
     topic: &str,
 ) -> Option<(String, String)> {
@@ -518,31 +521,33 @@ fn answer_target(
             return Some((path.clone(), rule_id));
         }
     }
-    let path = match rules_by_path
-        .keys()
-        .find(|path| decision_document_slug(path) == Some(slug))
-    {
+    let path = match rules_by_path.keys().find(|path| {
+        decision_document_slug(path, documents.get(*path).map_or("", String::as_str)) == Some(slug)
+    }) {
         Some(path) => path.clone(),
-        None => new_topic_path(rules_by_path, slug)?,
+        None => new_topic_path(documents, slug)?,
     };
     Some((path, rule_id))
 }
 
-pub(super) fn decision_document_slug(path: &str) -> Option<&str> {
+pub(super) fn decision_document_slug<'a>(path: &'a str, markdown: &str) -> Option<&'a str> {
     let stem = decision_document_stem(path)?;
-    Some(corpus_path::numbered_corpus_stem(stem).map_or(stem, |(_, slug)| slug))
+    Some(if corpus_path::has_numbering_metadata(markdown) {
+        corpus_path::numbered_corpus_stem(stem).map_or(stem, |(_, slug)| slug)
+    } else {
+        stem
+    })
 }
 
 fn decision_document_stem(path: &str) -> Option<&str> {
     path.strip_prefix("decisions/")?.strip_suffix(".md")
 }
 
-fn new_topic_path(
-    rules_by_path: &BTreeMap<String, Vec<CorpusDecisionRule>>,
-    slug: &str,
-) -> Option<String> {
-    let last_number = rules_by_path
-        .keys()
+fn new_topic_path(documents: &BTreeMap<String, String>, slug: &str) -> Option<String> {
+    let last_number = documents
+        .iter()
+        .filter(|(_, markdown)| corpus_path::has_numbering_metadata(markdown))
+        .map(|(path, _)| path)
         .filter_map(|path| decision_document_stem(path))
         .filter_map(corpus_path::numbered_corpus_stem)
         .map(|(number, _)| number)

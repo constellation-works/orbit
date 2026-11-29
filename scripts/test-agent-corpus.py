@@ -220,6 +220,23 @@ Resolved issues remain here as history and are excluded from activity injection.
             if line.startswith(prefix)
         ], ["guidelines/0001-guidance.md", "issues/0001-fixture.md", "issues/0009-other.md"])
 
+    def test_digit_prefixed_legacy_and_saved_append(self):
+        old = self.write_document("decisions/2026-release.md")
+        self.assertEqual(self.run_generator().returncode, 0)
+        self.assertIn("decisions/2026-release.md", self.index.read_text())
+        old.unlink()
+        target = self.write_document("decisions/0001-2026-release.md", "2026-11-28")
+        other = self.write_document("decisions/0002-release.md", "2026-11-28")
+        record = {"schema_version": 1, "id": "digit-legacy", "path": "docs/agents/corpus/decisions/2026-release.md", "section": "Entries", "entry": {"chosen": "correct"}}
+        records = self.repo / "history.json"
+        records.write_text(json.dumps({"history": [{"event": "agent_corpus_append", "by": "system", "note": json.dumps(record)}]}))
+        for _ in range(2):
+            result = self.run_generator("--records", str(records))
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_text().count("<!-- corpus-append:"), 1)
+        self.assertIn("correct", target.read_text())
+        self.assertNotIn("correct", other.read_text())
+
     def test_old_path_materializes_once_in_numbered_topic(self):
         target = self.write_document("decisions/0001-orbit-requests.md", "2026-11-28")
         old_target = target.with_name("orbit-requests.md")
