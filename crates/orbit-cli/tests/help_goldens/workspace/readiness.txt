@@ -24,9 +24,9 @@ fixes it:
   providers    `orbit doctor`'s provider-auth rows: no account excluded after a login failure
   clock        `orbit doctor`'s clock-unit row: the scheduler unit is installed and armed
   pull         `orbit doctor`'s pull-gates, pull-protocol and pull-settlements rows
-  drain        whether a pull window is live: the row verifies the recorded worker's process
-               identity of each running pull drain. An unverifiable identity warns (`warn`), and
-               an exited worker does not count as a live window (informational: never fails).
+  drain        whether a pull window is live: a live window requires a verified worker
+               identity. Unresolved liveness is `warn` when no verified live window is found.
+               An exited worker does not count as a live window (informational: never fails).
 
 Exits 1 when a row fails. An owner checkout is refused with its role
 (`not_replica_checkout`). A fresh checkout that was never initialized on this host is
