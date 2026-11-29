@@ -1,11 +1,10 @@
 //! Human and structured output for `orbit notice` (`list`, `post`, `close`,
 //! and `show`).
 
-use std::fmt::Write as _;
-
 use chrono::{DateTime, Utc};
 use orbit_common::governance::notice::NoticeVerb;
 use serde_json::Value;
+use std::fmt::Write as _;
 
 use crate::output::common::payload::{Block, Payload};
 use crate::output::common::table::{Column, Table};

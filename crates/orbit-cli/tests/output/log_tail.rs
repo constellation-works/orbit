@@ -1,5 +1,7 @@
 //! Bound JSONL records and follow the public CLI through log rotations.
 
+use orbit_common::test_env;
+use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -7,9 +9,6 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-
-use orbit_common::test_env;
-use serde_json::{Value, json};
 
 /// How long a follower may take to emit an appended record. The wait ends as
 /// soon as the record arrives; the ceiling only bounds a missing one. A fixed

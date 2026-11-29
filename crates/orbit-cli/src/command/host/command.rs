@@ -1,6 +1,5 @@
-use std::path::Path;
-
 use clap::{Args, Subcommand};
+use std::path::Path;
 
 use super::add::{self, HostAddArgs};
 use super::list::{self, HostListArgs};

@@ -1,5 +1,7 @@
 //! One seeded fixture crosses the CLI, persistence, provider and dashboard boundaries.
 
+use orbit_common::test_env;
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -7,14 +9,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-use crate::bound_server::{Announcement, BoundServer};
 use std::time::Duration;
 
-use orbit_common::test_env;
-use serde_json::{Value, json};
-
 use super::Fixture;
+use crate::bound_server::{Announcement, BoundServer};
 use crate::fixture_crew;
 
 const TEST: &str =

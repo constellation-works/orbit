@@ -8,11 +8,10 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::fs;
-use std::path::PathBuf;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use std::fs;
+use std::path::PathBuf;
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {

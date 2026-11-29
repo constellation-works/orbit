@@ -3,16 +3,15 @@
 //! consumer cannot run [ORB-13896]: a disabled, unowned or wedged consumer
 //! once looked healthy for weeks.
 
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::path::PathBuf;
-
 use chrono::Utc;
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_types::workflow::automation::{
     BatchAttempt, BatchState, CoverageBatch, Delivery, SourceRevision, UNATTRIBUTED_NO_LANDING_TASK,
 };
 use serde_json::{Value, json};
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::PathBuf;
 
 use crate::auto_task_lifecycle_cli::{git, operator_json};
 use crate::isolated_cli_fixture::Fixture;

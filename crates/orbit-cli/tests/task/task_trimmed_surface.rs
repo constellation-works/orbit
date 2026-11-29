@@ -8,17 +8,17 @@
 //! re-declares what an earlier prune recorded ([ORB-12490]). Lock
 //! administration lives under `task locks` (`list`/`release`).
 
-use std::fs;
-use std::path::Path;
-use std::process::{Command, Output};
-
-use crate::task_workspace::{TaskSeed, TestWorkspace};
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::Utc;
 use orbit_common::test_env;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
 use tempfile::tempdir;
+
+use crate::task_workspace::{TaskSeed, TestWorkspace};
 
 impl TestWorkspace {
     fn drive_to_done(&self, id: &str) {

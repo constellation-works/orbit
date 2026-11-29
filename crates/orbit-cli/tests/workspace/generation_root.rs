@@ -10,10 +10,6 @@
 //! exception: it replaces the host binary, so it admits against the
 //! host-global root as well and refuses when that record cannot be written.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::fs::generation::{
     Access, GenerationGuard, Participant, ParticipantRecord, ParticipantRole, QUIESCE_TIMEOUT_ENV,
@@ -21,6 +17,9 @@ use orbit_common::fs::generation::{
 };
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tempfile::tempdir;
 
 const FOREIGN_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

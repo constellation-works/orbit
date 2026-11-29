@@ -10,13 +10,6 @@
 //! spawned it answers the call.
 #![cfg(target_os = "linux")]
 
-use std::io::{self, Read};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
-use std::process::Output;
-use std::time::{Duration, Instant};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_core::application::task::{DecisionSubmitCaller, DecisionSubmitParams};
@@ -27,6 +20,12 @@ use orbit_core::test_support::fixture_engine::{RunLifecycle, TaskAutomationUpdat
 use orbit_types::task::{DecisionAnswer, DecisionBinding, DecisionGate, DecisionRequest};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::io::{self, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use crate::git_repo;

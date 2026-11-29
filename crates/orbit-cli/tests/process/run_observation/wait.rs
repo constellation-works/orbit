@@ -1,8 +1,7 @@
 //! CLI wait deadlines leave active runs observable under their actual state.
 
-use std::fs;
-
 use serde_json::Value;
+use std::fs;
 
 use super::{FAILED, Fixture, isolated_run_observation};
 

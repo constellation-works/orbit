@@ -1,8 +1,7 @@
 //! Exact-test re-execution for bodies that mutate Orbit state or process authority.
 
-use std::process::Command;
-
 use orbit_common::test_env;
+use std::process::Command;
 
 /// Run the complete body in a child, returning true when the parent is done.
 /// The marker names the exact test so a nested fixture cannot bypass isolation.

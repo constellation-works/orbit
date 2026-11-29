@@ -9,13 +9,12 @@
 //! command opens from it. Nothing here is a static: the value lives in `run`
 //! and is borrowed by the invocation value (`DispatchContext`).
 
-use std::path::{Path, PathBuf};
-
 use orbit_cmd::registry_runtime::{PreOpenRoute, PreOpenWorkerBinding, replay_refusal};
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_core::app::audit::ActorIdentity;
 use orbit_types::tool::WorkerInvocation;
+use std::path::{Path, PathBuf};
 
 /// The values the entry resolves from the `Env` for one invocation.
 pub(crate) struct Resolved {

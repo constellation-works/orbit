@@ -1,7 +1,6 @@
 //! Sibling tests for `task/flow.rs` (docs/design-patterns/test_layout.md).
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
-
 use orbit_types::task::TaskStatus;
 
 use crate::command::task::flow::{FlowPoint, StatusChange, compute_flow};

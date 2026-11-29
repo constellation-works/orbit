@@ -1,8 +1,6 @@
 use clap::{Args, Subcommand};
 use orbit_core::Core;
 
-use crate::command::{CommandOut, ExecuteCore};
-
 use super::init::WorkspaceInitArgs;
 use super::list::WorkspaceListArgs;
 use super::publication::WorkspacePublicationCommand;
@@ -15,6 +13,7 @@ use super::show::WorkspaceShowArgs;
 use super::source_remote::WorkspaceSourceRemoteCommand;
 use super::sync::WorkspaceSyncArgs;
 use super::teardown::WorkspaceTeardownArgs;
+use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
 #[command(about = "Initialize and manage workspaces")]

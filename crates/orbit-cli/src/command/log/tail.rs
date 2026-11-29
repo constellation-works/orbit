@@ -5,6 +5,12 @@
 //! default and pipeline-friendly when the sink disallows color (`--json` or
 //! plain-text without ANSI escapes).
 
+use clap::Args;
+use orbit_cmd::log_format::{self, Filters};
+use orbit_common::OrbitError;
+use orbit_core::Core;
+use orbit_core::app::audit::{Command, Outcome, exec};
+use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
@@ -14,17 +20,9 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
-use clap::Args;
-use orbit_cmd::log_format::{self, Filters};
-use orbit_common::OrbitError;
-use orbit_core::Core;
-use orbit_core::app::audit::{Command, Outcome, exec};
-use serde_json::{Value, json};
-
+use super::format::{self, LevelFilter};
 use crate::command::{CommandOut, ExecuteCore, Payload};
 use crate::output::common::sink::OutputMode;
-
-use super::format::{self, LevelFilter};
 
 // Excludes the newline delimiter. Oversized records are silently skipped,
 // just like malformed JSON; keep discarding across EOF until their newline.

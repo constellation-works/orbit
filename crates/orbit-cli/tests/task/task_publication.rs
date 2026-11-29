@@ -1,15 +1,13 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 //! Network-free operator workflow coverage for task publication and recovery.
 
-use std::fs;
-use std::path::Path;
-
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use tempfile::tempdir;
 
 const SOURCE_REMOTE: &str = "ssh://source.test/orbit.git";

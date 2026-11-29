@@ -1,7 +1,8 @@
 //! Public CLI regression for the missing app-only authorization path.
-use super::Fixture;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+
+use super::Fixture;
 
 pub(super) fn app_command(
     fixture: &Fixture,

@@ -12,12 +12,11 @@
 //! (ADR-0306): a zero-width sink truncates nothing, and a sink that disallows
 //! color renders the same bytes a file redirect would.
 
-use std::io::Write;
-
 use comfy_table::{
     Attribute, Cell, CellAlignment, ColumnConstraint, ContentArrangement, Row, Table as Grid,
     Width, presets,
 };
+use std::io::Write;
 
 use crate::output::common::sink::{OutputMode, OutputSink};
 

@@ -1,5 +1,4 @@
 //! Doctor behavior through the CLI, with all Orbit state confined to disposable roots.
-use crate::git_repo::WorkCheckout;
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use orbit_config::{ConfigRoots, OperationLayerSource, ResolvedConfig};
@@ -12,6 +11,8 @@ use std::{
     process::Output,
     time::{Duration, Instant},
 };
+
+use crate::git_repo::WorkCheckout;
 
 const WARNING_MESSAGE: &str =
     "The index is outdated and must be refreshed before querying the latest workspace records.";

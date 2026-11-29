@@ -1,7 +1,6 @@
-use std::ffi::OsStr;
-
 use clap::{Command, CommandFactory, FromArgMatches};
 use orbit_common::{Env, env_vars};
+use std::ffi::OsStr;
 
 use super::host_ssh::host_ssh_command;
 use super::output_args::{install_output_args, plain_header, requested_output};

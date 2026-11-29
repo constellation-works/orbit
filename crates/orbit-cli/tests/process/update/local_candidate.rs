@@ -7,18 +7,17 @@
 //! Every update runs through the candidate's own updater with an explicit
 //! `--install-target`, the bootstrap an older installed binary needs.
 
+use orbit_common::fs::generation::{
+    Access, GenerationGuard, Participant, ParticipantRole, executable_generation,
+};
+use orbit_common::test_env;
+use serde_json::Value;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
-
-use orbit_common::fs::generation::{
-    Access, GenerationGuard, Participant, ParticipantRole, executable_generation,
-};
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::TempDir;
 
 use super::integrity::{

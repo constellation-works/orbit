@@ -3,11 +3,10 @@
 //! `--human-name`; a re-run leaves it alone, and a name an agent crew holds is
 //! re-asked at a terminal and refused without one, before anything is written.
 
+use orbit_common::test_env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Output;
-
-use orbit_common::test_env;
 use tempfile::{TempDir, tempdir};
 
 struct HumanCrewFixture {

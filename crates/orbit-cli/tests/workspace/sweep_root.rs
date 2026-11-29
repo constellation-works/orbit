@@ -1,14 +1,13 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
+use serde_json::Value;
 #[cfg(target_os = "linux")]
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {

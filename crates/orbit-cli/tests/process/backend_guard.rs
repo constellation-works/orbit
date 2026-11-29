@@ -306,9 +306,8 @@ mod platform {
     }
 }
 
-use std::io;
-
 use serde::{Deserialize, Serialize};
+use std::io;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub(super) struct BackendIdentity {

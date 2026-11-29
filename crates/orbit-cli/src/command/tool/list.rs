@@ -5,10 +5,9 @@ use orbit_core::app::tool::{self, Command};
 use orbit_types::tool::{McpRole, McpToolset, McpToolsetSelection};
 use serde_json::{Value, json};
 
+use super::support::{format_required_tool_input_summary, tool_status};
 use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 use crate::output::common::color::Domain;
-
-use super::support::{format_required_tool_input_summary, tool_status};
 
 #[derive(Args)]
 pub struct ToolListArgs {

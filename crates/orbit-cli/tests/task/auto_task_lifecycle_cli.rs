@@ -1,12 +1,12 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use isolated_cli_fixture::Fixture;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
 use crate::isolated_cli_fixture;
-use isolated_cli_fixture::Fixture;
 
 /// `delete` and `reset` are governed `operator`; a fixture is non-interactive.
 fn operator(fixture: &Fixture, args: &[&str]) -> assert_cmd::Command {

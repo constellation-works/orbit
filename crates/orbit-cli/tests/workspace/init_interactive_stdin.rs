@@ -10,13 +10,12 @@
 // Fixtures use expect/unwrap for concise failure diagnostics.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use orbit_common::test_env;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-
-use orbit_common::test_env;
 use tempfile::{TempDir, tempdir};
 
 const HANG_DEADLINE: Duration = Duration::from_secs(8);

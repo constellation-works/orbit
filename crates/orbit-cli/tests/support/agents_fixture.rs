@@ -3,8 +3,6 @@
 //! tasks, records the `JobRun` that worked them, and holds the shared
 //! refusal/report assertion helpers the scenarios use.
 
-use std::path::PathBuf;
-
 use chrono::Utc;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
@@ -12,6 +10,7 @@ use orbit_core::runtime::context::ActorIdentity;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use orbit_types::workflow::{JobRun, JobRunState};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 use crate::isolated_cli_fixture::Fixture;
 

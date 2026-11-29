@@ -16,6 +16,8 @@
 #[path = "backend_guard.rs"]
 mod backend_guard;
 
+use orbit_common::test_env;
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::ops::{Deref, DerefMut};
@@ -23,12 +25,9 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
-
-use crate::bound_server::{Announcement, BoundServer};
-use orbit_common::test_env;
-use serde_json::{Value, json};
 use tempfile::{Builder, TempDir};
 
+use crate::bound_server::{Announcement, BoundServer};
 use backend_guard::{BackendGuard, BackendReadiness};
 
 const BACKEND_ENTRY: &str = "supervised_parent_signal::signal_fixture_backend";

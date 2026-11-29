@@ -3,9 +3,8 @@ use orbit_core::Core;
 use orbit_core::app::tool::{self, Command};
 use serde_json::{Value, json};
 
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
-
 use super::support::tool_status;
+use crate::command::{Block, CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct ToolShowArgs {

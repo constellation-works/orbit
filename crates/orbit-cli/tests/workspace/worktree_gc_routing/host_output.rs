@@ -1,11 +1,12 @@
 //! Host-output controls driven by the existing public CLI and GC routine.
 
-use super::*;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::OrbitRuntimeRoots;
 use orbit_core::test_support::fixture_engine;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::workflow::JobRunState;
+
+use super::*;
 
 pub(super) struct HostOutput {
     eligible: PathBuf,

@@ -3,13 +3,11 @@ use orbit_core::Core;
 use orbit_core::app::plugin::PluginAddOptions;
 use orbit_core::app::plugin::{Command, Outcome, exec};
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
-
 use super::support;
-
 use super::support::{
     append_enable_report_text, enable_report_json, plugin_record, show_build_plan,
 };
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct PluginAddArgs {

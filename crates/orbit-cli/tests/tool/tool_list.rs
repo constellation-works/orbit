@@ -2,12 +2,11 @@
 // Tests use unwrap/expect to keep fixture setup readable.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::collections::BTreeSet;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use predicates::prelude::*;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use tempfile::tempdir;
 
 use crate::git_repo;

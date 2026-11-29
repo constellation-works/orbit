@@ -1,10 +1,11 @@
 //! Payload-bound auto-task callbacks: a consented fixture plugin creates and
 //! updates a private definition only when the call matches the entry-bound
 //! artifact, and refuses everything outside that ceiling.
-use super::Fixture;
-use super::application_authority::{app_command, consent};
 use chrono::{Duration, SecondsFormat, Utc};
 use serde_json::{Value, json};
+
+use super::Fixture;
+use super::application_authority::{app_command, consent};
 
 fn expires_in(days: i64) -> String {
     (Utc::now() + Duration::days(days)).to_rfc3339_opts(SecondsFormat::Secs, true)

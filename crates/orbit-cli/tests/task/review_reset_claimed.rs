@@ -9,12 +9,6 @@
 
 #![cfg(unix)]
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::test_env;
 use orbit_core::runtime::OrbitRuntime;
@@ -24,6 +18,11 @@ use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{JobRunState, PipelineState};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Duration;
 
 use super::isolated_test;
 

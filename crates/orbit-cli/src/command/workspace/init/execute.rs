@@ -7,11 +7,6 @@ use orbit_registry::workspace_registry;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use std::path::Path;
 
-use crate::command::init::agent_detect::detect;
-use crate::command::init::config_seed_from_detection;
-use crate::command::{CommandOut, Payload};
-use crate::entry::resolved::Resolved;
-
 use super::WorkspaceInitArgs;
 use super::WorkspaceInitResult;
 use super::browser_kit::offer_browser_kit;
@@ -19,6 +14,10 @@ use super::report::{
     AppliedPresetOutcome, InitReportOptions, collect_init_report, format_workspace_init,
     workspace_init_json,
 };
+use crate::command::init::agent_detect::detect;
+use crate::command::init::config_seed_from_detection;
+use crate::command::{CommandOut, Payload};
+use crate::entry::resolved::Resolved;
 
 impl WorkspaceInitArgs {
     pub fn execute_without_runtime(

@@ -1,9 +1,5 @@
 //! CLI rendering for registry-derived task lock operations.
 
-use crate::command::task::output::format_task_locks;
-use crate::command::{Block, CommandOut, ExecuteCore, Payload};
-use crate::output::common::table::{Column, Table};
-use crate::parse::parse_duration_seconds;
 use clap::Args;
 use orbit_common::OrbitError;
 use orbit_common::governance::task::TaskVerb;
@@ -11,6 +7,11 @@ use orbit_core::Core;
 use orbit_core::app::task::{Command, exec};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
+
+use crate::command::task::output::format_task_locks;
+use crate::command::{Block, CommandOut, ExecuteCore, Payload};
+use crate::output::common::table::{Column, Table};
+use crate::parse::parse_duration_seconds;
 
 /// Hotspot rows rendered by default. Long enough to show a pattern, short
 /// enough that the tail of singletons does not bury it.

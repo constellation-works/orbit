@@ -9,11 +9,10 @@
 //! target reached is appended to `routes.calls`, and every remote command, with
 //! its target, to `routes.argv`.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::{TempDir, tempdir};
 
 use crate::git_repo;

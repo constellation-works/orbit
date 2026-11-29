@@ -3,9 +3,8 @@ use orbit_core::Core;
 use orbit_core::app::run::job_catalog_to_json_with_last_run;
 use orbit_core::app::run::{Command, exec};
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
-
 use super::support::write_v2_step;
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 pub struct JobShowArgs {

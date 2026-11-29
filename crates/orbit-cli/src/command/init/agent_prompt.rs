@@ -7,11 +7,10 @@
 //! the seed's own — the same ones `--non-interactive` writes — so answering
 //! every prompt with Enter produces exactly the non-interactive file.
 
-use std::collections::BTreeMap;
-use std::io::{self, Write};
-
 use orbit_config::ConfigSeed;
 use orbit_types::identity::Crew;
+use std::collections::BTreeMap;
+use std::io::{self, Write};
 
 use super::agent_detect::DetectedAgents;
 use super::prompt_stdin;

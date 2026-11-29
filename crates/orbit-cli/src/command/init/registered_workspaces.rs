@@ -1,12 +1,11 @@
 //! Create the workspace-local defaults a release ships, in every workspace
 //! registered on this host, as part of `orbit init`.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use orbit_core::app::routine::RoutineSeedIdentity;
 use orbit_core::app::workspace::{ManagedArtifactOutcome, seed_absent_workspace_managed_artifacts};
 use orbit_registry::workspace_registry;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 /// The defaults `orbit init` created in one registered workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]

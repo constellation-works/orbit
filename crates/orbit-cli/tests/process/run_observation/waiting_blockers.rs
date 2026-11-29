@@ -1,10 +1,11 @@
 //! Waiting-task diagnostics name the blockers without changing JSON records.
 
-use super::*;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{DrainAdmissionPass, PipelineState};
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn readiness_and_run_show_name_lock_holders_and_unfinished_dependencies() {

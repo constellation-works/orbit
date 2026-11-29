@@ -2,12 +2,12 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use isolated_cli_fixture::Fixture;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::isolated_cli_fixture;
-use isolated_cli_fixture::Fixture;
 
 #[cfg(unix)]
 #[test]

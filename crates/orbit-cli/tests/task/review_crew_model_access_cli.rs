@@ -4,9 +4,6 @@
 //! until the refusal clears, and only verified owner-local implementation
 //! evidence on the same host and account can exclude a model.
 
-use std::fs;
-use std::io::Write as _;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::{consumer_key, evaluate_auto_task};
 use orbit_core::runtime::OrbitRuntime;
@@ -16,6 +13,8 @@ use orbit_types::workflow::{
     PipelineState, TASK_LOCAL_PIPELINE_JOB,
 };
 use serde_json::{Value, json};
+use std::fs;
+use std::io::Write as _;
 
 use crate::isolated_cli_fixture::Fixture;
 use crate::review_after_landing_cli::{

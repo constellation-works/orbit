@@ -19,11 +19,11 @@
 //! `--format table`, which is the only way to reach the table rendering from a
 //! pipe — and the one-line-per-record invariant is the same in both.
 
+use orbit_types::task::TaskStatus;
+use serde_json::Value;
 use std::process::Output;
 
 use crate::task_workspace::{TaskSeed, TestWorkspace};
-use orbit_types::task::TaskStatus;
-use serde_json::Value;
 
 const BOX_GLYPHS: &[char] = &['─', '│', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼'];
 

@@ -1,16 +1,15 @@
 //! Operator reset remains usable after fetch spends the source deadline.
 
+use chrono::Utc;
+use orbit_core::app::auto_task::AutoTaskDeleteParams;
+use orbit_core::app::automation::{consumer_key, evaluate_auto_task, reset_auto_task};
+use orbit_types::workflow::automation::recovery::ResetRequest;
 use std::{
     cell::Cell,
     fs,
     os::unix::fs::PermissionsExt,
     time::{Duration, Instant},
 };
-
-use chrono::Utc;
-use orbit_core::app::auto_task::AutoTaskDeleteParams;
-use orbit_core::app::automation::{consumer_key, evaluate_auto_task, reset_auto_task};
-use orbit_types::workflow::automation::recovery::ResetRequest;
 
 use crate::{
     auto_task_lifecycle_cli::{baselined_delivery_consumer, git, publish_origin_if_configured},

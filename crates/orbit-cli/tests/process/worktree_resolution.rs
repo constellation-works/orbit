@@ -1,5 +1,9 @@
 #![allow(missing_docs)]
 
+use assert_cmd::Command as AssertCommand;
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
+use serde_json::Value;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -7,11 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
 use std::thread;
 use std::time::{Duration, Instant};
-
-use assert_cmd::Command as AssertCommand;
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::tempdir;
 
 macro_rules! isolated {

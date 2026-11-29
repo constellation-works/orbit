@@ -1,11 +1,5 @@
 //! Completion recovery through the production CLI resume, engine actions and
 //! real task/run stores. Only the remote forge and prior worktree are fixtures.
-use std::collections::HashMap;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::process::Command;
-use std::time::{Duration, Instant};
-
 use chrono::Utc;
 use orbit_common::process::identity::{ProcessLiveness, probe_process_liveness};
 use orbit_common::test_env;
@@ -18,6 +12,11 @@ use orbit_types::task::TaskStatus;
 use orbit_types::workflow::{DeliveryRefusal, JobRunState, PipelineState};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 use super::unix::Fixture;
 

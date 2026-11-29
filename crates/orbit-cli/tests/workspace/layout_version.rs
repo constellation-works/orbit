@@ -2,9 +2,8 @@
 //! refuses to open it, while `orbit_cmd::migrate_dry_run_at` still inspects it.
 //! A build that is not the installed orbit cannot migrate the layout past it.
 
-use std::fs;
-
 use orbit_core::runtime::OrbitRuntime;
+use std::fs;
 
 #[test]
 fn workspace_layout_newer_than_binary_refuses_to_open() {

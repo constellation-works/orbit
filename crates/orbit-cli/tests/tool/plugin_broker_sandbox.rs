@@ -782,8 +782,16 @@ printf '{{"ok":true,"output":{{"result":"%s"}}}}\n' "$result"
     }
 }
 
-use crate::{fixture_crew, git_repo};
-
+#[cfg(target_os = "linux")]
+use orbit_core::runtime::OrbitRuntime;
+#[cfg(target_os = "linux")]
+use orbit_core::test_support::fixture_engine::{PluginBrokerRun, RunLifecycle};
+#[cfg(target_os = "linux")]
+use orbit_tools::plugin::BrokeredCaller;
+#[cfg(target_os = "linux")]
+use orbit_types::policy::ResolvedFsProfile;
+#[cfg(target_os = "linux")]
+use serde_json::Value;
 #[cfg(target_os = "linux")]
 use std::fs;
 #[cfg(target_os = "linux")]
@@ -795,16 +803,7 @@ use std::path::Path;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
 
-#[cfg(target_os = "linux")]
-use orbit_core::runtime::OrbitRuntime;
-#[cfg(target_os = "linux")]
-use orbit_core::test_support::fixture_engine::{PluginBrokerRun, RunLifecycle};
-#[cfg(target_os = "linux")]
-use orbit_tools::plugin::BrokeredCaller;
-#[cfg(target_os = "linux")]
-use orbit_types::policy::ResolvedFsProfile;
-#[cfg(target_os = "linux")]
-use serde_json::Value;
+use crate::{fixture_crew, git_repo};
 
 #[cfg(target_os = "linux")]
 const CHILD: &str = "ORBIT_SANDBOX_BROKER_FIXTURE";

@@ -5,13 +5,12 @@
 
 mod publication_pairing;
 
-use std::fs;
-use std::path::Path;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use predicates::prelude::*;
 use serde_json::Value;
+use std::fs;
+use std::path::Path;
 use tempfile::tempdir;
 
 const OLD_REMOTE: &str = "git@github.com:example/orbit.git";

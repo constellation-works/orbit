@@ -1,10 +1,9 @@
 //! CLI output must retain audit warnings after a committed tool mutation.
 
-use std::path::Path;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::git_repo;
 

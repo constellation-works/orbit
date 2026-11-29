@@ -1,10 +1,9 @@
-use std::path::PathBuf;
-
 use clap::Args;
 use orbit_cmd::workspace_rebind::{self, CheckoutRebindOptions};
 use orbit_common::OrbitError;
 use orbit_types::workspace::WorkspaceCheckout;
 use serde_json::json;
+use std::path::PathBuf;
 
 use crate::command::{CommandOut, Payload};
 use crate::entry::resolved::Resolved;

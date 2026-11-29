@@ -1,12 +1,11 @@
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use orbit_cmd::agent_rules::{InjectionAction, InjectionOutcome, inject_agent_rules};
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_core::app::workspace;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use super::WorkspaceInitResult;
 use super::browser_kit::{BrowserKitOutcome, browser_kit_json, browser_kit_line};

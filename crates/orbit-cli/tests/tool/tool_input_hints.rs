@@ -1,10 +1,9 @@
 //! Exercise agent input errors through the built `orbit tool run` entry point.
 
-use std::path::{Path, PathBuf};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 use crate::{git_repo, tool_input_hint_cases};
 

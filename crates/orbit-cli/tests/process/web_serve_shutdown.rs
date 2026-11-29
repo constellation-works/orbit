@@ -23,16 +23,15 @@
 // Integration fixtures use expect/unwrap for concise failure diagnostics.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use orbit_common::test_env;
 use std::io::{self, Read, Write};
 use std::net::TcpListener;
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use tempfile::tempdir;
 
 use crate::bound_server::{Announcement, BoundServer};
 use crate::web_fixture_io::{DeadlineStream, OPERATION_TIMEOUT, http_get, http_get_with_timeout};
-use std::time::{Duration, Instant};
-
-use orbit_common::test_env;
-use tempfile::tempdir;
 
 /// Upper bound this test allows between SIGTERM and process exit. Generous
 /// relative to orbit-web's own `SHUTDOWN_GRACE_PERIOD` (10s, see

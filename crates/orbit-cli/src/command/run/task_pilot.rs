@@ -4,9 +4,8 @@ use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::run::{Command, PilotRequest, exec};
 
-use crate::command::{CommandOut, ExecuteCore};
-
 use super::support::{WaitArgs, workflow_dispatch_payload};
+use crate::command::{CommandOut, ExecuteCore};
 
 #[derive(Args)]
 #[command(

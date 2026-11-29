@@ -41,14 +41,13 @@
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod host_output;
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::{Duration as ChronoDuration, Utc};
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 use crate::fixture_crew;

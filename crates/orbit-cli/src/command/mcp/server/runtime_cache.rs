@@ -1,14 +1,13 @@
 //! Long-lived workspace runtime reuse and invalidation.
 
-use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-
 use orbit_cmd::registry_runtime::{RegisteredRuntimeStamp, ResolvedWorkspaceSelection};
 use orbit_common::OrbitError;
 use orbit_core::Core;
 use orbit_types::plugin::InstalledPlugin;
 use orbit_types::workspace::{Workspace, WorkspaceCheckout};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Tracing target and message emitted once per workspace runtime this process
 /// opens.

@@ -14,10 +14,9 @@
 //! modes; `json` and `ndjson` carry the text in the document without a
 //! duplicate. Progress follows spec §6.
 
-use std::io::Write;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
+use std::io::Write;
 
 use crate::output::common::payload::{Block, CommandOutput, View};
 use crate::output::common::sink::{OutputMode, OutputSink};

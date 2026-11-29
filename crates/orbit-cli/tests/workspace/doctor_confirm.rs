@@ -1,9 +1,8 @@
-use std::fs;
-use std::path::PathBuf;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
 use tempfile::{TempDir, tempdir};
 
 struct Fixture {

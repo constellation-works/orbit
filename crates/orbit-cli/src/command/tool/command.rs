@@ -2,8 +2,6 @@ use clap::{Args, Subcommand};
 use orbit_common::Env;
 use orbit_core::Core;
 
-use crate::command::{CommandOut, ExecuteCore};
-
 use super::add::ToolAddArgs;
 use super::disable::ToolDisableArgs;
 use super::doctor::{self, ToolDoctorArgs};
@@ -12,6 +10,7 @@ use super::list::ToolListArgs;
 use super::remove::ToolRemoveArgs;
 use super::run::ToolRunArgs;
 use super::show::ToolShowArgs;
+use crate::command::{CommandOut, ExecuteCore};
 
 const TOOL_COMMAND_AFTER_HELP: &str = "\
 Examples:

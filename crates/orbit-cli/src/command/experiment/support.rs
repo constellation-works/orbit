@@ -1,6 +1,5 @@
-use std::fmt::Write as _;
-
 use serde_json::Value;
+use std::fmt::Write as _;
 
 use crate::output::common::payload::Block;
 use crate::output::common::table::{Column, Table};

@@ -1,15 +1,14 @@
 //! Cleanup ownership before the confined provider reaches supervision.
 
+use orbit_common::OrbitError;
+use orbit_common::test_env::FIXTURE_STEP_DEADLINE;
+use orbit_core::test_support::fixture_engine::PluginBrokerHandle;
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
-
-use orbit_common::OrbitError;
-use orbit_common::test_env::FIXTURE_STEP_DEADLINE;
-use orbit_core::test_support::fixture_engine::PluginBrokerHandle;
 
 use super::{Confined, Node, ResolvedFsProfile, fs, wait_for};
 

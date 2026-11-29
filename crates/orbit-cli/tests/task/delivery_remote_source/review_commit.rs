@@ -5,12 +5,11 @@
 //! derives one from evidence the automation would accept for the frozen
 //! batch, and from nothing else.
 
-use orbit_core::test_support::fixture_engine::RunLifecycle;
-use std::path::PathBuf;
-
 use orbit_core::application::task::TaskAddParams;
+use orbit_core::test_support::fixture_engine::RunLifecycle;
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, TaskComplexity};
 use orbit_types::workflow::automation::CoverageEvidence;
+use std::path::PathBuf;
 
 use super::*;
 

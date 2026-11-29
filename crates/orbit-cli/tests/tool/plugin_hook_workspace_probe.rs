@@ -8,12 +8,11 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 #![cfg(unix)]
 
+use orbit_common::test_env;
+use serde_json::Value;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-use orbit_common::test_env;
-use serde_json::Value;
 use tempfile::tempdir;
 
 use crate::git_repo;

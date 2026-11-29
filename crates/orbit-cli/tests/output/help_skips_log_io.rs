@@ -2,10 +2,9 @@
 #![allow(missing_docs)]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::fs;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
+use std::fs;
 use tempfile::tempdir;
 
 fn orbit_at_home(work: &std::path::Path, home: &std::path::Path) -> assert_cmd::Command {

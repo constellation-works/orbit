@@ -1,16 +1,14 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_cmd::mcp_clients::{self, require_home_dir, vscode_home_user_dir};
 use orbit_common::Env;
 use orbit_common::OrbitError;
-
-use crate::command::mcp::ORBIT_MCP_SERVER_ID;
-use crate::command::{CommandOutput, Payload};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::args::{McpAction, McpProvider, ProviderSelectionMode, ScopeArg};
 use super::format::{load_toml_document, write_or_remove_toml_document};
 use super::providers::*;
+use crate::command::mcp::ORBIT_MCP_SERVER_ID;
+use crate::command::{CommandOutput, Payload};
 
 /// Resolved file targets for a single provider+scope.
 ///

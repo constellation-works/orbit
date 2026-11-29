@@ -2,16 +2,15 @@
 //! input bounds, candidate admission, downgrade authority, the bundled
 //! Bubblewrap refresh and the recovery command a failed convergence prints.
 
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::thread::JoinHandle;
-
 use orbit_cmd::update::channel::release_archive_name;
 use orbit_cmd::update::source::MIRROR_LATEST_FILE;
 use orbit_cmd::update::{UpdateOutcome, UpdateReport, UpdateRequest, run_update};
 use orbit_common::security::release::{
     RELEASE_CHECKSUMS_FILENAME, RELEASE_CHECKSUMS_SIGNATURE_FILENAME,
 };
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread::JoinHandle;
 
 use super::release_fixture::{FakeBinary, Fixture, TEST_TARGET, request};
 

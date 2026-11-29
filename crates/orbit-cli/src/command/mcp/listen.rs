@@ -1,10 +1,9 @@
 //! `orbit mcp listen` — serve the same MCP host over a TCP socket.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-
 use clap::Args;
 use orbit_common::Env;
 use orbit_mcp::{DEFAULT_MCP_LISTEN_PORT, ListenerExposure};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use crate::command::{CommandOut, CommandOutput};
 use crate::entry::resolved::Resolved;

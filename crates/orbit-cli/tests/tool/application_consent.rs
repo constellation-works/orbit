@@ -1,10 +1,11 @@
 //! Consent schema v2 at the `orbit application consent` boundary: version
 //! selection by content, consent-time refusals and the host expiry cap.
-use super::Fixture;
-use super::application_authority::{app_command, consent};
 use chrono::{Duration, SecondsFormat, Utc};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+
+use super::Fixture;
+use super::application_authority::{app_command, consent};
 
 fn expires_in(days: i64) -> String {
     (Utc::now() + Duration::days(days)).to_rfc3339_opts(SecondsFormat::Secs, true)

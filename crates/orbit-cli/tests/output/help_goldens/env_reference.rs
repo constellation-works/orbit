@@ -1,8 +1,7 @@
+use orbit_common::env_vars::ENVIRONMENT_VARIABLES;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
-
-use orbit_common::env_vars::ENVIRONMENT_VARIABLES;
 
 use super::UPDATE_HELP_GOLDENS_ENV;
 

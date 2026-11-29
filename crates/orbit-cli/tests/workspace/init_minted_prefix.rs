@@ -12,12 +12,11 @@
 //! The same pre-write refusal covers a `--machine-name` the registry rejects
 //! (a path-like name): it must fail before the global root is seeded.
 
+use assert_cmd::cargo::cargo_bin_cmd;
+use orbit_common::test_env;
 use std::fs;
 use std::path::Path;
 use std::process::Output;
-
-use assert_cmd::cargo::cargo_bin_cmd;
-use orbit_common::test_env;
 use tempfile::tempdir;
 
 fn orbit_at_home(work: &Path, home: &Path) -> assert_cmd::Command {

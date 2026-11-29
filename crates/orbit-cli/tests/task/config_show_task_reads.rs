@@ -3,10 +3,9 @@
 //! the store's commit boundary on its own, taking the partition lock and
 //! writing a holder record every time; one view now takes it once.
 
+use chrono::Utc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use chrono::Utc;
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
 /// Counts acquisitions of the task store's partition commit lock: the file

@@ -1,11 +1,12 @@
 //! Terminal rendering of drain leaves and admission passes.
-use super::format::{WaitingTaskFormatter, summarize_error_message, waiting_reason};
-use crate::output::common::timestamp::short_utc;
 use orbit_core::app::run::{DrainLeafSummary, WaitingBacklog, WaitingTask, waiting_backlog};
 use orbit_types::workflow::{
     DrainAdmissionPass, DrainApprovalReport, JobRunState, ResourceThrottle,
 };
 use serde_json::json;
+
+use super::format::{WaitingTaskFormatter, summarize_error_message, waiting_reason};
+use crate::output::common::timestamp::short_utc;
 /// Consecutive idle owner answers after which a pull drain says why it
 /// claims nothing, rather than leaving the per-task lines to be added up.
 const IDLE_SUMMARY_PASSES: u32 = 3;

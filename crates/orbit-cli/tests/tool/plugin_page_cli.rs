@@ -3,12 +3,11 @@
 //! edited after install turns that page inactive while the plugin's tools
 //! and panels keep serving.
 
+use reqwest::blocking::Client;
+use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
-
-use reqwest::blocking::Client;
-use serde_json::{Value, json};
 
 use super::{CheckedPluginOutput, Fixture, write_status_plugin};
 use crate::bound_server::{Announcement, BoundServer};

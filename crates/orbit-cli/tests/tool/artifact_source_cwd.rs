@@ -1,11 +1,10 @@
 //! A relative artifact `source_path` resolves against the caller's current
 //! directory, observed through the built `orbit tool run` entry point.
 
-use std::path::Path;
-
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
 use serde_json::{Value, json};
+use std::path::Path;
 
 use crate::git_repo;
 

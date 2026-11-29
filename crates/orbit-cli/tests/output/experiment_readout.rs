@@ -5,9 +5,6 @@
 //! intention-to-treat. Intention-to-treat metric tables follow under their
 //! own headings.
 
-use std::path::PathBuf;
-use std::process::Output;
-
 use orbit_core::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput,
 };
@@ -15,6 +12,8 @@ use orbit_core::application::task::TaskAddParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskComplexity, TaskStatus};
 use serde_json::json;
+use std::path::PathBuf;
+use std::process::Output;
 
 const TEST: &str = "experiment_readout::per_protocol_table_is_not_introduced_as_intention_to_treat";
 

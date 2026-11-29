@@ -8,16 +8,15 @@
 //! retain a task whose prefix it cannot route. The owner checkout's scheduling
 //! is the control: its routines are evaluated exactly as before.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
 use assert_cmd::assert::OutputAssertExt;
 use assert_cmd::cargo::cargo_bin_cmd;
 use chrono::{Duration as ChronoDuration, Utc};
 use orbit_common::test_env;
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 use crate::fixture_crew;

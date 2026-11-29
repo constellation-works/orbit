@@ -1,11 +1,7 @@
-use crate::command::locks::LocksContentionArgs;
 use clap::{ArgMatches, Args, Command, FromArgMatches, Subcommand};
 use orbit_common::governance::task::{TASK, TaskVerb};
 
 use super::super::operation_args::Invocation;
-use crate::command::operation::DispatchContext;
-use crate::command::{CommandOut, ExecuteCore};
-
 use super::archive::TaskArchiveArgs;
 use super::export::TaskExportArgs;
 use super::flow::TaskFlowArgs;
@@ -14,6 +10,9 @@ use super::publication::TaskPublicationCommand;
 use super::recheck_blocked::TaskRecheckBlockedArgs;
 use super::reindex::TaskReindexArgs;
 use super::settle_merged::TaskSettleMergedArgs;
+use crate::command::locks::LocksContentionArgs;
+use crate::command::operation::DispatchContext;
+use crate::command::{CommandOut, ExecuteCore};
 
 const TASK_AFTER_HELP: &str = "\
 Lifecycle:

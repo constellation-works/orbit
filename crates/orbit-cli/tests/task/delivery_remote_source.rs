@@ -10,10 +10,6 @@ mod review_commit;
 #[cfg(unix)]
 mod tick;
 
-use std::fs;
-use std::path::Path;
-use std::process::Command;
-
 use chrono::{Duration, Utc};
 use orbit_core::app::automation::evaluate_auto_task;
 use orbit_core::test_support::fixture_engine::RunLifecycle;
@@ -23,6 +19,9 @@ use orbit_types::workflow::automation::{
     ExaminationCheck, evidence_template,
 };
 use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 use crate::auto_task_lifecycle_cli::{git, publish_origin_if_configured};
 use crate::isolated_cli_fixture::Fixture;

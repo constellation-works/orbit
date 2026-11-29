@@ -1,6 +1,5 @@
 //! Recorded admission decisions reach both real CLI observation commands.
 
-use super::*;
 use orbit_core::application::task::TaskAddParams;
 use orbit_types::task::{TaskComplexity, TaskStatus, TaskType};
 use orbit_types::workflow::{
@@ -8,6 +7,8 @@ use orbit_types::workflow::{
     PipelineState,
 };
 use serde_json::json;
+
+use super::*;
 
 #[test]
 fn recorded_forecast_explains_skips_shadow_headroom_and_starvation_without_writes() {

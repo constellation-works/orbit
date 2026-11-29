@@ -1,18 +1,16 @@
-use std::ffi::OsStr;
-use std::path::Path;
-
 use clap::{Args, Subcommand, ValueEnum};
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::security::child_env::ACTIVITY_MCP_TOOLSETS_ENV;
 use orbit_mcp::{McpSessionAuthority, RemoteProxyArgs};
 use orbit_types::tool::{McpRole, McpToolset, McpToolsetSelection};
-
-use crate::command::{CommandOut, CommandOutput};
-use crate::entry::resolved::Resolved;
+use std::ffi::OsStr;
+use std::path::Path;
 
 use super::listen::ListenArgs;
 use super::setup::{InitArgs, RemoveArgs};
+use crate::command::{CommandOut, CommandOutput};
+use crate::entry::resolved::Resolved;
 
 /// Contract detail behind the `orbit mcp serve` flags lives in the installed
 /// Orbit skill; help keeps the safety rule and a pointer to it.

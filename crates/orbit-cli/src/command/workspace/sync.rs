@@ -1,7 +1,3 @@
-use std::collections::BTreeMap;
-use std::fmt::Write as _;
-use std::path::Path;
-
 use clap::Args;
 use orbit_cmd::registry_runtime::RegisteredRuntimeFactory;
 use orbit_common::OrbitError;
@@ -10,6 +6,9 @@ use orbit_core::app::workspace::{
     WorkspaceSyncMode,
 };
 use orbit_registry::workspace_registry;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
 
 use super::sync_all;
 use crate::command::{CommandOut, Payload};

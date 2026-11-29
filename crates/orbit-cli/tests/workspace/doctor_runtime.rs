@@ -2,14 +2,13 @@
 //! [`DoctorCommands`] and [`doctor_report_probes`], against a runtime opened
 //! on temporary roots.
 
-use std::fs;
-
 use orbit_core::app::doctor::{
     DoctorCommands, WorkspaceDoctorResult, WorkspaceDoctorStatus, doctor_report_probes,
 };
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_types::task::{TaskRelation, TaskRelationType};
+use std::fs;
 
 const FOREIGN_TARGET: &str = "ZZZ-00001";
 const ADR_TARGET: &str = "ADR-0001";

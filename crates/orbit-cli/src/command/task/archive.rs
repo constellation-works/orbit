@@ -2,9 +2,8 @@ use clap::Args;
 use orbit_core::Core;
 use orbit_core::app::task::{self, Archive, Command, Outcome};
 
-use crate::command::{CommandOut, ExecuteCore, Payload};
-
 use super::output::warn_unresolved_crew;
+use crate::command::{CommandOut, ExecuteCore, Payload};
 
 #[derive(Args)]
 #[command(

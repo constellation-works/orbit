@@ -1,13 +1,12 @@
-use std::env;
-use std::ffi::OsStr;
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use orbit_cmd::registry_runtime::{RegisteredRuntimeFactory, global_root_for};
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_registry::workspace_registry;
 use orbit_types::workspace::{WorkspaceCheckout, WorkspaceRegistry};
+use std::env;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Where an `orbit mcp init` / `orbit mcp remove` run writes, and what the
 /// generated server entry binds to.

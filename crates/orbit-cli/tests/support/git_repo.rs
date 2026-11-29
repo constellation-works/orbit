@@ -12,10 +12,9 @@
 //! [`seal_lookup_boundary`] plants an empty config there so lookup stops on
 //! the fixture and cannot inherit the ancestor's crew pool.
 
+use orbit_common::test_env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
-use orbit_common::test_env;
 use tempfile::{TempDir, tempdir_in};
 
 enum SeedCommit<'a> {

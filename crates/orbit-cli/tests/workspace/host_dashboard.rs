@@ -6,13 +6,12 @@
 //! same machine: the same rows, the same typed refusals, and the same
 //! `hosts.toml` bytes.
 
+use reqwest::blocking::{Client, RequestBuilder, Response};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::process::Stdio;
 use std::time::Duration;
-
-use reqwest::blocking::{Client, RequestBuilder, Response};
-use serde_json::{Value, json};
 
 use crate::child_guard::ChildGuard;
 use crate::git_repo;

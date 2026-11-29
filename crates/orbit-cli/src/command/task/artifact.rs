@@ -1,10 +1,11 @@
 //! CLI rendering for task artifacts; declaration and execution are registry-derived.
 
-use crate::command::{CommandOut, Payload};
 use orbit_common::OrbitError;
 use orbit_core::app::task::TaskArtifactRead;
 use serde_json::Value;
 use std::path::Path;
+
+use crate::command::{CommandOut, Payload};
 
 pub(super) fn render_get(value: Value, out: Option<&str>) -> CommandOut {
     let read = TaskArtifactRead::from_answer(&value);

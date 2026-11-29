@@ -16,11 +16,10 @@
 //! `comfy_table`, so the two styling backends can no longer disagree about
 //! `NO_COLOR` [ADR-0308].
 
-use std::ffi::OsStr;
-use std::io::IsTerminal;
-
 use clap::ValueEnum;
 use orbit_common::Env;
+use std::ffi::OsStr;
+use std::io::IsTerminal;
 
 /// The value of the global `--format` argument, and of `ORBIT_FORMAT`.
 ///

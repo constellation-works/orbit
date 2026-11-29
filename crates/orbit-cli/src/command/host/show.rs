@@ -1,7 +1,6 @@
+use orbit_core::app::host::{Command, HostDetail};
 use std::fmt::Write as _;
 use std::path::Path;
-
-use orbit_core::app::host::{Command, HostDetail};
 
 use super::support::{host_block, run, to_json};
 use super::target::HostShowArgs;

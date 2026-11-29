@@ -2,12 +2,11 @@
 //! `~/.grok/config.toml`). These are the user's own files, so only Orbit's
 //! server entry changes; comments, key order, and formatting survive.
 
-use std::fs;
-use std::path::Path;
-
 use orbit_common::Env;
 use orbit_common::OrbitError;
 use orbit_common::fs::io::atomic_write_text;
+use std::fs;
+use std::path::Path;
 use toml_edit::{DocumentMut, Item, Table, TableLike};
 
 use super::audit::{orbit_server_args, record_config_write};
