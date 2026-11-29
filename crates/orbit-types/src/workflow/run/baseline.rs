@@ -67,12 +67,17 @@ const MAX_BASELINE_RED_LINE_BYTES: usize = 240;
 const DESCRIBED_FAILURES: usize = 5;
 
 /// Line prefixes of the bookkeeping a guard runner prints after its findings:
-/// the `ci-guardrails-phase:` timing records and make's recipe-exit footer
-/// (`make: *** [Makefile:9: target] Error 1`). The tail skips them so it ends
-/// on the failing guard's output [ORB-30432]. Make's other `make: ***` lines
-/// (`No rule to make target`, `missing separator`) are the failure itself and
-/// stay.
-const TAIL_BOOKKEEPING_PREFIXES: [&str; 2] = ["ci-guardrails-phase:", "make: *** ["];
+/// the `ci-guardrails-phase:` timing records, make's recipe-exit footer
+/// (`make: *** [Makefile:9: target] Error 1`) and make's parallel-run notice
+/// (`make: *** Waiting for unfinished jobs....`). The tail skips them so it
+/// ends on the failing guard's output [ORB-30432]. Make's other `make: ***`
+/// lines (`No rule to make target`, `missing separator`) are the failure
+/// itself and stay.
+const TAIL_BOOKKEEPING_PREFIXES: [&str; 3] = [
+    "ci-guardrails-phase:",
+    "make: *** [",
+    "make: *** Waiting for unfinished jobs",
+];
 
 /// Which base a required command failed on, and the command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
