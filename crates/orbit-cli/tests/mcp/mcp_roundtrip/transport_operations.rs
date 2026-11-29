@@ -350,6 +350,76 @@ fn stdio_run_list_since_accepts_shared_windows_and_refuses_invalid_filters() {
     assert_eq!(error["code"], "invalid_input", "{error}");
 }
 
+/// Both run-list views share one state vocabulary: every concrete state plus
+/// `terminal`, with `failed` the concrete state and the dashboard-only groups
+/// refused with the same message.
+#[test]
+fn stdio_run_list_views_share_one_state_vocabulary() {
+    let workspace = McpWorkspace::init();
+    let selector = workspace.work.to_str().unwrap();
+    for (id, state) in [
+        ("jrun-vocab-success", "success"),
+        ("jrun-vocab-timeout", "timeout"),
+    ] {
+        seeded_run(&workspace, id, "task_pr_pipeline", state, json!({}));
+    }
+    let mut client = workspace.serve_with_args(&["--operator"]);
+    let ids = |rows: &Value| {
+        let mut ids = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["run_id"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    };
+    for (token, expected) in [
+        ("terminal", vec!["jrun-vocab-success", "jrun-vocab-timeout"]),
+        ("timeout", vec!["jrun-vocab-timeout"]),
+        ("failed", vec![]),
+    ] {
+        let default = client.call_tool_ok(
+            "orbit_run",
+            json!({"action":"list", "workspace":selector, "state":token}),
+        );
+        assert_eq!(
+            ids(&default["items"]),
+            expected,
+            "default {token}: {default}"
+        );
+        let bounded = client.call_tool_ok(
+            "orbit_run",
+            json!({"action":"list", "workspace":selector, "view":"bounded", "status":token}),
+        );
+        assert_eq!(
+            ids(&bounded["items"]),
+            expected,
+            "bounded {token}: {bounded}"
+        );
+        assert_eq!(
+            bounded["total"],
+            expected.len(),
+            "bounded {token}: {bounded}"
+        );
+    }
+    let expected = "invalid state; expected one of: terminal, pending, running, success, \
+        failed, timeout, skipped, retrying, cancelled, interrupted, held";
+    for token in ["active", "all", "bogus"] {
+        for input in [
+            json!({"action":"list", "workspace":selector, "state":token}),
+            json!({"action":"list", "workspace":selector, "view":"bounded", "status":token}),
+        ] {
+            let error = client.call_tool_err("orbit_run", input.clone());
+            assert_eq!(error["code"], "invalid_input", "{input}: {error}");
+            assert!(
+                error["message"].as_str().unwrap().contains(expected),
+                "{input}: {error}"
+            );
+        }
+    }
+}
+
 #[test]
 fn stdio_workers_changes_one_running_record_and_preserves_it_on_stale_or_unauthorized_calls() {
     if crate::isolated_test::run_in_child(

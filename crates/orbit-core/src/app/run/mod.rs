@@ -58,7 +58,10 @@ use std::marker::PhantomData;
 pub use catalog::{JobCatalog, JobRunsPage};
 pub(crate) use drain::prepare_input;
 pub(crate) use failure::failure_root_line;
-pub use history::{FailureRow, RunHistory};
+pub use history::{
+    FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
+    RunStateSelector,
+};
 pub use job::{JobEntry, PilotRequest, SubmittedJob, WorkflowDispatchResult, wait_timeout};
 pub use leaves::{DrainLeafSummary, WaitingBacklog, WaitingTask, waiting_backlog};
 pub use locate::{LookupError, RunLookup, admit_dashboard_replay};

@@ -66,9 +66,6 @@ pub(super) mod worker_exit;
 mod worker_limit;
 pub(super) mod worker_scope;
 
-#[cfg(test)]
-mod tests;
-
 #[cfg(feature = "test-support")]
 pub use root_cause::with_run_root_cause_write_hook;
 
@@ -93,6 +90,7 @@ pub use projection::{
     job_run_to_json_with_activity_provenance, project_job_run, run_error_step,
     run_execution_progress_to_json, trim_full_show_agent_invocation_answer,
 };
+pub(crate) use query::job_run_query;
 pub use recorded::{JobRunHolder, RecordedJobRun};
 pub use root_cause::{
     RunFailureCause, RunFailureContext, RunFailureContextProfile, RunFailureContextWarning,
@@ -111,6 +109,9 @@ pub use worker_limit::{
     DrainWorkerLimitChange, DrainWorkerLimitChangeProfile, DrainWorkerLimitOutcome,
     DrainWorkerLimitRequest,
 };
+
+#[cfg(test)]
+mod tests;
 
 /// A claimed worker conclusively exited without a recorded cancellation.
 /// The reconciler cannot reap its exit signal once the process is gone; it

@@ -417,6 +417,9 @@ fn history_filters_before_limit_and_shows_tasks_and_duration() {
     for filters in [
         vec!["--state", "unknown"],
         vec!["--state", "failed,"],
+        // The CLI keeps its concrete-only vocabulary: no state groups.
+        vec!["--state", "terminal"],
+        vec!["--state", "active"],
         vec!["--since", "never"],
         vec!["--limit", "0"],
     ] {

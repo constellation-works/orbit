@@ -205,7 +205,20 @@ fn job_run_filters_reconcile_once_and_preserve_pages() {
                     runs.push(run);
                 }
             }
-            for filter in ["active", "failed", "all", "pending", "running", "terminal"] {
+            // The dashboard accepts every concrete state; `failed` stays the
+            // failure-outcome group on both lists.
+            for filter in [
+                "active",
+                "failed",
+                "all",
+                "pending",
+                "running",
+                "terminal",
+                "success",
+                "timeout",
+                "interrupted",
+                "held",
+            ] {
                 let matching: Vec<_> = runs
                     .iter()
                     .filter(|run| match filter {
@@ -216,10 +229,9 @@ fn job_run_filters_reconcile_once_and_preserve_pages() {
                             run.state,
                             JobRunState::Failed | JobRunState::Timeout | JobRunState::Interrupted
                         ),
-                        "pending" => run.state == JobRunState::Pending,
-                        "running" => run.state == JobRunState::Running,
                         "terminal" => run.state.is_terminal(),
-                        _ => true,
+                        "all" => true,
+                        concrete => run.state.to_string() == concrete,
                     })
                     .collect();
                 for limit in [1, 3, 100] {
@@ -248,7 +260,7 @@ fn job_run_filters_reconcile_once_and_preserve_pages() {
                         "workspace state={filter}, limit={limit}"
                     );
 
-                    if matches!(filter, "active" | "failed" | "all") {
+                    {
                         let before = trace.len();
                         let aggregate = json_ok(
                             server.get(&format!("/api/job-runs/all?state={filter}&limit={limit}")),
@@ -392,6 +404,28 @@ fn active_job_run_page_can_include_the_bounded_running_projection() {
                 400,
                 "the optional projection is only valid with the active count page"
             );
+        },
+    );
+}
+
+#[test]
+fn job_run_lists_refuse_unknown_states_with_the_dashboard_vocabulary() {
+    isolated(
+        "job_run_lists::job_run_lists_refuse_unknown_states_with_the_dashboard_vocabulary",
+        || {
+            let fixture = Fixture::new();
+            let server = fixture.counted_job_run_server();
+            for path in ["/api/job-runs?state=bogus", "/api/job-runs/all?state=bogus"] {
+                let response = server.get(path);
+                assert_eq!(response.status().as_u16(), 400, "{path}");
+                let refusal: Value = response.json().unwrap();
+                assert_eq!(
+                    refusal["error"],
+                    "invalid state; expected one of: all, active, failed, terminal, pending, \
+                     running, success, timeout, skipped, retrying, cancelled, interrupted, held",
+                    "{path}: {refusal}"
+                );
+            }
         },
     );
 }

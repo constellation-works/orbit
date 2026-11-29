@@ -195,7 +195,8 @@ impl OrbitRuntime {
     }
 }
 
-fn job_run_query(params: JobRunListParams) -> JobRunQuery {
+/// The store query for a run-list page, with steps hydrated.
+pub(crate) fn job_run_query(params: JobRunListParams) -> JobRunQuery {
     JobRunQuery {
         job_id: params.job_id,
         task_id: params.task_id,
