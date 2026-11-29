@@ -204,14 +204,19 @@ def gate(root, base):
     env = dict(ENV, CI_TEST_BASE=base)
     index = root / ".git/index"
     before = index.read_bytes()
-    sidecars = sorted(path.name for path in (root / ".git").glob("sharedindex.*"))
+    sidecars = {
+        path.name: path.read_bytes() for path in (root / ".git").glob("sharedindex.*")
+    }
     result = subprocess.run(
         [sys.executable, WRAPPER], cwd=root, env=env, capture_output=True, text=True
     )
     if index.read_bytes() != before:
         raise AssertionError("gate modified the real index")
-    if sorted(path.name for path in (root / ".git").glob("sharedindex.*")) != sidecars:
-        raise AssertionError("gate changed the real shared-index sidecars")
+    after_sidecars = {
+        path.name: path.read_bytes() for path in (root / ".git").glob("sharedindex.*")
+    }
+    if after_sidecars != sidecars:
+        raise AssertionError("gate changed real shared-index sidecar names or contents")
     return result
 
 
@@ -697,17 +702,24 @@ class SourceStyleDiffGate(unittest.TestCase):
         staged = gate(root, base)
         self.assertEqual(staged.returncode, result.returncode, staged.stderr)
 
-    def test_untracked_move_with_split_index_leaves_sidecars_unchanged(self):
+    def test_untracked_move_with_split_index_preserves_sidecar_bytes_and_index(self):
         root, base = make_repo(self)
         run_git(root, "config", "core.splitIndex", "true")
         run_git(root, "config", "splitIndex.maxPercentChange", "0")
         run_git(root, "update-index", "--split-index")
-        self.assertTrue(list((root / ".git").glob("sharedindex.*")))
+        sidecar = Path(run_git(root, "rev-parse", "--shared-index-path"))
+        if not sidecar.is_absolute():
+            sidecar = root / sidecar
+        self.assertTrue(sidecar.is_file())
+        old_stat = sidecar.stat()
+        os.utime(sidecar, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns - 60_000_000_000))
+        backdated_mtime_ns = sidecar.stat().st_mtime_ns
         (root / "src/debt.rs").rename(root / "src/ledger.rs")
         write(root, {"notes.txt": "unrelated\n"})
         result = gate(root, base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no new findings", result.stdout)
+        self.assertGreater(sidecar.stat().st_mtime_ns, backdated_mtime_ns)
 
     def test_untracked_move_with_edited_finding_fails(self):
         root, base = make_repo(self)
