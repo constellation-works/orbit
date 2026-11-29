@@ -359,6 +359,33 @@ class SourceStyleRules(unittest.TestCase):
         self.assertEqual((root / "src/beneath/ignored.rs").read_text(encoding="utf-8"), SCRAMBLED)
         self.assertEqual((root / "src/outside.rs").read_text(encoding="utf-8"), SCRAMBLED)
 
+    def test_fix_directory_replacing_a_tracked_file_rewrites_its_sources(self):
+        files = {
+            ".gitignore": "src/zzz.rs/ignored.rs\n",
+            "src/aaa.rs": SCRAMBLED,
+            "src/zzz.rs": SCRAMBLED,
+        }
+        root = scratch_repo(self, files)
+        run_git(root, "add", "--", "src/zzz.rs")
+        (root / "src/zzz.rs").unlink()
+        write(root, {
+            "src/zzz.rs/new.rs": SCRAMBLED,
+            "src/zzz.rs/nested/deeper.rs": SCRAMBLED,
+            "src/zzz.rs/ignored.rs": SCRAMBLED,
+            "target/debug/generated.rs": SCRAMBLED,
+        })
+        completed = fix(root, ".")
+        self.assertIn("rewrote 3 of 3", completed.stdout)
+        self.assertEqual(completed.stderr, "")
+        for path in ("src/aaa.rs", "src/zzz.rs/new.rs", "src/zzz.rs/nested/deeper.rs"):
+            with self.subTest(path=path):
+                self.assertEqual((root / path).read_text(encoding="utf-8"), REGROUPED)
+        self.assertEqual((root / "src/zzz.rs/ignored.rs").read_text(encoding="utf-8"), SCRAMBLED)
+        self.assertEqual(
+            (root / "target/debug/generated.rs").read_text(encoding="utf-8"), SCRAMBLED
+        )
+        rustfmt_check(self, root, "src/zzz.rs/new.rs")
+
     def test_fix_without_operands_rewrites_every_tracked_source(self):
         files = {
             "src/scrambled.rs": SCRAMBLED,

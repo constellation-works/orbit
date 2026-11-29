@@ -1412,9 +1412,10 @@ def tracked_sources():
         check=True,
         capture_output=True,
     ).stdout.decode()
+    # A cached entry replaced by a directory in the working tree is no source file.
     return sorted(
         path for path in set(listing.split("\0"))
-        if path and not path.startswith("target/") and os.path.exists(path)
+        if path and not path.startswith("target/") and os.path.isfile(path)
     )
 
 
