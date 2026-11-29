@@ -6356,6 +6356,32 @@
         "## 6. Report and cursor",
         "## Rules and command surfaces"
       ],
+      "digest": "0eef53b5a7b75f872135fec1f616904441974a263d40dd578233afd7c4877be6",
+      "revision": "62b122b21d0eddeabc0cc79f6d97e2583db9fc7a",
+      "settings": {
+        "complexity": "medium",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "20 7 * * 1"
+        },
+        "tags": [
+          "run-failure-patterns",
+          "no-diff-expected"
+        ]
+      }
+    },
+    {
+      "comments": [
+        "## 1. Windows",
+        "## 2. Measure the rate",
+        "## 3. Find the classes that drive it",
+        "## 4. Check coverage and effectiveness",
+        "## 5. Filing",
+        "## 6. Report and cursor",
+        "## Rules and command surfaces"
+      ],
       "digest": "143f04303fba429888218a9a849ba33a974dbff340482b65aa7eae47c4ac9746",
       "revision": "c942dadb2d1807c32b1f69473adb2883acb630b1",
       "settings": {
