@@ -358,9 +358,11 @@ A state trigger watches for members of its `kind` (tasks, resident mandates or w
 |---|---|---|
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` must be 1. |
-| `decision_requested` | `job:decision_request_pipeline` | Tasks with an open decision request that has not been notified. |
+| `decision_requested` | `job:decision_request_pipeline` (not shipped) | Tasks with an open decision request that has not been notified. |
 | `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
 | `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
+
+`decision_requested` is implemented: a routine of this kind observes each open decision request while the decision channel is on, and nothing while it is off. Its target, `job:decision_request_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release. Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs. A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
 
 `notice_standing` is implemented: a routine of this kind observes each warn notice that has stood for `decision_channel.notice_after` (default `60m`; `off` observes none). Its target, `job:notice_standing_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release. Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs. A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
 
