@@ -1674,15 +1674,19 @@ done
 # Runtime is the lowest core layer. It must not name higher layers or call
 # their inherent runtime methods.
 if ! super_chains_into "$core_src/runtime" "" 'application|adapter|bootstrap|composition|unit' crate-root ||
-  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc|crate::app::review|crate::app::automation' named-path ||
-  ! inherent_calls_into "$core_src/runtime" "" 'application|adapter' '' '' "$core_src"; then
-  echo "orbit-core runtime must not name higher layers or call application or adapter inherent OrbitRuntime methods"
+  ! super_chains_into "$core_src/runtime" "" 'crate::app::gc|crate::app::review|crate::app::automation|crate::app::run' named-path ||
+  ! inherent_calls_into "$core_src/runtime" "" 'application|adapter|app/run' '' '' "$core_src"; then
+  echo "orbit-core runtime must not name higher layers, including app::run, or call application, adapter or app::run inherent OrbitRuntime methods"
   fail=1
 fi
 
+# These job flows moved from `application::job` to `app::run`; the job rules
+# below follow them there.
+job_moved=(app/run/pipeline app/run/pipeline_action app/run/catalog app/run/resume app/run/pr_repair)
+
 # These moved application subjects still reach adapters or the joiners only
 # through application-owned ports.
-for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool; do
+for moved_subject in app/gc app/review app/automation unit/landing unit/managed_asset unit/sweep_filing unit/backlog_forecast unit/workspace_auto unit/admission unit/distributed unit/crew_pool "${job_moved[@]}"; do
   if ! super_chains_into "$core_src" "$moved_subject" 'crate::adapter|crate::bootstrap|crate::composition' named-path ||
     ! inherent_calls_into "$core_src" "$moved_subject" 'adapter|bootstrap|composition' '' '' "$core_src"; then
     echo "orbit-core ${moved_subject/\//::} must reach adapters, bootstrap and composition through application-owned ports"
@@ -1810,8 +1814,6 @@ fi
 # installation and claimed-leaf capture validation reach it through
 # `CrewPoolExperimentPort` and `JobExperimentPort`, and the pool they read is the
 # `contracts::ExperimentCrewPool` value.
-# These job flows moved to `app::run`; the job rules below follow them there.
-job_moved=(app/run/pipeline app/run/pipeline_action app/run/catalog app/run/resume app/run/pr_repair)
 for job_consumer in application/job unit/crew_pool "${job_moved[@]}"; do
   if ! inherent_calls_into "$core_src" "$job_consumer" app/review '' '' ||
     ! inherent_calls_into "$core_src" "$job_consumer" app/automation '' '' ||

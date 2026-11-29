@@ -1045,6 +1045,41 @@ class RelativeImportTests(unittest.TestCase):
             "app/run/catalog/loading.rs":
                 "use crate::application::contracts::PULL_DRAIN_JOB;\n",
         }, rejected=False, base=self.app.parent)
+        # Adapters, bootstrap and composition stay behind application-owned
+        # ports, by path and by an inherent method either defines.
+        edges = {
+            "adapter/probe_defs.rs":
+                "impl OrbitRuntime {\n    pub(crate) fn fresh_adapter_method(&self) {}\n}\n",
+            "bootstrap/probe_defs.rs":
+                "impl OrbitRuntime {\n    pub(crate) fn fresh_bootstrap_method(&self) {}\n}\n",
+            "composition/probe_defs.rs":
+                "impl OrbitRuntime {\n    pub(crate) fn fresh_composition_method(&self) {}\n}\n",
+        }
+        for module in moved:
+            self.check_rows([
+                (f"{module}/probe.rs", f"use crate::{layer}::Probe;\n")
+                for layer in ("adapter", "bootstrap", "composition")
+            ], rejected=True, base=self.app.parent)
+            self.check_rows([
+                (f"{module}/probe.rs",
+                 "fn probe(rt: &OrbitRuntime) {\n"
+                 f"    rt.fresh_{layer}_method();\n}}\n")
+                for layer in ("adapter", "bootstrap", "composition")
+            ], rejected=True, shared=edges, base=self.app.parent)
+        # The low runtime layer cannot name or call the moved run app.
+        runtime = self.app.parent
+        self.check_rows([
+            ("runtime/probe.rs", "use crate::app::run::submit_pipeline_run;\n"),
+            ("runtime/probe.rs",
+             "fn probe(rt: &OrbitRuntime) {\n"
+             "    crate::app::run::submit_pipeline_run(rt);\n}\n"),
+        ], rejected=True, base=runtime)
+        self.check_rows([
+            ("runtime/probe.rs",
+             "fn probe(rt: &OrbitRuntime) {\n    rt.fresh_run_method();\n}\n"),
+        ], rejected=True, base=runtime,
+            shared={"app/run/pipeline/defs.rs":
+                    "impl OrbitRuntime {\n    pub(crate) fn fresh_run_method(&self) {}\n}\n"})
         # The lower modules do not name the run app that now holds them.
         self.check_rows([
             ("application/task/probe.rs", "use crate::app::run::Probe;\n"),
