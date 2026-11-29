@@ -72,26 +72,15 @@ owner prints its machine ID.
 ```bash
 cd <repo>
 orbit workspace init --role replica --owner <owner-machine-id>
-orbit doctor
+orbit workspace readiness
 ```
 
-Optionally, probe the owner before the first pull. Run this read-only check
-on the owner. It reports the first reason a real pull would be refused.
-
-```bash
-# Read protocol_schema from the owner's build.
-ORBIT_OPERATOR=1 orbit tool run orbit.drain.probe --input '{}'
-
-# Probe as the replica would call.
-ORBIT_OPERATOR=1 orbit tool run orbit.drain.probe --input '{
-  "caller_version": "<replica-version>",
-  "caller_schema": <protocol_schema>,
-  "caller_before_pr": false
-}'
-```
-
-`<replica-version>` is the replica's `orbit --version`. Set `caller_before_pr`
-to `true` when the replica's `review.timing` is `before_pr`.
+`orbit workspace readiness` runs on the replica and checks what must hold
+before the first pull. Its `owner-probe` row asks the owner whether it admits
+this replica, a read-only check that submits nothing, so the report also gives
+the first reason a real pull would be refused. Each row gives its state and,
+when it fails, the command that fixes it. The command exits 1 when a row fails;
+rerun it after each fix, or add `--json` for the full report.
 
 ## Start the pull drain
 
