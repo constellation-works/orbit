@@ -40,48 +40,92 @@ pub(super) struct DecisionAnswerBody {
     author: Option<String>,
 }
 
-/// Parse the query string of `GET /api/decisions`: `state` and `gate`
-/// repeat or comma-separate, `task_id`, `topic`, `q`, `projection`,
-/// `limit`, `offset` and `include_closed` take one value, and other keys
-/// (such as `workspace`) are ignored. Value checks are core's.
+/// Parse the query string of `GET /api/decisions`.
+///
+/// `state` and `gate` repeat or comma-separate, and a blank entry is
+/// refused so an empty filter cannot widen the list. `task_id`, `topic`,
+/// `q`, `projection`, `limit`, `offset` and `include_closed` take one
+/// value: a blank or a repeat is refused, so a blank `task_id` is not read
+/// as the whole workspace and a blank `include_closed` is not false.
+/// Other keys, such as `workspace`, are ignored. Named values are checked
+/// in core.
 fn decision_list_query(raw: Option<&str>) -> Result<DecisionListQuery, String> {
     let mut query = DecisionListQuery::default();
-    let count = |key: &str, value: &str| {
-        value
-            .trim()
-            .parse::<usize>()
-            .map_err(|_| format!("{key} must be a non-negative integer"))
-    };
-    let text = |value: &str| Some(value.trim().to_string()).filter(|value| !value.is_empty());
+    let mut seen_task_id = false;
+    let mut seen_topic = false;
+    let mut seen_q = false;
+    let mut seen_projection = false;
+    let mut seen_limit = false;
+    let mut seen_offset = false;
+    let mut seen_include_closed = false;
     for (key, value) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {
-        let list = || {
-            value
-                .split(',')
-                .map(str::trim)
-                .filter(|item| !item.is_empty())
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        };
         match key.as_ref() {
-            "state" => query.states.extend(list()),
-            "gate" => query.gates.extend(list()),
-            "task_id" => query.task_id = text(&value),
-            "topic" => query.topic = text(&value),
-            "q" => query.q = text(&value),
-            "projection" => query.projection = text(&value),
-            "limit" => query.limit = Some(count("limit", &value)?),
-            "offset" => query.offset = Some(count("offset", &value)?),
+            "state" => query.states.extend(list_entries("state", &value)?),
+            "gate" => query.gates.extend(list_entries("gate", &value)?),
+            "task_id" => query.task_id = Some(scalar_text(&mut seen_task_id, "task_id", &value)?),
+            "topic" => query.topic = Some(scalar_text(&mut seen_topic, "topic", &value)?),
+            "q" => query.q = Some(scalar_text(&mut seen_q, "q", &value)?),
+            "projection" => {
+                query.projection = Some(scalar_text(&mut seen_projection, "projection", &value)?)
+            }
+            "limit" => query.limit = Some(scalar_count(&mut seen_limit, "limit", &value)?),
+            "offset" => query.offset = Some(scalar_count(&mut seen_offset, "offset", &value)?),
             "include_closed" => {
-                query.include_closed = match value.trim() {
-                    "true" => true,
-                    "false" | "" => false,
-                    _ => return Err("include_closed must be true or false".to_string()),
-                }
+                query.include_closed = include_closed_value(&mut seen_include_closed, &value)?;
             }
             _ => {}
         }
     }
     Ok(query)
+}
+
+/// One scalar query key. A second occurrence is refused.
+fn claim_scalar(seen: &mut bool, key: &str) -> Result<(), String> {
+    if *seen {
+        return Err(format!("{key} must appear once"));
+    }
+    *seen = true;
+    Ok(())
+}
+
+/// A trimmed scalar. Blank is refused, not treated as absent.
+fn scalar_text(seen: &mut bool, key: &str, value: &str) -> Result<String, String> {
+    claim_scalar(seen, key)?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{key} must not be empty"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn scalar_count(seen: &mut bool, key: &str, value: &str) -> Result<usize, String> {
+    claim_scalar(seen, key)?;
+    value
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("{key} must be a non-negative integer"))
+}
+
+fn include_closed_value(seen: &mut bool, value: &str) -> Result<bool, String> {
+    claim_scalar(seen, "include_closed")?;
+    match value.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err("include_closed must be true or false".to_string()),
+    }
+}
+
+/// Comma-separated entries. An empty token is refused rather than dropped.
+fn list_entries(key: &str, value: &str) -> Result<Vec<String>, String> {
+    let entries = value
+        .split(',')
+        .map(str::trim)
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if entries.iter().any(String::is_empty) {
+        return Err(format!("{key} must not be empty"));
+    }
+    Ok(entries)
 }
 
 /// `GET /api/decisions` — decision requests across the workspace, with the
