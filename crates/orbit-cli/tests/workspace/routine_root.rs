@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use assert_cmd::cargo::cargo_bin_cmd;
+use chrono::{DateTime, Utc};
 use orbit_common::test_env;
 use serde_json::Value;
 use tempfile::{TempDir, tempdir};
@@ -83,6 +84,10 @@ impl Fixture {
         }
     }
 }
+
+/// The UTC reads taken just before and after one human-output run. The CLI
+/// formats with its own clock somewhere inside this window.
+type ClockWindow = (DateTime<Utc>, DateTime<Utc>);
 
 #[test]
 fn removed_checkout_validation_preserves_each_command_persistence_policy() {
@@ -222,13 +227,15 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         &[("TZ", "Asia/Kolkata")],
     );
     // A zone without daylight saving, so one offset names the whole row.
-    let text = run_text_with_env(
-        &fixture.repo,
-        &fixture.home,
-        &args,
-        None,
-        &[("TZ", "Asia/Kolkata")],
-    );
+    let (text, text_clock) = timed(|| {
+        run_text_with_env(
+            &fixture.repo,
+            &fixture.home,
+            &args,
+            None,
+            &[("TZ", "Asia/Kolkata")],
+        )
+    });
     // The same list command after the human run brackets its due value.
     let list_after = run_json_with_env(
         &fixture.repo,
@@ -241,7 +248,7 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         .lines()
         .find(|line| line.contains(&scheduled))
         .unwrap_or_else(|| panic!("a row for {scheduled}:\n{text}"));
-    let last_fire = crate::short_time::short_utc_str("2026-01-15T08:00:00+00:00");
+    let last_fire = short_utc_forms("2026-01-15T08:00:00+00:00", text_clock);
     assert!(
         !regex::Regex::new(r"\d{4}-\d\d-\d\dT\d\d:\d\d")
             .expect("instant pattern")
@@ -259,11 +266,14 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         next_due,
         &listed_next_due(&list_before, &scheduled),
         &listed_next_due(&list_after, &scheduled),
+        text_clock,
         "NEXT DUE",
     );
     assert!(
-        row.contains(&format!("succeeded @ {last_fire}")),
-        "the UTC fire reads in short UTC whatever the host zone ({last_fire}):\n{row}"
+        last_fire
+            .iter()
+            .any(|short| row.contains(&format!("succeeded @ {short}"))),
+        "the UTC fire reads in short UTC whatever the host zone ({last_fire:?}):\n{row}"
     );
 
     // Each human due value must match a structured sample from the same
@@ -310,13 +320,15 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
         None,
         &[("TZ", "Asia/Kolkata")],
     );
-    let detail = run_text_with_env(
-        &fixture.repo,
-        &fixture.home,
-        &show_args,
-        None,
-        &[("TZ", "Asia/Kolkata")],
-    );
+    let (detail, detail_clock) = timed(|| {
+        run_text_with_env(
+            &fixture.repo,
+            &fixture.home,
+            &show_args,
+            None,
+            &[("TZ", "Asia/Kolkata")],
+        )
+    });
     // Keep the same non-UTC host zone for both output formats.
     let detail_json = run_json_with_env(
         &fixture.repo,
@@ -331,7 +343,8 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
     let paused_at = detail_json["paused_at"]
         .as_str()
         .unwrap_or_else(|| panic!("a full paused_at instant in the detail JSON: {detail_json}"));
-    let breaker_short = crate::short_time::short_utc_str("2026-01-15T08:00:00+00:00");
+    // The breaker event and the fire slot name the same fixed instant.
+    let fixture_fire_short = short_utc_forms("2026-01-15T08:00:00+00:00", detail_clock);
     let detail_next_due = detail
         .lines()
         .find_map(|line| line.strip_prefix("Next due: "))
@@ -348,25 +361,29 @@ fn routine_list_prints_next_due_and_last_fire_in_one_zone() {
             panic!("a full next_due instant in the earlier detail JSON: {detail_json_before}")
         }),
         detail_next_due_json,
+        detail_clock,
         "detail's Next due",
     );
     assert!(
-        detail.contains(&format!(
-            "Paused: yes (since {})",
-            crate::short_time::short_utc_str(paused_at)
-        )),
+        short_utc_forms(paused_at, detail_clock)
+            .iter()
+            .any(|short| detail.contains(&format!("Paused: yes (since {short})"))),
         "the pause reads in short UTC:\n{detail}"
     );
     assert!(
-        detail.contains(&format!(
-            "  [tripped] {breaker_short} by sweep (timeout) run jrun-zone-fixture"
-        )),
+        fixture_fire_short
+            .iter()
+            .any(|short| detail.contains(&format!(
+                "  [tripped] {short} by sweep (timeout) run jrun-zone-fixture"
+            ))),
         "the breaker event reads in short UTC:\n{detail}"
     );
     assert!(
-        detail.contains(&format!(
-            "[succeeded] slot {last_fire} attempt 1 run jrun-zone-fixture"
-        )),
+        fixture_fire_short
+            .iter()
+            .any(|short| detail.contains(&format!(
+                "[succeeded] slot {short} attempt 1 run jrun-zone-fixture"
+            ))),
         "the UTC fire reads in short UTC in the detail:\n{detail}"
     );
     assert!(
@@ -962,16 +979,81 @@ fn listed_next_due(list: &Value, name: &str) -> String {
         .to_string()
 }
 
+/// Runs `run` between two UTC clock reads, so its output's clock is bracketed.
+fn timed<T>(run: impl FnOnce() -> T) -> (T, ClockWindow) {
+    let start = Utc::now();
+    let value = run();
+    (value, (start, Utc::now()))
+}
+
+/// The short UTC forms `instant` can print when the CLI reads its clock inside
+/// `clock`. The form depends only on the UTC date of that read, and a run lasts
+/// far less than a day, so the two ends bound every form it can print.
+fn short_utc_forms(instant: &str, clock: ClockWindow) -> Vec<String> {
+    [clock.0, clock.1]
+        .into_iter()
+        .map(|now| crate::short_time::short_utc_str_at(instant, now))
+        .collect()
+}
+
+fn short_utc_due_forms(dues: [&str; 2], clock: ClockWindow) -> Vec<String> {
+    dues.into_iter()
+        .flat_map(|due| short_utc_forms(due, clock))
+        .collect()
+}
+
 /// `human` must be the short UTC form of one of the two structured due values
 /// (`before`, `after`) that its own command reported around the human run.
 /// A wall-clock render in another zone has the same shape but matches neither.
-fn assert_short_utc_due(human: &str, before: &str, after: &str, surface: &str) {
-    let expected = [before, after].map(crate::short_time::short_utc_str);
+fn assert_short_utc_due(human: &str, before: &str, after: &str, clock: ClockWindow, surface: &str) {
+    let expected = short_utc_due_forms([before, after], clock);
     assert!(
         expected.iter().any(|short| short == human),
         "{surface} must be the short UTC of the due instant its command reported just before \
          or just after the human run ({expected:?}), not {human:?}"
     );
+}
+
+fn instant(raw: &str) -> DateTime<Utc> {
+    crate::short_time::parse_rfc3339(raw).expect("fixed RFC 3339 instant")
+}
+
+/// The short UTC form stays valid on both sides of a UTC midnight and of a UTC
+/// new year. The instants are fixed, so this never waits on the wall clock.
+#[test]
+fn short_utc_due_forms_cover_a_utc_midnight_and_a_new_year() {
+    let due = "2026-11-30T00:35:00+00:00";
+    let midnight = (
+        instant("2026-11-29T23:59:59+00:00"),
+        instant("2026-11-30T00:00:01+00:00"),
+    );
+    let forms = short_utc_forms(due, midnight);
+    assert_eq!(forms, ["11-30 00:35", "00:35"]);
+    assert_short_utc_due("11-30 00:35", due, due, midnight, "before UTC midnight");
+    assert_short_utc_due("00:35", due, due, midnight, "after UTC midnight");
+    // The same instant on the +05:30 wall clock is 06:05: never a UTC form.
+    assert!(
+        !forms.iter().any(|short| short == "06:05"),
+        "a wall-clock render in another zone must match neither form"
+    );
+
+    let due = "2027-01-01T00:35:00+00:00";
+    let new_year = (
+        instant("2026-12-31T23:59:59+00:00"),
+        instant("2027-01-01T00:00:01+00:00"),
+    );
+    assert_eq!(
+        short_utc_forms(due, new_year),
+        ["2027-01-01 00:35", "00:35"]
+    );
+    assert_short_utc_due(
+        "2027-01-01 00:35",
+        due,
+        due,
+        new_year,
+        "before the UTC new year",
+    );
+    assert_short_utc_due("00:35", due, due, new_year, "after the UTC new year");
 }
 
 fn managed_registry_root(args: &[&str], orbit_root: Option<&Path>) -> Option<PathBuf> {
