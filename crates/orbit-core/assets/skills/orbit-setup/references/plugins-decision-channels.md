@@ -172,10 +172,11 @@ per task, gate and binding, with answers `approve`/`reject` — then returns
 `requests` (the digest), `raised` (what this call raised) and `expiring`
 (every still-open request expiring within 24 hours, the digest window, except
 legacy `model_answer_review` requests and approval requests on a task with an
-open plugin request).
+open plugin request). A proposed or review task with an open plugin request gets
+no digest-raised approval: the digest raises none for it and leaves its approval
+requests out of `requests`, `raised` and `expiring`.
 
-A
-second call raises nothing new and returns the same request ids. A
+A second call raises nothing new and returns the same request ids. A
 `proposed_approval` request binds to the task's description and acceptance
 criteria plus its proposed status, and a `review_approval` request also to
 the candidate under review, so either reads superseded once what it was

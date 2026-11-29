@@ -188,8 +188,9 @@ orbit tool run orbit.decision.digest --input '{"channel":"human-approvals"}'
 ```
 
 This is a write. It raises missing `proposed_approval` and `review_approval`
-requests, each with `approve` and `reject` answers. Calling again does not
-raise a duplicate while the request is open.
+requests, each with `approve` and `reject` answers. A proposed or review task
+with an open plugin request is skipped, so this call raises no approval request
+for it. Calling again does not raise a duplicate while the request is open.
 
 The JSON includes these lists:
 
