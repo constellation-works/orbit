@@ -39,7 +39,7 @@ The limits live only in the global `~/.orbit/config.toml` `[machine]` table:
 
 | Key | Default | Scope property |
 | --- | --- | --- |
-| `machine.worker_containment` | `warn` | `off` launches workers in the caller's cgroup; `warn` falls back to it with a warning when a systemd user scope is unavailable; `strict` refuses the worker launch instead |
+| `machine.worker_containment` | `warn` | On Linux, `off` launches workers in the caller's cgroup with a warning; `warn` uses a systemd user scope when its availability check succeeds and falls back to the caller's cgroup with a warning only when that check fails. If the check succeeds but the selected scoped launcher later fails, worker startup fails without an uncontained retry; `strict` refuses the worker launch instead |
 | `machine.worker_memory_high` | `40%` | `MemoryHigh=`: the kernel throttles the run above it |
 | `machine.worker_memory_max` | `50%` | `MemoryMax=`: OOM kills stay inside the run |
 | `machine.worker_tasks_max` | `4096` | `TasksMax=`: processes plus threads before fork/clone fails |
@@ -104,11 +104,15 @@ never launched). Only claims no live drain pulls for and whose leaf is not
 running are settled, so these reads contact no owner while a drain or leaf
 is alive. `--no-reconcile` reads stored records without either step.
 
-When containment is disabled or `systemd-run --user --scope` cannot reach a
-user manager on Linux (containers, sandboxes, no `XDG_RUNTIME_DIR`), the
-default falls back to the old behaviour with one warning per Orbit process
-(`orbit log tail --level warn --target orbit.core.job_run`: "pipeline
-workers launch without a bounded systemd scope").
+When containment is disabled, workers launch in the caller's cgroup by
+configuration and Linux logs one warning per Orbit process. With the default
+`warn` mode, if Linux's systemd-scope availability check cannot reach a user
+manager (containers, sandboxes, no `XDG_RUNTIME_DIR`), Orbit launches the
+worker in the caller's cgroup and logs one warning per Orbit process
+(`orbit log tail --level warn --target orbit.core.job_run`: "pipeline workers
+launch without a bounded systemd scope"). If the check succeeds but the
+selected scoped launcher later fails, worker startup fails without an
+uncontained retry.
 
 macOS instead uses an in-worker watchdog when containment is enabled. Every
 second it checks the tracked process/session set's physical footprint and
