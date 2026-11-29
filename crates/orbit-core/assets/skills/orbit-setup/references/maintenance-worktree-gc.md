@@ -46,7 +46,7 @@ sweep sees that the patch file is gone.
 `recovery` in the
 report names which source. Kept terminal worktrees report `retained_bytes`, and
 `orbit run show <gc-run>` lists them with their reasons. Details:
-[worktree reclaim runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/worktree-reclaim.md).
+[worktree reclaim runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-24-worktree-reclaim.md).
 Run the report a few times before relying on scheduled reclamation.
 
 The default

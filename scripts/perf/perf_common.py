@@ -13,7 +13,7 @@ Holds the three host-safety rules every perf entry point applies:
   root, a registered workspace's `.orbit` directory, or a deployed service's
   state).
 
-See docs/runbooks/perf-timing-protocol.md.
+See docs/runbooks/RB-13-perf-timing-protocol.md.
 """
 
 from __future__ import annotations

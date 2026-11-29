@@ -1,4 +1,5 @@
 ---
+id: RB-20-upgrades
 type: runbook
 summary: Install a new Orbit release with `orbit update`, then review, apply, and verify workspace-layout and store-schema migrations safely, including what an older binary may still do with a newer workspace.
 tags: [operations, upgrades, migrations, recovery]
@@ -1072,7 +1073,7 @@ Homebrew through Homebrew when a release containing the fix is available, or use
 an explicitly selected, validated repaired build under the rollout owner's direction.
 
 Quiesce the build that writes v6 and take a consistent backup of the registry
-and canonical bundles using [the state inventory](./state-and-backup.md). Then
+and canonical bundles using [the state inventory](./RB-17-state-and-backup.md). Then
 open through the repaired build on that host, for example:
 
 ```sh
@@ -1103,7 +1104,7 @@ cp -a <workspace>/.orbit <workspace>/.orbit.bak
 sqlite3 ~/.orbit/orbit.db "VACUUM INTO '/backups/orbit.db'"
 ```
 
-See [Inventory and protect Orbit state](./state-and-backup.md) for WAL-safe alternatives and
+See [Inventory and protect Orbit state](./RB-17-state-and-backup.md) for WAL-safe alternatives and
 the complete authoritative-state inventory.
 
 ## Reclaim old deployments and backups
@@ -1595,5 +1596,5 @@ orbit tool run orbit.task.show --input '{"id":"<real-task-id>","model":"codex"}'
 If `~/.orbit/config.toml` uses settings newer than an installed binary supports, upgrade and
 restart that binary. Never edit `schema_version` downward to bypass the guard.
 
-See [Check Orbit health](./health-checks.md) for `orbit doctor` and dashboard-readiness
+See [Check Orbit health](./RB-10-health-checks.md) for `orbit doctor` and dashboard-readiness
 semantics. If verification fails, stop writers and restore the backups before further recovery.

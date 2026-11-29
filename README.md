@@ -44,7 +44,7 @@ Nothing starts without approval; PR runs stop for your review unless you authori
 
 ## Quick start
 
-**You need:** macOS and Linux on x64 and arm64, or Windows via [WSL2](docs/runbooks/windows-wsl2.md); not yet verified on a Windows host. Native Windows is not supported. Node 18+, an authenticated agent CLI, and authenticated `gh` for pull requests.
+**You need:** macOS and Linux on x64 and arm64, or Windows via [WSL2](docs/runbooks/RB-23-windows-wsl2.md); not yet verified on a Windows host. Native Windows is not supported. Node 18+, an authenticated agent CLI, and authenticated `gh` for pull requests.
 
 ```bash
 npm install -g @orbit-tools/cli
@@ -66,7 +66,7 @@ orbit web serve
 
 Review and commit the checkout files listed by `workspace init`, including MCP client files, before the first ship. Local delivery refuses tracked changes, merge conflicts, and untracked paths overlapping incoming changes.
 
-`orbit doctor` checks CLI presence for default, system, and complexity-routed crews and warns when no MCP client is registered; it does not check provider sign-in or MCP connectivity. Use `orbit doctor providers` for all executor definitions. See [Linux sandbox readiness and distro coverage](docs/runbooks/linux-sandbox.md).
+`orbit doctor` checks CLI presence for default, system, and complexity-routed crews and warns when no MCP client is registered; it does not check provider sign-in or MCP connectivity. Use `orbit doctor providers` for all executor definitions. See [Linux sandbox readiness and distro coverage](docs/runbooks/RB-11-linux-sandbox.md).
 
 </details>
 

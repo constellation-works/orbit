@@ -1,4 +1,5 @@
 ---
+id: RB-05-compiler-cache
 type: runbook
 summary: Manage the opt-in host Rust compiler cache and understand hosted dependency and content-verified workspace-output caches.
 tags: [operations, rust, cache, worktrees, sandbox, linux]
@@ -401,7 +402,7 @@ measures a 20-PR window after merge.
 | --- | --- | --- |
 | Host cache seam | Orbit global registry (`~/.orbit`), language-neutral | `$HOME/.orbit/cache/` |
 | Rust compiler cache | Operator opt-in via sccache | `$HOME/.orbit/cache/compiler/` |
-| Rust CodeQL extractor toolchain and slots | `scripts/codeql-rust-local.sh` ([runbook](codeql-local.md#host-toolchain-cache)) | `$HOME/.orbit/cache/codeql-rust-local/` |
+| Rust CodeQL extractor toolchain and slots | `scripts/codeql-rust-local.sh` ([runbook](RB-04-codeql-local.md#host-toolchain-cache)) | `$HOME/.orbit/cache/codeql-rust-local/` |
 | rustc wrapper | Repository | `scripts/rustc-compiler-cache.sh` |
 | Cargo hook | Repository | `.cargo/config.toml` (`build.rustc-wrapper`); native Windows [overrides it off](#windows) |
 | Per-worktree build output | Each managed worktree | `$CARGO_TARGET_DIR` or `<worktree>/target/` |
@@ -707,7 +708,7 @@ compiler/download cache grants. The runner refuses symlink components rather
 than following a redirect into recovery's writable paths. It leaves all old
 targets and logs intact; worktree GC reclaims a terminal run's target once its
 checkout is gone, and a scratch checkout's target under its base-cache lock or
-lease ([host validation output](worktree-reclaim.md#host-validation-output)). The hash binds build reuse to the exact canonical
+lease ([host validation output](RB-24-worktree-reclaim.md#host-validation-output)). The hash binds build reuse to the exact canonical
 source path: a host-evidence detached checkout and a candidate checkout cannot
 reuse each other's embedded fixture paths. Repeated required validation in the
 same checkout reuses its host target. A detached evidence checkout is recreated
@@ -1038,6 +1039,6 @@ directory writable and leaves `/tmp` private.
 
 ## Related references
 
-- [Prepare a Linux Host for Sandboxed Dispatch](./linux-sandbox.md)
+- [Prepare a Linux Host for Sandboxed Dispatch](./RB-11-linux-sandbox.md)
 - [Policy & Sandboxing — Design](../design/policy-sandbox/2_design.md)
 - [Configuration](../config/execution.md#executionenv--the-agent-subprocess-environment) (`[execution.env].pass`)

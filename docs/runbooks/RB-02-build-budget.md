@@ -1,4 +1,5 @@
 ---
+id: RB-02-build-budget
 type: runbook
 summary: Run Cargo builds within Orbit's host-wide cross-worktree admission and compiler-job budget.
 tags: [operations, performance, rust]

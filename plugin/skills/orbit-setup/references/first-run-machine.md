@@ -59,7 +59,7 @@ a failed probe. On Windows, install and run everything inside a WSL2
 distribution: follow [windows-wsl2.md](windows-wsl2.md) alongside these steps.
 
 To add a provider or deterministic executor to Orbit itself, work in a source
-checkout and follow the [executor onboarding runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/executor-onboarding.md).
+checkout and follow the [executor onboarding runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-08-executor-onboarding.md).
 Do not change a production login or workspace configuration merely to test a
 new executor.
 

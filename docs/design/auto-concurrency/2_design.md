@@ -1446,7 +1446,7 @@ Implemented for local and pull drains, with local passes in `workspace_auto/clas
   metadata is inferred or backfilled. Per-task resource profiles have a
   separate delivery population: sparse samples and wide spread remain
   limitations even when a selected host-forecast cohort has many pairs.
-  See the [operator runbook](../../runbooks/forecast-accuracy.md) for cohort
+  See the [operator runbook](../../runbooks/RB-09-forecast-accuracy.md) for cohort
   collection. Live post-deploy evaluation and tuning remain separate work.
 - **Pull drains** record one row per request forecast in shadow or enforce,
   including forecasts whose request was held. Store schema v50 adds a nullable

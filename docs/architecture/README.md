@@ -67,7 +67,7 @@ pass in `orbit-core`'s `crates/orbit-core/src/app/routine/`.
   pull work: `crates/orbit-core/src/unit/pull_drain/` refills and settles claims over the
   routed owner peer (`PullTransportPort`), with owner-only landing — followers
   never merge (see `docs/design/distributed-drain/` and
-  `docs/runbooks/distributed-drain.md`). The MCP federated mux
+  `docs/runbooks/RB-07-distributed-drain.md`). The MCP federated mux
   (`crates/orbit-mcp/src/federated/`, `crates/orbit-mcp/src/remote/`) routes
   host-qualified `hm_*`/`ws_*` selectors to registered hosts (from
   `orbit-registry`'s `hosts`) and fails closed. Claimed work returns artifacts

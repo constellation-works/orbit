@@ -19,7 +19,7 @@ task that fails.
 
 - **One owner per workspace.** Sharing Git history does not share Orbit state.
   If two machines already own the same repository, collapse them to one first;
-  the [runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/distributed-drain.md)
+  the [runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-07-distributed-drain.md)
   shows how.
 - **Matching builds.** Every replica runs the same Orbit version and
   distributed-drain protocol as the owner. A mismatch is refused.

@@ -124,7 +124,7 @@ a second time.
 | Verdicts, the two-commit shape, the findings comment, and revalidation | [Design §3.1](./2_design.md#31-verdicts-the-two-commit-shape-and-revalidation-orb-13989) | [ORB-13989] |
 | Before-landing review of the open PR, and its claimed-leaf placement | [Design §3.2](./2_design.md#32-before-landing-review-of-the-open-pr-orb-14849) | [ORB-14849] |
 | Selective risk/path rules (removed; history and legacy fields) | [Design §3.3](./2_design.md#33-selective-before-landing-review-orb-20087) | [ORB-20087], [ORB-22808] (removed) |
-| Operating a blocked review | [Review gate runbook](../../runbooks/review-gate.md) | [ORB-13989] |
+| Operating a blocked review | [Review gate runbook](../../runbooks/RB-16-review-gate.md) | [ORB-13989] |
 | What a validation record establishes | [Design §4](./2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545) | [ORB-11528], [ORB-11545] |
 | After-landing scheduling and coverage consumers | [Delivery automation operations](../automation-triggers/references/operations.md) | [ORB-11331] |
 | `[operation]` key reference | [configuration reference](../../config/review.md#review-and-operation--automatic-review) | [ORB-11333] |

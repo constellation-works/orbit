@@ -33,7 +33,7 @@ be ruled in or out for locally installed software in general.
 ## What Orbit stores, and where
 
 The full inventory, with backup and restore guidance, is in
-[state-and-backup](../runbooks/state-and-backup.md). The parts that matter for a
+[state-and-backup](../runbooks/RB-17-state-and-backup.md). The parts that matter for a
 data-handling review:
 
 | Data | Location | Notes |
@@ -41,7 +41,7 @@ data-handling review:
 | Task bundles (titles, descriptions, plans, review threads, status) | `~/.orbit/tasks/workspaces/<ws-id>/<task-id>/` | Authoritative. Plain files on disk; may contain whatever you or an agent wrote into a task. |
 | Audit events, job runs, step checkpoints, routine state | `~/.orbit/orbit.db` (SQLite) | Authoritative history of what each agent invocation did. |
 | Redacted agent output blobs | `<repo>/.orbit/state/audit/blobs/` | Content-addressed; secrets are redacted at write time (see below). |
-| Process logs | `~/.orbit/state/logs/orbit.jsonl`, `orbit-agent.jsonl` beside it | JSONL, rotated locally; secret-looking values are redacted before reaching the sink. See [logging](../runbooks/logging.md). |
+| Process logs | `~/.orbit/state/logs/orbit.jsonl`, `orbit-agent.jsonl` beside it | JSONL, rotated locally; secret-looking values are redacted before reaching the sink. See [logging](../runbooks/RB-12-logging.md). |
 | Lexical task index | `<repo>/.orbit/state/semantic.db` | Local SQLite FTS5 index; regenerable with `orbit search reindex`. No model or network request. |
 | Lease tokens (lease listener user only) | `~orbit-lease/.orbit/lease-tokens.db` (SQLite) | Exists only where root provisioned it for the listener user. Holds each token's SHA-256, never the secret, with its scope and an audit of mints, revocations, refused verifications and other lease listener refusals; listener rows carry the client address and request method and path. |
 | Worktrees | `<repo>/.orbit/state/worktrees/` | Active and failed runs can retain uncommitted candidates; preserve them until the worktree GC safety checks permit removal. |
@@ -51,7 +51,7 @@ data-handling review:
 
 Nothing in this table is synchronised anywhere by default. If you want task
 history to leave the machine, you opt in explicitly through
-[task publication](../runbooks/task-publication.md) to a Git repository you
+[task publication](../runbooks/RB-19-task-publication.md) to a Git repository you
 choose, or through federated MCP over SSH to hosts you configure.
 
 ## What leaves the machine
@@ -184,9 +184,9 @@ project security reporting.
   out-of-scope directories away from agents.
 - **Treat `~/.orbit/` as sensitive storage.** Back it up and encrypt it under
   the same policy as the repositories it references. The
-  [state-and-backup](../runbooks/state-and-backup.md) runbook covers WAL-safe
+  [state-and-backup](../runbooks/RB-17-state-and-backup.md) runbook covers WAL-safe
   backups and what is regenerable.
-- **Retention is yours.** Logs rotate locally ([logging](../runbooks/logging.md));
+- **Retention is yours.** Logs rotate locally ([logging](../runbooks/RB-12-logging.md));
   audit history in `orbit.db` can be removed by `orbit gc audit --confirm` or the
   opt-in `store-gc` routine according to `retention.audit_days` (60 days by
   default). Nothing ages out to a remote.
@@ -199,8 +199,8 @@ project security reporting.
 - [SECURITY.md](../../SECURITY.md) — reporting vulnerabilities; what is in scope.
 - [configuration reference](../config/README.md) — provider credentials, the subprocess environment
   allowlist, sandbox profiles.
-- [state-and-backup](../runbooks/state-and-backup.md) — the complete state
+- [state-and-backup](../runbooks/RB-17-state-and-backup.md) — the complete state
   inventory.
-- [logging](../runbooks/logging.md) — log locations, rotation, and redaction.
+- [logging](../runbooks/RB-12-logging.md) — log locations, rotation, and redaction.
 - [auditability design](../design/auditability/1_overview.md) — what the audit
   trail records and why.

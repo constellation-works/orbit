@@ -2,7 +2,7 @@
 
 ## `[review]` and `[operation]` — automatic review
 
-Both tables resolve built-in → global → workspace. Unknown keys warn and are ignored; known values still validate at load. Design: [review gate](../design/review-gate/2_design.md); operations: [review-gate runbook](../runbooks/review-gate.md).
+Both tables resolve built-in → global → workspace. Unknown keys warn and are ignored; known values still validate at load. Design: [review gate](../design/review-gate/2_design.md); operations: [review-gate runbook](../runbooks/RB-16-review-gate.md).
 
 | Key | Default | What it does |
 |---|---|---|
@@ -87,7 +87,7 @@ Each `[[review.host_evidence]]` rule has `kind` (`codeql` or `host_sandbox_test`
   before sending, and survives restart or an unknown reply without another request. `auto_fix=false`
   keeps its conservative manual-repeat hold. No new recovery setting weakens required checks.
   See the [eligible-set recovery contract](../design/distributed-drain/2_design.md) and
-  [operator recovery procedure](../runbooks/distributed-drain.md).
+  [operator recovery procedure](../runbooks/RB-07-distributed-drain.md).
   Orbit runs `gh run rerun <id> --failed`; GitHub retains the
   original event's `GITHUB_SHA` and `GITHUB_REF`, while Orbit CI's candidate-build jobs explicitly
   check out the PR head rather than a merge with the current base. A passing rerun clears the failure;
@@ -108,7 +108,7 @@ Each `[[review.host_evidence]]` rule has `kind` (`codeql` or `host_sandbox_test`
   containing the candidate's base, with no same-check failure there or on the landing tip, reclassifies
   the base-suspect failure as candidate (`ci_base_suspect_reclassified`) and requeues it instead of
   holding; a hold at the `max_wait_seconds` deadline never reclassifies (see the
-  [distributed drain runbook](../runbooks/distributed-drain.md)). Branch
+  [distributed drain runbook](../runbooks/RB-07-distributed-drain.md)). Branch
   protection's own reading of a skipped or neutral required check is unchanged. Without
   `hosted_check` — a custom query, or a workspace with no hosted CodeQL — the requirement holds the
   review like any other owed check. Declare it only for a check that really runs the rule's command:
@@ -117,7 +117,7 @@ Each `[[review.host_evidence]]` rule has `kind` (`codeql` or `host_sandbox_test`
 - A `host_sandbox_test` rule is owed on a host of `os`, which runs it outside the agent sandbox at settlement, so its command must be one settlement admits. A held `linux` rule the leaf could not run is fulfilled by a Linux owner whose host can create namespaces.
 - The owner captures the rules on each claim. The reviewer records an owed check `not_run` and never attempts it, and a verdict whose only gaps are owed checks holds for them instead of blocking.
 
-Example: the [CodeQL runbook](../runbooks/codeql-local.md#non-linux-hosts) rule (`kind = "codeql"`, `paths = ["**/*.rs"]`, `os = "linux"`, `command = "scripts/codeql-rust-local.sh …"`, `artifact = "evidence/codeql-rust-linux.json"`, and `hosted_check` only where a hosted job runs that command). The built-in fulfilment runs only that script, with optional `--ram` and `--toolchain` and one query selector. Obtain it from <https://raw.githubusercontent.com/constellation-works/orbit/v0.54.0/scripts/codeql-rust-local.sh> and save it at `scripts/codeql-rust-local.sh` in the workspace, then make it executable (`chmod +x scripts/codeql-rust-local.sh`, committed as mode 100755): the fulfilment executes that path directly, so a copy saved without the executable bit cannot run. Commit `.github/codeql/codeql-config.yml` too: the script exits 1 with `missing CodeQL configuration` without it, and the fulfilment runs the held commit's checkout. The minimal file is in the [setup reference](../../crates/orbit-core/assets/skills/orbit-setup/references/configuration-review.md). A custom `codeql` command still loads, and that fulfilment does not run it. Design: [owed evidence](../design/review-gate/2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545).
+Example: the [CodeQL runbook](../runbooks/RB-04-codeql-local.md#non-linux-hosts) rule (`kind = "codeql"`, `paths = ["**/*.rs"]`, `os = "linux"`, `command = "scripts/codeql-rust-local.sh …"`, `artifact = "evidence/codeql-rust-linux.json"`, and `hosted_check` only where a hosted job runs that command). The built-in fulfilment runs only that script, with optional `--ram` and `--toolchain` and one query selector. Obtain it from <https://raw.githubusercontent.com/constellation-works/orbit/v0.54.0/scripts/codeql-rust-local.sh> and save it at `scripts/codeql-rust-local.sh` in the workspace, then make it executable (`chmod +x scripts/codeql-rust-local.sh`, committed as mode 100755): the fulfilment executes that path directly, so a copy saved without the executable bit cannot run. Commit `.github/codeql/codeql-config.yml` too: the script exits 1 with `missing CodeQL configuration` without it, and the fulfilment runs the held commit's checkout. The minimal file is in the [setup reference](../../crates/orbit-core/assets/skills/orbit-setup/references/configuration-review.md). A custom `codeql` command still loads, and that fulfilment does not run it. Design: [owed evidence](../design/review-gate/2_design.md#4-what-the-validation-records-establish-orb-11528-orb-11545).
 
 ### Distributed PR delivery
 

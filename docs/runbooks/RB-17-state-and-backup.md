@@ -1,4 +1,5 @@
 ---
+id: RB-17-state-and-backup
 type: runbook
 summary: Locate Orbit state and perform WAL-safe backups, explicit task publication, restores, and task migrations.
 tags: [operations, backup, restore, state, sqlite, task-publication]
@@ -78,14 +79,14 @@ both absence and presence. Path fields live on `WorkspacePaths` in
 | `frictions/` | workspace friction tag taxonomy (`tags.yaml`) plus legacy friction import/rollback records | preserve customized taxonomy; keep legacy records until migration evidence is no longer needed |
 | `resources/` | workspace overrides for activities/jobs/executors/policies | authoritative |
 | `graph/`, `knowledge/graph/` | retired graph state left by older Orbit versions | non-authoritative; remove explicitly with `orbit doctor --remove-graph` |
-| `state/layout.version` | plain-text workspace layout version marker | regenerable marker (see [upgrades](./upgrades.md)) |
+| `state/layout.version` | plain-text workspace layout version marker | regenerable marker (see [upgrades](./RB-20-upgrades.md)) |
 | `state/layout.lock` | advisory lock taken during layout upgrades | transient |
 | `state/semantic.db` | lexical task index (FTS5 chunks) | regenerable (`orbit search reindex`) |
 | `state/scoreboard/` | retired scoreboard counters left by older Orbit versions; nothing reads or writes them | non-authoritative; safe to delete |
 | `state/job-runs/` | run-definition snapshots (`jrun-*.job.yaml`); new run history lives in SQLite | retain if old run evidence matters |
 | `state/audit/blobs/` | redacted content-addressed blobs referenced by global `v2_audit_events` | preserve with audit history when detailed output matters |
 | `state/logs/` | workspace-local worker stdio logs | disposable; retain when needed for operational evidence |
-| `state/worktrees/` | linked run worktrees; active or failed runs can retain uncommitted candidates | preserve active worktrees and retained dirty candidates; use [worktree GC](./worktree-reclaim.md#dirty-worktrees-of-settled-tasks) only after its terminal-run and candidate-recovery checks |
+| `state/worktrees/` | linked run worktrees; active or failed runs can retain uncommitted candidates | preserve active worktrees and retained dirty candidates; use [worktree GC](./RB-24-worktree-reclaim.md#dirty-worktrees-of-settled-tasks) only after its terminal-run and candidate-recovery checks |
 
 ### Global `~/.orbit/`
 
@@ -103,7 +104,7 @@ both absence and presence. Path fields live on `WorkspacePaths` in
 | `state/logs/orbit.jsonl`, `state/logs/orbit-agent.jsonl` (+ rotated archives) | Operational and separately budgeted agent relay JSONL feeds | disposable |
 | `state/task-publication/` | private Git object/work-tree caches plus pending-push reconciliation records | regenerable after a cleanly recorded success; retain during push-success/local-record recovery |
 | `embed/` | retired search downloads | removable after stopping older binaries; see upgrades |
-| `bin/` | installed Orbit binary (when installed via `install.sh`), its `orbit.previous` rollback copy, and any older copies a deploy left | reinstallable; keep `orbit.previous` until the upgrade is verified, then `orbit gc deployments` removes older copies past its retention ([upgrades](./upgrades.md#reclaim-old-deployments-and-backups)) |
+| `bin/` | installed Orbit binary (when installed via `install.sh`), its `orbit.previous` rollback copy, and any older copies a deploy left | reinstallable; keep `orbit.previous` until the upgrade is verified, then `orbit gc deployments` removes older copies past its retention ([upgrades](./RB-20-upgrades.md#reclaim-old-deployments-and-backups)) |
 | `deployments/`, `orbit.db.bak*` | build directories and store copies left by deploys | disposable once the deploy is verified; `orbit gc deployments` keeps the newest and anything that built the installed or rollback executable |
 
 Store retention can remove old history from this database. `retention.audit_days` and
@@ -498,7 +499,7 @@ the bound repository, credentials, and attachment policy, opt in by setting
 `enabled: true` in `.orbit/routines/task_publication.yaml`; it runs Sundays at
 04:47 host-local time.
 
-Follow [Publish Orbit Tasks to a Dedicated Repository](./task-publication.md) for the complete
+Follow [Publish Orbit Tasks to a Dedicated Repository](./RB-19-task-publication.md) for the complete
 binding, SSH and HTTPS authentication, attachment policy, status verification, inspection,
 same-authority recovery, and workspace-identity troubleshooting procedure.
 
@@ -529,8 +530,8 @@ allocator's high-water mark, so Orbit refuses new task ids until it is set again
 ## Verification
 
 Run `orbit doctor --deep` and confirm that the `database` row reports `ok`; see
-[Check Orbit health](./health-checks.md) for exit-code semantics. Then show or search a
+[Check Orbit health](./RB-10-health-checks.md) for exit-code semantics. Then show or search a
 known task to confirm that task bundles were reindexed.
 
-Related: [Recover a corrupted database](./database-recovery.md) ·
-[Upgrade Orbit safely](./upgrades.md).
+Related: [Recover a corrupted database](./RB-06-database-recovery.md) ·
+[Upgrade Orbit safely](./RB-20-upgrades.md).

@@ -160,6 +160,6 @@ recovery, no failure handoff other than one that published nothing
 A failed attempt that reached
 implementation or left work behind is a resume candidate, not a successor to
 set aside
-([stuck job runs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/stuck-job-runs.md#a-cancelled-published-source-repair)).
+([stuck job runs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md#a-cancelled-published-source-repair)).
 Diagnose the named missing receipt or identity mismatch, then inspect again;
 do not invent a checkpoint, copy another run's admission, or weaken gates.

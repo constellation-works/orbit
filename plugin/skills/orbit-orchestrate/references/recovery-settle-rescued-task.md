@@ -52,7 +52,7 @@ same files does not refuse it.
 
 History records it as `external_merge_settled`, with a
 landing note naming the PR and merge commit
-([stuck job runs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/stuck-job-runs.md#a-delivery-pull-request-merged-outside-orbit)).
+([stuck job runs](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-18-stuck-job-runs.md#a-delivery-pull-request-merged-outside-orbit)).
 
 Settling to `done` also closes the task's other open Orbit-authored delivery
 and preservation PRs. Each gets a `superseded by #N` comment naming the landing

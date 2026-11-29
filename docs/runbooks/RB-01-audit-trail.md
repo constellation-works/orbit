@@ -1,4 +1,5 @@
 ---
+id: RB-01-audit-trail
 type: runbook
 summary: Query and interpret Orbit invocation, run, step, and activity audit history.
 tags: [operations, audit, observability, debugging]
@@ -238,6 +239,6 @@ orbit run trace <run_id>
 `orbit audit prune` permanently removes audit history older than the requested window. Export
 or back up `~/.orbit/orbit.db` first when that history may be needed for incident review.
 
-Related: [Recover stuck job runs](./stuck-job-runs.md) ·
-[Inventory and protect Orbit state](./state-and-backup.md) ·
-[Inspect and retain logs](./logging.md).
+Related: [Recover stuck job runs](./RB-18-stuck-job-runs.md) ·
+[Inventory and protect Orbit state](./RB-17-state-and-backup.md) ·
+[Inspect and retain logs](./RB-12-logging.md).

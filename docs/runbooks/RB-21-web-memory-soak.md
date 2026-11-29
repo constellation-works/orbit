@@ -1,4 +1,5 @@
 ---
+id: RB-21-web-memory-soak
 type: runbook
 summary: Measure orbit web serve resident memory under the dashboard polling mix on a large disposable store (Linux).
 tags: [operations, performance, dashboard]
@@ -109,6 +110,6 @@ so interleave runs on a busy host.
 
 ## Related references
 
-- [Build budget](build-budget.md) — the Makefile target builds through it.
+- [Build budget](RB-02-build-budget.md) — the Makefile target builds through it.
 - [`crates/orbit-web/src/heap.rs`](../../crates/orbit-web/src/heap.rs) — the server's
   arena cap, mmap threshold and post-request trim.

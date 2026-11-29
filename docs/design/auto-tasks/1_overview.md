@@ -542,7 +542,7 @@ encode this repository's branches and gates. Re-init preserves them:
   this repository's configured copies of catalog names such as `code-review` and
   `security-review`.
 - `qa-full-sweep`, this repository's Orbit-specific pre-release sign-off
-  ([runbook](../../runbooks/qa-full-sweep.md)). It predates the generic
+  ([runbook](../../runbooks/RB-14-qa-full-sweep.md)). It predates the generic
   default of the same name and stays this workspace's active definition:
   workspace sync and `orbit update` preserve the file byte for byte and never
   retire it, and sync reports that it occupies the bundled default's name.

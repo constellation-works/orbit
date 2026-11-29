@@ -217,7 +217,7 @@ release keeps no bundle the signed manifest omits. A different tag publishes on 
 
 A release that shipped without desktop bundles, such as v0.29.0, can get the missing ones from the
 workflow's manual run with the existing tag. It builds the tag's source and attaches under the same
-rules. See the [release runbook](../docs/runbooks/release.md#desktop-backfill).
+rules. See the [release runbook](../docs/runbooks/RB-15-release.md#desktop-backfill).
 
 To check a download, verify the manifest against the release key, then the files against the
 manifest:
@@ -324,7 +324,7 @@ The app restarts only after it has quit, so the old and new copies never run sid
 doesn't see your shell environment, so the compiled-in trust set is the only one.
 
 Rotating the release key rotates this copy too: it is the fourth trust set in
-[docs/runbooks/release.md](../docs/runbooks/release.md#release-signing-key-rotation-and-revocation),
+[docs/runbooks/RB-15-release.md](../docs/runbooks/RB-15-release.md#release-signing-key-rotation-and-revocation),
 and `scripts/check-installer-pubkey.sh` fails CI when it drifts. An app older than the release that
 first ships a successor key reports that key's first update as rejected. Update it by hand once.
 

@@ -734,7 +734,7 @@ consumers and this workspace's live pilot runs, keeps every pin an in-flight
 attempt or a live run names, and deletes the rest at their listed commit,
 including a pin that only an accepted assessment names. It reports legacy pins
 and other owners' namespaces as retained without listing their contents
-([health-checks runbook](../../../runbooks/health-checks.md#release-leaked-automation-attempt-pins)).
+([health-checks runbook](../../../runbooks/RB-10-health-checks.md#release-leaked-automation-attempt-pins)).
 
 The source currently understands GitHub PR evidence and authorized local direct
 landings. Other/manual direct changes stay unresolved until an authoritative

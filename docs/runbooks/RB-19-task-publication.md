@@ -1,4 +1,5 @@
 ---
+id: RB-19-task-publication
 type: runbook
 summary: Bind, authenticate, publish, verify, inspect, and recover an Orbit task-publication repository.
 tags: [operations, backup, recovery, git, task-publication]
@@ -21,7 +22,7 @@ No task mutation publishes automatically. `orbit workspace init` seeds the weekl
 existing workspaces disabled. After reviewing the bound repository, credentials, and
 attachment policy, opt in by setting `enabled: true` in
 `.orbit/routines/task_publication.yaml`; it runs Sundays at 04:47 host-local time. Keep the
-global-root and database backups described in [Inventory and Protect Orbit State](./state-and-backup.md).
+global-root and database backups described in [Inventory and Protect Orbit State](./RB-17-state-and-backup.md).
 
 ## Prerequisites and safety
 
@@ -75,7 +76,7 @@ verify the source rebind, then use `workspace publication rebind` with the revie
 remote, a new publication ID, and an empty publication branch. The new local binding starts
 without last-success metadata; the operation does not migrate or rewrite any existing
 publication snapshot. See
-[Rebind the source remote after a repository move](./state-and-backup.md#rebind-the-source-remote-after-a-repository-move)
+[Rebind the source remote after a repository move](./RB-17-state-and-backup.md#rebind-the-source-remote-after-a-repository-move)
 for the full inspection, dry-run, verification, and rollback sequence.
 
 Source rebinding also reconciles the task-registry source pairing. Existing raw-URL rows
@@ -323,8 +324,8 @@ repository's `.orbit/` directory or the remote publication history.
 
 ## Related references
 
-- [Inventory and Protect Orbit State](./state-and-backup.md) — complete state inventory and
+- [Inventory and Protect Orbit State](./RB-17-state-and-backup.md) — complete state inventory and
   WAL-safe database backup.
-- [Recover a Corrupted Orbit Database](./database-recovery.md) — store-level disaster recovery.
+- [Recover a Corrupted Orbit Database](./RB-06-database-recovery.md) — store-level disaster recovery.
 - [Task publication design](../design/task-publication/1_overview.md) — authority and protocol
   model behind this procedure.

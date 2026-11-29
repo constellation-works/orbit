@@ -50,7 +50,7 @@ Steering through the system of record rather than a live socket: the comment, th
 
 - [activity-job 2_design.md](../activity-job/2_design.md)
 - [review-gate 1_overview.md](../review-gate/1_overview.md)
-- [executor-onboarding.md](../../runbooks/executor-onboarding.md)
+- [executor-onboarding.md](../../runbooks/RB-08-executor-onboarding.md)
 
 **External**
 

@@ -2956,6 +2956,35 @@
     },
     {
       "comments": [
+        "# CONTRIBUTING.md), so the pilot never drops a minted selector with a",
+        "# Preparation keeps these selectors. It does not replace them with the",
+        "# The executing worker selects the batch at run time inside this bound.",
+        "# batch or with a document the brief excludes. A dir:. lock starves on a",
+        "# busy drain, so the minted task locks just this scope. Minting drops a",
+        "# footprint anchor the checkout lacks (for example a repository without",
+        "# promotion-holding warning.",
+        "## Attach the ledger",
+        "## Select a batch",
+        "## Validate and record"
+      ],
+      "digest": "624c916f29245cb29af468b090706d593ee353aac546e5626b436da96ee501da",
+      "revision": "2070292fe244556f80cd934fe5a299eb633f81b4",
+      "settings": {
+        "complexity": "low",
+        "dedupe": "skip_if_open",
+        "enabled": false,
+        "priority": "medium",
+        "schedule": {
+          "cron": "30 6 * * *"
+        },
+        "tags": [
+          "doc-duties",
+          "docs"
+        ]
+      }
+    },
+    {
+      "comments": [
         "# A batch may edit docs/ and root or workspace-specific documentation.",
         "# Reserve the workspace until the batch's concrete paths are known.",
         "## Select a batch",

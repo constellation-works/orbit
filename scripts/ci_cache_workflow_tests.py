@@ -178,7 +178,7 @@ class CiDependencyCacheWorkflowTests(unittest.TestCase):
         # dependencies; the whole-root digest moved the restore prefix, so
         # rust-cache restored nothing and Test build compiled for 524/518 s.
         # The exact key still changes through Cargo.lock; Cargo rebuilds only
-        # the units whose inputs changed (docs/runbooks/compiler-cache.md).
+        # the units whose inputs changed (docs/runbooks/RB-05-compiler-cache.md).
         base = ('[workspace]\nmembers=["crates/member"]\nresolver="2"\n'
                 '[profile.dev.package."*"]\nopt-level=1\n'
                 '[workspace.package]\nversion="0.51.0"\nedition="2024"\n'

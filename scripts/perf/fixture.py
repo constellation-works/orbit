@@ -15,7 +15,7 @@ refusing when they still disagree. `restore` verifies every digest in
 `snapshot-manifest.json` before it lays out a disposable `HOME` and workspace
 root. `prepare` brings a restored root to the state a live host running
 `<orbit>` is in: it converges the managed defaults and re-records the task
-envelope proofs with that binary. See docs/runbooks/perf-timing-protocol.md.
+envelope proofs with that binary. See docs/runbooks/RB-13-perf-timing-protocol.md.
 """
 
 from __future__ import annotations

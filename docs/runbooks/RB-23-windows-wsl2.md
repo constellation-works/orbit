@@ -1,4 +1,5 @@
 ---
+id: RB-23-windows-wsl2
 type: runbook
 summary: Run Orbit on Windows inside a WSL2 Linux distribution, with sandbox, MCP, clock and filesystem limits and an explicit not-verified-on-Windows matrix.
 tags: [operations, windows, wsl2, onboarding, sandbox, mcp, scheduler]
@@ -19,7 +20,7 @@ last_validated: 2026-11-08
 
 Use this runbook to set up Orbit on a Windows machine. Orbit has no native
 Windows build: the supported route is the Linux build running inside a WSL2
-Linux distribution, where the [Linux sandbox](linux-sandbox.md), clock and
+Linux distribution, where the [Linux sandbox](RB-11-linux-sandbox.md), clock and
 setup paths apply unchanged. Native Windows is not built or checked in CI and is
 not supported.
 
@@ -72,7 +73,7 @@ wsl --update                         # if --version is rejected or too old
 `<Distro>` is the exact name `wsl --list --verbose` prints; you will reuse it
 for the MCP and clock steps. Prefer a distribution with an automatic
 preparation path in the
-[Linux sandbox support matrix](linux-sandbox.md#capability-based-support-matrix)
+[Linux sandbox support matrix](RB-11-linux-sandbox.md#capability-based-support-matrix)
 (Ubuntu, the WSL default, is one); that matrix records no native run for any
 distribution either. Command reference:
 [Basic commands for WSL](https://learn.microsoft.com/en-us/windows/wsl/basic-commands).
@@ -153,7 +154,7 @@ orbit init --format json             # includes linux_sandbox.status and reason
 ```
 
 `orbit init` does here what it does on any Linux host (full detail in the
-[Linux sandbox runbook](linux-sandbox.md)): it runs Orbit's namespace-and-mount
+[Linux sandbox runbook](RB-11-linux-sandbox.md)): it runs Orbit's namespace-and-mount
 probe as the invoking user and checks `--bind-fd` and `--ro-bind-fd`. A ready host changes
 nothing. Otherwise it installs the distribution's `bubblewrap` package, loads
 Ubuntu's packaged `bwrap-userns-restrict` AppArmor rule only for the exact
@@ -405,7 +406,7 @@ that commit on Linux; it does not mean the command ran under WSL.
 | `wsl.exe --distribution/--user/--exec` argument handling | `wsl.exe` usage text (Microsoft WSL repository), 2026-10-05 | n/a | **Not verified** | Manual: section 8; dashboard uses Windows PowerShell interop but does not test `wsl.exe` arguments |
 | `/etc/wsl.conf` `[boot] systemd=true`, `[interop] appendWindowsPath` | Microsoft docs, 2026-10-05 | n/a | **Not verified** | Manual: sections 3 and 4; `wsl` and `distro` check the running environment only |
 | `orbit init` flags, `--format json` `linux_sandbox` | CLI help and init source | Not run for this guide; see the Linux sandbox runbook | **Not verified** | `init` runs non-interactively; `--format json` remains manual (section 5) |
-| Bubblewrap probe, bundled `bwrap`, AppArmor rule | `crates/orbit-exec`, init source, [Linux sandbox runbook](linux-sandbox.md) | No native onboarding run is recorded for any distribution | **Not verified** | `sandbox` checks readiness; package installation, bundled wrapper and AppArmor repair remain manual (section 5) |
+| Bubblewrap probe, bundled `bwrap`, AppArmor rule | `crates/orbit-exec`, init source, [Linux sandbox runbook](RB-11-linux-sandbox.md) | No native onboarding run is recorded for any distribution | **Not verified** | `sandbox` checks readiness; package installation, bundled wrapper and AppArmor repair remain manual (section 5) |
 | `orbit doctor providers --json` readiness fields | CLI help and doctor source | Ran read-only on a Linux host: a JSON array with the fields above; inside an agent sandbox the probe reported the nested-namespace denial, as expected | **Not verified** | `sandbox` |
 | `orbit workspace init --mcp`, `orbit mcp init` write Linux-side files only | `orbit-cli` MCP setup source | Not run for this runbook | n/a (does not touch Windows) | `workspace` initializes without `--mcp`; MCP registration remains manual |
 | `orbit mcp serve --workspace/--operator` | CLI help and source | Not run for this runbook | **Not verified** through `wsl.exe` | Manual: section 8 |
@@ -425,7 +426,7 @@ They do not establish the unexercised manual checks above.
 
 ## Related references
 
-- [Linux sandbox onboarding and diagnostics](linux-sandbox.md)
+- [Linux sandbox onboarding and diagnostics](RB-11-linux-sandbox.md)
 - [Configuration reference](../config/machine.md#worker-containment) — `machine.worker_containment`
 - [Setup skill: Windows through WSL2](../../crates/orbit-core/assets/skills/orbit-setup/references/windows-wsl2.md)
 - [Windows support](../development/toolchain.md#windows)

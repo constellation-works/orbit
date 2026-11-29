@@ -381,7 +381,7 @@ Derive Linux write-grant candidates at every provider spawn from the same ordere
 ## Keep checkout identity outside managed-agent write grants
 
 **Recorded:** 2026-09-06 · [ORB-11376]
-**Paths:** `crates/orbit-core/assets/policies/default.yaml`, `crates/orbit-cli/src/command/workspace/init/`, `docs/runbooks/state-and-backup.md`
+**Paths:** `crates/orbit-core/assets/policies/default.yaml`, `crates/orbit-cli/src/command/workspace/init/`, `docs/runbooks/RB-17-state-and-backup.md`
 
 ### Context
 

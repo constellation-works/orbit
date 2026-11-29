@@ -1,4 +1,5 @@
 ---
+id: RB-07-distributed-drain
 type: runbook
 summary: Set up, migrate, run, and recover a single-owner distributed drain — follower pull with owner-only landing, no follower merges.
 tags: [operations, distributed-drain, multi-host, recovery]
@@ -151,7 +152,7 @@ deterministic: the leaf owes the rule's check whatever its reviewer reports. The
 the owner keeps the task `in-progress` under `review_awaiting_evidence`. A
 held leaf is not a failure for the breaker, and the task is not pulled again
 while held. A Linux owner then fulfils `codeql`-only holds itself
-([owner fulfilment](codeql-local.md#owner-fulfilment)). Receipt of the
+([owner fulfilment](RB-04-codeql-local.md#owner-fulfilment)). Receipt of the
 evidence queues the task for a fresh review, which a later pull takes. A
 passed verdict
 travels in the handoff, and the owner checks the certificate against its own
@@ -554,7 +555,7 @@ only to the assessment they answered; a new assessment supersedes them.
 
 Per-host compiler capacity is independent. Keep the shared build-budget
 defaults (two heavy slots, four Cargo jobs) unless you deliberately raise them;
-see [build-budget.md](./build-budget.md).
+see [build-budget.md](./RB-02-build-budget.md).
 
 ## Procedure: owner and follower setup
 
@@ -631,8 +632,8 @@ orbit task import <archive> --on-conflict=renumber
 Use `--on-conflict=owner-wins` only for a repeatable mirror of IDs the owner
 already minted. Do not rsync `~/.orbit/orbit.db` or task bundles between
 machines as a substitute. Publication restore is same-authority recovery, not
-cross-host ownership transfer; see [state-and-backup.md](./state-and-backup.md)
-and [task-publication.md](./task-publication.md).
+cross-host ownership transfer; see [state-and-backup.md](./RB-17-state-and-backup.md)
+and [task-publication.md](./RB-19-task-publication.md).
 
 ### 4. Restore pruned selectors only from recorded history
 
@@ -1045,7 +1046,7 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   prior review evidence and the evidence the owner's hold names) and its
   `review-report.json` write take the same route and are also checked against
   the running review attempt. Refusals and their recovery are in the
-  [claimed-review artifacts runbook](./claimed-review-artifacts.md); none is
+  [claimed-review artifacts runbook](./RB-03-claimed-review-artifacts.md); none is
   fixed by loosening the sandbox.
 - An owner that refuses a request is checked against its receipt first: a
   committed claim is carried forward, and only a request the owner holds no
@@ -1178,7 +1179,7 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   the candidate, which the task's next claim resumes on that base), `transient` (validation could not reach the network after its
   reruns, the forge kept refusing the leaf's push past its retry window
   (`[forge_unavailable]`), an Orbit upgrade refused the leaf's agent mid-step
-  (`[upgrade_pending]`, see [in-flight agent steps during a binary swap](upgrades.md#in-flight-agent-steps-during-a-binary-swap)),
+  (`[upgrade_pending]`, see [in-flight agent steps during a binary swap](RB-20-upgrades.md#in-flight-agent-steps-during-a-binary-swap)),
   or the leaf's worker died) and `base_conflict` (the committed
   candidate could not be synchronized onto a base that moved). The failure
   breaker does not count a release. When the forge refuses a claimed PR
@@ -1648,7 +1649,7 @@ checkout, so the command is written to work from any directory. Run it on the
 owner; a replica refuses it. The requeue returns the task to the backlog. Its
 next claim is a new owner admission with its own leaf run, worker binding and
 review budget, and it continues the candidate the failed claim kept. See
-[the review gate](./review-gate.md).
+[the review gate](./RB-16-review-gate.md).
 
 The same requeue applies to any claimed leaf that failed or escalated with a
 committed candidate, such as a final recovery that escalated a review finding.
@@ -1719,12 +1720,12 @@ depends on where it ran:
   (never a resumed attempt), so completion and auto-fix continue on the same pull
   request and head. A leaf that died before promoting its task leaves it
   interruption-`blocked`, which the blocked-task recovery backstop decides. Every rule and every refusal is listed in
-  [stuck job runs](stuck-job-runs.md#a-delivery-leaf-that-died-after-opening-its-pull-request).
+  [stuck job runs](RB-18-stuck-job-runs.md#a-delivery-leaf-that-died-after-opening-its-pull-request).
 - **Owner-local leaf that stopped with a blocked pull request.** An
   `--auto-fix` owner drain hands a conflicting or red Orbit pull request whose
   task has no live run back to its newest failed, timed-out or interrupted leaf,
   rewound to completion
-  ([out-of-run auto-fix](stuck-job-runs.md#a-conflicting-or-red-pull-request-no-run-is-watching)).
+  ([out-of-run auto-fix](RB-18-stuck-job-runs.md#a-conflicting-or-red-pull-request-no-run-is-watching)).
   Claimed leaves and tasks of other workspaces are left alone.
 
 When the task cannot be resumed, requeue it. An operator's move to `backlog`,
@@ -2656,7 +2657,7 @@ task is settled, GC removes that worktree after it confirms the candidate is
 recoverable: from the carry ref, from the published branch, or from a rescue
 patch that GC writes and verifies first, pinning that patch's base on a local
 ref so an unpublished HEAD survives branch deletion
-([worktree-reclaim.md](worktree-reclaim.md#dirty-worktrees-of-settled-tasks)).
+([worktree-reclaim.md](RB-24-worktree-reclaim.md#dirty-worktrees-of-settled-tasks)).
 Each kept worktree's declared build output is reclaimed on every sweep, and
 `orbit run show <gc-run>` lists every kept worktree with its reason and
 `retained_bytes`.
@@ -2665,7 +2666,7 @@ A claimed leaf's required validation builds its host validation output outside
 the leaf's worktree, under the primary checkout that owns the replica's Git
 common directory. When the replica checkout is itself a linked worktree, that
 is the primary clone it was added from
-([worktree-reclaim.md](worktree-reclaim.md#host-validation-output)). The
+([worktree-reclaim.md](RB-24-worktree-reclaim.md#host-validation-output)). The
 replica's GC attributes each such target to the leaf run whose worktree path
 hashes to its name, from the follower's own run records. Once that run is
 terminal with no live worker, the target goes with the leaf's worktree: in the
@@ -3057,7 +3058,7 @@ merged. With before-PR review on, the owner task also carries
 `review-gate.json` and the reviewer's verdict comment, and the follower's
 audit holds one brokered `orbit.task.artifact` action `get` and one
 `orbit.task.artifact` action `put` for the leaf (the smoke procedure in the
-[claimed-review artifacts runbook](./claimed-review-artifacts.md) reads
+[claimed-review artifacts runbook](./RB-03-claimed-review-artifacts.md) reads
 them).
 
 ## Rollback
@@ -3072,9 +3073,9 @@ Preserve schedule files; do not bulk-disable routines as cleanup.
 ## Related references
 
 - [Runbook conventions](./CONVENTIONS.md)
-- [Bound concurrent builds](./build-budget.md)
-- [Inventory and protect Orbit state](./state-and-backup.md)
-- [Recover stuck job runs](./stuck-job-runs.md)
+- [Bound concurrent builds](./RB-02-build-budget.md)
+- [Inventory and protect Orbit state](./RB-17-state-and-backup.md)
+- [Recover stuck job runs](./RB-18-stuck-job-runs.md)
 - [Distributed drain design](../design/distributed-drain/2_design.md) and
   [task-pull spec](../design/distributed-drain/specs/task-pull.md)
 - Embedded skill: [distributed-drain setup](../../crates/orbit-core/assets/skills/orbit/references/setup/distributed-drain-setup.md)

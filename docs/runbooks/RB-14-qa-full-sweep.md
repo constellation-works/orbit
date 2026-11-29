@@ -1,4 +1,5 @@
 ---
+id: RB-14-qa-full-sweep
 type: runbook
 summary: Mint, execute, and judge the workspace-local complete pre-release Orbit QA sign-off.
 tags: [operations, qa, release, automation]
@@ -175,7 +176,7 @@ fi
 ```
 
 When the host kit is absent, keep the disposable recipe under `.orbit/tmp/`:
-follow [website validation](website-validation.md#stage-playwright-and-chromium-without-root)
+follow [website validation](RB-22-website-validation.md#stage-playwright-and-chromium-without-root)
 to install Playwright/Chromium and unpack missing Linux libraries without root.
 Pass the resulting paths, for example:
 
@@ -195,7 +196,7 @@ path is absent or Chromium cannot launch, the browser scenario remains
 operator-owned post-merge verification.
 
 Include `--website-build` for a complete sweep. It prepares dependencies and
-builds through the [isolated build-only procedure](website-validation.md#isolated-build-only-sweep)
+builds through the [isolated build-only procedure](RB-22-website-validation.md#isolated-build-only-sweep)
 in a scratch copy of the candidate website and its imported changelog, using
 the worker's Node/npm toolchain and a private npm cache. The website row's
 `preparation` attributes the `npm ci` step on its own: start time, duration,

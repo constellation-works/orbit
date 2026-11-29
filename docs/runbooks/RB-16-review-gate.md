@@ -1,4 +1,5 @@
 ---
+id: RB-16-review-gate
 type: runbook
 summary: Inspect before-PR and before-landing review verdicts, findings, and evidence holds, then decide how to resume a task.
 tags: [operations, review-gate, delivery]
@@ -315,7 +316,7 @@ The owner enforces what it is owed in two places:
   again, at most three updates per handoff, recording each wait and update
   in task history. A logged transient one uses the configured bounded
   infrastructure reruns, and one classified as caused by the candidate returns the task to the backlog with its candidate for repair
-  ([distributed drain runbook](distributed-drain.md)). A new failure whose
+  ([distributed drain runbook](RB-07-distributed-drain.md)). A new failure whose
   log cites only files the candidate did not change is base-suspect: it waits
   for a successful same-check push run on the accepted base ancestry, then
   requests one `gh run rerun <id> --failed` for the original `pull_request`
@@ -380,7 +381,7 @@ The owner enforces what it is owed in two places:
 Any other Linux CodeQL keeps the hold, as it does on a before-PR review: a
 rule without `hosted_check` (a custom query, or a workspace with no hosted
 CodeQL), and Linux CodeQL the reviewer names that no such rule covers. The
-owner fulfils it on Linux ([CodeQL runbook](codeql-local.md#owner-fulfilment))
+owner fulfils it on Linux ([CodeQL runbook](RB-04-codeql-local.md#owner-fulfilment))
 before the held candidate lands. A before-PR review always keeps the hold,
 since no hosted CI runs before the pull request opens.
 
@@ -526,7 +527,7 @@ A hold whose every requirement is kind `codeql` or a `linux`
 owner runs each named command at the held commit and attaches the result and
 its log. A failed or incomplete run attaches only the log, with a typed
 reason. Each attempt is audited as `review.evidence_fulfilment`. See
-[owner fulfilment](codeql-local.md#owner-fulfilment) for CodeQL and
+[owner fulfilment](RB-04-codeql-local.md#owner-fulfilment) for CodeQL and
 [host sandbox tests](#host-sandbox-tests) below.
 
 A CodeQL run that reports results (`findings_reported`) is no evidence, but
@@ -1039,7 +1040,7 @@ Identify the failed step from `orbit run show`, then act:
   review for the successor. A changed task
   specification is refused with `--discard-candidate` as the exit, which
   closes the task's undelivered Orbit pull requests and reruns from scratch. See
-  [stuck job runs](./stuck-job-runs.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
+  [stuck job runs](./RB-18-stuck-job-runs.md#requeue-a-failure-handoff-task-onto-its-published-candidate).
 - **`review_gate_admit` held with `review_budget_exhausted`**: the
   candidate already had its one review (`review_candidate_reviewed`) or its
   reviewer spent `review.minutes` (`review_minutes_exhausted`). Both admission
@@ -1091,7 +1092,7 @@ Identify the failed step from `orbit run show`, then act:
   configuration. Never add SSH credentials to the sandbox or attach a report
   by hand. If report PUT is refused, the gate fails closed on its missing or
   invalid artifact. See
-  [claimed-review artifacts](./claimed-review-artifacts.md).
+  [claimed-review artifacts](./RB-03-claimed-review-artifacts.md).
 
 If the run's final recovery already settled the task (for example archived or
 requeued it), the failure handoff did not run; read that decision on the task
@@ -1100,7 +1101,7 @@ before acting.
 A follower delivery whose pull request already merged at a head other than its
 reviewed candidate cannot be re-gated: the merged head is immutable. Reconcile
 it with `orbit task reconcile-review`, as described in the
-[distributed drain runbook](./distributed-drain.md). A reconciliation is a
+[distributed drain runbook](./RB-07-distributed-drain.md). A reconciliation is a
 separate owner record, not a review-gate certificate.
 
 ## 4. Verify
@@ -1124,7 +1125,7 @@ handoff output must show acceptance for the same final candidate. For
 - [Review gate design](../design/review-gate/2_design.md) — verdicts, the
   two-commit shape, revalidation, budgets, and coverage.
 - [Review configuration](../config/review.md#review-and-operation--automatic-review) and [purpose crew pools](../config/crews.md#purpose-crew-pools).
-- [Claimed-review artifacts](./claimed-review-artifacts.md) — the follower
+- [Claimed-review artifacts](./RB-03-claimed-review-artifacts.md) — the follower
   reviewer's coordinator route, its smoke procedure and rollout record.
-- [Recover stuck job runs](./stuck-job-runs.md) — runs that never reached the
+- [Recover stuck job runs](./RB-18-stuck-job-runs.md) — runs that never reached the
   gate's failure handoff.

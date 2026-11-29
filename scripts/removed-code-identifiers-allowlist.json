@@ -41,7 +41,7 @@
   },
   {
     "identifier": "admission_forecasts",
-    "doc": "docs/runbooks/state-and-backup.md",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
     "reason": "Names the `admission_forecasts` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
   },
   {
@@ -86,7 +86,7 @@
   },
   {
     "identifier": "host_resource_minutes",
-    "doc": "docs/runbooks/state-and-backup.md",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
     "reason": "Names the `host_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
   },
   {
@@ -116,7 +116,7 @@
   },
   {
     "identifier": "run_resource_minutes",
-    "doc": "docs/runbooks/state-and-backup.md",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
     "reason": "Names the `run_resource_minutes` SQLite table, which ORB-28375 kept; only the store method of the same name became a repository method."
   },
   {
@@ -136,7 +136,7 @@
   },
   {
     "identifier": "routine_pauses",
-    "doc": "docs/runbooks/perf-timing-protocol.md",
+    "doc": "docs/runbooks/RB-13-perf-timing-protocol.md",
     "reason": "Names the unchanged state_distributions JSON field in the performance snapshot."
   },
   {
@@ -161,12 +161,12 @@
   },
   {
     "identifier": "audit_events",
-    "doc": "docs/runbooks/audit-trail.md",
+    "doc": "docs/runbooks/RB-01-audit-trail.md",
     "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
   },
   {
     "identifier": "audit_events",
-    "doc": "docs/runbooks/state-and-backup.md",
+    "doc": "docs/runbooks/RB-17-state-and-backup.md",
     "reason": "Names the unchanged `audit_events` SQLite table, rather than the removed `OrbitStores::audit_events` accessor."
   },
   {

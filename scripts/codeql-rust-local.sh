@@ -25,7 +25,7 @@ that cache is unusable. Extraction and analysis
 wait for one of ORBIT_CODEQL_SLOTS host slots (else <cache>/slot-count, default 2)
 and use ORBIT_CODEQL_THREADS threads (default: processors / slots).
 Locks stay under <cache>/slots/; a legacy count file there is migrated first.
-See docs/runbooks/codeql-local.md for confirmation and failure handling.
+See docs/runbooks/RB-04-codeql-local.md for confirmation and failure handling.
 EOF
 }
 
@@ -65,7 +65,7 @@ done
 # anything; the check is owed by a Linux run of the same command.
 host_os="$(uname -s)" || fail "cannot determine the host platform"
 if [[ "$host_os" != Linux ]]; then
-  echo "codeql-rust-local: host platform $host_os cannot extract the Linux-only Rust modules with semantic analysis, so a local run here is never complete; nothing was prepared or queried. Record this exact command as a required not_run check and name a Linux run of it as kind codeql external evidence (docs/runbooks/codeql-local.md, Non-Linux hosts)" >&2
+  echo "codeql-rust-local: host platform $host_os cannot extract the Linux-only Rust modules with semantic analysis, so a local run here is never complete; nothing was prepared or queried. Record this exact command as a required not_run check and name a Linux run of it as kind codeql external evidence (docs/runbooks/RB-04-codeql-local.md, Non-Linux hosts)" >&2
   exit 3
 fi
 

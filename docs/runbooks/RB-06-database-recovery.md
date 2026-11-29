@@ -1,4 +1,5 @@
 ---
+id: RB-06-database-recovery
 type: runbook
 summary: Recover a corrupted Orbit SQLite database from backup, salvage, or regeneration.
 tags: [operations, sqlite, corruption, recovery]
@@ -36,7 +37,7 @@ Do not open and close an extra ordinary descriptor to an active SQLite database 
 header inspection or permission repair. POSIX record locks belong to the process, so an
 uncoordinated close can cancel locks held by another connection. Orbit's header inspection
 uses SQLite-owned VFS handles; safe permission repair is platform-limited, with an explicit
-offline-repair refusal where unsupported. See [private SQLite permissions](./state-and-backup.md#private-sqlite-permissions).
+offline-repair refusal where unsupported. See [private SQLite permissions](./RB-17-state-and-backup.md#private-sqlite-permissions).
 Removing such a source-level hazard does not establish the cause of an observed corruption
 incident, and a structurally valid salvage is not evidence that every payload survived.
 
@@ -46,7 +47,7 @@ incident, and a structurally valid salvage is not evidence that every payload su
 
 Prefer a consistent backup for `~/.orbit/orbit.db` because audit and run history are
 authoritative and cannot be regenerated. Follow
-[Inventory and protect Orbit state](./state-and-backup.md), then run `orbit doctor --deep`.
+[Inventory and protect Orbit state](./RB-17-state-and-backup.md), then run `orbit doctor --deep`.
 
 ### 2. Salvage with `sqlite3`
 
@@ -84,5 +85,5 @@ workspace-contained file anchors alone, with symbol/kind text treated as opaque 
 Run `orbit doctor --deep` and require the `database` check to report `ok`. Then inspect a known task
 and recent run or audit record to determine which authoritative history survived.
 
-Related: [Check Orbit health](./health-checks.md) ·
-[Inspect the audit trail](./audit-trail.md).
+Related: [Check Orbit health](./RB-10-health-checks.md) ·
+[Inspect the audit trail](./RB-01-audit-trail.md).

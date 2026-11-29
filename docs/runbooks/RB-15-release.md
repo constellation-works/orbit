@@ -1,4 +1,5 @@
 ---
+id: RB-15-release
 type: runbook
 summary: Cut and verify an Orbit release across agent plugins, Cargo, GitHub artifacts, Homebrew, npm, and the human Cursor marketplace follow-up.
 tags: [operations, release, plugins, npm, signing]
@@ -176,7 +177,7 @@ object, removing a root type constraint, and inserting a provably disjoint
      Release;
    - build the static bundled Bubblewrap that the release publishes for Linux
      hosts whose own `bwrap` is missing or lacks `--bind-fd` (see
-     [linux-sandbox.md](linux-sandbox.md));
+     [linux-sandbox.md](RB-11-linux-sandbox.md));
    - update the Homebrew tap;
    - smoke the tagged shell installer and search help on macOS and Ubuntu;
    - smoke the bundled-Bubblewrap fallback on Ubuntu 22.04;

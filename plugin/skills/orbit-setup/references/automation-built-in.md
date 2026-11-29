@@ -166,7 +166,7 @@ as `review.evidence_fulfilment`.
 
 It never runs on a follower, inside a claimed
 worker, or on another platform. See
-[owner fulfilment](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/codeql-local.md#owner-fulfilment).
+[owner fulfilment](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-04-codeql-local.md#owner-fulfilment).
 
 ## GitHub evidence sweeps
 

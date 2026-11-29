@@ -93,8 +93,8 @@ pickup. Do not confuse a task description with a design document or a transcript
   - Before promotion, put the evidence route for each hard timing criterion in
     the brief.
   - For an Orbit CLI command or HTTP route, the default route is the
-    checked-in [paired timing protocol](https://github.com/constellation-works/orbit/blob/agent-main/docs/runbooks/perf-timing-protocol.md)
-    (`docs/runbooks/perf-timing-protocol.md` with `scripts/perf/fixture.py`,
+    checked-in [paired timing protocol](https://github.com/constellation-works/orbit/blob/agent-main/docs/runbooks/RB-13-perf-timing-protocol.md)
+    (`docs/runbooks/RB-13-perf-timing-protocol.md` with `scripts/perf/fixture.py`,
     `build-pair.sh` and `paired.py` from the linked `agent-main` branch): paste its
     "Measurement protocol" paragraph and fill its slots (surface, command or
     path, parity mask, bound, artifact slug).

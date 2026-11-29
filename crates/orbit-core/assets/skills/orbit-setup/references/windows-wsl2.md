@@ -5,7 +5,7 @@ build; it runs as the Linux build inside one WSL2 distribution, as one Linux
 user, and every other reference in this skill applies inside that
 distribution. Native Windows is not built or checked in CI. The full procedure,
 Microsoft sources and verification matrix are in the
-[Windows WSL2 runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/windows-wsl2.md).
+[Windows WSL2 runbook](https://github.com/constellation-works/orbit/blob/main/docs/runbooks/RB-23-windows-wsl2.md).
 
 **NOT VERIFIED ON WINDOWS.** No one has run this path on a Windows host. Orbit
 commands are checked against the Linux CLI help and source; Windows steps come

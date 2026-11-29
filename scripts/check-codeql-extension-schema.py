@@ -500,7 +500,7 @@ def _validate_repository_model_scope(
                 "ReturnValue.Field[core::result::Result::Ok(0)]")):
         errors.append(_error(
             path, f"{location}: Result-field barriers do not block source-defined flow; "
-            "use a reviewed ReturnValue validator (docs/runbooks/codeql-local.md)"))
+            "use a reviewed ReturnValue validator (docs/runbooks/RB-04-codeql-local.md)"))
     if kind in APPROVED_MODELS:
         model = (predicate, callable_path, values.get("output"))
         if model not in APPROVED_MODELS[kind]:
