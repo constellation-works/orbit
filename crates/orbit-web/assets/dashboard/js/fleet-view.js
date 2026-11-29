@@ -180,7 +180,10 @@ function watchPull(state, target, workspaceId) {
   poll();
 }
 
-function pullStart(target, workspaceId, selector, register) {
+// A conflicting row offers no action: a replica is checked against its own
+// listed owner, which cannot see the second claimant, so Start is withheld.
+function pullStart(target, workspaceId, selector, register, conflict = false) {
+  if (conflict) return el('p', { class: 'muted', text: 'Conflict: resolve the owner claim before starting a pull.' });
   const key = `${target.machine_id}\u0000${workspaceId}`;
   const state = pulls.get(key) || { phase: 'idle' };
   pulls.set(key, state);
@@ -254,14 +257,14 @@ function pullStart(target, workspaceId, selector, register) {
 
 // A replica cell opens that host's own report, read through the forward. Each
 // opening reads it again; a re-render restores the open cell and its result.
-function replicaCell(host, workspaceId, ownerMachineId, register) {
+function replicaCell(host, workspaceId, ownerMachineId, register, conflict = false) {
   const key = `${host.machine_id}\u0000${workspaceId}`;
   const state = readiness.get(key) || { open: false };
   readiness.set(key, state);
   const body = el('div', { 'aria-live': 'polite' });
   // The latest render's cell is the one a pending read updates.
   state.show = () => {
-    if (state.payload) body.replaceChildren(readinessReport(state.payload), pullStart(host, workspaceId, state.payload.pull_selector || (ownerMachineId ? `${ownerMachineId}/${workspaceId}` : ''), register));
+    if (state.payload) body.replaceChildren(readinessReport(state.payload), pullStart(host, workspaceId, state.payload.pull_selector || (ownerMachineId ? `${ownerMachineId}/${workspaceId}` : ''), register, conflict));
     else if (state.error) body.replaceChildren(el('p', { class: 'fleet-membership-conflict', text: state.error }));
     else body.replaceChildren(el('p', { class: 'muted', text: 'Reading readiness…' }));
   };
@@ -416,7 +419,7 @@ export function fleetMembership(hosts, register = null) {
     const source = owner && row.members.get(owner.machine_id);
     const cells = hosts.map(host => {
       const member = row.members.get(host.machine_id);
-      if (member?.role === 'replica') return replicaCell(host, id, member.owner_machine_id, register);
+      if (member?.role === 'replica') return replicaCell(host, id, member.owner_machine_id, register, conflict);
       if (member) return el('td', { text: member.role });
       if (host.offline || (!host.local && (host.reachable !== true || host.error))) {
         return el('td', {}, [el('span', { text: 'unknown' }), host.offline ? null : el('div', { class: 'muted', text: host.error?.message || (host.checking ? 'Checking connection' : 'Host unavailable') })]);
