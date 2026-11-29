@@ -29,8 +29,8 @@ append outbox.
 
 ### Names, numbers and ids
 
-Approved by Daniel on 2026-11-29 and not built: [ORB-AAAAA] builds it and
-[ORB-BBBBB] renames Orbit's own corpus. Until then every file is `<slug>.md`.
+Approved by Daniel on 2026-11-29 and not built: [ORB-30379] builds it and
+[ORB-30380] renames Orbit's own corpus. Until then every file is `<slug>.md`.
 
 - **A file is `NNNN-<slug>.md`**: a four-digit number, a hyphen, then the
   lowercase mechanism or topic slug. Each of the three directories counts from
@@ -60,7 +60,7 @@ possibly empty). The first heading names the document. An issue may declare
 classification. This optional field is the structured mechanism-match contract;
 it does not accept an agent's diagnosis or message as a match.
 
-A numbered document also has `first_seen`, a `YYYY-MM-DD` date ([ORB-AAAAA]).
+A numbered document also has `first_seen`, a `YYYY-MM-DD` date ([ORB-30379]).
 For an issue it is the date of its earliest occurrence. For a decision it is
 the date of its first human answer. For a guideline it is the day it was
 adopted. It records what the number was assigned from and is set once. A
@@ -81,7 +81,7 @@ runs it, and `scripts/generate-doc-indexes.sh --check` (also in `make ci-guards`
 fails on stale rows. Never edit the index by hand. Other workspace repositories
 can use `--repo-root` and `--corpus` with the same generator.
 
-For numbered names ([ORB-AAAAA]) the generator refuses, naming the file:
+For numbered names ([ORB-30379]) the generator refuses, naming the file:
 
 - two files in one directory with the same slug;
 - a directory that holds both numbered and unnumbered files;
@@ -119,7 +119,7 @@ The configured path is at most 512 bytes; the index read limit is 1 MiB. Injecte
 of tag instructions. Whole rows are admitted in deterministic path order; a
 truncation note replaces omitted rows. No UTF-8 character is cut.
 
-With numbered issues the order changes ([ORB-AAAAA]): decision rule lines and
+With numbered issues the order changes ([ORB-30379]): decision rule lines and
 guidelines come first in index order, then issues newest first, highest number
 first. An agent meets the most recent mechanisms first, and the 8 KiB limit
 omits the oldest issues. The opening line of the injected text says that issues
@@ -182,7 +182,7 @@ Materialization requires an existing reviewed topic; new issues must be authored
 and reviewed first. Validate generated indexes before ordinary PR delivery.
 
 The materializer finds a record's destination by directory and slug
-([ORB-AAAAA]). A record written for `decisions/orbit-requests.md` lands in
+([ORB-30379]). A record written for `decisions/orbit-requests.md` lands in
 `decisions/0001-orbit-requests.md` when that file has the slug. Records written
 before a rename therefore still land, and their identity markers do not change,
 so a replay still writes nothing twice. A follow-up task for a new mechanism
@@ -222,7 +222,7 @@ A rule lives in an optional `## Rules` section of `decisions/<topic>.md`, one
 fenced YAML document per rule. The corpus generator does not require that
 section, so a history document with only Scope and Entries stays valid. The
 topic is the file's slug (§1): a `topic/rule` reference and a bare rule id find
-their file by slug, numbered or not ([ORB-AAAAA]). A
+their file by slug, numbered or not ([ORB-30379]). A
 rule has:
 
 - `id`: a slug unique inside the topic file
@@ -312,12 +312,12 @@ text or select an arbitrary revision for injection.
 ## 7. Open questions
 
 Numbered names and newest-first issues (§1 to §5) are approved and not built:
-[ORB-AAAAA], then [ORB-BBBBB]. Additional structured append producers require
+[ORB-30379], then [ORB-30380]. Additional structured append producers require
 separately scoped work.
 
 ### Verification of numbered names
 
-[ORB-AAAAA] proves these with tests, on fixtures and never on a live corpus:
+[ORB-30379] proves these with tests, on fixtures and never on a live corpus:
 
 - an unnumbered corpus generates the same index and injects the same text as
   before the change;
@@ -329,7 +329,7 @@ separately scoped work.
 - numbered issues are injected highest number first after the decision and
   guideline rows, and at the size limit the omitted rows are the lowest numbers.
 
-[ORB-BBBBB] changes documents only. Its checks are the generator's `--check`
+[ORB-30380] changes documents only. Its checks are the generator's `--check`
 and the link check.
 
 ## 8. Concerns and honest limitations
@@ -360,7 +360,7 @@ and the link check.
 - [ORB-22808] — removes decision assistance and its category-assistance route.
 - [ORB-25391] — moves new corpus issue documents to specifically scoped follow-up tasks.
 - [ORB-25426] — derives follow-up paths from the mapped corpus directory.
-- [ORB-AAAAA] — numbered names: generator checks, lookup by slug, issues injected newest first. Not built.
-- [ORB-BBBBB] — renames Orbit's own corpus with `first_seen`. Not built.
+- [ORB-30379] — numbered names: generator checks, lookup by slug, issues injected newest first. Not built.
+- [ORB-30380] — renames Orbit's own corpus with `first_seen`. Not built.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

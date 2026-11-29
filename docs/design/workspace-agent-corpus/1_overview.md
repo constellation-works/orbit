@@ -6,7 +6,7 @@ created_date: 2026-10-31
 updated_date: 2026-11-29
 status: Draft
 stage: building
-next: "Build numbered corpus names and newest-first issues [ORB-AAAAA]"
+next: "Build numbered corpus names and newest-first issues [ORB-30379]"
 feature: workspace-agent-corpus
 doc_role: overview
 summary: "Pinned activity-scoped corpus guidance and deterministic append proposals"
@@ -18,8 +18,8 @@ tags: [workspace-agent-corpus]
 Agent activities receive reviewed, activity-specific corpus guidance pinned to the run's base
 revision, and their structured observations are kept for later reviewed publication. Corpus
 injection, append proposals and decision-rule consolidation are implemented. Numbered
-document names with issues listed newest first are approved and not built ([ORB-AAAAA],
-[ORB-BBBBB]). The precedent
+document names with issues listed newest first are approved and not built ([ORB-30379],
+[ORB-30380]). The precedent
 auto-answer repairs [ORB-20822] and [ORB-20823] are done; the documents remain Draft pending
 recorded design approval. The mechanisms are in [2_design.md](./2_design.md); decisions that
 qualify are kept in [4_decisions.md](./4_decisions.md).
@@ -56,8 +56,8 @@ history supplies the durable append outbox. This feature joins those existing se
 4. **Portable corpus proposals:** done in [ORB-22229], retaining every-group proposals
    where the workspace supplies the mapped corpus and script.
 5. **Numbered names, newest issues first:** approved by Daniel on 2026-11-29, not built.
-   [ORB-AAAAA] builds the checks, the lookup by slug and the injection order;
-   [ORB-BBBBB] then renames Orbit's own corpus.
+   [ORB-30379] builds the checks, the lookup by slug and the injection order;
+   [ORB-30380] then renames Orbit's own corpus.
 
 ### Acceptance (feature level)
 
@@ -98,7 +98,7 @@ history supplies the durable append outbox. This feature joins those existing se
 | Pilot-block-patterns corpus proposals | [2_design.md §4](./2_design.md#4-deterministic-writes-and-reviewed-batches) | [ORB-22229], [ORB-25391], [ORB-25426] |
 | Curated rule parsing, consolidation and staleness | [rules.rs](../../../crates/orbit-core/src/application/task/decision/rules.rs) · [consolidate.rs](../../../crates/orbit-cli/src/command/decision/consolidate.rs) | [ORB-20747], [ORB-21053], [ORB-21064] |
 | Precedent auto-answer, operator-only `auto` and reversal | [precedent.rs](../../../crates/orbit-core/src/application/task/decision/precedent.rs) · [raise.rs](../../../crates/orbit-core/src/application/task/decision/raise.rs) | [ORB-20747], [ORB-20823] |
-| Numbered names, ids by slug and newest-first issues (not built) | [2_design.md §1](./2_design.md#names-numbers-and-ids) · [4_decisions.md](./4_decisions.md#a-corpus-documents-id-is-its-slug-not-its-file-name) | [ORB-AAAAA], [ORB-BBBBB] |
+| Numbered names, ids by slug and newest-first issues (not built) | [2_design.md §1](./2_design.md#names-numbers-and-ids) · [4_decisions.md](./4_decisions.md#a-corpus-documents-id-is-its-slug-not-its-file-name) | [ORB-30379], [ORB-30380] |
 
 ## Task References
 
@@ -112,7 +112,7 @@ history supplies the durable append outbox. This feature joins those existing se
 - [ORB-22229] — conditions pilot-block-patterns corpus proposals on the mapped corpus and script.
 - [ORB-25391] — moves new corpus issue documents to specifically scoped follow-up tasks.
 - [ORB-25426] — derives follow-up paths from the mapped corpus directory.
-- [ORB-AAAAA] — numbered names: generator checks, lookup by slug, issues injected newest first. Not built.
-- [ORB-BBBBB] — renames Orbit's own corpus with `first_seen`. Not built.
+- [ORB-30379] — numbered names: generator checks, lookup by slug, issues injected newest first. Not built.
+- [ORB-30380] — renames Orbit's own corpus with `first_seen`. Not built.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

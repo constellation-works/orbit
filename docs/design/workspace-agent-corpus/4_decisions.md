@@ -19,7 +19,7 @@ The other choices made so far are design prose in [2_design.md](./2_design.md).
 
 ## A corpus document's id is its slug, not its file name
 
-**Recorded:** 2026-11-29 · [ORB-AAAAA], [ORB-BBBBB] · approved by Daniel on 2026-11-29 ("Yes, Option A"), not built
+**Recorded:** 2026-11-29 · [ORB-30379], [ORB-30380] · approved by Daniel on 2026-11-29 ("Yes, Option A"), not built
 **Code anchors:** `scripts/agent-corpus.py`; `crates/orbit-core/src/app/agent/corpus_outbox.rs::read_agent_corpus_at`; `crates/orbit-core/src/application/task/decision/precedent.rs::locate_rule_file`
 
 **Context.** Daniel asked for the corpus files to be numbered: "I think we need to number codebases/orbit/docs/agents/corpus/issues. to give us a better idea of first inception of the issue. that way, we can attribute higher relevance for newer issues over old ones." He extended it to decisions and guidelines, and added: "I prefer things ordered, better if logically ordered and in the order of inception." A file name was the document's identity everywhere: a decision topic was the file stem, the outbox wrote to the fixed path `decisions/orbit-requests.md` in every workspace, and appends waiting in task history carried the old paths. Activity injection listed rows in path order and cut at 8 KiB, so numbering oldest first with no other change would have cut the newest issues.
@@ -38,7 +38,7 @@ Two alternatives were offered. Making the number part of the id needs less looku
 
 ## Task References
 
-- [ORB-AAAAA] — numbered names: generator checks, lookup by slug, issues injected newest first. Not built.
-- [ORB-BBBBB] — renames Orbit's own corpus with `first_seen`. Not built.
+- [ORB-30379] — numbered names: generator checks, lookup by slug, issues injected newest first. Not built.
+- [ORB-30380] — renames Orbit's own corpus with `first_seen`. Not built.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
