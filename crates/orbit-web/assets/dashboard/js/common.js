@@ -862,14 +862,15 @@ function selectedRunHost() {
 // `initHostSwitcher` reads as the serving host, so the link holds when the
 // host's name changes or its listing fails and a remembered remote cannot
 // capture it.
-function scopedHref(hash, { host, workspace, runState }) {
+function scopedHref(hash, { host, workspace, runState, historyWorkspace, windowOverride }) {
   const query = new URLSearchParams();
   if (host === "") query.set("host", "");
   else if (host) query.set("host", host);
   if (workspace) query.set("workspace", workspace);
-  else if (isAggregateView() || isAggregateLinked()) query.set("workspace", ALL_WORKSPACES_TOKEN);
-  if (!workspace) for (const id of selectedWorkspaces) query.append("workspaces", id);
-  query.set("window", currentWindow);
+  else if (!historyWorkspace && (isAggregateView() || isAggregateLinked())) query.set("workspace", ALL_WORKSPACES_TOKEN);
+  if (!workspace && !historyWorkspace) for (const id of selectedWorkspaces) query.append("workspaces", id);
+  query.set("window", windowOverride || currentWindow);
+  if (historyWorkspace) query.set("history_workspace", historyWorkspace);
   if (runState) query.set("run_state", runState);
   const search = query.toString();
   return `${search ? `?${search}` : ""}${hash}`;
@@ -892,14 +893,18 @@ export function hostScope(row) {
 /// `all` token for the aggregate view) and the time window, so a link opened in
 /// a new tab, copied or reloaded shows the same run in the same scope.
 export function runHref(runId, { host = selectedRunHost(), workspace = currentWorkspace } = {}) {
+  const historyWorkspace = new URLSearchParams(window.location.search).get("history_workspace");
+  if (historyWorkspace && workspace === historyWorkspace) {
+    return scopedHref(`#runs/${encodeURIComponent(runId)}`, { host, historyWorkspace });
+  }
   return scopedHref(`#runs/${encodeURIComponent(runId)}`, { host, workspace });
 }
 
 /// The dashboard address of Jobs › History on `host` in `workspace`, scoped like
 /// `runHref`. History opens on Running unless `runState` names another filter
 /// (`all` lists ended runs too).
-export function runsHref({ host = selectedRunHost(), workspace = currentWorkspace, runState } = {}) {
-  return scopedHref("#jobs/history", { host, workspace, runState });
+export function runsHref({ host = selectedRunHost(), workspace = currentWorkspace, runState, historyWorkspace, windowOverride } = {}) {
+  return scopedHref("#jobs/history", { host, workspace, runState, historyWorkspace, windowOverride });
 }
 
 /// The dashboard address that selects task `taskId` on the Tasks tab,
@@ -989,6 +994,10 @@ export function bindRunLink(link, runId, { host = selectedRunHost(), workspace =
     event.stopPropagation();
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    if (workspace && workspace === new URLSearchParams(window.location.search).get("history_workspace")) {
+      window.location.href = link.href;
+      return;
+    }
     if (host !== selectedRunHost() || (workspace && workspace !== currentWorkspace)) {
       pushScopedHash(`#runs/${encodeURIComponent(runId)}`, { host, workspace });
       return;

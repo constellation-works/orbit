@@ -1559,7 +1559,8 @@ export function renderRuns(runs) {
   const frag = document.createDocumentFragment();
   const unavailable = hasCtx("getRunSourcesUnavailable") ? _runsCtx.getRunSourcesUnavailable() : [];
   const meta = hasCtx("getRunsMeta") ? _runsCtx.getRunsMeta() : null;
-  const attributed = (runs || []).some((run) => !!run.workspace_id);
+  const attributed = !(hasCtx("getHistoryWorkspace") && _runsCtx.getHistoryWorkspace())
+    && (runs || []).some((run) => !!run.workspace_id);
   const loading = runsAreLoading(runs, meta);
   const filtered = (runs || []).filter(runMatchesFilter);
   const sorted = sortedRunsForDisplay(filtered);
@@ -1570,6 +1571,8 @@ export function renderRuns(runs) {
         : formatRunCount(top.length, (runs || []).length, meta);
   }
   frag.appendChild(runsToolbar());
+  const replica = hasCtx("getHistoryWorkspace") ? _runsCtx.getHistoryWorkspace() : "";
+  if (replica) frag.appendChild(el("div", { class: "runs-scope-note", text: `Replica workspace: ${replica}` }));
   const scopeNote = runsScopeNote();
   if (scopeNote) frag.appendChild(scopeNote);
   if (cancelNotice) {

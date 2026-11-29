@@ -603,7 +603,7 @@ and notes appear in the dock warning box above the dock tabs and remain there fo
 window. Stop results remain beside the Start card. Readback failures do not replace
 a successful receipt, and a lost submission response says its outcome is unknown and
 asks the viewer to reconcile against the window and run history before starting again;
-the browser never retries the POST [ORB-16517].
+the browser never retries the POST [ORB-16517]. Fleet’s uncertain pull link opens History on the target host for the replica workspace, with all states and no time bound. That history scope is independent of the owned workspace picker, and is named above the list; selecting another host or workspace leaves the replica scope.
 
 ## 9a. Plugins
 
