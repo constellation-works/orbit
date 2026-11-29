@@ -2,8 +2,8 @@
 title: Scheduled Tasks — Design
 owner: claude
 created_date: 2026-10-27
-updated_date: 2026-11-28
-last_validated: 2026-11-14
+updated_date: 2026-11-29
+last_validated: 2026-11-29
 status: Draft
 feature: scheduled-tasks
 doc_role: design
@@ -32,8 +32,9 @@ This doc holds the mechanisms behind [1_overview.md](./1_overview.md), which sta
   `null` for fields they leave unset, so `null` clearing would silently drop
   a schedule.
 - **Input:** an RFC 3339 instant with an offset. The CLI also accepts a local
-  `YYYY-MM-DDTHH:MM` and converts it with the host's zone. The value is
-  echoed back in UTC and local time, so the target is unambiguous.
+  `YYYY-MM-DDTHH:MM` and interprets it in the host's zone. The confirmation is
+  one short UTC stamp (`YYYY-MM-DD HH:MM`); structured task output retains the
+  RFC 3339 UTC value.
 - **Lifecycle:** status transitions never change it. A task can be scheduled
   in any status. The hold only matters in `backlog`.
 
