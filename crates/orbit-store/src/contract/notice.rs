@@ -34,6 +34,23 @@ pub struct NoticeRow {
     pub record_json: String,
 }
 
+/// A stored notice row whose columns could not be decoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadableNoticeRow {
+    /// The notice id, read from its own column.
+    pub id: String,
+    /// Why the row failed to decode.
+    pub reason: String,
+}
+
+/// The notices [`crate::NoticeRepository::list_isolating`] selected: the
+/// rows that decoded, and the ones that did not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NoticeScan {
+    pub rows: Vec<NoticeRow>,
+    pub unreadable: Vec<UnreadableNoticeRow>,
+}
+
 /// One row of a notice's append-only post and close history. Post-rate
 /// limits count these rows.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -651,6 +651,78 @@ fn digest_keeps_approvals_and_standing_notices_when_a_record_is_unreadable() {
     );
 }
 
+fn digest_keeps_approvals_and_standing_notices_when_a_notice_row_fails_hydration() {
+    let fx = fixture_with("[decision_channel]\nenabled = true\n");
+    fx.register_channel();
+    let task = fx.task();
+    let post = |title, key| {
+        post_at(
+            &fx,
+            &orchestrator(),
+            Posted {
+                kind: NoticeKind::Warn,
+                title,
+                key,
+                scope: None,
+                linked_task: None,
+                opened_minutes_ago: 90,
+            },
+        )
+    };
+    let standing = post("Standing warning", "healthy");
+    let damaged = post("Damaged notice", "damaged");
+    // A malformed timestamp column fails SQLite row hydration, before any
+    // `record_json` is parsed.
+    rusqlite::Connection::open(fx.global.join("orbit.db"))
+        .unwrap()
+        .execute(
+            "UPDATE notices SET opened_at = 'not-a-timestamp' WHERE id = ?1",
+            [&damaged.id],
+        )
+        .unwrap();
+
+    let first = fx.digest(&fx.runtime);
+    assert_eq!(first["notices"].as_array().unwrap().len(), 1, "{first}");
+    assert_eq!(first["notices"][0]["id"], standing.id);
+    let request = first["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|request| request["task_id"] == task)
+        .expect("the eligible approval survives the damaged notice row");
+    assert_eq!(first["raised"].as_array().unwrap().len(), 1);
+    assert!(
+        first["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|warning| warning.as_str().unwrap().contains(&damaged.id)),
+        "{first}"
+    );
+    let second = fx.digest(&fx.runtime);
+    assert_eq!(second["requests"][0]["id"], request["id"]);
+    assert!(second["raised"].as_array().unwrap().is_empty());
+    assert_eq!(second["notices"][0]["id"], standing.id);
+    assert_eq!(
+        fx.runtime.get_task_decision_requests(&task).unwrap().len(),
+        1
+    );
+
+    // The ordinary strict listing keeps its error contract.
+    let strict = orbit_core::test_support::EngineHost::new(&fx.runtime).run_tool_with_context(
+        "orbit.notice.list",
+        json!({}),
+        orbit_tools::ToolContext {
+            session_context: ToolSessionContext {
+                effective_capabilities: [McpCapability::Operator].into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    assert!(strict.is_err(), "{strict:?}");
+}
+
 fn a_repost_or_corroboration_after_notify_does_not_mint_a_member() {
     let fx = fixture_with("[decision_channel]\nenabled = true\n");
     fx.register_channel();
@@ -1005,6 +1077,7 @@ crate::scenario_table!(
     mutable_scenarios,
     a_standing_warn_is_one_member_and_other_notices_are_not,
     digest_keeps_approvals_and_standing_notices_when_a_record_is_unreadable,
+    digest_keeps_approvals_and_standing_notices_when_a_notice_row_fails_hydration,
     a_repost_or_corroboration_after_notify_does_not_mint_a_member,
     a_member_settles_when_the_notice_closes,
     a_member_settles_when_the_notice_expires,
