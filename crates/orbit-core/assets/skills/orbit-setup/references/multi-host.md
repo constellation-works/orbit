@@ -49,10 +49,13 @@ orbit workspace readiness
 
 It prints one row each for `registered`, `owner-host`, `owner-probe`, `forge`,
 `providers`, `clock`, `pull` and `drain`, with a state (`pass`, `warn`, `fail`
-or `skipped`), the message of the check behind it (`orbit doctor`'s `hosts`,
-`forge-remote`, `provider-auth`, `clock-unit` and `pull-*` rows, and the owner
-preflight `orbit run auto --pull` runs), and the fix command when that check
-names one. It exits 1 when a row fails; `--json` prints the same report as the
+or `skipped`), the message of the check behind it, and the fix command when that
+check names one. `owner-host` judges the `hosts` check for the selected owner's
+host entry alone. `orbit doctor`'s `hosts` row judges every registered host, so
+the two can disagree. `forge`, `providers`, `clock` and `pull` read the matching
+`orbit doctor` rows (`forge-remote`, `provider-auth`, `clock-unit` and
+`pull-*`); `owner-probe` is the owner preflight `orbit run auto --pull` runs. It
+exits 1 when a row fails; `--json` prints the same report as the
 dashboard's `GET /api/workspaces/<id>/replica-readiness`. An owner or
 unregistered checkout is refused with its role (`not_replica_checkout`).
 

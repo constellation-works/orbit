@@ -596,9 +596,11 @@ orbit workspace init --role replica --owner <owner-machine-id>
 
 Check the replica with `orbit workspace readiness` (`--json` for the report
 the dashboard reads from `/api/workspaces/<id>/replica-readiness`). Each row
-reads an existing check: the registry, `orbit doctor`'s `hosts`,
-`forge-remote`, `provider-auth`, `clock-unit` and `pull-*` rows, the owner
-preflight `orbit run auto --pull` runs (step 6), and whether a pull window is
+reads an existing check: the registry; `owner-host`, which judges the `hosts`
+check for the selected owner's host entry alone (`orbit doctor`'s `hosts` row
+judges every registered host, so the two can disagree); `orbit doctor`'s
+`forge-remote`, `provider-auth`, `clock-unit` and `pull-*` rows; the owner
+preflight `orbit run auto --pull` runs (step 6); and whether a pull window is
 live. A failing row exits 1 and names its fix when the check has one.
 
 `workspace init` and `workspace role` print the recorded role and owner
