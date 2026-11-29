@@ -16,6 +16,33 @@ use std::path::Path;
 use super::validation::{OperationRole, validate_consent_request_v2};
 use crate::RuntimeKernel;
 
+enum OperatorRefusal {
+    AgentContext,
+    ApplicationSession,
+    MissingGrant,
+    PluginCallback,
+}
+
+impl OperatorRefusal {
+    fn consent_reason(&self) -> &'static str {
+        match self {
+            Self::AgentContext => "agent context declared",
+            Self::ApplicationSession => "application session active",
+            Self::MissingGrant => "caller lacks Operator grant",
+            Self::PluginCallback => "plugin callback active",
+        }
+    }
+
+    fn revoke_reason(&self) -> &'static str {
+        match self {
+            Self::AgentContext => "agent context is declared",
+            Self::ApplicationSession => "an application session is active",
+            Self::MissingGrant => "caller lacks the Operator grant",
+            Self::PluginCallback => "a plugin callback is active",
+        }
+    }
+}
+
 impl RuntimeKernel {
     /// File-backed CLI adapter. A provisioning failure revokes the unusable
     /// mint; no credential is printed, even when an output path already exists.
@@ -65,29 +92,11 @@ impl RuntimeKernel {
         // application authority. Plugin callbacks cannot administer consent.
         let caller =
             CallerCapabilities::resolve(&CallerEnvelope::from_process_env(self.env(), session));
-        if agent_context_declared(self.env()) {
+        if let Some(reason) = self.operator_refusal(session, &caller)? {
             return Err(OrbitError::CapabilityDenied(format!(
-                "application consent for {:?} refused: agent context declared",
-                request.application_id
-            )));
-        }
-        if session.application.is_some() {
-            return Err(OrbitError::CapabilityDenied(format!(
-                "application consent for {:?} refused: application session active",
-                request.application_id
-            )));
-        }
-        if !caller.grants().contains(&McpCapability::Operator) {
-            return Err(OrbitError::CapabilityDenied(format!(
-                "application consent for {:?} refused: caller lacks Operator grant",
-                request.application_id
-            )));
-        }
-        if orbit_tools::plugin::resolve_plugin_callback(self.env(), &self.global_root())?.is_some()
-        {
-            return Err(OrbitError::CapabilityDenied(format!(
-                "application consent for {:?} refused: plugin callback active",
-                request.application_id
+                "application consent for {:?} refused: {}",
+                request.application_id,
+                reason.consent_reason()
             )));
         }
         if request.application_id.is_empty() {
@@ -236,25 +245,10 @@ impl RuntimeKernel {
     ) -> Result<(), OrbitError> {
         let caller =
             CallerCapabilities::resolve(&CallerEnvelope::from_process_env(self.env(), session));
-        if agent_context_declared(self.env()) {
+        if let Some(reason) = self.operator_refusal(session, &caller)? {
             return Err(OrbitError::CapabilityDenied(format!(
-                "cannot revoke application consent {id}: agent context is declared; use a host operator session"
-            )));
-        }
-        if session.application.is_some() {
-            return Err(OrbitError::CapabilityDenied(format!(
-                "cannot revoke application consent {id}: an application session is active; use a host operator session"
-            )));
-        }
-        if !caller.grants().contains(&McpCapability::Operator) {
-            return Err(OrbitError::CapabilityDenied(format!(
-                "cannot revoke application consent {id}: caller lacks the Operator grant; use a host operator session"
-            )));
-        }
-        if orbit_tools::plugin::resolve_plugin_callback(self.env(), &self.global_root())?.is_some()
-        {
-            return Err(OrbitError::CapabilityDenied(format!(
-                "cannot revoke application consent {id}: a plugin callback is active; use a host operator session"
+                "cannot revoke application consent {id}: {}; use a host operator session",
+                reason.revoke_reason()
             )));
         }
         let store = self.sqlite_store()?;
@@ -289,6 +283,27 @@ impl RuntimeKernel {
             Ok(())
         })?;
         self.audit_application_lifecycle(&record.consent, "revoke")
+    }
+
+    fn operator_refusal(
+        &self,
+        session: &ToolSessionContext,
+        caller: &CallerCapabilities,
+    ) -> Result<Option<OperatorRefusal>, OrbitError> {
+        if agent_context_declared(self.env()) {
+            return Ok(Some(OperatorRefusal::AgentContext));
+        }
+        if session.application.is_some() {
+            return Ok(Some(OperatorRefusal::ApplicationSession));
+        }
+        if !caller.grants().contains(&McpCapability::Operator) {
+            return Ok(Some(OperatorRefusal::MissingGrant));
+        }
+        if orbit_tools::plugin::resolve_plugin_callback(self.env(), &self.global_root())?.is_some()
+        {
+            return Ok(Some(OperatorRefusal::PluginCallback));
+        }
+        Ok(None)
     }
 
     fn audit_application_lifecycle(

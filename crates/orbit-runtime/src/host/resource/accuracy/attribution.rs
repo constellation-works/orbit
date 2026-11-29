@@ -70,10 +70,11 @@ impl<'a> Attribution<'a> {
         // use the claimed task ID. Until the report can resolve that mapping,
         // omit the whole attributed comparison instead of presenting only
         // the baseline as though it covered the forecast's cohort.
-        if deliveries
-            .iter()
-            .any(|delivery| delivery.task_id.starts_with("pending:"))
-        {
+        if deliveries.iter().any(|delivery| {
+            delivery
+                .task_id
+                .starts_with(crate::host::resource::forecast::PENDING_PULL_PREFIX)
+        }) {
             return None;
         }
         for delivery in deliveries {

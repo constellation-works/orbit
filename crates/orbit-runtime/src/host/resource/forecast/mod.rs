@@ -70,6 +70,8 @@ pub use simulated::{SimulatedDelivery, SimulatedHost, simulated_forecast};
 #[cfg(feature = "test-support")]
 pub use host_load::with_host_load_sampling_wait;
 
+pub(super) const PENDING_PULL_PREFIX: &str = "pending:";
+
 /// Minutes after which a reservation whose run never appeared leaves the
 /// forecast.
 pub const RESERVATION_TTL_MINUTES: i64 = 5;
@@ -197,5 +199,5 @@ pub struct ForecastDecision<T> {
 
 /// A pull request's mutually exclusive profile alternatives share this key.
 pub fn pending_pull_reservation_id(request_id: &str) -> String {
-    format!("pending:{request_id}")
+    format!("{PENDING_PULL_PREFIX}{request_id}")
 }

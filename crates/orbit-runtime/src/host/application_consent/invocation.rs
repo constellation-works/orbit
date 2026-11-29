@@ -394,7 +394,7 @@ impl RuntimeKernel {
         }
         let root = self.global_root().canonicalize()?;
         let mut parent = root.clone();
-        for segment in ["state", "application-consents"] {
+        for segment in std::path::Path::new(super::APPLICATION_CONSENT_PATH).components() {
             parent.push(segment);
             match std::fs::symlink_metadata(&parent) {
                 Ok(metadata) => {
