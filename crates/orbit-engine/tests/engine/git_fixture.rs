@@ -63,6 +63,29 @@ pub(super) fn configure_child(command: &mut Command, home: &Path, sandbox: &Path
         .env("GIT_CEILING_DIRECTORIES", sandbox);
 }
 
+/// The disposable `HOME` of an isolated fixture child; removed when dropped.
+///
+/// Linux Bubblewrap masks `$HOME/.orbit/run` and refuses the plan when another
+/// mount of the same filesystem also reaches it. A full-sweep harness nests
+/// `TMPDIR` inside a managed checkout whose mount has an outer alias, so a home
+/// under that `TMPDIR` is reachable at a second path and the real mask check
+/// rejects it. Put the Linux home on `/dev/shm`, outside the checkout, when it
+/// is writable; the mask enforcement itself stays untouched. Any other host
+/// keeps the home inside the fixture's own disposable root.
+fn isolated_home(sandbox: &Path) -> tempfile::TempDir {
+    #[cfg(target_os = "linux")]
+    if let Ok(home) = tempfile::Builder::new()
+        .prefix("ohome")
+        .tempdir_in("/dev/shm")
+    {
+        return home;
+    }
+    tempfile::Builder::new()
+        .prefix("home")
+        .tempdir_in(sandbox)
+        .expect("isolated fixture home")
+}
+
 /// Isolate fixture environment and process-global caches under parallel libtest.
 pub(super) fn isolated(module: &str, test: &str, body: impl FnOnce()) {
     isolated_with_timezone(module, test, None, body);
@@ -82,9 +105,9 @@ pub(super) fn isolated_with_timezone(
         return;
     }
     let sandbox = tempfile::tempdir_in(orbit_common::test_env::canonical_temp_dir()).unwrap();
-    let home = sandbox.path().join("home");
+    let home_guard = isolated_home(sandbox.path());
+    let home = home_guard.path().to_path_buf();
     let tmp = sandbox.path().join("tmp");
-    fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&tmp).unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     orbit_common::test_env::clear_inherited_authority(|name| {
