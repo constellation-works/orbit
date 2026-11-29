@@ -129,6 +129,32 @@ pub(in crate::executor::automation::vcs::pr) fn red_base_wait<
     let Some(head) = status.head_sha.as_deref() else {
         return Ok(None);
     };
+    // Check the current base before consulting fork-point evidence. A red
+    // tip with the same signature remains a hold even after the base moved;
+    // a recorded hold ends when that tip proves the failed checks green.
+    match base_tip_checks(
+        host,
+        input,
+        workspace_path,
+        pr_number,
+        status,
+        failed,
+        deadline_ms,
+    ) {
+        Ok(Some(evidence)) if evidence["path"] == "known_red_base" => {
+            return Ok(Some(format!(
+                "base_red: required failures also fail on current base {}, so no repair agent runs",
+                evidence["landed_base"]
+            )));
+        }
+        Ok(Some(evidence))
+            if evidence["path"] == "base_refresh" && recorded_base_red(host, auto_fix, head) =>
+        {
+            return Ok(None);
+        }
+        Err(CheckReadGap::Deferred(deferred)) => return Err(deferred),
+        _ => {}
+    }
     match evaluate_red_base(
         host,
         input,
@@ -170,13 +196,7 @@ fn evaluate_red_base<H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized
     let base_name =
         input_string_field(input, "base").ok_or_else(|| "the input names no base".to_string())?;
     let workspace = Path::new(workspace_path);
-    let (base, branch, tip) = git::resolve_pr_base(
-        &host.process_env(),
-        workspace,
-        input,
-        &base_name,
-        Some(head),
-    )?;
+    let (base, branch, tip) = resolve_base(host, workspace, input, &base_name, Some(head))?;
     let base = base.as_deref().unwrap_or_default();
     unmoved_red_base(
         BaseComparison {
@@ -541,6 +561,19 @@ pub(in crate::executor::automation::vcs::pr) fn repair_failed_checks<
     )
 }
 
+/// Resolve the current base for a hold or base-check observation.
+pub(in crate::executor::automation::vcs::pr) fn resolve_base<
+    H: RuntimeHostProcessEnvironment + ?Sized,
+>(
+    host: &H,
+    workspace: &Path,
+    input: &Value,
+    base: &str,
+    head: Option<&str>,
+) -> Result<(Option<String>, String, String), String> {
+    git::resolve_pr_base(&host.process_env(), workspace, input, base, head)
+}
+
 /// Compare required failures with the current base tip before repair admission.
 pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<
     H: HostEnvironment + RuntimeHostProcessEnvironment + ?Sized,
@@ -562,9 +595,7 @@ pub(in crate::executor::automation::vcs::pr) fn base_tip_checks<
     let Some(base) = input_string_field(input, "base") else {
         return Ok(None);
     };
-    let Ok((_, branch, tip)) =
-        git::resolve_pr_base(&host.process_env(), workspace, input, &base, None)
-    else {
+    let Ok((_, branch, tip)) = resolve_base(host, workspace, input, &base, None) else {
         return Ok(None);
     };
     super::super::super::checks::base_tip_check_evidence(
