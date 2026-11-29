@@ -84,17 +84,32 @@ impl RuntimeKernel {
             .get(&invocation.consent.consent_id)?
             .ok_or_else(|| OrbitError::CapabilityDenied("unknown application consent".into()))?;
         self.verify_application_witness(&record)?;
+        let consent_id = &record.consent.consent_id;
         if !matches!(
             record.consent.schema_version,
             orbit_types::tool::APPLICATION_CONSENT_SCHEMA_V1
                 | orbit_types::tool::APPLICATION_CONSENT_SCHEMA_V2
-        ) || record.revoked
-            || record.consent != invocation.consent
-            || record.consent.expires_at <= Utc::now()
-        {
-            return Err(OrbitError::CapabilityDenied(
-                "application consent revoked, expired or replaced".into(),
-            ));
+        ) {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent {consent_id} has unsupported schema version {}",
+                record.consent.schema_version
+            )));
+        }
+        if record.revoked {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent {consent_id} is revoked; obtain new consent"
+            )));
+        }
+        if record.consent != invocation.consent {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent {consent_id} does not match the invocation; obtain a current credential"
+            )));
+        }
+        if record.consent.expires_at <= Utc::now() {
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent {consent_id} expired at {}; obtain new consent",
+                record.consent.expires_at
+            )));
         }
         if record.consent.workspace_id != self.workspace_id()?
             || Path::new(&record.consent.workspace_root) != self.paths().repo_root.canonicalize()?
@@ -317,9 +332,15 @@ impl RuntimeKernel {
             .artifact_sha256(&evidence.task, &artifact.path)
         {
             Ok(Some(actual)) if actual == artifact.sha256 => Ok(()),
-            _ => Err(OrbitError::CapabilityDenied(
-                "bound artifact changed since the application entry was admitted".into(),
-            )),
+            Ok(Some(_)) => Err(OrbitError::CapabilityDenied(format!(
+                "bound artifact changed since the application entry was admitted: {}",
+                artifact.path
+            ))),
+            Ok(None) => Err(OrbitError::CapabilityDenied(format!(
+                "bound artifact {} is missing; restore it before retrying",
+                artifact.path
+            ))),
+            Err(error) => Err(error),
         }
     }
 
@@ -377,10 +398,17 @@ impl RuntimeKernel {
             parent.push(segment);
             match std::fs::symlink_metadata(&parent) {
                 Ok(metadata) => {
-                    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-                        return Err(OrbitError::CapabilityDenied(
-                            "application authority directory must not be a symlink".into(),
-                        ));
+                    if metadata.file_type().is_symlink() {
+                        return Err(OrbitError::CapabilityDenied(format!(
+                            "application authority path {} is a symlink; use a directory",
+                            parent.display()
+                        )));
+                    }
+                    if !metadata.is_dir() {
+                        return Err(OrbitError::CapabilityDenied(format!(
+                            "application authority path {} is not a directory; use a directory",
+                            parent.display()
+                        )));
                     }
                     #[cfg(unix)]
                     {
@@ -420,20 +448,42 @@ impl RuntimeKernel {
         record: &ApplicationConsentRecord,
     ) -> Result<(), OrbitError> {
         let path = self.application_witness_path(&record.consent.consent_id)?;
-        let refused = || {
-            OrbitError::CapabilityDenied(
-                "application consent witness is unavailable or invalid".into(),
-            )
-        };
-        let mut file =
-            orbit_common::fs::io::open_read_only_no_follow(&path).map_err(|_| refused())?;
+        let mut file = orbit_common::fs::io::open_read_only_no_follow(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                OrbitError::CapabilityDenied(format!(
+                    "application consent witness {} is missing: {error}; obtain new consent",
+                    path.display()
+                ))
+            } else {
+                OrbitError::CapabilityDenied(format!(
+                    "cannot open application consent witness {}: {error}",
+                    path.display()
+                ))
+            }
+        })?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let meta = file.metadata().map_err(|_| refused())?;
+            let meta = file.metadata().map_err(|error| {
+                OrbitError::CapabilityDenied(format!(
+                    "cannot inspect application consent witness {}: {error}",
+                    path.display()
+                ))
+            })?;
             // SAFETY: geteuid has no memory safety preconditions.
-            if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
-                return Err(refused());
+            if meta.uid() != unsafe { libc::geteuid() } {
+                return Err(OrbitError::CapabilityDenied(format!(
+                    "application consent witness {} has owner uid {}; use a witness owned by the current user",
+                    path.display(),
+                    meta.uid()
+                )));
+            }
+            if meta.mode() & 0o077 != 0 {
+                return Err(OrbitError::CapabilityDenied(format!(
+                    "application consent witness {} has permissions {:o}; remove group and other permissions",
+                    path.display(),
+                    meta.mode() & 0o777
+                )));
             }
         }
         use std::io::Read;
@@ -441,12 +491,26 @@ impl RuntimeKernel {
         file.by_ref()
             .take(1024 * 1024)
             .read_to_string(&mut raw)
-            .map_err(|_| refused())?;
-        let actual: Value = serde_json::from_str(&raw).map_err(|_| refused())?;
+            .map_err(|error| {
+                OrbitError::CapabilityDenied(format!(
+                    "cannot read application consent witness {}: {error}",
+                    path.display()
+                ))
+            })?;
+        let actual: Value = serde_json::from_str(&raw).map_err(|error| {
+            OrbitError::CapabilityDenied(format!(
+                "cannot parse application consent witness {}: {error}",
+                path.display()
+            ))
+        })?;
         if actual
             != serde_json::json!({"consent": record.consent, "fingerprint": record.fingerprint})
         {
-            return Err(refused());
+            return Err(OrbitError::CapabilityDenied(format!(
+                "application consent witness {} does not match consent {}; obtain new consent",
+                path.display(),
+                record.consent.consent_id
+            )));
         }
         Ok(())
     }
