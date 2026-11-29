@@ -269,12 +269,15 @@ Status: implemented ([ORB-14451], on the [ORB-14448] operations).
   them `authorization_denied` (403) before reading the body. The list reports the session's
   verdict as `host_edit` (`{authorized, reason}`), and the view is read-only when it is
   refused. `orbit host` from a terminal is not governed.
-- Each add, rename and remove that passes that check leaves one `dashboard.operations` row
+- Each authorized add, rename or remove that reaches the host edit leaves one `dashboard.operations` row
   (target type `host.edit`) in the machine's global store, which needs no workspace: the host
   (the add's registered name, or the requested one), arguments naming the operation (`add`,
   `rename` or `remove`, with `force` for a remove), the outcome (`success`, or `failure` with the
   refusal's text, which leads with its code such as `host_in_use`), and the dashboard session id.
-  A request denied by authorization writes no row; its decision record stands.
+  Authorization denial writes no host-edit row; its decision record stands. Rejections before
+  the edit also write no host-edit row: these include origin or request extraction failures,
+  invalid or missing JSON bodies, and failure to validate the global host root. A valid body
+  whose edit is refused, including an invalid SSH target, reaches the edit and is audited.
 - The `ssh` value is checked by the host-file `ssh` validator before any process starts: a
   leading `-`, whitespace and shell metacharacters are refused. The target is passed after
   `--`. No route accepts a command or extra ssh options.

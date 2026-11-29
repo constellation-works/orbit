@@ -176,6 +176,7 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
     assert!(fleet.hosts_bytes().is_none(), "and writes nothing");
     let listing = ok(dashboard.get("/api/hosts?probe=false"));
     assert_eq!(listing["host_edit"]["authorized"], true, "{listing}");
+    assert!(host_edit_rows(&fleet).is_empty());
 
     // The ssh value is an SSH destination and nothing else, refused before
     // any process starts; the body takes no command or extra fields.
@@ -194,6 +195,9 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
             "invalid_input",
         );
     }
+    let edit_rows = host_edit_rows(&fleet);
+    assert_eq!(edit_rows.len(), 7, "each invalid SSH edit is audited");
+    assert!(edit_rows.iter().all(|row| row["status"] == "failure"));
     for body in [
         json!({ "ssh": "alpha", "command": "orbit mcp serve" }),
         json!({ "ssh": "alpha", "options": ["-oProxyCommand=evil"] }),
@@ -205,12 +209,20 @@ fn dashboard_host_api_runs_the_cli_operations_with_its_shape_errors_and_bytes() 
             "invalid_input",
         );
     }
+    assert_eq!(
+        host_edit_rows(&fleet),
+        edit_rows,
+        "authorized requests rejected while parsing leave no host-edit row"
+    );
     assert_eq!(ssh_calls(&fleet), calls, "no ssh process was started");
     assert!(fleet.hosts_bytes().is_none());
 
     // Add: the CLI's change report, and the file the CLI writes.
     let added = ok(dashboard.send("POST", "/api/hosts", Some(json!({ "ssh": "alpha" }))));
     assert_eq!(added["action"], "added", "{added}");
+    let rows = host_edit_rows(&fleet);
+    assert_eq!(rows.len(), edit_rows.len() + 1);
+    assert_eq!(rows.last().expect("add audit row")["status"], "success");
     assert_eq!(
         added["entry"],
         json!({ "name": "alpha", "machine_id": alpha.machine_id, "ssh": "alpha", "task_prefix": "AL" }),
