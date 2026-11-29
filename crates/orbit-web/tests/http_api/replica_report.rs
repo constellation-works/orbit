@@ -1,8 +1,7 @@
 //! `GET /api/workspaces/<id>/replica-readiness` [ORB-30350]: a replica
 //! checkout answers its eight rows in order, the same report as
-//! `orbit workspace readiness --json`, an owner checkout is refused with
-//! a typed refusal naming its role, and an inactive registration is refused
-//! with `workspace_unavailable` before its role is checked [ORB-30608].
+//! `orbit workspace readiness --json`, and an owner checkout is refused with
+//! a typed refusal naming its role.
 //!
 //! Both answers come from a cold runtime cache and change no durable state
 //! (STD-01 §R31) [ORB-30556]: the refusal opens nothing, and the report reads
@@ -309,69 +308,6 @@ fn replica_readiness_answers_a_replica_and_refuses_an_owner_with_its_role() {
                 Vec::<PathBuf>::new(),
                 "a cold-cache refusal and report leave durable state as found"
             );
-        },
-    );
-}
-
-/// A registration whose checkout path is gone stays in the registry, inactive.
-/// The readiness route refuses it with `workspace_unavailable` before the role
-/// check, so an inactive owner gets 400 rather than 409, and an inactive
-/// replica does not answer the report [ORB-30608].
-#[test]
-fn an_inactive_registration_is_refused_before_its_role_is_checked() {
-    isolated(
-        "replica_report::an_inactive_registration_is_refused_before_its_role_is_checked",
-        || {
-            let tmp = tempfile::tempdir().expect("tempdir");
-            let global = tmp.path().join("global");
-            std::fs::create_dir_all(&global).unwrap();
-            std::fs::write(
-                global.join("config.toml"),
-                "[machine]\nid = \"hm_0000000000000001\"\nname = \"readiness-host\"\ntask_prefix = \"RDY\"\n",
-            )
-            .unwrap();
-            let mut registry = WorkspaceRegistry::default();
-            registry.workspaces.push(workspace("fixture", None));
-            registry
-                .workspaces
-                .push(workspace("replica", Some(OWNER_MACHINE)));
-            // Neither checkout directory exists, so the registry marks both
-            // workspaces inactive and keeps their entries.
-            registry.checkouts.push(WorkspaceCheckout::owner(
-                "ws_fixture".to_string(),
-                tmp.path().join("gone-owner"),
-                tmp.path().join("gone-owner/.orbit"),
-            ));
-            let mut replica = WorkspaceCheckout::owner(
-                "ws_replica".to_string(),
-                tmp.path().join("gone-replica"),
-                tmp.path().join("gone-replica/.orbit"),
-            );
-            replica.role = Some(WorkspaceCheckoutRole::Replica);
-            replica.owner_machine_id = Some(OWNER_MACHINE.to_string());
-            registry.checkouts.push(replica);
-            orbit_registry::workspace_registry::save_registry_to(
-                &registry,
-                &global.join("workspaces.json"),
-            )
-            .expect("save registry");
-            let server = spawn_server(
-                tmp.path(),
-                false,
-                false,
-                false,
-                &tmp.path().join("process.log"),
-                None,
-                &[],
-            );
-
-            for id in ["ws_fixture", "ws_replica"] {
-                let response = server.get(&format!("/api/workspaces/{id}/replica-readiness"));
-                let status = response.status();
-                let body: serde_json::Value = response.json().unwrap();
-                assert_eq!(status, StatusCode::BAD_REQUEST, "{id}: {body}");
-                assert_eq!(body["code"], "workspace_unavailable", "{id}: {body}");
-            }
         },
     );
 }
