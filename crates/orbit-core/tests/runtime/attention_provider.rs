@@ -232,6 +232,7 @@ fn ci_red_pending_commit_skips_repair_lookup_and_preserves_journal() {
                     compiler_cause_digest: None,
                     open_compiler_set: None,
                     signature: None,
+                    excerpt_signature: None,
                     tested_commit: fixture.head.clone(),
                     sources: vec![orbit_types::task::CiFailureSource {
                         run_id: "42".into(),
@@ -500,6 +501,7 @@ fn ci_red_folds_into_existing_repair_task() {
                     compiler_cause_digest: None,
                     open_compiler_set: None,
                     signature: None,
+                    excerpt_signature: None,
                     tested_commit: fixture.head.clone(),
                     sources: vec![orbit_types::task::CiFailureSource {
                         run_id: "42".into(),

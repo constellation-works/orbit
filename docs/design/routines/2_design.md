@@ -581,11 +581,15 @@ sweep. A retry of the same workflow run counts once. The pipeline
 dedupes against still-open owners by failure key, and pilots each candidate through the
 existing task-pilot job. CI sweep tasks retain their failure key, complete compiler-cause
 and coordinate-free diagnostic-set digests, concrete normalized signature (absent for a
-step fallback), tested commit and every supplying run/job/checkout in the
+step fallback), retained-excerpt signature and completeness, tested commit,
+and every supplying run/job/checkout in the
 `TaskDecision::CiFailureIdentity` decision on their creation history. Filing reads each
-task's creation identity once; description edits do not replace it. Only tasks without
-a creation decision use the single legacy description reader, including its completeness
-check for older compiler excerpts. A different creation decision never falls back to prose.
+task's creation identity once. The concrete signature takes precedence over the
+excerpt signature, which can establish an archive match only with complete evidence.
+Older identities that lack the excerpt field still read the retained excerpt from the
+description when they lack a concrete signature. Tasks without a creation decision
+also recover compiler and source identity from the description. A different creation
+decision never falls back to prose.
 The human-readable description and existing failure-key tags retain their formats. The all-join lets independently valid pilots apply even when a
 sibling is stale or fails. Within a returned partition, deterministic apply also commits
 valid tasks independently, then sends only invalid assessments through one targeted repair

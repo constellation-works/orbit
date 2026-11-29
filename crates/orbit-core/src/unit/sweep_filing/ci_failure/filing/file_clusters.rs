@@ -6,13 +6,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbit_common::OrbitError;
 use orbit_types::task::{
-    CiFailureIdentity, TaskComplexity, TaskDecision, TaskPriority, TaskStatus, TaskType,
+    CiFailureExcerptSignature, CiFailureIdentity, TaskComplexity, TaskDecision, TaskPriority,
+    TaskStatus, TaskType,
 };
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::application::contracts::CI_FAILURE_TAG;
 use crate::application::task::{CiSweepFilingEvidence, TaskAddParams};
+use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
 use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
 use crate::unit::sweep_filing::{bounded_error, digest, display};
 
@@ -258,7 +260,20 @@ where
             "github-actions".to_string(),
         ];
         tags.extend(os_tags.iter().cloned());
-        let mut description = cluster.description(evidence, &runners);
+        let (mut description, excerpt) = cluster.description(evidence, &runners);
+        let excerpt_signature = match excerpt {
+            Some(excerpt) => {
+                let signature = error_signature(&excerpt.body, "");
+                CiFailureExcerptSignature {
+                    signature: (!signature.step_fallback).then_some(signature.text),
+                    complete: excerpt.complete,
+                }
+            }
+            None => CiFailureExcerptSignature {
+                signature: None,
+                complete: false,
+            },
+        };
         if let Some(folded) = folded_targets.get(&cluster_index) {
             description.push_str("\n## Folded dependency-only failures\n\n");
             description.push_str(
@@ -315,6 +330,7 @@ where
                 open_compiler_set: cluster.open_compiler_identity(),
                 signature: (!cluster.signature_is_step_fallback)
                     .then(|| display(&cluster.signature).to_string()),
+                excerpt_signature: Some(excerpt_signature),
                 tested_commit: cluster.tested_commit.clone(),
                 sources: cluster.sources.clone(),
             })),
