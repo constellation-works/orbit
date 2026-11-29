@@ -1847,8 +1847,9 @@ and whether such a notice waits `notice_after` or is sent at once.
 2. **Digest — done** ([ORB-29999]). The digest query lists standing notices (`orbit.decision.digest`).
 3. **Transport — not built.** In `orbit-decision-mail`: the seeded routine, the notice message,
    reply filing and the `orbit.notice.show` grant.
-4. **Resident wording — built ([ORB-30000]).** The resident cycle's prompt says a `warn` is sent to
-   the human once it has stood, and that a choice between options goes as a decision request, which
+4. **Resident wording — built ([ORB-30000]).** The resident cycle's prompt says a `warn` reaches the
+   human only once slice 3 ships, and then only after it has stood, and that a choice between options
+   goes as a decision request, which
    [notice-authority](../fleet-notices/specs/notice-authority.md#resident-mandates) already
    requires.
 
