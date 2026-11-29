@@ -299,9 +299,7 @@ pub use composition::Core;
 pub use orbit_common::OrbitError as Error;
 
 // Crate-private shorthands the modules below name as `crate::…`.
-pub(crate) use app::routine::RoutineSeedIdentity;
 pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
-pub(crate) use app::workspace::reconcile_workspace_managed_artifacts;
 pub(crate) use application::contracts::DrainEntryPoint;
 pub(crate) use application::job::{
     AutoDrainRequest, CatalogReferenceLayer, DrainAdmissionsStopRequest,
