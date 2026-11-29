@@ -187,7 +187,7 @@ function syncViewTabs(id, view, shown) {
     btn.setAttribute("aria-current", on ? "page" : "false");
   }
 }
-const KNOWLEDGE_SUBTABS = ["frictions"];
+const KNOWLEDGE_SUBTABS = ["frictions", "decisions"];
 // ORB-12724: `effective` is the layered view; the two `*-file` views are the
 // `--scope` equivalents, and `keys` is the settable-key reference.
 // Retired Hosts routes are normalized to Observe Fleet below.
@@ -398,6 +398,15 @@ function setJobsSubtabImpl(ctx, name) {
 function setKnowledgeSubtabImpl(ctx, name) {
   if (!KNOWLEDGE_SUBTABS.includes(name)) name = "frictions";
   ctx.setKnowledgeSubtab(name);
+  for (const btn of document.querySelectorAll("#knowledge-subtabs .subtab")) {
+    const active = btn.dataset.subtab === name;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-current", active ? "page" : "false");
+  }
+  for (const sub of KNOWLEDGE_SUBTABS) {
+    const main = $(`knowledge-${sub}-main`);
+    if (main) main.hidden = name !== sub;
+  }
 }
 
 function setConfigSubtabImpl(ctx, name) {
@@ -814,8 +823,20 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
       }
       ctx.setFrictionSelection(id);
     }
+    // `#knowledge/decisions[/<request id>]` names the closed decision request
+    // the list and detail show, the same way.
+    if (sub === "decisions" && segments[2] && ctx.setDecisionSelection) {
+      let id = null;
+      try {
+        id = decodeURIComponent(segments[2]);
+      } catch {
+        id = null;
+      }
+      ctx.setDecisionSelection(id);
+    }
     setKnowledgeSubtabImpl(ctx, sub);
     hash = sub === "frictions" && ctx.frictionRoute ? `#${ctx.frictionRoute()}`
+      : sub === "decisions" && ctx.decisionRoute ? `#${ctx.decisionRoute()}`
       : `#knowledge/${sub}`;
   } else if (top === "operations") {
     const sub = OPERATIONS_SUBTABS.includes(segments[1]) ? segments[1] : ctx.getOperationsSubtab();
@@ -1345,6 +1366,9 @@ function initTabsImpl(ctx) {
     btn.addEventListener("click", () =>
       setActiveTabImpl(ctx, `jobs/${btn.dataset.subtab}`, { refresh: false }),
     );
+  }
+  for (const btn of document.querySelectorAll("#knowledge-subtabs .subtab")) {
+    btn.addEventListener("click", () => setActiveTabImpl(ctx, `knowledge/${btn.dataset.subtab}`));
   }
   for (const btn of document.querySelectorAll("#operations-subtabs .subtab")) {
     btn.addEventListener("click", () => {

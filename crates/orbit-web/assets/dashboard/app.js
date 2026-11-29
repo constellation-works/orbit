@@ -7,6 +7,7 @@ import { dropAggregateCrewsForOtherHosts, loadAggregateCrews } from './js/task-c
 import * as globalSearch from './js/global-search.js';
 import { initTaskCreate } from './js/task-create.js';
 import { FRICTION_STATUSES, paintFrictionDetail } from './js/friction-detail.js';
+import { decisionRoute, fetchAndRenderDecisions, initDecisionHistory, setDecisionSelection } from './js/decision-history.js';
 import { applyAuditHashQuery, buildAuditChips, buildAuditHash, effectiveAuditWindow, fetchAndRenderAudit, renderAuditSummary, syncAuditControls, wireAuditSearch, } from './js/audit.js';
 import { applyCodebaseHashQuery, buildCodebaseHash, fetchAndRenderCodebase, wireCodebaseControls } from './js/codebase.js';
 import { fetchAndRenderScoreboard, placeholdScoreboardAggregate } from './js/scoreboard.js';
@@ -335,6 +336,9 @@ function routerContext() {
     // The friction on screen is owned here; the router reads and sets it.
     setFrictionSelection,
     frictionRoute,
+    // The decision request on screen is owned by decision-history.js.
+    setDecisionSelection,
+    decisionRoute,
     getOperationsSubtab: () => activeOperationsSubtab,
     setOperationsSubtab: (v) => { activeOperationsSubtab = v; },
     // ORB-12724: the Config sub-view is owned by config.js, which needs it to
@@ -1512,7 +1516,8 @@ function activeRefreshJobs({ poll = false } = {}) {
   }
 
   if (activeTab === "knowledge") {
-    add("Knowledge › Frictions", fetchAndRenderFrictions());
+    if (activeKnowledgeSubtab === "decisions") add("Knowledge › Decisions", fetchAndRenderDecisions());
+    else add("Knowledge › Frictions", fetchAndRenderFrictions());
     return jobs;
   }
 
@@ -2113,6 +2118,12 @@ wireFrictionSearch();
 wireFrictionStatusFilter();
 wireFrictionResponsiveDetail();
 wireFrictionPagination();
+initDecisionHistory({
+  isActive: () => activeTab === "knowledge" && activeKnowledgeSubtab === "decisions",
+  openTask: openTaskFromKnowledge,
+  openRoute: (route) => sAT(route),
+  recordRoutedHref,
+});
 resolveTaskById = globalSearch.initGlobalSearch({
   workspaces: () => dashboardWorkspaces,
   workspaceChanged: () => buildWorkspaceSelector(),

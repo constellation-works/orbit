@@ -794,7 +794,11 @@
       </main>
     </section>
     <section class="tab-pane" data-tab="knowledge" tabindex="0" role="region" aria-labelledby="topbar-crumb">
-      <main style="grid-template-columns: minmax(0, 1fr) minmax(380px, 1fr);">
+      <nav class="subtabs view-tabs" id="knowledge-subtabs" aria-label="Knowledge views">
+        <button class="subtab active" data-subtab="frictions" type="button">Frictions</button>
+        <button class="subtab" data-subtab="decisions" type="button">Decisions</button>
+      </nav>
+      <main id="knowledge-frictions-main" style="grid-template-columns: minmax(0, 1fr) minmax(380px, 1fr);">
         <section class="panel" id="knowledge-panel">
           <header><span id="knowledge-title">Knowledge</span><span class="count" id="knowledge-count" role="status" aria-live="polite" aria-atomic="true">-</span></header>
           <div class="friction-stats stat-tiles" id="friction-stats">
@@ -845,6 +849,54 @@
             <div class="empty-state">
               <div class="icon">✧</div>
               <div class="text">No friction selected.</div>
+            </div>
+          </div>
+        </section>
+      </main>
+      <!-- Knowledge › Decisions: closed decision requests, read-only. Open
+           requests are answered on their task and are not listed here. -->
+      <main id="knowledge-decisions-main" style="grid-template-columns: minmax(0, 1fr) minmax(380px, 1fr);" hidden>
+        <section class="panel" id="decisions-panel">
+          <header><span>Decisions</span><span class="count" id="decisions-count" role="status" aria-live="polite" aria-atomic="true">-</span></header>
+          <div class="controls" id="decisions-controls">
+            <input type="search" id="decisions-search" placeholder="Search decisions..." autocomplete="off" spellcheck="false" aria-label="Search decisions" />
+            <label class="friction-filter-control" for="decisions-state-filter">
+              <span>State</span>
+              <select id="decisions-state-filter" class="decision-filter-select" aria-controls="decisions-body">
+                <option value="answered" selected>Answered</option>
+                <option value="lapsed">Superseded or expired</option>
+                <option value="closed">All closed</option>
+              </select>
+            </label>
+            <label class="friction-filter-control" for="decisions-kind-filter">
+              <span>Kind</span>
+              <select id="decisions-kind-filter" class="decision-filter-select" aria-controls="decisions-body">
+                <option value="questions" selected>Questions and grants</option>
+                <option value="handling">Task handling</option>
+                <option value="all">All</option>
+              </select>
+            </label>
+            <nav class="friction-pagination" id="decisions-pagination" aria-label="Decision pages" hidden>
+              <span id="decisions-page-status"></span>
+              <button type="button" id="decisions-previous" aria-description="Show the previous decision requests">Previous</button>
+              <button type="button" id="decisions-next" aria-description="Show the next decision requests">Next</button>
+            </nav>
+          </div>
+          <div class="decision-warnings" id="decisions-warnings" role="status" hidden></div>
+          <div class="body scoreboard-table-wrap" id="decisions-body">
+            <div class="skeleton-state" role="status" aria-live="polite"><span>Loading…</span>
+              <div class="skeleton skeleton-row"></div>
+              <div class="skeleton skeleton-row" style="width: 80%"></div>
+              <div class="skeleton skeleton-row" style="width: 70%"></div>
+            </div>
+          </div>
+        </section>
+        <section class="panel" id="decision-detail-panel">
+          <header><span>Decision detail</span><span class="count" id="decision-detail-count">-</span></header>
+          <div class="body" id="decision-detail">
+            <div class="empty-state">
+              <div class="icon">✧</div>
+              <div class="text">No decision selected.</div>
             </div>
           </div>
         </section>

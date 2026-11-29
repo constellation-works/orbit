@@ -1,6 +1,6 @@
 ---
 type: design
-summary: "Spec (approved; read contract built): closed decision requests listed under the dashboard's Knowledge tab, the bounded read contract that serves them, and a `decision` kind in `orbit.search`"
+summary: "Spec (approved; read contract and Knowledge › Decisions view built): closed decision requests listed under the dashboard's Knowledge tab, the bounded read contract that serves them, and a `decision` kind in `orbit.search`"
 last_validated: 2026-11-28
 title: Spec — Decision history
 owner: claude
@@ -8,14 +8,14 @@ status: Draft
 feature: human-decision-channel
 tags: [human-decision-channel, spec, dashboard, orbit-search]
 related_features: [human-decision-channel, user-interface, orbit-search, workspace-agent-corpus]
-related_artifacts: [ORB-30021, ORB-30028]
+related_artifacts: [ORB-30021, ORB-30028, ORB-30029]
 last_updated: 2026-11-28
 ---
 
 # Spec: Decision history
 
-Status: approved ([ORB-30021]). The read contract of §2 is built ([ORB-30028]); the
-Knowledge › Decisions view (§3) and the search kind (§4) are not.
+Status: approved ([ORB-30021]). The read contract of §2 is built ([ORB-30028]) and the
+Knowledge › Decisions view (§3) is built ([ORB-30029]); the search kind (§4) is not.
 
 Before ORB-30028, a closed decision request was readable by its id and in the closed listing,
 but no dashboard view browsed closed requests across tasks, and no surface searched or paged
@@ -257,7 +257,7 @@ question.
 
 ## 6. Implementation slices
 
-Each is a ws_orbit task. Slice 1 is built ([ORB-30028]).
+Each is a ws_orbit task. Slices 1 and 2 are built ([ORB-30028], [ORB-30029]).
 
 1. **Read contract.** The `decision.list` parameters and invariants of §2, the summary
    row, the searchable text in the closed projection, and `GET /api/decisions/{id}`. CLI
@@ -297,6 +297,7 @@ Each is a ws_orbit task. Slice 1 is built ([ORB-30028]).
 
 - [ORB-30021] — proposes the decision history view, its read contract and the search kind.
 - [ORB-30028] — builds the read contract (slice 1).
+- [ORB-30029] — builds Knowledge › Decisions (slice 2).
 - [ORB-10726] — retired the design-decision store and its dashboard and search surfaces.
 - [ORB-10736] — removed the native learning curation surface.
 
