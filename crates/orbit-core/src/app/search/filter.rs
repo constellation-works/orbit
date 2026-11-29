@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use orbit_common::OrbitError;
 use orbit_types::record::FrictionStatus;
-use orbit_types::task::TaskStatus;
+use orbit_types::task::{DecisionRequestState, TaskStatus};
 
 use super::model::GlobalSearchParams;
 
@@ -10,6 +10,7 @@ use super::model::GlobalSearchParams;
 pub(super) struct SearchStatusFilters {
     pub(super) task: Option<Vec<TaskStatus>>,
     pub(super) friction: Option<FrictionStatus>,
+    pub(super) decision: Option<Vec<DecisionRequestState>>,
 }
 
 impl SearchStatusFilters {
@@ -39,10 +40,11 @@ impl SearchStatusFilters {
                 match kind.as_str() {
                     "task" => filters.push_task_status(&value)?,
                     "friction" => filters.set_friction_status(&value)?,
+                    "decision" => filters.push_decision_status(&value)?,
                     other => {
                         return Err(status_token_error(
                             format!(
-                                "invalid status kind `{other}` in token `{token}`; expected task or friction"
+                                "invalid status kind `{other}` in token `{token}`; expected task, friction or decision"
                             ),
                             &value,
                         ));
@@ -65,6 +67,16 @@ impl SearchStatusFilters {
             ))
         })?;
         push_unique(statuses, status);
+        Ok(())
+    }
+
+    fn push_decision_status(&mut self, value: &str) -> Result<(), OrbitError> {
+        let state = DecisionRequestState::from_name(value).ok_or_else(|| {
+            OrbitError::InvalidInput(format!(
+                "invalid status `{value}` for kind `decision`; expected open, answered, superseded, or expired"
+            ))
+        })?;
+        push_unique(self.decision.get_or_insert_with(Vec::new), state);
         Ok(())
     }
 
@@ -96,8 +108,11 @@ fn status_token_error(message: String, value: &str) -> OrbitError {
     if FrictionStatus::from_str(&value).is_ok() {
         suggestions.push(format!("friction:{value}"));
     }
+    if DecisionRequestState::from_name(&value).is_some() {
+        suggestions.push(format!("decision:{value}"));
+    }
     let hint = if suggestions.is_empty() {
-        "use a token such as `task:open` or `friction:open`".to_string()
+        "use a token such as `task:open`, `friction:open` or `decision:answered`".to_string()
     } else {
         format!(
             "did you mean {}?",
@@ -131,6 +146,26 @@ fn task_open_statuses() -> &'static [TaskStatus] {
         TaskStatus::Review,
         TaskStatus::Blocked,
     ]
+}
+
+/// The request states a decision query matches: the explicit `decision:`
+/// tokens, else every state with `all`, else answered requests only.
+pub(super) fn resolve_decision_states(
+    params: &GlobalSearchParams,
+    status_filters: &SearchStatusFilters,
+) -> Vec<DecisionRequestState> {
+    if let Some(states) = &status_filters.decision {
+        return states.clone();
+    }
+    if params.all {
+        return vec![
+            DecisionRequestState::Open,
+            DecisionRequestState::Answered,
+            DecisionRequestState::Superseded,
+            DecisionRequestState::Expired,
+        ];
+    }
+    vec![DecisionRequestState::Answered]
 }
 
 pub(super) fn resolve_task_statuses(

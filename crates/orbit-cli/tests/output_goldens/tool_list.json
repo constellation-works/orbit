@@ -2658,7 +2658,7 @@
   },
   {
     "name": "orbit.search",
-    "description": "Search tasks and frictions using lexical matching. Friction listings and filters: the orbit skill's search.md reference.",
+    "description": "Search tasks, frictions and decisions using lexical matching. Listings and filters: the orbit skill's search.md reference.",
     "enabled": true,
     "active": true,
     "status": "active",
@@ -2678,6 +2678,7 @@
         "enum": [
           "task",
           "friction",
+          "decision",
           "all"
         ]
       },

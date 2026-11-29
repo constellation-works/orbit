@@ -28,8 +28,9 @@ claim-backed evidence writes and rebuilds are
 Ranked candidates, partial-match labels, workspace fan-out and the CLI/MCP declaration are
 mapped to their sources in [1_overview.md §3](./1_overview.md#3-at-a-glance).
 
-Proposed ([ORB-30021]): a `decision` kind that finds decision requests by a scan of their
-closed projections, with no rows in the FTS index
+Built ([ORB-30030]): the `decision` kind finds decision requests by a scan of their
+closed projections, with no rows in the FTS index and nothing for `orbit search reindex` to
+rebuild. It matches answered requests by default and is read-only
 ([decision history §4](../human-decision-channel/specs/decision-history.md#4-search)).
 
 ## 3. Concerns & Honest Limitations
@@ -49,5 +50,6 @@ closed projections, with no rows in the FTS index
 ## Task References
 
 - [ORB-30021] — proposes the `decision` search kind.
+- [ORB-30030] — builds the `decision` search kind.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

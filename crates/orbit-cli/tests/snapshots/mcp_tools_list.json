@@ -233,7 +233,7 @@
   },
   {
     "name": "orbit_search",
-    "description": "Search tasks and frictions using lexical matching.",
+    "description": "Search tasks, frictions and decisions using lexical matching.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -247,6 +247,7 @@
           "enum": [
             "task",
             "friction",
+            "decision",
             "all"
           ],
           "description": "Corpus kind (default: all)."

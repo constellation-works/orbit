@@ -11,6 +11,7 @@ use super::{DEFAULT_LIMIT, MAX_LIMIT};
 pub enum GlobalSearchKind {
     Task,
     Friction,
+    Decision,
     #[default]
     All,
 }
@@ -20,6 +21,7 @@ impl GlobalSearchKind {
         match self {
             Self::Task => "task",
             Self::Friction => "friction",
+            Self::Decision => "decision",
             Self::All => "all",
         }
     }
@@ -31,6 +33,10 @@ impl GlobalSearchKind {
     pub(super) fn includes_frictions(self) -> bool {
         matches!(self, Self::Friction | Self::All)
     }
+
+    pub(super) fn includes_decisions(self) -> bool {
+        matches!(self, Self::Decision | Self::All)
+    }
 }
 
 impl FromStr for GlobalSearchKind {
@@ -40,9 +46,10 @@ impl FromStr for GlobalSearchKind {
         match raw.trim().to_ascii_lowercase().as_str() {
             "task" => Ok(Self::Task),
             "friction" => Ok(Self::Friction),
+            "decision" => Ok(Self::Decision),
             "all" => Ok(Self::All),
             other => Err(format!(
-                "invalid search kind `{other}`; expected one of: task, friction, all"
+                "invalid search kind `{other}`; expected one of: task, friction, decision, all"
             )),
         }
     }
@@ -60,7 +67,7 @@ pub struct GlobalSearchParams {
     pub kind: GlobalSearchKind,
     pub limit: usize,
     /// AND-filter by tag. Repeat for multi-tag AND semantics. Applies to
-    /// task and friction (and `all`).
+    /// task and friction (and `all`); decision requests carry no tags.
     pub tags: Vec<String>,
     /// Include normally-hidden statuses for the queried kind(s). Mutually
     /// overridden by `status`.

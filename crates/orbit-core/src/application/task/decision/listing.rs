@@ -71,6 +71,15 @@ pub struct DecisionListQuery {
     pub include_closed: bool,
 }
 
+/// One page of decision requests matching a text query, for search.
+#[derive(Debug, Default)]
+pub(crate) struct DecisionHistoryMatches {
+    /// The newest matches first, at most the requested count.
+    pub(crate) matches: Vec<DecisionHistoryProjection>,
+    /// Per-task bundle corruption encountered during the scan.
+    pub(crate) warnings: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DecisionListProjection {
     Full,
@@ -274,6 +283,41 @@ impl OrbitRuntime {
             value["warnings"] = json!(scanned.warnings);
         }
         Ok(value)
+    }
+
+    /// The `limit` newest requests in `states` whose searchable text holds
+    /// every term of `query`: the scan behind the `decision` search kind.
+    /// It reads the closed-request projections [`Self::list_decision_requests_projected`]
+    /// reads, writes nothing, and tolerates corrupt bundles into `warnings`.
+    pub(crate) fn search_decision_history(
+        &self,
+        query: &str,
+        states: &[DecisionRequestState],
+        limit: usize,
+    ) -> Result<DecisionHistoryMatches, OrbitError> {
+        let include_closed = states
+            .iter()
+            .any(|state| *state != DecisionRequestState::Open);
+        let mut scanned = self.scan_decision_projections(&[], None, include_closed, true)?;
+        scanned.requests.retain(|scanned| {
+            states.contains(&scanned.request.state) && scanned.history.matches(query)
+        });
+        scanned.requests.sort_by(|a, b| {
+            (b.history.closed_at(), b.request.raised_at, &b.request.id).cmp(&(
+                a.history.closed_at(),
+                a.request.raised_at,
+                &a.request.id,
+            ))
+        });
+        Ok(DecisionHistoryMatches {
+            matches: scanned
+                .requests
+                .into_iter()
+                .take(limit)
+                .map(|scanned| scanned.history)
+                .collect(),
+            warnings: scanned.warnings,
+        })
     }
 
     /// One request as `orbit.decision` action `show` and

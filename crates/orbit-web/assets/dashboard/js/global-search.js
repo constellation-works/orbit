@@ -151,6 +151,25 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
     closePhoneSearch();
   }
 
+  // A decision hit opens its request under Knowledge in the hit's workspace.
+  function openSearchDecision(decision) {
+    clearGlobalSearch();
+    const hash = `#knowledge/decisions/${encodeURIComponent(decision.id)}`;
+    if (decision.workspace_id && decision.workspace_id !== getWorkspace()) {
+      pushScopedHash(hash, { workspace: decision.workspace_id, remember: true });
+      workspaceChanged();
+    } else {
+      window.location.hash = hash;
+    }
+    input.blur();
+    closePhoneSearch();
+  }
+
+  function openSearchHit(hit) {
+    if (hit.kind === 'decision') openSearchDecision(hit);
+    else openSearchTask(hit);
+  }
+
   function highlightSearchResult(index) {
     highlighted = index;
     Array.from(list.children).forEach((node, at) => node.setAttribute('aria-selected', String(at === index)));
@@ -163,8 +182,9 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
 
   function paintSearchResults(payload) {
     keyboardSelection = false;
-    matches = payload.items;
+    matches = [...payload.items, ...(payload.decisions || [])];
     list.replaceChildren(...matches.map((task, index) => {
+      const isDecision = task.kind === 'decision';
       const metadata = [el('span', { class: 'mono', text: task.id })];
       // Name the workspace on every row in All workspaces, otherwise only on
       // rows from a workspace other than the selected one.
@@ -176,14 +196,14 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
           el('span', { class: 'global-search-title', text: task.title }),
           el('span', { class: 'global-search-meta' }, metadata),
         ]),
-        el('span', { class: 'global-search-task-status', 'data-status': task.status, text: STATUS_LABELS[task.status] || task.status }),
+        el('span', { class: 'global-search-task-status', 'data-status': task.status, text: STATUS_LABELS[task.status] || (isDecision ? task.status.charAt(0).toUpperCase() + task.status.slice(1) : task.status) }),
       ]);
       option.addEventListener('pointerdown', event => event.preventDefault());
-      option.addEventListener('click', () => openSearchTask(task));
+      option.addEventListener('click', () => openSearchHit(task));
       return option;
     }));
     const more = Math.max(0, payload.total - matches.length);
-    status.textContent = more ? `${more} more` : matches.length ? '' : 'No tasks match';
+    status.textContent = more ? `${more} more` : matches.length ? '' : 'No matches';
     status.dataset.kind = '';
     showUnavailable((payload.unavailable || []).map(source => source.workspace_name));
     wrap.classList.remove('error');
@@ -203,7 +223,7 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
       const payload = await searchJson(`/api/tasks/search?${params}`, request);
       if (!request.current()) return;
       paintSearchResults(payload);
-      if (chooseFirst && matches.length) openSearchTask(matches[0]);
+      if (chooseFirst && matches.length) openSearchHit(matches[0]);
     } catch (error) {
       showSearchFailure(error, request);
     }
@@ -290,10 +310,10 @@ export function initGlobalSearch({ workspaces, workspaceChanged }) {
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const query = input.value.trim();
-      if (keyboardSelection && !popover.hidden && matches[highlighted]) openSearchTask(matches[highlighted]);
+      if (keyboardSelection && !popover.hidden && matches[highlighted]) openSearchHit(matches[highlighted]);
       else if (TASK_ID.test(query)) lookupSearchId(query.toUpperCase(), 'task');
       else if (RUN_ID.test(query)) lookupSearchId(query.toLowerCase(), 'run');
-      else if (!popover.hidden && matches[highlighted]) openSearchTask(matches[highlighted]);
+      else if (!popover.hidden && matches[highlighted]) openSearchHit(matches[highlighted]);
       else requestSearchResults({ chooseFirst: true });
     }
   });

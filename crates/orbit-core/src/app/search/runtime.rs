@@ -4,7 +4,7 @@ use orbit_store::contract::TaskListFilter;
 use crate::OrbitRuntime;
 
 use super::candidate::BranchContext;
-use super::filter::SearchStatusFilters;
+use super::filter::{SearchStatusFilters, resolve_decision_states};
 use super::{
     GlobalSearchMode, GlobalSearchParams, GlobalSearchResponse, merge_round_robin,
     whitespace_query_note,
@@ -171,6 +171,21 @@ pub(super) fn workspace_search(
                     "friction listing truncated at {limit} records; narrow it with a `friction:` status or a tag"
                 ));
             }
+            branches.push(hits);
+        }
+    }
+
+    if params.kind.includes_decisions() {
+        if has_path || !tag_filter.is_empty() {
+            notes.push(
+                "decision branch skipped: decision requests carry no tags or path".to_string(),
+            );
+            skipped_kinds.push("decision".to_string());
+        } else if let Some(query) = query_owned.as_deref() {
+            let states = resolve_decision_states(&params, &status_filters);
+            let found = rt.search_decision_history(query, &states, limit)?;
+            let (hits, note) = super::decision::decision_branch(found, query);
+            notes.extend(note);
             branches.push(hits);
         }
     }

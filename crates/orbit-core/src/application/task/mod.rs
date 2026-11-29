@@ -113,6 +113,7 @@ pub(crate) use blocked_recovery::{
 };
 pub use contention::LockContentionReport;
 pub(crate) use corpus_port::TaskCorpusPort;
+pub(crate) use decision::DecisionHistoryMatches;
 #[cfg(feature = "test-support")]
 pub use decision::answer_checkpoint::with_decision_answer_checkpoint;
 pub use decision::{DecisionListProfile, DecisionListQuery};

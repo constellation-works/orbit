@@ -1,7 +1,7 @@
 # Search
 
-`orbit search` and `orbit.search` retrieve tasks and frictions using lexical
-matching. For source callers, symbols, and implementations, read repository
+`orbit search` and `orbit.search` retrieve tasks, frictions and earlier decision
+requests using lexical matching. For source callers, symbols, and implementations, read repository
 files or use `rg`. Include the returned workspace selector when calling
 task tools.
 
@@ -58,7 +58,7 @@ check for duplicates. Use the same query form for prior context after loading a
 task. When useful results appear, inspect them before trying another query.
 
 Results retain `mode: "lexical"`, `kind`, `notes`, and `results`. Read the task
-record to judge relevance. `--kind` accepts `task`, `friction`, or `all`.
+record to judge relevance. `--kind` accepts `task`, `friction`, `decision`, or `all`.
 Repeated `--tag` values use AND. `--status` takes `kind:value` tokens, such as
 `task:open`; explicit statuses override `--all` for that kind.
 
@@ -74,6 +74,28 @@ The tool's `kind: friction` listing without a query already covers every frictio
 status unless an explicit `friction:` status narrows it, filtered by `tag` and
 ordered by creation time then ID, with each hit carrying the full `record` and a
 note reporting a listing cut at `limit`.
+
+## Decisions
+
+Kind `decision` finds earlier human decision requests by their words. A request
+matches when every query term appears, case-insensitively, in its question,
+topic, option labels and consequences, resolution note, request id or task id.
+Hits are newest first, not ranked. Each hit carries the request id as `id`, the
+question as `title`, the effective state as `status`, a `summary` naming the
+task, the chosen answer and the answer date, and a `snippet` of the matched
+text. A query matches `answered` requests by default; `--all` / `all: true`
+adds `open`, `superseded` and `expired` ones, and a `decision:<state>` status
+token (such as `decision:superseded`) selects one state. Decisions carry no
+tags or path, so `--tag` skips them and names `decision` in `skipped_kinds`.
+Kind `all` includes decisions. The search scans closed-request projections:
+it adds no index rows, writes no history entry and `orbit search reindex` does
+not touch it.
+
+Before raising a question with `orbit.decision`, search decisions for its
+subject. When an earlier request answers the same thing, cite its id in the new
+question and recommend the same option. Raise the question all the same: an
+earlier answer is evidence, not a rule, and never answers a request. Read it in
+full with `orbit.decision` action `show`.
 
 `workspaces` or `all_workspaces` can widen search when advertised and authorized.
 Managed runs may only search their own workspace. Federated hits identify their

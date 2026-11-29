@@ -15,6 +15,8 @@ mod candidate;
 
 mod convert;
 
+mod decision;
+
 mod federated;
 
 mod filter;
