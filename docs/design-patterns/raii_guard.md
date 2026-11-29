@@ -23,7 +23,7 @@ Four shapes in the codebase carry distinct lessons.
 
 ## Reference: `AuditGuard` — record the scope's outcome once
 
-Adapted from the CLI guard that `crates/orbit-core/src/app/invocation.rs` (`InvocationAuditScope`, `OwnRow`) replaced (ORB-28407):
+Simplified from `AuditGuard` in `crates/orbit-core/src/app/exec/audit/invocation.rs`, the per-`exec` row guard. The live guard records its outcome through `finished`, `finished_with_message` and `failed`, and keeps fields the sketch omits. The command-line scope `InvocationAuditScope` in `crates/orbit-core/src/app/invocation.rs` is a separate guard that is still live beside it:
 
 ```rust
 pub struct AuditGuard<'a> {
@@ -37,25 +37,26 @@ pub struct AuditGuard<'a> {
 }
 
 impl AuditGuard<'_> {
-    pub fn mark_success(&mut self) { /* ... */ }
-    pub fn mark_failure(&mut self, error: &OrbitError) { /* ... */ }
+    pub fn finished(&mut self, exit_code: i32) { /* ... */ }
+    pub fn failed(&mut self, error: &Error) { /* ... */ }
 }
 
 impl Drop for AuditGuard<'_> {
     fn drop(&mut self) {
-        if take_tool_audit_recorded() { return; }       // suppression flag
-        let params = AuditEventInsertParams { /* ... */ };
-        let write = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-            || self.runtime.record_audit_event(&params),
+        let row = self.row();                           // the fields above, as one insert
+        let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || record_audit_event(&self.runtime, &row),
         ));
-        // log and swallow; never propagate from Drop
+        // An unwritten row stays owed to the command-line scope. A written one
+        // marks the invocation recorded, so that scope writes no second row.
+        if matches!(written, Ok(Ok(()))) { mark_tool_audit_recorded(); }
     }
 }
 ```
 
 Patterns to copy:
 
-- **Default to the "bad" outcome.** Status starts as `Failure`/`-1`; returning or unwinding without an explicit `mark_*` retains that failure outcome. Abrupt process termination does not run `Drop`, so the guard cannot emit an audit record on that path.
+- **Default to the "bad" outcome.** Status starts as `Failure`/`-1`; returning or unwinding without a `finished` or `failed` call retains that failure outcome. Abrupt process termination does not run `Drop`, so the guard cannot emit an audit record on that path.
 - **Mutation methods on `&mut self`, not constructor params.** Caller updates the outcome as it learns; `Drop` reads final state.
 - **`catch_unwind` around the side effect.** A panic *during audit emission* can't double-panic the unwind.
 
