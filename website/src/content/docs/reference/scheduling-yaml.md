@@ -340,7 +340,7 @@ A `hosts:` key is retired: the file loads, and the key is ignored with a warning
 
 ### State triggers
 
-A state trigger watches tasks, waits out a debounce and starts its job. Only `owner_machine` evaluates it.
+A state trigger watches for members of its `kind` (tasks, resident mandates or warn notices), waits out a debounce and starts the job that `kind` names. Only `owner_machine` evaluates it.
 
 | Field | Meaning |
 |---|---|
@@ -359,8 +359,10 @@ A state trigger watches tasks, waits out a debounce and starts its job. Only `ow
 | `preparation_eligible` | `job:task_pilot_pipeline` | Proposed or backlog tasks that need a task-pilot assessment. |
 | `resident_due` | `job:resident_cycle_pipeline` | Resident mandates that are due. `batch_size` must be 1. |
 | `decision_requested` | `job:decision_request_pipeline` | Tasks with an open decision request that has not been notified. |
-| `notice_standing` | `job:notice_standing_pipeline` | Warn notices that an operator did not post and that have stood for `notice_after`. One member per notice. |
+| `notice_standing` | `job:notice_standing_pipeline` (not shipped) | Warn notices that an operator did not post and that have stood for `decision_channel.notice_after`. One member per notice. |
 | `finding_unverified`, `pilot_warnings_held`, `block_escalated`, `execution_failed` | Retired | An old file still loads, and the routine is skipped as retired. |
+
+`notice_standing` is implemented: a routine of this kind observes each warn notice that has stood for `decision_channel.notice_after` (default `60m`; `off` observes none). Its target, `job:notice_standing_pipeline`, is not shipped. That name belongs to the notification job the decision channel's transport plugin will ship in a later release. Until then, in a workspace whose job catalog has no job of that name, a routine with this kind fails to load with `no such job in its catalog`. It is not reported as retired, and it never runs. A workspace that defines a job with that name in its own catalog makes the routine load; the job's steps are then the workspace's own.
 
 A routine that targets a removed job is also skipped as retired. `orbit workspace sync` removes an unedited seeded copy; delete a file you wrote yourself. Do not add a second routine of the same kind: each enabled routine fires.
 
