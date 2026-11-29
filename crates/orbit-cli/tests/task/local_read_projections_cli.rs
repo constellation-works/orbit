@@ -135,11 +135,25 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
         surface: None,
         caller: None,
     };
+    // A fixed past year pins the cross-year short form and the full UTC machine value.
+    let dated = TaskHistoryEntry {
+        at: "2020-03-04T05:06:07Z".parse::<DateTime<Utc>>().unwrap(),
+        ..entry("fixture_dated_event", "dated note")
+    };
     orbit_core::test_support::EngineHost::new(&runtime)
         .apply_task_automation_update(&id, TaskAutomationUpdate {
         append_history: vec![entry("decision_requested", &note), entry("resident_action", r#"{"tool":"orbit.task.show","phase":"started","input_digest":"sha256:secret-digest","key":"secret-operation-id"}"#), entry("fixture_event", "ordinary note")],
         ..Default::default()
     }).unwrap();
+    orbit_core::test_support::EngineHost::new(&runtime)
+        .apply_task_automation_update(
+            &id,
+            TaskAutomationUpdate {
+                append_history: vec![dated],
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let changed = fixture.json(&["task", "update", &id, "--status", "backlog", "--json"]);
     assert!(changed["history"].as_array().unwrap().iter().any(|entry| {
         entry["event"] == "status_changed"
@@ -194,6 +208,12 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
             .contains(&serde_json::to_string(&note).unwrap()),
         "{history}"
     );
+    assert!(
+        history.as_array().unwrap().iter().any(|entry| {
+            entry["event"] == "fixture_dated_event" && entry["at"] == "2020-03-04T05:06:07Z"
+        }),
+        "{history}"
+    );
     let field = fixture
         .command(&["task", "show", &id, "--field", "history"])
         .env("NO_COLOR", "1")
@@ -228,6 +248,12 @@ fn task_show_formats_status_history_and_short_utc_timestamps_without_changing_js
         }
     }
     assert!(bracketed > 0, "{human}");
+    assert!(
+        human.lines().any(|line| {
+            line.contains("[2020-03-04 05:06]") && line.contains("fixture_dated_event")
+        }),
+        "{human}"
+    );
     // Machine output keeps the full RFC 3339 UTC value.
     let json = serde_json::from_slice::<serde_json::Value>(&before).unwrap();
     for field in ["created_at", "updated_at"] {
