@@ -12,6 +12,88 @@ use super::support::{Fixture, isolated, json_ok};
 
 const DOCTOR: &str = "/api/doctor?workspace=ws_http_fixture";
 
+#[cfg(unix)]
+#[test]
+fn doctor_checks_a_shared_data_root_after_ineligible_and_failed_sharers() {
+    isolated(
+        "doctor::doctor_checks_a_shared_data_root_after_ineligible_and_failed_sharers",
+        || {
+            use orbit_registry::workspace_registry::{
+                load_registry_from, registry_path_for, save_registry_to,
+            };
+            use orbit_types::workflow::JobRunState;
+            use orbit_types::workspace::WorkspaceCheckout;
+
+            let fixture = Fixture::new();
+            let registry_path = registry_path_for(&fixture.global);
+            let mut registry = load_registry_from(&registry_path).unwrap();
+            let selected = registry.workspaces[0].clone();
+            let no_data = fixture.path("without-data");
+            let bad_binding = fixture.path("bad-binding");
+            for repo in [fixture.path("repo"), no_data.clone(), bad_binding.clone()] {
+                fs::create_dir_all(&repo).unwrap();
+                assert!(
+                    crate::git_test_support::command()
+                        .current_dir(repo)
+                        .args(["init", "--quiet"])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            let no_git = fixture.path("without-git");
+            fs::create_dir_all(no_git.join(".orbit")).unwrap();
+            for (name, repo, data) in [
+                ("without-data", no_data.clone(), no_data.join(".orbit")),
+                ("without-git", no_git.clone(), no_git.join(".orbit")),
+                ("bad-binding", bad_binding, fixture.work.clone()),
+                ("missing", fixture.path("missing"), fixture.work.clone()),
+            ] {
+                let mut workspace = selected.clone();
+                workspace.id = format!("ws_{name}");
+                workspace.name = name.into();
+                if name == "bad-binding" {
+                    workspace.base_branch = "invalid branch".into();
+                }
+                registry.checkouts.insert(
+                    0,
+                    WorkspaceCheckout::owner(workspace.id.clone(), repo, data),
+                );
+                registry.workspaces.push(workspace);
+            }
+            save_registry_to(&registry, &registry_path).unwrap();
+            fixture.seed_run("jrun-doctor-convergence", "fixture", JobRunState::Pending);
+
+            {
+                let server = fixture.server(false);
+                let body = json_ok(server.get(DOCTOR));
+                let convergence = row(body["checks"].as_array().unwrap(), "workspace-convergence");
+                assert_eq!(convergence["status"], "warning", "{convergence}");
+                let (pending, failed) = convergence["message"]
+                    .as_str()
+                    .unwrap()
+                    .split_once("; ")
+                    .unwrap_or_else(|| {
+                        panic!("expected pending and failed checkouts: {convergence}")
+                    });
+                assert!(pending.starts_with("1 of 2 "), "{convergence}");
+                assert!(pending.ends_with(": fixture"), "{convergence}");
+                assert!(
+                    failed.starts_with("cannot inspect bad-binding:"),
+                    "{convergence}"
+                );
+            }
+
+            fs::remove_file(fixture.global.join("config.toml")).unwrap();
+            let server = fixture.server(false);
+            let body = json_ok(server.get(DOCTOR));
+            let convergence = row(body["checks"].as_array().unwrap(), "workspace-convergence");
+            assert_eq!(convergence["status"], "skipped", "{convergence}");
+            assert_eq!(convergence["remediation"], "Run `orbit init`.");
+        },
+    );
+}
+
 /// The dashboard rows are the CLI's rows: same checks in the same order, the
 /// same fields and the same verdicts, with each failing check's full message
 /// and remediation.

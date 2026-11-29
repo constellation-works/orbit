@@ -61,7 +61,10 @@ pub(crate) trait PullPeer {
         request: &AdmissionRequest,
     ) -> Result<AdmissionReceipt, OrbitError>;
     fn bind(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError>;
-    fn settle(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError>;
+    fn settle(
+        &self,
+        admission: &LocalPullAdmission,
+    ) -> Result<Option<orbit_store::contract::ExecutionClaimPhase>, OrbitError>;
     /// Read-only receipt reconciliation for one of this executor's request
     /// IDs. It never admits, and it does not reapply the version, ship or
     /// policy checks a replay of the request itself would.

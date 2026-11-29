@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use orbit_cmd::agent_rules::{InjectionAction, InjectionOutcome, inject_agent_rules};
 use orbit_common::Env;
 use orbit_common::OrbitError;
+use orbit_core::app::workspace;
 use orbit_types::workspace::WorkspaceCheckoutRole;
 use serde_json::{Value, json};
 
-use super::super::support::{manages_checkout_local_orbit_files, orbit_gitignore_path};
 use super::WorkspaceInitResult;
 use super::browser_kit::{BrowserKitOutcome, browser_kit_json, browser_kit_line};
 
@@ -71,7 +71,7 @@ struct RuleFileOutcome {
 }
 
 fn onboarding_finalize_guidance(workspace_root: &Path, orbit_dir: &Path) -> &'static str {
-    if manages_checkout_local_orbit_files(workspace_root, orbit_dir) {
+    if workspace::manages_checkout_local_orbit_files(workspace_root, orbit_dir) {
         ONBOARDING_FINALIZE_GUIDANCE
     } else {
         RELOCATED_ROOT_ONBOARDING_GUIDANCE
@@ -94,7 +94,9 @@ pub(super) fn collect_init_report(
 ) -> Result<WorkspaceInitReport, OrbitError> {
     let onboarding = onboarding_finalize_guidance(&init_result.root, &init_result.orbit_dir);
     let mut checkout_files = BTreeSet::new();
-    if let Some(gitignore) = orbit_gitignore_path(&init_result.root, &init_result.orbit_dir) {
+    if let Some(gitignore) =
+        workspace::orbit_gitignore_path(&init_result.root, &init_result.orbit_dir)
+    {
         checkout_files.insert(checkout_file_label(&init_result.root, &gitignore));
     }
 

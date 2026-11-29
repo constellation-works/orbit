@@ -1159,9 +1159,14 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   drain keeps pulling other work, and a host of that OS takes the task once it
   pulls. No operator step is needed unless no host of that OS is available. The
   release blocks the task instead, for an operator to fix the cause and requeue,
-  when the run is the owner's own, the owner predates the field, the task's
-  `os:` tags name only other hosts, the blocker names no known OS, or the host
-  already runs the named OS.
+  when the run is the owner's own, the owner predates the field, the blocker
+  names no known OS, or the host already runs the named OS. A placement
+  conflict also blocks the task, with a placement-conflict diagnostic, when the
+  task's existing `os:` tags conflict with the required OS (an unrecognized
+  `os:` value, or `os:` tags that do not include the required OS) or the
+  assigned crew cannot run on that OS. The owner keeps the tags and the
+  candidate, and the host and crew are suppressed for the drain window (see the
+  host paragraph below).
   The remaining classes release the claim: the task goes back to `backlog` with
   a comment naming the class and the reason. These classes are
   `operator_cancel` (`orbit run cancel <leaf-run>` or the dashboard's cancel,
@@ -1212,7 +1217,10 @@ The drain is an ordinary durable run of `workspace_pull_pipeline`:
   no more work at all for its window (`host_suppressed:` refusal,
   `crews.host_suppressed`); fix the host and start a new drain. An `environment`
   release that requeues its task under an OS requirement is not a host failure
-  and suppresses neither the host nor its crew (above). An owner whose
+  and suppresses neither the host nor its crew (above). The exception is a
+  placement conflict (above): the release blocks the task with a
+  placement-conflict diagnostic, and the host and its crew are suppressed for
+  the drain window. An owner whose
   store stayed locked is not one of these: its `transient` release backs the
   drain off briefly instead (`owner_busy_backoff`, above), and only repeated
   episodes suppress the host, with guidance to clear the owner's lock holders. In either

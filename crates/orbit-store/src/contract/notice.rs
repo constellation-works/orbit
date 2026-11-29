@@ -37,7 +37,7 @@ pub struct NoticeRow {
 /// A stored notice row whose columns could not be decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnreadableNoticeRow {
-    /// The notice id, read from its own column.
+    /// The notice id, or a SQLite row locator when the id cannot be decoded.
     pub id: String,
     /// Why the row failed to decode.
     pub reason: String,

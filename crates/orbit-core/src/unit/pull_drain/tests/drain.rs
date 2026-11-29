@@ -164,7 +164,11 @@ impl PullPeer for Peer {
         }
         Ok(())
     }
-    fn settle(&self, admission: &LocalPullAdmission) -> Result<(), OrbitError> {
+
+    fn settle(
+        &self,
+        admission: &LocalPullAdmission,
+    ) -> Result<Option<orbit_store::contract::ExecutionClaimPhase>, OrbitError> {
         assert!(admission.settlement.is_some());
         self.reach()?;
         if self.disconnected.get() {
@@ -186,7 +190,7 @@ impl PullPeer for Peer {
         self.settled
             .borrow_mut()
             .extend(admission.settlement.clone());
-        Ok(())
+        Ok(None)
     }
     fn lookup(
         &self,

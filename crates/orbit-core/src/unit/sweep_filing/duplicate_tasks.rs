@@ -12,9 +12,11 @@
 //! that was rejected on its own merits then suppresses the candidate for as
 //! long as that fingerprint still matches the rejected task's text, so a
 //! finding an implementer correctly refused is not re-filed unchanged.
-//! Anchors the fingerprint marks as colocated must come from one bullet of a
-//! per-alert evidence ledger when the rejected description has one, so a
-//! grouped owner cannot satisfy a changed alert with a sibling's location.
+//! Anchors the fingerprint marks as colocated must describe one alert the
+//! rejected task owns, so a grouped owner cannot satisfy a changed alert with
+//! a sibling's location. A task that records its alerts as a typed creation
+//! decision is matched on that decision; only a task filed before it was
+//! typed is matched against one bullet of its per-alert evidence ledger.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -22,7 +24,10 @@ use std::rc::Rc;
 
 use orbit_common::security::redaction::redact_all;
 use orbit_common::{NotFoundKind, OrbitError};
-use orbit_types::task::{Task, TaskComment, TaskRelationType, TaskStatus, is_valid_orb_task_id};
+use orbit_types::task::{
+    CodeScanningAlertEvidence, CodeScanningGroupEvidence, Task, TaskComment, TaskHistoryEntry,
+    TaskRelationType, TaskStatus, is_valid_orb_task_id,
+};
 use serde_json::{Value, json};
 
 const MAX_EVIDENCE_FIELDS: usize = 6;
@@ -70,6 +75,10 @@ pub(crate) trait DuplicateTaskLookup {
 
     fn get_task_comments(&self, task_id: &str) -> Result<Rc<[TaskComment]>, OrbitError>;
 
+    /// A task's history, read for the typed creation decision a
+    /// rejected-owner colocated binding matches on.
+    fn get_task_history(&self, task_id: &str) -> Result<Rc<[TaskHistoryEntry]>, OrbitError>;
+
     /// The canonical text a material-coverage match searches for `task`:
     /// its own fields plus its comments, canonicalized once. A snapshot
     /// lookup memoizes it per task, so assessing many candidates against
@@ -101,6 +110,10 @@ impl DuplicateTaskLookup for crate::OrbitRuntime {
     fn get_task_comments(&self, task_id: &str) -> Result<Rc<[TaskComment]>, OrbitError> {
         crate::OrbitRuntime::get_task_comments(self, task_id).map(Rc::from)
     }
+
+    fn get_task_history(&self, task_id: &str) -> Result<Rc<[TaskHistoryEntry]>, OrbitError> {
+        crate::OrbitRuntime::get_task_history(self, task_id).map(Rc::from)
+    }
 }
 
 /// One action's read-through snapshot over another lookup.
@@ -120,6 +133,7 @@ pub(crate) struct SnapshotDuplicateLookup<'a, L: ?Sized> {
     tasks: OnceCell<Rc<[Task]>>,
     metadata: OnceCell<Rc<[Task]>>,
     comments: RefCell<BTreeMap<String, Rc<[TaskComment]>>>,
+    history: RefCell<BTreeMap<String, Rc<[TaskHistoryEntry]>>>,
     searchable: RefCell<BTreeMap<String, Rc<str>>>,
     by_id: RefCell<BTreeMap<String, Task>>,
     by_tags: RefCell<BTreeMap<Vec<String>, Rc<[Task]>>>,
@@ -133,6 +147,7 @@ impl<'a, L: DuplicateTaskLookup + ?Sized> SnapshotDuplicateLookup<'a, L> {
             tasks: OnceCell::new(),
             metadata: OnceCell::new(),
             comments: RefCell::new(BTreeMap::new()),
+            history: RefCell::new(BTreeMap::new()),
             searchable: RefCell::new(BTreeMap::new()),
             by_id: RefCell::new(BTreeMap::new()),
             by_tags: RefCell::new(BTreeMap::new()),
@@ -223,6 +238,17 @@ impl<L: DuplicateTaskLookup + ?Sized> DuplicateTaskLookup for SnapshotDuplicateL
         Ok(comments)
     }
 
+    fn get_task_history(&self, task_id: &str) -> Result<Rc<[TaskHistoryEntry]>, OrbitError> {
+        if let Some(history) = self.history.borrow().get(task_id) {
+            return Ok(Rc::clone(history));
+        }
+        let history = self.inner.get_task_history(task_id)?;
+        self.history
+            .borrow_mut()
+            .insert(task_id.to_string(), Rc::clone(&history));
+        Ok(history)
+    }
+
     fn searchable_text(&self, task: &Task) -> Result<Rc<str>, OrbitError> {
         if let Some(text) = self.searchable.borrow().get(&task.id) {
             return Ok(Rc::clone(text));
@@ -282,6 +308,9 @@ pub(crate) struct CoverageFingerprint {
     /// Anchor `field` names that a rejected-owner match must satisfy together
     /// from one per-alert ledger bullet. Empty keeps whole-text matching.
     colocated_fields: &'static [&'static str],
+    /// The alert those fields describe, matched against a rejected task's
+    /// typed creation decision instead of its ledger prose.
+    colocated_alert: Option<ColocatedAlert>,
 }
 
 impl CoverageFingerprint {
@@ -290,6 +319,7 @@ impl CoverageFingerprint {
             name,
             anchors,
             colocated_fields: &[],
+            colocated_alert: None,
         }
     }
 
@@ -300,6 +330,47 @@ impl CoverageFingerprint {
     pub(crate) fn with_colocated_fields(mut self, fields: &'static [&'static str]) -> Self {
         self.colocated_fields = fields;
         self
+    }
+
+    /// Bind the colocated fields to `alert` for a rejected task that records
+    /// its alerts as a typed creation decision.
+    pub(crate) fn with_colocated_alert(mut self, alert: ColocatedAlert) -> Self {
+        self.colocated_alert = Some(alert);
+        self
+    }
+}
+
+/// One alert's number and location, compared as values against the alerts a
+/// rejected task's typed creation decision owns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ColocatedAlert {
+    number: u64,
+    path: String,
+    /// `(start, end)`; a missing end is the start line, as the prose renders.
+    lines: Option<(u64, u64)>,
+}
+
+impl ColocatedAlert {
+    pub(crate) fn new(
+        number: u64,
+        path: impl Into<String>,
+        start_line: Option<u64>,
+        end_line: Option<u64>,
+    ) -> Self {
+        Self {
+            number,
+            path: path.into(),
+            lines: start_line.map(|start| (start, end_line.unwrap_or(start))),
+        }
+    }
+
+    fn of(evidence: &CodeScanningAlertEvidence) -> Self {
+        Self::new(
+            evidence.number,
+            evidence.path.as_str(),
+            evidence.start_line,
+            evidence.end_line,
+        )
     }
 }
 
@@ -330,6 +401,10 @@ enum RejectedTaskOwnership {
     LegacyCoveredBy(String),
     OwnRejection,
 }
+
+/// A rejected task's creation history carries a decision other than
+/// code-scanning alert evidence.
+struct MismatchedDecision;
 
 struct RejectedTaskOwner<'a> {
     task: &'a Task,
@@ -488,7 +563,12 @@ where
         }
         let task = owner.task;
         let comments = lookup.get_task_comments(&task.id)?;
-        if !rejected_owner_fingerprint_matches(task, &comments, fingerprint) {
+        let history = if fingerprint.colocated_alert.is_some() {
+            lookup.get_task_history(&task.id)?
+        } else {
+            Rc::from([])
+        };
+        if !rejected_owner_fingerprint_matches(task, &comments, &history, fingerprint) {
             continue;
         }
         let mut anchors = vec![CoverageAnchor::new("rejected_task_id", task.id.as_str())];
@@ -639,6 +719,7 @@ fn fingerprint_matches(searchable: &str, fingerprint: &CoverageFingerprint) -> b
 fn rejected_owner_fingerprint_matches(
     task: &Task,
     comments: &[TaskComment],
+    history: &[TaskHistoryEntry],
     fingerprint: &CoverageFingerprint,
 ) -> bool {
     // Exact tokens, not `canonical_text`: a rule id or path that differs only
@@ -665,11 +746,38 @@ fn rejected_owner_fingerprint_matches(
     if !exact_anchors_match(&searchable, rest.iter().copied()) {
         return false;
     }
+    if let Some(wanted) = &fingerprint.colocated_alert {
+        match recorded_alerts(history) {
+            Ok(Some(alerts)) => return alerts.contains(wanted),
+            Ok(None) => {}
+            // A mismatched creation decision never falls back to prose.
+            Err(MismatchedDecision) => return false,
+        }
+    }
     match per_alert_ledger_bullets(&task.description) {
         Some(bullets) => bullets
             .iter()
             .any(|bullet| exact_anchors_match(&exact_tokens(bullet), colocated.iter().copied())),
         None => exact_anchors_match(&searchable, colocated.iter().copied()),
+    }
+}
+
+/// The alerts a code-scanning task's typed creation decision owns: every
+/// member of a group, or the one alert of a per-alert task. `Ok(None)` when
+/// the task was filed before its identity was typed, so the legacy ledger
+/// reader decides.
+fn recorded_alerts(
+    history: &[TaskHistoryEntry],
+) -> Result<Option<Vec<ColocatedAlert>>, MismatchedDecision> {
+    match CodeScanningGroupEvidence::from_history(history) {
+        Ok(Some(group)) => return Ok(Some(group.alerts.iter().map(ColocatedAlert::of).collect())),
+        Ok(None) => return Ok(None),
+        Err(_) => {}
+    }
+    match CodeScanningAlertEvidence::from_history(history) {
+        Ok(Some(alert)) => Ok(Some(vec![ColocatedAlert::of(&alert)])),
+        Ok(None) => Ok(None),
+        Err(_) => Err(MismatchedDecision),
     }
 }
 
@@ -712,8 +820,9 @@ fn exact_anchors_match<'a>(
     })
 }
 
-/// Bullets under the per-alert ledger, or `None` when the description has no
-/// such section. `Some` of an empty list means the heading was present and
+/// Legacy reader for tasks filed before their alerts were typed: bullets
+/// under the per-alert ledger, or `None` when the description has no such
+/// section. `Some` of an empty list means the heading was present and
 /// nothing may satisfy a colocated binding.
 fn per_alert_ledger_bullets(description: &str) -> Option<Vec<&str>> {
     let mut bullets = None;

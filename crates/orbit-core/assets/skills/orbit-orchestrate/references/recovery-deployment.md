@@ -12,9 +12,11 @@ only an intermediate result. On the owning host:
    supported mechanism. Do not assume matching version strings mean matching
    binaries, or overwrite operator changes to make a source checkout clean.
 3. Run `orbit doctor` after the upgrade and inspect its `workspace-convergence`
-   and `routine-freshness` rows. `workspace-convergence` names registered
-   workspaces whose managed artifacts still differ from the installed
-   defaults; run `orbit workspace sync --all` on that host to converge them.
+   and `routine-freshness` rows. `workspace-convergence` names eligible
+   checkouts whose managed artifacts differ from the installed defaults.
+   It follows `orbit workspace sync --all --check`, which skips missing
+   or non-Git checkouts and missing Orbit data directories. Run
+   `orbit workspace sync --all` on that host to converge the named workspaces.
    Sync skips a workspace held by a live drain, so check it again after the
    drain releases the workspace.
 

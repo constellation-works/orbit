@@ -170,7 +170,9 @@ One call returns the whole digest. For every proposed task without an open
 `review_approval` request, it first raises one open request — idempotently
 per task, gate and binding, with answers `approve`/`reject` — then returns
 `requests` (the digest), `raised` (what this call raised) and `expiring`
-(every still-open request expiring within 24 hours, the digest window).
+(every still-open request expiring within 24 hours, the digest window, except
+legacy `model_answer_review` requests and approval requests on a task with an
+open plugin request).
 
 A
 second call raises nothing new and returns the same request ids. A

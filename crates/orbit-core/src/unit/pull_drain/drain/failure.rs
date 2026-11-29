@@ -793,7 +793,7 @@ fn release_reason(
     if let Some(os) = failure.required_os() {
         return format!(
             "leaf {} stopped because a required check needs a {os} host, and this host runs {} \
-             ({}); the owner limits the task to `{}` and returns it to the backlog{}",
+             ({}); the owner decides whether the task can be limited to `{}` and requeued{}",
             run.run_id,
             HostOs::current().map_or("another OS", HostOs::as_str),
             failure.reason,

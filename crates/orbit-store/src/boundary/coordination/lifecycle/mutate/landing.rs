@@ -271,7 +271,7 @@ impl TaskCommitBoundary {
             },
         )?;
         state.claim.phase = ExecutionClaimPhase::Landed;
-        state.last_event = "landing_completed".into();
+        state.last_event = handoff::LANDING_COMPLETED_EVENT.into();
         Ok(())
     }
 

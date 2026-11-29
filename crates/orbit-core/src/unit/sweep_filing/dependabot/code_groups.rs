@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use orbit_types::task::{
-    CodeScanningAlertEvidence, TaskComplexity, TaskDecision, TaskRelation, TaskRelationType,
-    TaskStatus, TaskType,
+    CodeScanningAlertEvidence, CodeScanningGroupEvidence, TaskComplexity, TaskDecision,
+    TaskRelation, TaskRelationType, TaskStatus, TaskType,
 };
 use serde_json::{Value, json};
 
@@ -162,7 +162,7 @@ pub(super) fn evidence_from_alert(repository: &str, alert: &Value) -> CodeScanni
     }
 }
 
-fn alert_line(alert: &Value, key: &str) -> Option<u64> {
+pub(super) fn alert_line(alert: &Value, key: &str) -> Option<u64> {
     match alert.get(key) {
         Some(Value::Number(number)) => number.as_u64(),
         Some(Value::String(text)) => text.trim().parse().ok(),
@@ -198,10 +198,14 @@ pub(super) fn code_group_task_params(request: &CodeGroupTaskRequest<'_>) -> Task
     let alerts = &request.group.alerts;
     let rule = field(&alerts[0], "rule_id");
     // A per-alert (single-alert) task carries its evidence as a typed
-    // creation decision; a group task is already grouped and carries none.
+    // creation decision; a group task carries its typed group identity.
     let single_evidence = match alerts.as_slice() {
         [alert] => Some(evidence_from_alert(repository, alert)),
         _ => None,
+    };
+    let creation_decision = match &single_evidence {
+        Some(evidence) => TaskDecision::CodeScanningAlert(evidence.clone()),
+        None => TaskDecision::CodeScanningGroup(group_evidence(request)),
     };
 
     let mut tags = vec![CODE_SCANNING_TAG.to_string()];
@@ -238,8 +242,35 @@ pub(super) fn code_group_task_params(request: &CodeGroupTaskRequest<'_>) -> Task
         task_type: Some(TaskType::Bug),
         status: Some(TaskStatus::Backlog),
         system_created: true,
-        creation_decision: single_evidence.map(TaskDecision::CodeScanningAlert),
+        creation_decision: Some(creation_decision),
         ..TaskAddParams::default()
+    }
+}
+
+/// Parse a group into its typed identity, once, at the filing boundary.
+/// Post-fix-scan deferral and rejected-owner suppression match on it; the
+/// shared-cause and ledger prose stay for people and pre-typing readers.
+/// An unnamed repository stays empty here rather than taking the prose's
+/// placeholder.
+fn group_evidence(request: &CodeGroupTaskRequest<'_>) -> CodeScanningGroupEvidence {
+    let repository = request
+        .snapshot
+        .pointer("/repository/full_name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let alerts = &request.group.alerts;
+    CodeScanningGroupEvidence {
+        git_ref: alerts
+            .first()
+            .map(|alert| field(alert, "ref"))
+            .unwrap_or_default(),
+        cause_key: request.group.cause_key.clone(),
+        alerts: alerts
+            .iter()
+            .map(|alert| evidence_from_alert(&repository, alert))
+            .collect(),
+        repository,
     }
 }
 

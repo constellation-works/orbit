@@ -81,6 +81,9 @@ pub struct LocalPullAdmission {
     /// once the owner accepts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settlement_refusal: Option<SettlementRefusal>,
+    /// Owner phase returned by settlement, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settlement_phase: Option<crate::contract::ExecutionClaimPhase>,
     /// Set once this settled leaf's run is terminal and its worktree has no
     /// reclaimable build output, so a later drain pass does not read the run
     /// again. Absent on records written before the marker existed, which is
@@ -148,6 +151,8 @@ pub enum LocalPullMutation {
     Launched,
     Settle(Box<crate::contract::ClaimMutation>),
     Settled,
+    /// Settle with the owner's authoritative claim phase.
+    SettledWithPhase(crate::contract::ExecutionClaimPhase),
     /// Close a still-`Requested` admission the owner refused, after the owner
     /// confirmed it holds no live receipt for this request ID.
     Refuse(String),

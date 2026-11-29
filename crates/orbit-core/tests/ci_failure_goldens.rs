@@ -591,6 +591,61 @@ fn ci_snapshot_wide_retryable_errors_defer_without_filing() {
     assert!(no_sweep);
 }
 
+/// A completed failed run whose view listed no failed jobs is a bounded
+/// deferral. The engine marks it with `gap: no_failed_jobs`; a snapshot
+/// collected before that code reads the same from its message, and a
+/// reworded message with no code stays fail-closed.
+#[test]
+fn ci_no_failed_jobs_gap_bounds_deferral_in_legacy_and_typed_snapshots() {
+    if !isolated("ci_no_failed_jobs_gap_bounds_deferral_in_legacy_and_typed_snapshots") {
+        return;
+    }
+    let (_root, rt, c) = operator_fixture("");
+    let gap = |message: &str, code: Option<&str>| {
+        let mut run = failure("error: no failed jobs listed", 0, &c[0]);
+        run["investigated"] = json!(false);
+        let mut error = json!({
+            "stage": "registration",
+            "operation": "run_view",
+            "run_id": run["run_id"],
+            "retryable": true,
+            "message": message,
+        });
+        if let Some(code) = code {
+            error["gap"] = json!(code);
+        }
+        file_input(
+            &rt,
+            evidence_input(vec![run], json!({ "retryable_errors": [error] })),
+        )
+    };
+    let legacy = gap("failed run returned no failed jobs", None).expect("legacy defers");
+    assert_str(&legacy, "outcome", "deferred");
+    assert_filed(&legacy, 0, "legacy_no_failed_jobs");
+    assert_eq!(
+        legacy["deferred"][0]["reasons"][0].to_string(),
+        json!({
+            "stage": "registration",
+            "operation": "run_view",
+            "run_id": 10,
+            "job_id": null,
+            "retryable": true,
+            "message": "failed run returned no failed jobs",
+        })
+        .to_string(),
+        "an old-shape reason keeps its bytes"
+    );
+    let typed = gap("the run view was empty", Some("no_failed_jobs")).expect("typed defers");
+    assert_str(&typed, "outcome", "deferred");
+    assert_str(&typed["deferred"][0]["reasons"][0], "gap", "no_failed_jobs");
+    let reworded = gap("the run view was empty", None).unwrap_err();
+    assert_str(
+        &retryable_error_payload(reworded)["errors"][0],
+        "operation",
+        "run_view",
+    );
+}
+
 #[test]
 fn ci_dependency_only_aggregate_folds_into_failed_sibling() {
     if !isolated("ci_dependency_only_aggregate_folds_into_failed_sibling") {
