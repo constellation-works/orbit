@@ -82,13 +82,17 @@ flag and the leaf's recorded step code, never its reason:
   retained branch or the owner base checkout untouched for operator inspection),
   `provider_limit_hold` (a `release` with `failure_class: provider`,
   `evidence: provider_unavailable` and recorded
-  `run_evidence.root_cause.code: provider_limit`), `baseline_red` or `unrecorded`,
+  `run_evidence.root_cause.code: provider_limit`), `policy_decision_hold` (a failed
+  `candidate` whose recorded `run_evidence.root_cause` has code `task_blocked_by_agent` and a
+  message parsing as blocker kind `unresolved_policy_decision` with nonempty evidence),
+  `baseline_red` or `unrecorded`,
 - with `counts_as_failure`
   (true for `failure`, `baseline_red` and `unrecorded`; false for
-  `provider_limit_hold`) and
+  `provider_limit_hold` and `policy_decision_hold`) and
 - a `reason` token
   naming the deciding evidence, such as
-  `provider_limit` for `provider_limit_hold`, or
+  `provider_limit` for `provider_limit_hold`,
+  `unresolved_policy_decision` for `policy_decision_hold`, or
   `review_decision_pending_without_candidate_failure` for a flag on a settlement
   that cannot be that hold.
 
