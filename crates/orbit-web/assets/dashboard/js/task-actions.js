@@ -5,6 +5,7 @@ import { renderMarkdown } from './markdown.js';
 import { claimedReviewApproval, handoffApprovalRequest, invalidateDistributedConsole } from './distributed.js';
 import { $, taskState, rerender, refreshTasks, canMutateTask, aggregateRefusalTitle, taskWorkspacePath, taskMutationPath, actionErrorNode } from './task-shared.js';
 import * as taskShared from './task-shared.js';
+import { approvalDecision } from './task-decision.js';
 import { humanCrewFor } from './task-crew.js';
 import { collapseTask } from './task-nav.js';
 import { appendFixPrControls, appendPilotControls, appendRecoveryControls, appendTriageControls, escalationTriage, refreshFixPrControls, taskPullRequestNumber } from './task-agent-actions.js';
@@ -53,7 +54,11 @@ export function buildActionsRow(task, detail, context, { includeLifecycle = true
     });
     actions.appendChild(btn);
   }
-  if (includeLifecycle && APPROVE_STATUSES.has(task.status)) {
+  const decision = approvalDecision(task);
+  if (includeLifecycle && decision) {
+    actions.appendChild(el("span", { class: "muted", text: `Answer decision ${decision.id} above before approving.` }));
+  }
+  if (includeLifecycle && APPROVE_STATUSES.has(task.status) && !decision) {
     const reviewNeedsWorkspace = task.status === "review" && isAggregateView();
     const btn = el("button", { class: "action approve", text: "approve",
       ...(reviewNeedsWorkspace ? { "aria-description": aggregateRefusalTitle("Approve", "approve") } : {}),

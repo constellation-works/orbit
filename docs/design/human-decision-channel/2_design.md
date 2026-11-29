@@ -409,7 +409,11 @@ token fingerprint.
   binding. Both read-only, agent-callable — an agent may *see* that a human is
   being asked; it may not answer.
 - `orbit.task.show` gains `open_decisions[]` (id, gate, answer ids, expiry) so any
-  surface already showing the task shows the hold.
+  surface already showing the task shows the hold. Its compact entries include the
+  binding, and dashboard summary rows carry open requests as well. The dashboard
+  presents a current revision-bound decision in place of task approval; its approval
+  endpoint refuses until that decision is answered. Other status changes retain
+  their normal supersession behavior.
 - Dashboard: the task view renders the request with one button per answer; a
   workspace-level open-requests list aggregates them. Answering there is the
   existing human path and supersedes the email token.

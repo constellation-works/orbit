@@ -584,6 +584,11 @@ export function buildTaskDetail(task, context, drain = null) {
   const known = lastKnownClaims(task.id);
   if (known) paintDelivery(known);
 
+  const approvalDecision = taskDecision.approvalDecision(task);
+  if (approvalDecision) {
+    addField(leftCol, `Decision needed (${approvalDecision.id})`, taskDecision.buildDecisionCard(task, approvalDecision, detail, context));
+  }
+
   const humanPanel = buildHumanTaskPanel(task);
   if (humanPanel) leftCol.appendChild(humanPanel);
 

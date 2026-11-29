@@ -302,6 +302,20 @@ impl OrbitRuntime {
         Ok(Self::approval_write(task, warnings))
     }
 
+    /// Dashboard approval preserves an open revision-bound decision.
+    pub fn approve_task_dashboard_screened(
+        &self,
+        id: &str,
+        note: Option<String>,
+        comment: Option<String>,
+        agent: Option<String>,
+        model: Option<String>,
+    ) -> Result<ScreenedTaskWrite, OrbitError> {
+        let warnings = self.approval_blocker_warnings(id)?;
+        let task = self.approve_task_for_dashboard(id, note, comment, agent, model)?;
+        Ok(Self::approval_write(task, warnings))
+    }
+
     /// The `orbit.task.update` approval (`status: backlog` on a proposed
     /// task), with the same warnings as [`Self::approve_task_screened`].
     pub(crate) fn transition_task_to_backlog_screened(
