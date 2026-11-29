@@ -32,9 +32,15 @@ historical, not live figures.
 
 An open request is drawn as a card on its task
 (`crates/orbit-web/assets/dashboard/js/task-decision.js`), and `orbit attention` counts it.
-Once it is answered, the task card shows a block of that task's answered requests, read from
-`GET /api/decisions?task_id=<id>&include_closed=true`. The request also stays readable by
-id: `orbit.decision` action `show` (CLI `orbit decision show <id>`) and `GET /api/decisions/{id}`
+Once it is answered, the task panel shows a block of that task's answered requests, newest
+answer first. The block reads them with `GET /api/decisions?task_id=<id>&state=answered` in
+bounded pages: the default page size of 50 (§2), with `offset` advanced by the rows already
+received. When a page reports `truncated`, the block offers **Load older decisions**, which
+appends the next page; a failed read keeps an unavailable note and a **Retry** control. The
+panel does not use `include_closed`. A mixed-state listing can fill a page with newer superseded
+rows and hide an older answer, whereas paging the answered state reaches every answer of the
+task. The API still accepts `include_closed` for other consumers (§2). The request also stays
+readable by id: `orbit.decision` action `show` (CLI `orbit decision show <id>`) and `GET /api/decisions/{id}`
 return the whole record, with its options, binding, effective state and resolution. The task history records it too,
 as `decision_requested` and `decision_answered` entries
 ([2_design.md §2.3](../2_design.md#23-storage)).
