@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-core: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-27
+last_validated: 2026-11-29
 tags: [architecture, orbit-core]
 ---
 
@@ -23,7 +23,7 @@ Composes the runtime. `OrbitRuntime` owns a `RuntimeKernel` and derefs to it. In
 
 ## Main modules and types
 
-`application` (task, job), `unit` (admission, backlog_forecast, distributed, landing, managed_asset, pull_drain, sweep_filing, workspace_auto), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `crew_memory`, `doctor`, `evolution`, `experiment`, `friction`, `gc`, `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
+`application` (task, job), `unit` (admission, backlog_forecast, crew_pool, distributed, landing, managed_asset, pull_drain, sweep_filing, workspace_auto), `app` (`agent`, `attention`, `audit`, `auto_task`, `automation`, `codebase`, `config`, `crew_memory`, `doctor`, `evolution`, `experiment`, `friction`, `gc`, `host`, `lease`, `notice`, `plugin`, `remote_command`, `resident`, `review`, `routine`, `run`, `search`, `skill`, `task`, `tool`, `update`, `workspace`), `adapter`, `composition` (`Core` in `crates/orbit-core/src/composition/core.rs`), `bootstrap`, `runtime` (`OrbitRuntime` in `crates/orbit-core/src/runtime/mod.rs`). See ``crates/orbit-core/src/lib.rs``.
 
 ## Public face
 

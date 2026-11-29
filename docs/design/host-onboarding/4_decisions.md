@@ -20,7 +20,7 @@ Daniel approved every entry with the [design](2_design.md) on 2026-11-29. The fi
 
 ## The full flow, view first
 
-**Recorded:** 2026-11 · approved by Daniel on 2026-11-29 ("Approve both"); membership view built
+**Recorded:** 2026-11 · [ORB-30319] · approved by Daniel on 2026-11-29 ("Approve both"); membership view built
 
 **Context.** The request offered three scopes: a dashboard flow that registers a replica and checks it, a view of every host and workspace pair with the command to run, or the command line only. On 2026-11-29 a macOS host was missing from a workspace with two macOS-only tasks waiting, and joining it took four commands and three values copied by hand.
 
@@ -35,13 +35,13 @@ The view alone would show the gap and leave every fix in a terminal on another m
 
 ## Offline host membership clarification
 
-**Recorded:** 2026-11-29 · chief clarification
+**Recorded:** 2026-11-29 · [ORB-30349] · chief clarification
 
 The probe still runs (`crates/orbit-cmd/src/hosts/remote.rs:32-36`), but drops an operator-marked offline host's `UnreachableDestination` detail at lines 53–55. The view therefore shows `marked offline` in its header and the membership its existing data holds, or `unknown`, without a connection error. Hosts not marked offline retain their connection error. Existing fields and the probe remain unchanged; no storage is added.
 
 ## The target host registers itself, through the host forward
 
-**Recorded:** 2026-11 · approved with the design, not built
+**Recorded:** 2026-11 · [ORB-30319] · approved with the design, not built
 
 **Context.** The request described registering the replica over SSH. Orbit has three ways to reach another host: the federated MCP route, the routed `orbit.command.exec` executor, and the dashboard's host forward. None of them registers a checkout.
 
@@ -56,7 +56,7 @@ Sending `orbit workspace init` as an SSH command was the first alternative. It w
 
 ## The register action may add the owner's host entry
 
-**Recorded:** 2026-11 · approved by Daniel on 2026-11-29 ("Approve both"), not built
+**Recorded:** 2026-11 · [ORB-30319] · approved by Daniel on 2026-11-29 ("Approve both"), not built
 
 **Context.** A replica needs its own host entry for the owner before it can pull. The host forward refuses every `hosts…` path, so host-file management stays on the serving host. A forwarded write that edits another host's host file changes where that host can reach.
 
@@ -71,7 +71,7 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 
 ## One registration operation for the command and the dashboard
 
-**Recorded:** 2026-11 · approved with the design, not built
+**Recorded:** 2026-11 · [ORB-30319] · approved with the design, not built
 
 **Context.** The registration logic lives in the command-line crate and opens no runtime, so the dashboard cannot call it. The host commands had the same shape and were moved into shared operations that both surfaces call.
 
@@ -84,7 +84,7 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 
 ## The flow reports what is the operator's and never repairs it
 
-**Recorded:** 2026-11 · approved with the design, not built
+**Recorded:** 2026-11 · [ORB-30319] · approved with the design, not built
 
 **Context.** A host can fail to pull for reasons outside Orbit's registry: no SSH access, no provider login, no scheduler unit, an old binary. Each could in principle be fixed by a remote action.
 
@@ -97,7 +97,7 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 
 ## Starting to pull is a separate click
 
-**Recorded:** 2026-11 · approved with the design, not built
+**Recorded:** 2026-11 · [ORB-30319] · approved with the design, not built
 
 **Context.** A registered replica does no work until a pull drain runs on it. The registration could start one.
 
@@ -111,5 +111,6 @@ The alternative is to stop the flow at a failing `owner-host` row and its comman
 ## Task References
 
 - [ORB-30319] — Designed host onboarding from the dashboard.
+- [ORB-30349] — Recorded the offline-host clarification while building the membership view.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

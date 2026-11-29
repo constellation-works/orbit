@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-common: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-25
+last_validated: 2026-11-29
 tags: [architecture, orbit-common]
 ---
 
@@ -32,18 +32,18 @@ Design intent: [docs/design/orbit-core/](../../docs/design/orbit-core/) — this
 
 - `env`: `Env`, the immutable snapshot each binary's `main` takes once with `Env::capture()` and passes to composition. The snapshot supplies run-time names and the full list for child environments. Common path, authorization, logging and child-process helpers receive it from their callers.
 - `env_vars`: Names and reference entries for the fixed environment variables Orbit reads, with typed accessors on `Env`. Test hooks are available in tests and `test-support` builds. Debug CLI builds also expose the durability, image digest and JSONL fixture hooks.
-- `error`: Workspace surface error type (`OrbitError`), structured refusal payloads, and error classification helpers; imports `fs` and `orbit-types`.
-- `fs`: Shared filesystem, locking, path-safety, atomic I/O, Git, glob, and selector primitives; imports `error`, `process`, and `orbit-types`.
-- `governance`: Shared operation registries, capability authorization, tool schemas, and governance specs; imports `error`, `protocol`, and `orbit-types`.
+- `error`: Workspace surface error type (`OrbitError`), structured refusal payloads, and error classification helpers; imports `fs`, `governance`, and `orbit-types`.
+- `fs`: Shared filesystem, locking, path-safety, atomic I/O, Git, glob, and selector primitives; imports `env`, `env_vars`, `error`, `process`, and `orbit-types`.
+- `governance`: Shared operation registries, capability authorization, tool schemas, and governance specs; imports `env`, `env_vars`, `error`, `protocol`, and `orbit-types`.
 - `migration`: Forward-only schema migrations for YAML artifacts; imports `error`.
 - `model`: Shared model pricing tables and cost-lookup helpers; imports `orbit-types` only.
 - `model_defaults`: Single source of truth for Orbit's default model names; imports `std` only.
-- `observability`: Tracing subscriber setup, log rotation, and audit execution IDs; imports `fs` and `security`.
-- `process`: Bounded child-process execution, process-group supervision, build-budget admission, and signal helpers; imports `error`, `fs`, `security`, and `text`.
-- `protocol`: Canonical JSON ordering, YAML codecs, and shared tool-input parsing; imports `error` and `orbit-types`.
-- `security`: Secret redaction, child-environment allowlisting, token minting, and release signature verification; imports `error`, `fs`, `process`, and `orbit-types`.
+- `observability`: Tracing subscriber setup, log rotation, and audit execution IDs; imports `env`, `fs`, and `security`.
+- `process`: Bounded child-process execution, process-group supervision, build-budget admission, and signal helpers; imports `env`, `env_vars`, `error`, `fs`, `security`, `text`, and `orbit-types`.
+- `protocol`: Canonical JSON ordering, YAML codecs, and shared tool-input parsing; imports `error`, `text`, and `orbit-types`.
+- `security`: Secret redaction, child-environment allowlisting, token minting, and release signature verification; imports `env`, `env_vars`, `error`, `fs`, `process`, `test_env`, and `orbit-types`.
 - `storage`: Content-addressed blob storage, sweep helpers, timestamps, state compatibility records, and SQLite utilities including the shared migration ledger; imports `error`, `fs`, and `security`.
-- `test_env`: Ambient-process isolation and validation helpers for re-executed child tests; imports `fs`, `process`, `security`, and `orbit-types`.
-- `test_fixtures`: Frozen model-name constants for deterministic tests; imports `model_defaults` only.
+- `test_env`: Ambient-process isolation and validation helpers for re-executed child tests; imports `env`, `env_vars`, `fs`, `process`, `security`, and `orbit-types`.
+- `test_fixtures`: Frozen model-name constants for deterministic tests; imports `std` only.
 - `test_process`: Bounded retries for launching freshly written test executables on Linux; imports `std` only.
 - `text`: UTF-8-safe byte-index bounding and Unicode-scalar edit-distance helpers; imports `std` only.

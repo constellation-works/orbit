@@ -17,7 +17,7 @@ related_artifacts: [ORB-30319]
 
 # Host onboarding — Design
 
-Daniel approved this design on 2026-11-29; the membership view is done [ORB-30349] on the integration branch, with readiness and registration to follow. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
+Daniel approved this design [ORB-30319] on 2026-11-29; the membership view is done [ORB-30349] on the integration branch, with readiness and registration to follow. It covers making a registered host a replica of a workspace from the dashboard, and seeing which hosts have joined which workspaces. It does not cover installing Orbit on a host, cloning a repository, creating an owner checkout, or removing a replica. Those stay with the command line ([section 9](#9-concerns--honest-limitations)).
 
 The request offered three scopes: a full flow, a status view only, or the command line only. This design is the full flow, built in four steps with the status view first ([decisions](4_decisions.md#the-full-flow-view-first)).
 
@@ -25,7 +25,7 @@ The request offered three scopes: a full flow, a status view only, or the comman
 
 - **Registration is a command-line operation with no network step.** `orbit workspace init --role replica --owner <machine-id>` writes the workspace and checkout rows in this host's registry, binds the checkout in its coordination store and seeds `.orbit/`. It never contacts the owner. Its logic lives in the command-line crate, so no other surface can call it.
 - **The dashboard reads workspaces and cannot register one.** `/api/workspaces` is a `GET`.
-- **The Fleet view knows each host's workspaces.** `GET /api/hosts` returns, for each reachable host, its workspaces with `role` and `owner_machine_id`. The Fleet view also renders the membership table across hosts [ORB-30349].
+- **The Fleet view knows each host's workspaces.** `GET /api/hosts` returns, for each reachable host, its workspaces with `role`, `owner_machine_id`, `base_branch` and `ship_mode`. The Fleet view also renders the membership table across hosts [ORB-30349].
 - **One dashboard can act on another host's dashboard.** `/api/on/<host>/<path>` forwards a request to that host's own `orbit web serve` through an SSH local forward. An unsafe method needs the serving dashboard's operator session. The remote answers from its own stores under its own gates. Each tunnel checks the remote's `machine_id` first ([host forward](../remote-access/specs/host-forward.md)).
 - **The dashboard can already start a pull drain.** `POST /api/workflows/auto` with a `pull` selector submits it through the replica's pull path, as `orbit run auto --pull` does.
 - **Readiness is spread over several commands.** `orbit doctor` has the rows `hosts`, `forge-remote`, `provider-auth`, `clock-unit` and three `pull-*` rows. The owner probe (`orbit.drain.probe`) says whether the owner admits this replica. `orbit run auto --pull` runs that probe before it submits. Doctor cannot be run against another host from the command line, but `/api/doctor` can be read through the forward.
@@ -43,8 +43,8 @@ The Fleet view gains a table: one row per workspace, one column per registered h
 
 - **Marked offline.** The header says `marked offline`; its cells show reported membership or `unknown`, without an error. The probe still runs and may return membership.
 - **Source.** The rows of `GET /api/hosts`. The view is a second rendering of data the Fleet view already loads, so step 1 changes no stored state.
-- **A replica cell shows its readiness** when opened ([section 3](#3-the-replica-readiness-report)).
-- **A `not registered` cell shows the command to run on that host,** complete with the owner's id, base branch and ship mode: `orbit workspace init --role replica --owner <id> --base-branch <b> --ship-mode <m>`, to be run in the checkout. The host's workspace row gains `base_branch` and `ship_mode` so the command needs nothing copied by hand. From step 3 the cell also opens the register form.
+- **A replica cell shows its readiness** when opened, from step 2 ([section 3](#3-the-replica-readiness-report)).
+- **A `not registered` cell shows the command to run on that host,** complete with the owner's id, base branch and ship mode: `orbit workspace init --role replica --owner <id> --base-branch <b> --ship-mode <m>`, to be run in the checkout. The host's workspace row carries `base_branch` and `ship_mode` for it [ORB-30349]; a host too old to report them shows `Owner details unavailable.` instead of a command. From step 3 the cell also opens the register form.
 - **A row with two `owner` cells, or a replica naming an owner that is not in the row,** is marked as a conflict. The view reports it and offers no action.
 
 ## 3. The replica readiness report
@@ -125,7 +125,7 @@ This design makes one narrow exception, inside the register operation only ([dec
 - **The operator session, nothing less.** Registering is a new governed dashboard operation, `workspace.register`, allowed to the operator capability only. A dashboard served without `--operator` answers 403 before reading the body, and the view shows the form read-only.
 - **Two gates on a forwarded registration.** The serving dashboard requires `host.forward` before any SSH process starts. The target requires `workspace.register` on its own session, which has the operator capability only when the forward spawned it for an operator session.
 - **Audited where the write happens.** The route runs the operation through the app execution path, which writes a `dashboard.operations` row on the target. A refused request is recorded as denied. The row names the caller the serving dashboard forwarded, the workspace, the checkout path, the owner, and whether a host entry was added.
-- **The host entry is part of that record.** Dashboard host edits authorize themselves today and write no audit row. The entry this flow adds is recorded in the registration's row whether or not that gap is closed.
+- **The host entry is part of that record.** Dashboard host add, rename and remove each write a `dashboard.operations` row of their own [ORB-30345]. The entry this flow adds is recorded in the registration's row.
 - **Starting the drain is its own governed operation,** as it is today, with its own record.
 
 ## 8. Build order and verification
@@ -164,5 +164,6 @@ Verification:
 - [ORB-30350] — Builds step 2, the replica readiness report.
 - [ORB-30351] — Builds step 3, the register action.
 - [ORB-30352] — Builds step 4, the control that starts pulling.
+- [ORB-30345] — Added the audit row to dashboard host edits.
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

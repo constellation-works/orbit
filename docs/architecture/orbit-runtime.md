@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Architecture map for orbit-runtime: what it owns, main modules, dependencies and entry points."
-last_validated: 2026-11-26
+last_validated: 2026-11-29
 tags: [architecture, orbit-runtime]
 ---
 
@@ -43,7 +43,7 @@ Layer direction is enforced by `scripts/check-dependency-direction.sh`: `base/` 
 
 Job runs, local pull admissions and drain intent are reached through `stores().jobs()`, a `JobRuns` handle (`crates/orbit-runtime/src/stored/job_runs/mod.rs`). Read-only pull occupancy queries use `Store::read` snapshots. `allocate_pull_request` computes occupancy inside its `Store::write` transaction before reserving capacity.
 
-`RuntimeKernel` holds `Run`, the `application` callback and the three test hooks, and nothing else. Its methods are unchanged, and each reads its state through the layer that holds it. A field goes to the lowest layer in which every operation could use it. A field that is optional today stays optional.
+`RuntimeKernel` holds `Run` and the three test hooks, and nothing else. `orbit-core`'s `OrbitRuntime` wraps it and keeps application and adapter methods on the wrapper. Its methods are unchanged, and each reads its state through the layer that holds it. A field goes to the lowest layer in which every operation could use it. A field that is optional today stays optional.
 
 ### Where each former kernel field lives
 
@@ -86,7 +86,7 @@ The 34 fields `RuntimeKernel` had before the carve. `context` was one field hold
 | `drain_owner_transport` | `Run` | the drain owner transport |
 | Replica checkout’s coordination owner | `Base` (`Role`) | `Role::Replica` carries the remote owner’s machine ID |
 | `automation_execution_location` | `Run` | the execution location |
-| `application` | `RuntimeKernel` | the callback into `orbit-core`; not layered |
+| `application` | removed | `orbit-core`'s `OrbitRuntime` wrapper owns the application methods |
 | `orphan_reconcile_hook` | `RuntimeKernel` | test hook; not layered |
 | `transition_read_hook` | `RuntimeKernel` | test hook; not layered |
 | `transition_run_hook` | `RuntimeKernel` | test hook; not layered |

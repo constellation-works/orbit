@@ -43,7 +43,8 @@ about missing predicates or edge state describe the motivation, not current gaps
   unknown fields.
 - **Typed state kinds.** `StateTriggerKind`
   (`crates/orbit-types/src/workflow/automation/members.rs`) has these kinds:
-  `preparation_eligible`, `decision_requested`, and the retired `block_escalated`,
+  `preparation_eligible`, `decision_requested`, `resident_due`, `notice_standing`, and the
+  retired `block_escalated`,
   `execution_failed`, `finding_unverified` and `pilot_warnings_held` (the last two retired
   in [ORB-22844]). Each
   kind has one Core observation rule
@@ -54,15 +55,15 @@ about missing predicates or edge state describe the motivation, not current gaps
   `cadence_seconds` (default 60, `crates/orbit-clock/src/clock_settings.rs`).
   It visits each registered owner checkout on the host
   (`crates/orbit-automation/src/routines/loader.rs`) and evaluates routines and
-  auto-tasks under a 5-minute `TICK_DEADLINE`
-  (`crates/orbit-automation/src/routines/sweep/core.rs`).
+  auto-tasks under a 5-minute `TICK_DEADLINE` (`crates/orbit-clock/src/lib.rs`, applied
+  in `crates/orbit-automation/src/routines/sweep/core.rs`).
 - **Fenced checkpoints.** Consumer state is committed with a generation
   compare-and-swap. A losing writer defers with `ConcurrentEvaluation`
   (`crates/orbit-automation/src/checkpoint.rs`).
 - **Keyed actions.** Members claim attempts with an `action_key`. Before a job is
   submitted, the job store resolves that key to any existing run
   (`automation_job_for_key`,
-  `crates/orbit-store/src/contract/job_run.rs`). Task
+  `crates/orbit-runtime/src/stored/job_runs/mod.rs`). Task
   creation can reserve a key, its input digest and the task ID before it writes the
   bundle (`add_task_admitted_guarded`, `crates/orbit-core/src/application/task/add.rs`).
   Time-scheduled auto-tasks use a different method. They claim a slot in a cursor
