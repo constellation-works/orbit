@@ -8,6 +8,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{
     CodeScanningAlertEvidence, CodeScanningGroupEvidence, Task, TaskHistoryEntry, TaskStatus,
 };
+use orbit_types::workflow::handoff::{LANDING_COMPLETED_EVENT, LandingCompletedNote};
 use orbit_types::workflow::{
     CommitObservationStatus, LandingObservationStatus, PipelineState, RunDeliveryObservation,
     SuccessfulCheckpoint,
@@ -701,15 +702,15 @@ fn resolve_authoritative_delivery(
                 }
                 None => contradictory = true,
             }
-        } else if entry.event == "landing_completed" {
-            let Some(note) = entry.note.as_deref() else {
+        } else if entry.event == LANDING_COMPLETED_EVENT {
+            let Some(note) = LandingCompletedNote::from_history_entry(entry) else {
                 contradictory = true;
                 continue;
             };
-            if is_non_landing_completed_note(note) {
+            if note.is_clean_tree() {
                 continue;
             }
-            match parse_landing_completed_note(note) {
+            match landing_completed_delivery(&note) {
                 Some((branch, landed_sha)) => {
                     deliveries.push(LandedDelivery { branch, landed_sha })
                 }
@@ -826,45 +827,21 @@ fn parse_external_merge_note(note: &str) -> Option<(String, String)> {
     Some((branch.to_string(), commit.to_string()))
 }
 
-fn is_non_landing_completed_note(note: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(note) else {
-        return false;
+/// The branch and full landed commit of an owner landing note: a pull
+/// request's base ref and merge commit, else a local landing's ref and
+/// candidate. Each is trimmed; a blank branch or abbreviated commit is none.
+fn landing_completed_delivery(note: &LandingCompletedNote) -> Option<(String, String)> {
+    let full = |commit: &str| full_revision(commit.trim());
+    let (branch, commit) = match note.pull_request().filter(|pr| full(&pr.merge_commit)) {
+        Some(pr) => (pr.base_ref.as_deref(), pr.merge_commit.as_str()),
+        None if note.is_local_landing() => (
+            note.landing_ref.as_deref(),
+            note.candidate.as_deref().filter(|commit| full(commit))?,
+        ),
+        None => return None,
     };
-    matches!(
-        value.get("delivery").and_then(Value::as_str),
-        Some("no_diff" | "already_landed")
-    )
-}
-
-fn parse_landing_completed_note(note: &str) -> Option<(String, String)> {
-    let value: Value = serde_json::from_str(note).ok()?;
-    if let Some(commit) = value
-        .pointer("/delivery/merge_commit")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|commit| full_revision(commit))
-    {
-        let branch = value
-            .pointer("/delivery/base_ref")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|branch| !branch.is_empty())?;
-        return Some((branch.to_string(), commit.to_string()));
-    }
-    if value["delivery"] == "local_candidate"
-        || value["reconciled"] == "local_target_contains_candidate"
-    {
-        let commit = value["candidate"]
-            .as_str()
-            .map(str::trim)
-            .filter(|commit| full_revision(commit))?;
-        let branch = value["landing_ref"]
-            .as_str()
-            .map(str::trim)
-            .filter(|branch| !branch.is_empty())?;
-        return Some((branch.to_string(), commit.to_string()));
-    }
-    None
+    let branch = branch.map(str::trim).filter(|branch| !branch.is_empty())?;
+    Some((branch.to_string(), commit.trim().to_string()))
 }
 
 fn branch_name(reference: &str) -> Option<&str> {

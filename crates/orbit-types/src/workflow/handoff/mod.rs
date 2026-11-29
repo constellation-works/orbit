@@ -4,7 +4,7 @@
 //!
 //! Records group by delivery phase: `delivery` (candidate, review, task
 //! handoff, validation and authorization), `landing` (attempts, stop
-//! evidence, event names and retries) and `clean_tree` (already-landed,
+//! evidence, event names, the completion note and retries) and `clean_tree` (already-landed,
 //! no-diff and finding-invalid evidence, already-resolved and scope
 //! comparison). Every public item is re-exported here.
 
@@ -28,9 +28,11 @@ pub use delivery::{
     HandoffReviewEvidence, HandoffRevocation, HandoffValidationLog, TaskHandoff,
 };
 pub use landing::{
-    EXTERNAL_MERGE_SETTLED_EVENT, LANDING_CHECKS_OBSERVED_EVENT, LANDING_REPAIR_BUDGET,
-    LANDING_REPAIR_EXHAUSTED_EVENT, LANDING_REPAIR_REQUEUED_EVENT, LANDING_WAITING_FOR_BASE_EVENT,
-    LandingAttempt, LandingAttemptState, LandingRefusalReason, LandingRetryReceipt,
+    EXTERNAL_MERGE_SETTLED_EVENT, LANDING_CHECKS_OBSERVED_EVENT, LANDING_COMPLETED_EVENT,
+    LANDING_REPAIR_BUDGET, LANDING_REPAIR_EXHAUSTED_EVENT, LANDING_REPAIR_REQUEUED_EVENT,
+    LANDING_WAITING_FOR_BASE_EVENT, LandingAttempt, LandingAttemptState, LandingCompletedDelivery,
+    LandingCompletedLocalDelivery, LandingCompletedNote, LandingCompletedPullRequest,
+    LandingFrictionResolution, LandingReconciled, LandingRefusalReason, LandingRetryReceipt,
     LandingRetryRequest, LandingStartRequest, LandingStartState, LandingStopEvidence,
     LandingWaitGate, OwnerLandingRefusal, OwnerLandingRefusalKind, landing_repairs_spent,
 };

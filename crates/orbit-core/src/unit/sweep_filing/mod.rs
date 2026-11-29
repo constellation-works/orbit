@@ -28,6 +28,7 @@ use orbit_types::identity::lower_hex;
 use orbit_types::plugin::is_sha1_commit_id;
 use orbit_types::task::{TaskHistoryEntry, TaskStatus};
 use orbit_types::workflow::LandingObservationStatus;
+use orbit_types::workflow::handoff::LandingCompletedNote;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -167,20 +168,9 @@ pub(crate) fn landed_task_commit(runtime: &OrbitRuntime, task_id: &str) -> Optio
 /// commit.
 fn owner_landing_commit(history: &[TaskHistoryEntry]) -> Option<String> {
     history.iter().rev().find_map(|entry| {
-        if entry.event != "landing_completed" {
-            return None;
-        }
-        let note: Value = serde_json::from_str(entry.note.as_deref()?).ok()?;
-        let commit = note
-            .pointer("/delivery/merge_commit")
-            .and_then(Value::as_str)
-            .or_else(|| {
-                (note["delivery"] == "local_candidate"
-                    || note["reconciled"] == "local_target_contains_candidate")
-                    .then(|| note["candidate"].as_str())
-                    .flatten()
-            })?;
-        Some(commit.to_string())
+        LandingCompletedNote::from_history_entry(entry)?
+            .landed_commit()
+            .map(str::to_string)
     })
 }
 
