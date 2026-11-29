@@ -2,9 +2,12 @@
 //! `retryable_errors[]`, or a `reasons[]` entry of a deferred failure.
 //!
 //! Collection (`collect_ci_evidence`) writes these entries and the CI-failure
-//! sweep's filing step reads them back. Enums serialize to their snake_case
-//! literals, and `gap` is additive and omitted when absent. Key order is part
-//! of the persisted bytes and differs by writer, so keep each form as listed:
+//! sweep's filing step reads them back. Enums serialize to their wire literals:
+//! most are snake_case (`repo_view`), and `CiErrorOperation::TaskAdd` is the
+//! dotted `orbit.task.add`. An unknown literal is kept verbatim through each
+//! enum's `Other` variant, so an entry written by another collector round-trips
+//! unchanged. `gap` is additive and omitted when absent. Key order is part of
+//! the persisted bytes and differs by writer, so keep each form as listed:
 //!
 //! - Typed serializer ([`CiRetryableError::to_json`]): `stage`, `operation`,
 //!   `run_id`, `job_id`, `retryable`, `message`, `gap`. `run_id` and `job_id`
