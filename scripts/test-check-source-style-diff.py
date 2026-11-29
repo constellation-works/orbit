@@ -361,6 +361,20 @@ class SourceStyleRules(unittest.TestCase):
             self.assertIn(path + ":1:", result.stderr)
             self.assertIn("not fixed", result.stderr)
 
+    def test_multiline_attribute_opened_on_a_shared_line_is_checked(self):
+        files = {
+            "src/plain.rs": "pub use std::fmt; use std::io;\n",
+            "src/attribute.rs": "pub use std::fmt; #[allow(\n    unused_imports\n)]\nuse std::io;\n",
+            "src/sorted.rs": "use std::io;\n\n#[allow(\n    unused_imports\n)]\npub use std::fmt;\n",
+            "src/items.rs": "pub use std::fmt; #[allow(\n    dead_code\n)]\nfn run() {}\n",
+        }
+        root = scratch_repo(self, files)
+        findings = check(root)
+        self.assertTrue(any("src/plain.rs:1: R27:" in line for line in findings), findings)
+        self.assertTrue(any("src/attribute.rs:1: R27:" in line for line in findings), findings)
+        self.assertFalse(any("src/sorted.rs" in line or "src/items.rs" in line for line in findings),
+                         findings)
+
     def test_mod_sharing_a_line_with_a_multiline_neighbor_is_left_intact(self):
         macro = ("mod zeta; macro_rules! make_item {\n    () => { pub fn generated() {} }\n}\n"
                  "mod alpha;\n")
