@@ -78,15 +78,15 @@ gives the orchestrator one place to look.
 | How the pieces fit, code placement, slices | [2_design.md](./2_design.md) | [ORB-21164] |
 | Rejected alternatives and standing rules | [4_decisions.md](./4_decisions.md) | [ORB-21164] |
 | Deferred directions (ack/snooze, dashboard, notifications, plugin kinds) | [3_vision.md](./3_vision.md) | [ORB-21164] |
-| A hold record for `no-drain` tasks and the `held_ready` kind (the record and the kind shipped; the dashboard and the refusal are not built) | [specs/task-hold.md](./specs/task-hold.md) | [ORB-29623] |
+| Hold record for `no-drain` tasks and the `held_ready` kind; dashboard hold shipped and tag-only refusal dropped | [specs/task-hold.md](./specs/task-hold.md) | [ORB-29623] |
 
 All four slices ([ORB-21168], [ORB-21169], [ORB-21170], [ORB-21171]) have landed; [ORB-21215] added `notice_open` and [ORB-21245] added `resident_stalled`;
 [2_design.md §6](./2_design.md#6-slices) orders them.
 
-Slice 5 is partly built ([task-hold](./specs/task-hold.md), [ORB-29623]). The tag carries an
-optional stated reason ([ORB-29656]), and a backlog task that only the `no-drain` tag has kept
-out of a drain for two hours is a `held_ready` item ([ORB-29657]). The dashboard and the refusal
-of a tag without a hold are not built.
+Slice 5 shipped the optional hold record ([ORB-29656]), the `held_ready` item ([ORB-29657]) and
+the dashboard hold ([ORB-29658]). The task detail shows the hold's reason and release condition,
+and the tag control asks for both when adding `no-drain`. The planned refusal of `no-drain` writes
+without a hold ([ORB-29662]) was dropped; tag-only writes remain valid.
 
 ## Task References
 
@@ -105,5 +105,7 @@ of a tag without a hold are not built.
 - [ORB-29623] — designed the hold record and the `held_ready` kind
 - [ORB-29656] — built the hold record and the optional `hold` input
 - [ORB-29657] — built the `held_ready` kind
+- [ORB-29658] — shipped the dashboard hold and tag-control prompt
+- [ORB-29662] — dropped refusal of `no-drain` writes without a hold
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.
