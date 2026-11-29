@@ -131,11 +131,20 @@ A new admission exclusion, `Scheduled`, beside `ProviderBackoff`:
     or `backlog` tasks. A reserved admission's `in-progress` stage, failed
     published sources with final-recovery evidence (`blocked` or `backlog`),
     and acknowledged superseded sources (`in-progress`, `blocked`, or
-    `backlog`) can be eligible outside review. The hold
+    `backlog`) can be eligible outside review. The `not_before` hold
     applies to backlog, not blocked tasks. Claim recovery
-    (`recover_claim_as_operator` in `app/review/handoff/console.rs`) and
-    requeue (`application/task/requeue/`) only move a task to `blocked`
-    or `backlog`; the hold applies only to backlog.
+    (`recover_claim_as_operator` in `app/review/handoff/console.rs`) moves a
+    task only to a status the lifecycle allows from its current status,
+    drawn from `CLAIM_RECOVERY_STATUSES` in `application/task/lifecycle.rs`:
+    `blocked`, `backlog`, `review`, `done`, `archived`, `rejected` and
+    `someday`. It never leaves the task `in-progress` or returns it to
+    `proposed`. A running claim's task (`in-progress`) reaches `blocked`,
+    `backlog`, `review`, `archived`, `rejected` or `someday`. A handed-off
+    claim's task (`review`) reaches `blocked`, `backlog`, `review`,
+    `archived` and `rejected`, and `done` once the ordinary completion gates
+    pass: completion evidence, owed post-deploy criteria, a stopped run and
+    applied mutation proposals. Requeue (`application/task/requeue/`) moves a
+    task to `backlog` only.
   - **Outside admission.** A human `orbit task update --status in-progress`
     is a manual transition, not a dispatch, and stays available.
 - **Version skew.** The task envelope refuses unknown fields, so a host
