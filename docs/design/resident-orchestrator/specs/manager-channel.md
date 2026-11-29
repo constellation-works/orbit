@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: how a manager delegates, relays, asks for status and controls residents — orbit.resident.grant, relay, control, show/list, the opt-in resident toolset, and the attention kind residents report through"
-last_validated: 2026-11-27
+last_validated: 2026-11-28
 title: Spec — Manager channel
 owner: claude
 status: Draft
@@ -9,7 +9,7 @@ feature: resident-orchestrator
 tags: [resident-orchestrator, spec, mcp]
 related_features: [resident-orchestrator, operator-attention, fleet-notices, human-decision-channel]
 related_artifacts: [ORB-21229, ORB-21242, ORB-21245]
-last_updated: 2026-11-27
+last_updated: 2026-11-28
 ---
 
 # Spec: Manager channel
@@ -145,7 +145,7 @@ because a leaf agent has no use for them. A resident cycle's own grant includes
 |---|---|---|
 | Progress, decisions, costs | `resident.checkpoint` on the assignment | — |
 | An escalation | decision request on a human-crew task, plus a `resident.request` index comment | `decision_open` |
-| An ask for an act the resident lacks a right for | a `warn` notice, one per blocker ([notice-authority](../../fleet-notices/specs/notice-authority.md#resident-mandates)). Proposed in [ORB-29992]: the decision channel sends it once it has stood `notice_after` ([human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer)) | `notice_open` |
+| An ask for an act the resident lacks a right for | a `warn` notice, for an act that needs a right the cycle lacks, one per blocker ([notice-authority](../../fleet-notices/specs/notice-authority.md#resident-mandates)). Where a decision channel is registered it is sent to the human once it has stood `notice_after` ([human-decision-channel §13](../../human-decision-channel/2_design.md#13-standing-notices-a-message-that-owes-no-answer)). A choice between options is raised as a decision request and cited as `decision` evidence | `notice_open` |
 | Handoff | assignment in `review` with execution summary | `review_waiting` |
 | Stalled | an `active` mandate with no checkpoint for 2 × heartbeat (since creation when it never checkpointed), or three `incomplete` outcomes in a row, or its workspace's cycle routine disabled — no cycle can fire at all then, however recently it checkpointed | `resident_stalled` |
 | Something broken | friction, or an `incident` notice (agent class) | `friction_untriaged` |

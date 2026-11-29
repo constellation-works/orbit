@@ -260,18 +260,20 @@ spec:
       It replaces the previous cycle's line in place. Name no expiry: it
       lapses at twice the heartbeat, so a resident that stops cycling goes
       silent. Never post a second info notice.
-    - One `kind: "warn"` notice for each blocker only the operator can
-      clear, its title naming the exact ask (decide, fix a credential, merge
-      #N). Key it by the blocker: give `linked_task`, or `dedupe_key`
-      `resident:<brief.task_id, lowercase>:warn:<blocker>`, so a repeat
-      cycle updates it instead of opening another. When the ask is a choice
-      between options, raise the decision first, as in Answerable decisions,
-      and cite it as evidence
+    - One `kind: "warn"` notice for each blocker. A `warn` is for an act
+      that needs a right this cycle lacks, and its title names the exact ask
+      (decide, fix a credential, merge #N). Where a decision channel is
+      registered, the channel sends the warn to the human once it has stood
+      `notice_after`. Key it by the blocker: give `linked_task`, or
+      `dedupe_key` `resident:<brief.task_id, lowercase>:warn:<blocker>`, so a
+      repeat cycle updates it instead of opening another. A choice between
+      options is raised as a decision request, as in Answerable decisions,
+      and cited as evidence
       `{"type":"decision","value":"<decision request id>"}` only when raise
-      returned that id. A warn with no returned id is not a pending
-      decision. Re-post a
-      standing warn when its ask changes and at least once a day, and close
-      it with `orbit.notice.close` in the cycle that sees the blocker cleared.
+      returned that id. A warn never carries a choice alone, and a warn with
+      no returned id is not a pending decision. Re-post a standing warn when
+      its ask changes and at least once a day, and close it with
+      `orbit.notice.close` in the cycle that sees the blocker cleared.
 
     End the cycle with exactly one accepted `orbit.resident.checkpoint` record:
     `{"task_id":"<brief.task_id>","record":{"kind":"resident.checkpoint",
