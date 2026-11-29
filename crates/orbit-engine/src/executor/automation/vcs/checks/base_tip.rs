@@ -101,8 +101,9 @@ impl<H: HostEnvironment + ?Sized> BaseHistory<'_, H> {
 /// and does not end the comparison. A required sibling that fails on the
 /// base with the same diagnostic is still a known-red base, and it wins.
 /// The result lists only those known-red checks. A base refresh still
-/// rebases onto the tip, which contains every green commit it names, so the
-/// reservation, ledger and push path stay those of a green tip.
+/// merges the tip, which contains every green commit it names, as one clean
+/// merge rather than a rebase. The reservation and ledger stay those of a
+/// green tip, and a conflicting merge is left to ordinary conflict recovery.
 ///
 /// The result is `None`, so the watcher decides, when no check is
 /// known-red and any of these holds: every required failure was
