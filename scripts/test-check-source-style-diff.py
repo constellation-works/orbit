@@ -131,6 +131,10 @@ REGROUPED = (
     "use std::fmt;\n\nuse crate::alpha;\n\npub use crate::beta::Beta;\n\n"
     "#[cfg(feature = \"test-support\")]\npub use crate::beta::Seam;\n" + TAIL
 )
+RAW_IDENTIFIER_IMPORTS = "pub use std::io;\nuse std::sync;\nuse std::r#thread;\n"
+RAW_IDENTIFIER_IMPORTS_FIXED = (
+    "use std::sync;\nuse std::r#thread;\n\npub use std::io;\n"
+)
 
 
 def run_git(root, *args):
@@ -285,6 +289,15 @@ class SourceStyleRules(unittest.TestCase):
         self.assertEqual(after["src/scrambled.rs"], REGROUPED)
         self.assertEqual(after["src/mod_gaps.rs"], MOD_CLOSED)
         self.assertIn("rewrote 0 of", fix(root, "--mod-block", *files).stdout)
+
+    def test_fix_sorts_raw_import_identifiers_as_rustfmt_does(self):
+        files = {"src/raw_identifiers.rs": RAW_IDENTIFIER_IMPORTS}
+        root = scratch_repo(self, files)
+        fix(root, *files)
+        fixed = (root / "src/raw_identifiers.rs").read_text(encoding="utf-8")
+        self.assertEqual(fixed, RAW_IDENTIFIER_IMPORTS_FIXED)
+        self.assertEqual(check(root), [])
+        rustfmt_check(self, root, "src/raw_identifiers.rs")
 
     def test_fix_classifies_a_re_export_by_the_cfg_it_requires(self):
         files = {

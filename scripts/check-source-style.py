@@ -726,8 +726,9 @@ def tree_key(tree):
             segments.append((4, []))
             continue
         name = segment.partition(" as ")[0]  # rustfmt leaves aliases of one path in place
-        rank = {"self": 0, "super": 1, "crate": 2}.get(name)
-        segments.append((rank, []) if rank is not None else (3, version_key(name)))
+        sort_name = name.removeprefix("r#")
+        rank = {"self": 0, "super": 1, "crate": 2}.get(sort_name)
+        segments.append((rank, []) if rank is not None else (3, version_key(sort_name)))
     return segments
 
 
