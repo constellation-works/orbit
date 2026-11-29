@@ -76,8 +76,21 @@ pub struct DecisionDigest {
     /// `model_answer_review` request recorded before decision assistance
     /// was removed [ORB-22808].
     pub expiring: Vec<DecisionRequest>,
+    /// Standing notices, regardless of whether they have been notified.
+    pub notices: Vec<DecisionDigestNotice>,
     /// Corrupt task bundles omitted from the digest.
     pub warnings: Vec<String>,
+}
+
+/// A standing notice in the decision digest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DecisionDigestNotice {
+    pub id: String,
+    pub title: String,
+    pub workspace: orbit_types::record::NoticeWorkspace,
+    pub linked_task: Option<orbit_types::record::NoticeLinkedTask>,
+    /// Elapsed whole seconds since the notice was opened.
+    pub age_seconds: u64,
 }
 
 /// A registered decision channel as operator surfaces show it: everything

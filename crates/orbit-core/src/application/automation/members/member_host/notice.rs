@@ -5,13 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use orbit_automation::AutomationError;
 use orbit_automation::members::{MemberAdmission, MemberHost, MemberOutcome, MemberPage};
-use orbit_types::record::{AuthorClass, EffectiveStatus, Notice, NoticeKind};
+use orbit_types::record::{EffectiveStatus, Notice};
 use orbit_types::workflow::automation::members::{
     MAX_BATCH_SIZE, MemberAttempt, MemberBatchEvidence, MemberEvidence, StateMember, bundle_crew,
 };
 use serde_json::json;
 
-use crate::app::notice::{NoticeListFilter, NoticeStatusFilter, list_notices};
+use crate::app::notice::{
+    NoticeListFilter, NoticeStatusFilter, list_notices, select_standing_notices,
+};
 use crate::application::automation::members::Host;
 
 /// Why a retained notice member is admitted or released.
@@ -31,18 +33,6 @@ enum NoticeDisposition {
 }
 
 impl Host<'_> {
-    fn is_standing(notice: &Notice, now: DateTime<Utc>, wait_seconds: u64) -> bool {
-        if notice.status != EffectiveStatus::Open
-            || notice.kind != NoticeKind::Warn
-            || notice.author.class == AuthorClass::Operator
-            || notice.is_resident_status_line()
-        {
-            return false;
-        }
-        let age = now.signed_duration_since(notice.opened_at).num_seconds();
-        age >= i64::try_from(wait_seconds).unwrap_or(i64::MAX)
-    }
-
     /// Notice ids that are standing at this evaluation's clock.
     pub(super) fn standing_notice_ids(
         &self,
@@ -249,7 +239,7 @@ impl Host<'_> {
             EffectiveStatus::Closed => NoticeDisposition::Closed,
             EffectiveStatus::Expired => NoticeDisposition::Expired,
             EffectiveStatus::Open => {
-                if Self::is_standing(&notice, now, wait) {
+                if !select_standing_notices(vec![notice], now, Some(wait)).is_empty() {
                     NoticeDisposition::Standing
                 } else {
                     NoticeDisposition::NotStanding
@@ -263,16 +253,10 @@ impl Host<'_> {
             return Ok(Vec::new());
         };
         let now = self.notice_clock(now);
-        let mut standing = self
-            .effective_notices(now)?
-            .into_iter()
-            .filter(|notice| Self::is_standing(notice, now, wait))
-            .collect::<Vec<_>>();
-        standing.sort_by(|left, right| {
-            left.opened_at
-                .cmp(&right.opened_at)
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        Ok(standing)
+        Ok(select_standing_notices(
+            self.effective_notices(now)?,
+            now,
+            Some(wait),
+        ))
     }
 }
