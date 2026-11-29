@@ -591,6 +591,91 @@ fn ci_snapshot_wide_retryable_errors_defer_without_filing() {
     assert!(no_sweep);
 }
 
+#[test]
+fn ci_array_retryable_error_rows_defer_both_snapshot_shapes() {
+    if !isolated("ci_array_retryable_error_rows_defer_both_snapshot_shapes") {
+        return;
+    }
+
+    for key in ["retryable_errors", "query_errors"] {
+        let (_root, rt, c) = operator_fixture("");
+        let run = failure("error: complete neighboring failure", 0, &c[0]);
+        // This positional row would decode run_id=41 and job_id=42 if the
+        // derived struct deserializer accepted a sequence.
+        let extra = Value::Object(serde_json::Map::from_iter([(
+            key.to_string(),
+            json!([[
+                "collection",
+                "run_list",
+                null,
+                41,
+                42,
+                "malformed positional retryable error",
+                null,
+                null
+            ]]),
+        )]));
+        let out = file_input(&rt, evidence_input(vec![run], extra)).expect("defers snapshot");
+
+        assert_str(&out, "outcome", "deferred");
+        assert_str(&out, "stage", "collection_or_investigation");
+        assert_filed(&out, 0, key);
+        assert_empty(&out, "filed", key);
+        assert_eq!(out["retryable_errors"][0]["run_id"], json!(null), "{out}");
+        assert_eq!(out["retryable_errors"][0]["job_id"], json!(null), "{out}");
+        assert!(rt.list_tasks().unwrap().is_empty(), "{out}");
+    }
+}
+
+#[test]
+fn ci_legacy_query_error_aliases_preserve_run_and_job_scope() {
+    if !isolated("ci_legacy_query_error_aliases_preserve_run_and_job_scope") {
+        return;
+    }
+
+    let (_root, rt, c) = operator_fixture("");
+    let affected = failure("error: first job has a pending evidence gap", 0, &c[0]);
+    let mut neighbor = failure("error: neighboring job is fully investigated", 1, &c[0]);
+    neighbor["run_id"] = affected["run_id"].clone();
+    neighbor["url"] = affected["url"].clone();
+    let legacy_error = json!({
+        "stage": "registration",
+        "query": "run_view",
+        "run_id": affected["run_id"],
+        "job_id": affected["job_id"],
+        "error": "the run view was empty",
+        "gap": "no_failed_jobs",
+    });
+    let out = file_input(
+        &rt,
+        evidence_input(
+            vec![affected, neighbor],
+            json!({ "query_errors": [legacy_error] }),
+        ),
+    )
+    .expect("a scoped legacy gap preserves its complete neighbor");
+
+    assert_filed(&out, 1, "job-scoped legacy query error");
+    assert_eq!(out["deferred_count"], json!(1), "{out}");
+    assert_eq!(out["deferred"][0]["run_id"], json!(10), "{out}");
+    assert_eq!(out["deferred"][0]["job_id"], json!(910), "{out}");
+    assert_eq!(
+        out["deferred"][0]["reasons"][0]["operation"],
+        json!("run_view"),
+        "{out}"
+    );
+    assert_eq!(
+        out["deferred"][0]["reasons"][0]["message"],
+        json!("the run view was empty"),
+        "{out}"
+    );
+    assert_eq!(
+        out["deferred"][0]["reasons"][0]["gap"],
+        json!("no_failed_jobs"),
+        "{out}"
+    );
+}
+
 /// A completed failed run whose view listed no failed jobs is a bounded
 /// deferral. The engine marks it with `gap: no_failed_jobs`; a snapshot
 /// collected before that code reads the same from its message, and a
