@@ -8,7 +8,7 @@ status: Accepted
 feature: host-onboarding
 doc_role: decisions
 type: design
-summary: Approved decisions for host onboarding from the dashboard: the full flow, registration by the target host through the host forward, and the narrow host-entry exception.
+summary: "Approved decisions for host onboarding from the dashboard: the full flow, registration by the target host through the host forward, and the narrow host-entry exception."
 tags: [host-onboarding, dashboard, host-registry]
 related_features: [host-registry, remote-access, distributed-drain]
 related_artifacts: [ORB-30319]
