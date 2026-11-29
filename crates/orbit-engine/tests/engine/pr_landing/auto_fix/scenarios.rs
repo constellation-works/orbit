@@ -4654,6 +4654,12 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         (Some(_), false) => fx.script_checks(&[rollup, "success"]),
         (None, _) => fx.script_checks(&[rollup]),
     }
+    if case == "skipped_tip_green_parent" {
+        host.require_commands(&[&format!(
+            "test \"$(git ls-remote origin refs/heads/{BRANCH} | cut -f1)\" = {}",
+            fx.candidate
+        )]);
+    }
     let input = waited_auto_fix_input(&fx, 30, Some(5));
     let reads_before = fx.status_reads();
     let clock = std::rc::Rc::new(std::cell::Cell::new(1_000_000_u64));
@@ -4777,6 +4783,9 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         let refreshed = fx.remote_tip(BRANCH);
         assert_ne!(refreshed, fx.candidate, "{case}");
         assert_eq!(output["merge"]["head_sha"], refreshed, "{case}");
+        if case == "skipped_tip_green_parent" {
+            assert_validated_head(&host, &refreshed, case);
+        }
         assert_eq!(
             git(&fx.repo, &["merge-base", &tip, &refreshed]),
             tip,
@@ -4831,6 +4840,107 @@ fn inherited_failure_case(row: &std::path::Path, case: &str) {
         assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}");
     }
     assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+}
+
+#[test]
+fn failed_check_base_refresh_refuses_before_publication() {
+    auto_fix_table(
+        "auto_fix::failed_check_base_refresh_refuses_before_publication",
+        "validation_failed base_moved",
+        |case, row| {
+            let (fx, host) = opened_review(row);
+            let shared = "error[E0433]: cannot find module `broken_base`\n";
+            plant_commit_ci(&fx, &fx.candidate, 11, "failure", shared);
+            plant_commit_ci(&fx, &fx.base_sha, 21, "failure", shared);
+            let tip = land_on_base(&fx, "fix the base");
+            plant_commit_ci(&fx, &tip, 31, "success", "");
+            fx.script_checks(&["failure"]);
+            let mut input = waited_auto_fix_input(&fx, 30, Some(5));
+            input["base_sync"] = json!("remote");
+
+            let expected_error = if case == "base_moved" {
+                // Move the remote only after Git returns the diagnosed SHA
+                // for the completion preflight, before publication can start.
+                let remote = fx.forge.join("remote.git");
+                let tree = git(&fx.repo, &["rev-parse", &format!("{tip}^{{tree}}")]);
+                let next = git(
+                    &remote,
+                    &[
+                        "-c",
+                        "user.name=Orbit Test",
+                        "-c",
+                        "user.email=orbit@example.invalid",
+                        "commit-tree",
+                        &tree,
+                        "-p",
+                        &tip,
+                        "-m",
+                        "unexamined base",
+                    ],
+                );
+                let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+                    .map(|dir| dir.join("git"))
+                    .find(|path| path.is_file())
+                    .unwrap();
+                let wrapper = row.join("bin/git");
+                fs::write(
+                    &wrapper,
+                    format!(
+                        "#!/bin/sh\nset -eu\n\
+                         case \"$*\" in\n\
+                         *' rev-parse --verify refs/remotes/origin/{BASE}^{{commit}}')\n\
+                         if [ -f '{forge}/base-reserved' ] && [ ! -f '{forge}/base-moved' ]; then\n\
+                           '{real_git}' \"$@\"\n\
+                           '{real_git}' --git-dir='{remote}' update-ref refs/heads/{BASE} '{next}' '{tip}'\n\
+                           touch '{forge}/base-moved'\n\
+                           exit 0\n\
+                         fi ;;\n\
+                         esac\n\
+                         exec '{real_git}' \"$@\"\n",
+                        real_git = real_git.display(),
+                        forge = fx.forge.display(),
+                        remote = remote.display(),
+                    ),
+                )
+                .unwrap();
+                fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+                "the base advanced"
+            } else {
+                host.require_commands(&[&format!(
+                    "if test -f base.txt && test -f {FEATURE}; then exit 23; fi"
+                )]);
+                "23"
+            };
+
+            let result = super::complete_with_logical_clock(&host, &input);
+            if case == "base_moved" {
+                assert_ne!(fx.remote_tip(BASE), tip);
+            }
+            assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: {result:?}");
+            let error = result.expect_err(case).to_string();
+            assert!(error.contains(expected_error), "{case}: {error}");
+            if case == "validation_failed" {
+                assert_validated_head(&host, &fx.head(), case);
+                // A prior source-repair admission cannot publish the local
+                // merge on retry, even if validation policy now allows it.
+                seed_attempt(
+                    &host,
+                    &fx.candidate,
+                    PrAutoFixBlocker::FailedChecks,
+                    1,
+                    RUN_ID,
+                );
+                host.require_commands(&[]);
+                let error = super::complete_with_logical_clock(&host, &input)
+                    .expect_err("retry must refuse the unpublished merge")
+                    .to_string();
+                assert!(error.contains("already reserved"), "{error}");
+                assert_eq!(fx.remote_tip(BRANCH), fx.candidate, "{case}: retry");
+            }
+            assert!(repair_pushes(&host).is_empty());
+            assert_no_merge_or_landing(&fx, &host, TaskStatus::Review, case);
+        },
+    );
 }
 
 /// A conflict remains held while the shared failure is red, then follows the

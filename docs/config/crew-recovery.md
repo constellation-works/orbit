@@ -549,6 +549,12 @@ existing recovery activities, final validation and push do the repair:
   `auto-fix/<run>/landed-<failed-head>.json` and records
   `pr_auto_fix_base_refresh` in task history before mutation. Its owner-side
   reservation bounds base refreshes independently of the repair-attempt budget.
+  Completion prepares one merge of the diagnosed base commit onto the failed
+  head and runs required candidate validation on that merge. A failed
+  validation or a base advance observed before publication leaves the
+  published head unchanged. For an unreviewed head, completion pushes the
+  validated commit with a lease on the failed head. A reviewed head needs
+  independent review of the merge before publication.
   Old fork-point failure logs are unnecessary: the base's latest push jobs,
   read back from the tip past commits that skipped the job, supply the
   evidence. A green base alone does not prove the base fixed that one failure:

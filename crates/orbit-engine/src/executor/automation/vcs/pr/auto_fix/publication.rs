@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use orbit_common::OrbitError;
-use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts};
+use orbit_types::workflow::{PrAutoFixBlocker, pr_auto_fix_attempts, pr_base_update_reservations};
 use serde_json::{Value, json};
 
 use crate::context::{
@@ -68,25 +68,43 @@ where
     if !holds_repair {
         return Ok(LocalRepair::None);
     }
-    let local = commit_sha(&host.process_env(), workspace, "HEAD")?;
+    let env = host.process_env();
+    let local = commit_sha(&env, workspace, "HEAD")?;
     let branch = git_output(
-        &host.process_env(),
+        &env,
         workspace,
         &["symbolic-ref", "--quiet", "--short", "HEAD"],
     )
     .ok();
     if local == authorized
         || branch.as_deref() != Some(head.as_str())
-        || !crate::executor::automation::vcs::git::is_ancestor(
-            &host.process_env(),
-            workspace,
-            authorized,
-            &local,
-        )?
+        || !crate::executor::automation::vcs::git::is_ancestor(&env, workspace, authorized, &local)?
     {
         return Ok(LocalRepair::None);
     }
-    let remote = remote_branch_sha(&host.process_env(), workspace, &head)?;
+    // A reserved base merge is prepared by completion against its diagnosed
+    // base. Ordinary source-repair admission cannot publish that local merge
+    // after completion stopped before validation or publication.
+    let reservations = pr_base_update_reservations(&history).map_err(OrbitError::Execution)?;
+    if let Some(refresh) = reservations.iter().find(|row| {
+        row.pr_number == pr_number
+            && row.head_branch == head
+            && row.head_sha == authorized
+            && row.evidence["cause"] == "auto_fix_landed"
+    }) {
+        let parents = git_output(
+            &env,
+            workspace,
+            &["rev-list", "--parents", "-n", "1", &local],
+        )?;
+        if parents
+            .split_whitespace()
+            .eq([local.as_str(), authorized, refresh.base_sha.as_str()])
+        {
+            return Ok(LocalRepair::None);
+        }
+    }
+    let remote = remote_branch_sha(&env, workspace, &head)?;
     if remote.as_deref() != Some(authorized) {
         return Err(verdict::stopped(
             pr_number,
@@ -102,17 +120,9 @@ where
             "the completion step carries no base to validate against",
         )
     })?;
-    let base_ref = resolve_worktree_start_point(
-        &host.process_env(),
-        workspace,
-        &base,
-        base_sync_mode_from_input(input)?,
-    )?;
-    let base_sha = git_output(
-        &host.process_env(),
-        workspace,
-        &["merge-base", authorized, &base_ref],
-    )?;
+    let base_ref =
+        resolve_worktree_start_point(&env, workspace, &base, base_sync_mode_from_input(input)?)?;
+    let base_sha = git_output(&env, workspace, &["merge-base", authorized, &base_ref])?;
     candidate_validate(
         host,
         &json!({

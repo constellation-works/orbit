@@ -12,6 +12,9 @@ use orbit_common::OrbitError;
 use orbit_store::contract::AuditEventFilter;
 use orbit_types::task::TaskStatus;
 use orbit_types::telemetry::AuditEventStatus;
+use orbit_types::workflow::{
+    DeliveryRefreshRequest, PrAutoFixBlocker, pr_auto_fix_pushes, pr_base_update_reservations,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -21,7 +24,6 @@ use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
 use crate::runtime::task_pr_forge::PullRequestRefreshOutcome;
-use orbit_types::workflow::DeliveryRefreshRequest;
 
 use super::land::{OpenDelivery, TASK_LANDING_REFUSED, ensure_delivery_target_branch};
 
@@ -117,6 +119,12 @@ impl OrbitRuntime {
                     (detail["head_sha"].as_str(), detail["new_head_sha"].as_str())
                     && previous != next
                 {
+                    if detail["step"] == PIPELINE_REFRESH_STEP
+                        && !self
+                            .pipeline_refresh_has_delivery_evidence(task_id, pr_number, &detail)?
+                    {
+                        continue;
+                    }
                     parents
                         .entry(next.to_string())
                         .or_insert_with(|| previous.to_string());
@@ -412,6 +420,34 @@ impl OrbitRuntime {
             merged_fields(request_detail, extra),
         );
         outcome
+    }
+
+    /// Older failed-check refreshes recorded a forge audit before candidate
+    /// validation ran. Their publication edge is the proof completion
+    /// subsequently accepted the exact merge.
+    fn pipeline_refresh_has_delivery_evidence(
+        &self,
+        task_id: &str,
+        pr_number: &str,
+        detail: &Value,
+    ) -> Result<bool, OrbitError> {
+        let history = self.get_task_history(task_id)?;
+        let reservations = pr_base_update_reservations(&history).map_err(OrbitError::Execution)?;
+        let landed = reservations.iter().any(|row| {
+            row.pr_number == pr_number
+                && detail["actor"] == row.execution
+                && detail["head_sha"] == row.head_sha
+                && detail["head_branch"] == row.head_branch
+                && detail["base_branch"] == row.base_branch
+                && row.evidence["cause"] == "auto_fix_landed"
+        });
+        Ok(!landed
+            || pr_auto_fix_pushes(&history, pr_number).iter().any(|push| {
+                push.blocker == PrAutoFixBlocker::FailedChecks
+                    && detail["actor"] == push.run_id
+                    && detail["head_sha"] == push.from_head_sha
+                    && detail["new_head_sha"] == push.to_head_sha
+            }))
     }
 }
 
