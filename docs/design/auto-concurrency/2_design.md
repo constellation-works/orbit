@@ -106,9 +106,12 @@ scope. Orbit reads the scope's `memory.events` and `pids.events` to tell a limit
 breach from other failures. A Linux worker locates its own scope
 (`WorkerScopeCgroup::of_current_process`) and records its CPU and memory per
 minute (§2); without a scope, it starts no sampler and contributes no per-task
-scope samples. Admission reads none of those samples yet. macOS has no worker
-scopes and samples CPU and memory from the worker's process tree instead (§2);
-strict containment refuses its launches because no systemd scope is available.
+scope samples. For a live run with a recorded sample, forecast-enabled
+admission uses its newest minute as current CPU and memory use, summed across
+the delivery's live runs; local gap-fit and pull-drain work-fit consult that
+forecast (§§4–6). macOS has no worker scopes and samples CPU and memory from the
+worker's process tree instead (§2); strict containment refuses its launches
+because no systemd scope is available.
 
 **No-diff work skips workspace validation.** Owner-run pipelines skip
 validation for a `no-diff-expected` task with a clean tree:
