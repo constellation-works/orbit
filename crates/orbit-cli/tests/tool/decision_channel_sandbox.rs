@@ -10,7 +10,9 @@
 //! spawned it answers the call.
 #![cfg(target_os = "linux")]
 
-use std::os::unix::fs::PermissionsExt;
+use std::io::{self, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::{Duration, Instant};
@@ -704,6 +706,93 @@ printf '{"ok":true,"output":{}}\n'
     assert!(err.contains("\"code\":\"caller_not_allowed\""), "{err}");
 }
 
+/// Read one readiness line, or time out when no writer publishes one.
+///
+/// On Linux, `O_RDWR` admits this worker without a peer. A blocking
+/// `read_to_string` does not: after `test_env::release_fixture_fifo` returns
+/// the no-reader timeout, nothing is left to open the write end, and the join
+/// never reaches the fixture diagnostic. The same descriptor is the write
+/// side, so a missing backend is `WouldBlock` until `deadline` rather than an
+/// immediate empty read.
+fn read_readiness_line(path: &Path, deadline: Instant) -> io::Result<String> {
+    if Instant::now() >= deadline {
+        return Err(readiness_timeout());
+    }
+    let mut fifo = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)?;
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 64];
+    loop {
+        match fifo.read(&mut tmp) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "readiness FIFO closed before a line",
+                ));
+            }
+            Ok(n) => {
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(end) = buf.iter().position(|byte| *byte == b'\n') {
+                    return std::str::from_utf8(&buf[..=end])
+                        .map(str::to_owned)
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+                }
+                if buf.len() >= tmp.len() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "readiness FIFO line exceeded 64 bytes",
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                wait_for_readiness(&fifo, deadline)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn wait_for_readiness(fifo: &std::fs::File, deadline: Instant) -> io::Result<()> {
+    let mut pollfd = libc::pollfd {
+        fd: fifo.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(readiness_timeout());
+        }
+        let timeout_ms = i32::try_from(remaining.as_millis())
+            .unwrap_or(i32::MAX)
+            .max(1);
+        // SAFETY: one live pollfd for the FIFO this worker owns; poll keeps no pointer.
+        let rc = unsafe { libc::poll(&mut pollfd, 1, timeout_ms) };
+        if rc < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if rc == 0 || Instant::now() >= deadline {
+            return Err(readiness_timeout());
+        }
+        return Ok(());
+    }
+}
+
+fn readiness_timeout() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "readiness FIFO had no line before the deadline",
+    )
+}
+
 /// Answering a plugin request applies it in two phases: the answer is
 /// recorded first, then the plugin's apply tool runs once with the pinned
 /// input plus the reserved `decision` object, and the plugin's own error
@@ -892,11 +981,13 @@ esac
             .unwrap()
             .success()
     );
+    let readiness_deadline = Instant::now() + Duration::from_secs(25);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let ready_reader = ready.clone();
     let ready_thread = std::thread::spawn(move || {
-        let result = std::fs::read_to_string(ready_reader);
-        let _ = ready_tx.send(result);
+        if let Ok(line) = read_readiness_line(&ready_reader, readiness_deadline) {
+            let _ = ready_tx.send(line);
+        }
     });
     let submit_runtime = runtime.clone();
     let submit_params = params.clone();
@@ -904,7 +995,9 @@ esac
         std::thread::spawn(move || submit_runtime.submit_decision_via_channel(submit_params));
     let reached = ready_rx.recv_timeout(Duration::from_secs(25)).is_ok();
     if !reached {
-        let _ = test_env::release_fixture_fifo(&ready, Instant::now() + Duration::from_secs(1));
+        // The reader may open only after this wait. The read shares the same
+        // deadline and does not block in `open`, so the join reaps it and the
+        // checkpoint diagnostic still runs.
         ready_thread.join().expect("ready thread");
         let result = submit.join().expect("submit thread");
         panic!("backend did not reach the checkpoint: {result:?}");
@@ -1065,10 +1158,13 @@ esac
             .unwrap()
             .success()
     );
+    let readiness_deadline = Instant::now() + Duration::from_secs(25);
     let ready_reader = ready.clone();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let ready_thread = std::thread::spawn(move || {
-        let _ = ready_tx.send(std::fs::read_to_string(ready_reader));
+        if let Ok(line) = read_readiness_line(&ready_reader, readiness_deadline) {
+            let _ = ready_tx.send(line);
+        }
     });
     let token = runtime.mint_decision_token("channel-a", &fourth).unwrap();
     let submit_runtime = runtime.clone();
@@ -1085,17 +1181,14 @@ esac
             caller: DecisionSubmitCaller::Operator,
         })
     });
-    // Joining the supervised submit proves the backend has exited before the
-    // writer opens; joining the reader also reaps the readiness worker.
+    // The submit join shows the backend has exited before the release writer
+    // opens. The readiness join reaps a reader that may open only after this
+    // wait; that read is bounded, so a missing signal still reaches the
+    // diagnostic below.
     let signal = ready_rx.recv_timeout(Duration::from_secs(25));
-    if signal.is_err() {
-        let _ = test_env::release_fixture_fifo(&ready, Instant::now() + Duration::from_secs(1));
-    }
     let result = submit.join().expect("submit thread");
     ready_thread.join().expect("ready thread");
-    let signal = signal
-        .expect("backend readiness deadline")
-        .expect("ready signal");
+    let signal = signal.expect("backend readiness deadline");
     assert_eq!(signal, "ready\n");
     let deadline = Instant::now() + Duration::from_millis(100);
     let error = test_env::release_fixture_fifo(&release, deadline).expect_err("reader exited");
@@ -1105,4 +1198,75 @@ esac
         "{error}; submit: {result:?}"
     );
     assert!(error.to_string().contains("no reader"), "{error}");
+}
+
+/// A readiness reader admitted only after the no-reader release has returned
+/// must still reach a diagnostic and be reaped.
+///
+/// The first half is the unrepaired order: cleanup returns the no-reader
+/// timeout, then a blocking read has no writer and does not finish. The
+/// second half admits the bounded reader on that same order.
+#[test]
+fn late_readiness_reader_is_reaped_after_cleanup_starts() {
+    let root = TempDir::new().expect("temp dir");
+
+    let blocked = root.path().join("blocked");
+    test_env::create_fixture_fifo(&blocked).expect("blocked FIFO");
+    let (start_tx, start_rx) = std::sync::mpsc::sync_channel(0);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let blocked_reader = blocked.clone();
+    let blocked_worker = std::thread::spawn(move || {
+        start_rx.recv().expect("admit blocked reader");
+        let _ = entered_tx.send(());
+        let result = std::fs::read_to_string(&blocked_reader);
+        let _ = done_tx.send(result);
+    });
+    let release =
+        test_env::release_fixture_fifo(&blocked, Instant::now() + Duration::from_millis(200))
+            .expect_err("no reader is admitted during cleanup");
+    assert_eq!(release.kind(), io::ErrorKind::TimedOut, "{release}");
+    assert!(release.to_string().contains("no reader"), "{release}");
+    start_tx.send(()).expect("admit blocked reader");
+    entered_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("reader reached the blocking read");
+    assert!(
+        done_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "unrepaired blocking read finished without a writer"
+    );
+    std::fs::write(&blocked, "failed\n").expect("rescue the blocked reader");
+    let rescued = done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("rescued reader");
+    assert_eq!(rescued.expect("rescue read"), "failed\n");
+    blocked_worker.join().expect("reap unrepaired reader");
+
+    let bounded = root.path().join("bounded");
+    test_env::create_fixture_fifo(&bounded).expect("bounded FIFO");
+    let (admit_tx, admit_rx) = std::sync::mpsc::sync_channel(0);
+    let bounded_reader = bounded.clone();
+    let bounded_worker = std::thread::spawn(move || {
+        let deadline = admit_rx.recv().expect("admit bounded reader");
+        read_readiness_line(&bounded_reader, deadline)
+    });
+    let release =
+        test_env::release_fixture_fifo(&bounded, Instant::now() + Duration::from_millis(200))
+            .expect_err("cleanup starts before the reader opens");
+    assert_eq!(release.kind(), io::ErrorKind::TimedOut, "{release}");
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let started = Instant::now();
+    admit_tx.send(deadline).expect("admit after cleanup");
+    let outcome = bounded_worker.join().expect("reap bounded reader");
+    let elapsed = started.elapsed();
+    let outcome = outcome.expect_err("no backend signal");
+    assert_eq!(outcome.kind(), io::ErrorKind::TimedOut, "{outcome}");
+    assert!(
+        elapsed >= Duration::from_millis(200),
+        "bounded reader returned without waiting for a writer: {elapsed:?}"
+    );
+    assert!(
+        elapsed <= Duration::from_secs(2),
+        "bounded reader outlived its deadline: {elapsed:?}"
+    );
 }
