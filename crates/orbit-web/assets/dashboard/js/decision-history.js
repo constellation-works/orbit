@@ -771,20 +771,24 @@ export async function fetchAndRenderDecisions() {
     return;
   }
   const linked = view.pendingId;
+  // Claim the list before awaiting a linked detail, so an older list cannot
+  // settle the new address while that detail is still in flight.
+  let seq = linked ? ++view.listSeq : null;
+  if (linked) view.paging = false;
   let linkedDetail = null;
   if (linked) {
     view.activeId = linked;
     linkedDetail = await loadDetail(linked);
     // Null: the reply was superseded or belongs to a workspace since left. The
     // newer load owns the filters and the list read.
-    if (!linkedDetail || view.pendingId !== linked) return;
+    if (!linkedDetail || view.pendingId !== linked || seq !== view.listSeq) return;
     if (linkedDetail.status === "ready") widenFiltersTo(linkedDetail.request);
   }
   const scope = `${getWorkspaceRevision()}:${view.state}:${view.kind}:${view.q}`;
   // A tick must not replace pages the operator already loaded with the first
   // page, and re-reading every later page on each tick is the wrong cost.
   if (isPanelPoll() && !linked && view.scope === scope && view.nextOffset > LIST_LIMIT) return;
-  const seq = ++view.listSeq;
+  if (seq === null) seq = ++view.listSeq;
   view.paging = false;
   const wanted = view.activeId;
   const span = view.scope === scope ? view.nextOffset : 0;
