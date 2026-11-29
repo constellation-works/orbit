@@ -109,3 +109,31 @@ fn a_hold_covers_only_the_failures_it_proved() {
     );
     assert!(!minimal.covers_failures(&test));
 }
+
+#[test]
+fn note_names_only_checks_proven_red_and_minimal_records_still_decode() {
+    let mut mixed = proven(&[("lint", "broken_base")], "4d4b9eb");
+    mixed.checks.as_mut().unwrap().push(json!({
+        "failed_job": {"name": "test"}, "passing_job": {"name": "test"},
+        "base_commit": "4d4b9eb", "fork_point_failed": true}));
+    assert_eq!(mixed.failing_check_names(), ["lint"]);
+    assert!(mixed.retains_failure_evidence());
+    let note = mixed.history_note();
+    assert_eq!(
+        note,
+        "auto-fix held: 'lint' also red on base 4d4b9eb; waits for a green base"
+    );
+
+    let mut passing_only = mixed.clone();
+    passing_only.checks.as_mut().unwrap().remove(0);
+    assert!(!passing_only.retains_failure_evidence());
+    assert!(
+        !passing_only.history_note().contains("'test'"),
+        "{}",
+        passing_only.history_note()
+    );
+
+    let wire = json!({"failed_head": "a".repeat(40)});
+    let minimal: PrAutoFixBaseRed = serde_json::from_value(wire).unwrap();
+    assert!(minimal.failing_check_names().is_empty());
+}

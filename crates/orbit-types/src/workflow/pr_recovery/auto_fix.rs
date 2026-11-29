@@ -104,14 +104,18 @@ impl PrAutoFixBaseRed {
         (record.path.as_deref() == Some("known_red_base")).then_some(record)
     }
 
-    /// Names of the failing checks the base-tip evidence retained, sorted and
-    /// without repeats. Empty for a minimal poll hold.
+    /// Names of the checks the base-tip evidence proved red on the base,
+    /// sorted and without repeats. An entry carrying a `passing_job` records a
+    /// check the base passed, which the evidence keeps only for a base refresh;
+    /// it proves no inherited failure and is left out. Empty for a minimal
+    /// poll hold.
     #[must_use]
     pub fn failing_check_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self
             .checks
             .iter()
             .flatten()
+            .filter(|check| check.get("passing_job").is_none())
             .filter_map(|check| check["failed_job"]["name"].as_str())
             .collect();
         names.sort_unstable();
@@ -119,8 +123,9 @@ impl PrAutoFixBaseRed {
         names
     }
 
-    /// Whether the record names the failing checks the base-tip evidence
-    /// proved, as opposed to a minimal poll hold that only observed the base.
+    /// Whether the record names a check the base-tip evidence proved red on
+    /// the base, as opposed to a minimal poll hold that only observed the
+    /// base or evidence of passing checks alone.
     #[must_use]
     pub fn retains_failure_evidence(&self) -> bool {
         !self.failing_check_names().is_empty()
