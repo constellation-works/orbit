@@ -1,13 +1,12 @@
 //! Creation identities read once per filing, with legacy description readers.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{
     CiFailureIdentity, CiFailureSource, Task, TaskComment, TaskHistoryEntry, TaskStatus,
 };
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::cluster::{COMPILER_CAUSE_LINE, FailureCluster, OPEN_COMPILER_SET_LINE, SIGNATURE_LINE};
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;

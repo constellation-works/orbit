@@ -11,7 +11,6 @@ use orbit_store::contract::{BranchObservationOutcome, DeferredBranchObservation}
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-
 use crate::unit::sweep_filing::bounded_error;
 
 /// What one retention pass did. `observation_errors` are recorded and do not

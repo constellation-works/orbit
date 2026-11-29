@@ -1,10 +1,9 @@
-use std::time::SystemTime;
-
 use orbit_common::OrbitError;
 use orbit_common::protocol::yaml::parse_policy_resource;
 use orbit_store::{FileStore, PolicyDefDirs};
 use orbit_types::policy::{DEFAULT_POLICY_NAME, PolicyDef, PolicyTimestamp};
 use orbit_types::resource::ResourceKind;
+use std::time::SystemTime;
 
 pub(crate) const DEFAULT_POLICY_FILES: &[(&str, &str)] = &[(
     DEFAULT_POLICY_NAME,

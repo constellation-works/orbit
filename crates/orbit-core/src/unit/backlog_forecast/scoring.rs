@@ -50,8 +50,6 @@
 //! different from another's, so the top-level hit rates describe the
 //! current version alone and `by_model_version` holds every version's own.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_store::contract::StoredBacklogForecast;
 use orbit_types::task::{
@@ -60,12 +58,12 @@ use orbit_types::task::{
 use orbit_types::workflow::RESIDENT_TAG;
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-use crate::application::statistics;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::ForecastRun;
 use super::history::{CompletionRoute, LoadedForecastHistory};
 use super::outcomes::{self, EpisodeOutcome, TaskEpisodes};
+use crate::application::statistics;
 
 /// The forecasts task-level calibration and the residual correction read:
 /// per task, the first stored forecast taken while it had not started.

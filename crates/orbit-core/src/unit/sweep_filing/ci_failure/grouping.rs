@@ -1,11 +1,10 @@
 //! Grouping current failures by root cause, and the identities a cluster keys on.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_engine::ci_log_signature::LineKind;
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::task::CiFailureSource;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::cluster::{FailureCluster, job_log_source};
 use super::evidence::{selected_diagnostic, valid_failure_regions};

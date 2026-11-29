@@ -1,8 +1,6 @@
 //! High-confidence coverage fingerprints and completed-repair deferral for
 //! security-alert task candidates.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_types::task::{
@@ -14,17 +12,17 @@ use orbit_types::workflow::{
     SuccessfulCheckpoint,
 };
 use serde_json::{Value, json};
-
-use crate::application::task::EXTERNAL_MERGE_SETTLED_EVENT;
-use crate::unit::sweep_filing::duplicate_tasks::{
-    ColocatedAlert, CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateTaskLookup,
-};
-use crate::unit::sweep_filing::{bounded_error, full_revision};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::code_groups::{alert_key, alert_line};
 use super::filing::{
     CODE_KEY_PREFIX, DEPENDABOT_KEY_PREFIX, SECRET_KEY_PREFIX, alert_number, field, line_suffix,
 };
+use crate::application::task::EXTERNAL_MERGE_SETTLED_EVENT;
+use crate::unit::sweep_filing::duplicate_tasks::{
+    ColocatedAlert, CoverageAnchor, CoverageFingerprint, DuplicateCandidate, DuplicateTaskLookup,
+};
+use crate::unit::sweep_filing::{bounded_error, full_revision};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AlertDisposition {

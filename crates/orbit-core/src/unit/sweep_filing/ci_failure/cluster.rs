@@ -1,10 +1,9 @@
 //! One root cause and the task description rendered from its runs.
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_types::task::{CiFailureSource, HostOs};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::fields::{truncate_bytes, value_string};
 use super::filing::{

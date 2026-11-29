@@ -11,8 +11,6 @@ mod dispatch;
 mod plugin;
 mod registry;
 
-pub use orbit_tools::tool_suggestions;
-
 #[cfg(unix)]
 pub(crate) use dispatch::RunDispatch;
 pub(crate) use dispatch::with_decision_apply_attribution;
@@ -28,6 +26,7 @@ pub use dispatch::{
     trusted_mcp_audit_context,
 };
 pub(crate) use dispatch::{mark_tool_audit_recorded, stamp_registered_tool_denial_liveness};
+pub use orbit_tools::tool_suggestions;
 pub use plugin::{
     HostPluginMcpCache, HostPluginMcpSurface, MAX_PLUGIN_SECRET_BYTES, PluginAddOptions,
     PluginCliGroup, PluginCliVerb, PluginEnableOptions, PluginMigrateRequest,

@@ -9,11 +9,10 @@
 //! A Windows or unrecognised runner gets no tag: there is no Windows host to
 //! hand the task to, and a task no host can claim would be worse than today.
 
-use std::path::Path;
-
 use orbit_types::task::HostOs;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::Path;
 
 use super::fields::value_string;
 

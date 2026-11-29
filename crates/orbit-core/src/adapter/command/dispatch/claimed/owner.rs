@@ -55,8 +55,6 @@
 //! under the workspace confinement `orbit.task.artifact.put` already applies,
 //! and sends the bytes.
 
-use std::path::Path;
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use orbit_common::governance::task::{
@@ -70,6 +68,7 @@ use orbit_types::tool::{
 };
 use orbit_types::workflow::OWNER_ROUTE_UNAVAILABLE_ERROR_CODE;
 use serde_json::{Map, Value, json};
+use std::path::Path;
 
 use super::super::execute::ToolEntryPoint;
 use crate::OrbitRuntime;

@@ -20,12 +20,11 @@
 //! tasks the queue already ranks behind the reserving task are withheld.
 //! Work that does not overlap a reserved surface admits as before.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
 use chrono::{DateTime, Utc};
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::{Task, TaskPriority, automatic_dispatch_cmp_with_expiry};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 use super::backlog_exclusion::{
     BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason,

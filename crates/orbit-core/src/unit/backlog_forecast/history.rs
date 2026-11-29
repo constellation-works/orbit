@@ -1,19 +1,17 @@
-use std::collections::{BTreeSet, HashMap};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::StoredBacklogForecast;
 use orbit_types::task::{Task, TaskHistoryEntry, TaskRelationType, TaskStatus};
 use orbit_types::workflow::handoff::EXTERNAL_MERGE_SETTLED_EVENT;
 use serde_json::Value;
-
-use crate::OrbitRuntime;
+use std::collections::{BTreeSet, HashMap};
 
 use super::assembly::ARRIVAL_DAYS;
 use super::options::{DEFAULT_LOOKBACK_DAYS, MIN_HISTORY_TASKS, Options};
 use super::outcomes::TaskEpisodes;
 use super::persistence::SCORED_FORECASTS;
 use super::{outcomes, rework, scoring};
+use crate::OrbitRuntime;
 use crate::application::task::{SYSTEM_ACTOR_LABEL, latest_status_entry_at};
 
 pub(super) struct LoadedForecastHistory {

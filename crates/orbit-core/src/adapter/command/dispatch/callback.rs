@@ -1,10 +1,6 @@
 //! The plugin callback boundary: which Orbit tools a plugin backend's child
 //! may reach, and the provenance its calls are audited with.
 
-use std::cell::RefCell;
-use std::ffi::OsStr;
-use std::path::Path;
-
 use orbit_common::{Env, OrbitError};
 use orbit_store::Store;
 use orbit_tools::ProcSpawnBudget;
@@ -14,6 +10,9 @@ use orbit_tools::plugin::{
 use orbit_types::plugin::{InstalledPlugin, PluginGrant, PluginProvenance};
 use orbit_types::task::DecisionApplyProvenance;
 use orbit_types::workflow::{ActivityToolDenyPolicy, ActivityToolPolicyMode};
+use std::cell::RefCell;
+use std::ffi::OsStr;
+use std::path::Path;
 
 use crate::application::store_opener::StoreOpener;
 use crate::runtime::plugin::cache::load_installed_plugin;

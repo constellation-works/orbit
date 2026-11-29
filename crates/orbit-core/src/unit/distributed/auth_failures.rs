@@ -7,8 +7,6 @@
 //! account on that same host drops the group when it started after the
 //! failure. Nothing is written: the projection is the recent job history.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::{JobRunOrder, JobRunQuery};
@@ -19,6 +17,7 @@ use orbit_types::workflow::{
 };
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::auth_recovery::relogin_hint;
 use crate::OrbitRuntime;

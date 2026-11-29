@@ -1,9 +1,8 @@
 //! Adapter hooks through which the engine's step and final recovery reach the runtime.
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::checkpoints::StepCheckpoint;
 use crate::OrbitRuntime;

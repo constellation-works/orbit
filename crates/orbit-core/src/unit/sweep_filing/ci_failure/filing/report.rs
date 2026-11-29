@@ -2,10 +2,9 @@
 //! and the `current_failures` report with every folded aggregate and the
 //! task that covers it.
 
-use serde_json::{Value, json};
-
 use orbit_common::OrbitError;
 use orbit_types::workflow::CiRetryableError;
+use serde_json::{Value, json};
 
 use super::super::branch_observation::BranchRetention;
 use super::super::cluster::FailureCluster;

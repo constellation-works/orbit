@@ -2,10 +2,10 @@
 //! host's shutdown and load, the failure breaker and the settlements the
 //! owner refused.
 
-use std::fmt::Display;
-
+use orbit_engine::DispatchError;
 use orbit_store::contract::{AdmissionReceipt, PullFailureStreak};
 use orbit_types::workflow::{PipelineState, PullBreaker};
+use std::fmt::Display;
 
 use super::super::drain::{BreakerGate, ReconciliationHold, breaker_gate, settle_breaker};
 use super::pass::{Pass, deterministic_failure};
@@ -14,7 +14,6 @@ use crate::app::gc;
 use crate::application::job::pull_window_closed;
 use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::ScheduledShutdown;
-use orbit_engine::DispatchError;
 
 /// What a pass has found out so far, written by each phase and read by the
 /// ones after it. `error` keeps the first failure a phase could not act on:

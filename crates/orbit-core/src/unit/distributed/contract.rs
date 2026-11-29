@@ -2,8 +2,6 @@
 //! contract it resolves, the session identity it trusts, and the declared
 //! contract it checks against the shared admission ladder.
 
-use std::collections::BTreeSet;
-
 use orbit_common::{OrbitError, RemoteToolCode};
 use orbit_store::contract::{
     AdmissionIdentity, AdmissionRefusal, AdmissionRequest, AdmissionReviewContract,
@@ -12,6 +10,7 @@ use orbit_store::contract::{
 };
 use orbit_types::tool::{McpTransport, ToolSessionContext};
 use orbit_types::workflow::REVIEW_CONTRACT_VERSION;
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
 use crate::app::review::crew::pre_landing_review_crew_unset;

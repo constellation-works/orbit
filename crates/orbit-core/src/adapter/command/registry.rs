@@ -1,13 +1,12 @@
 //! Tool registry CRUD: listing, inspection, add/remove, enable/disable, and
 //! the registry health check behind `orbit tool doctor`.
 
-use std::path::Path;
-
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_tools::external::ExternalTool;
 use orbit_tools::{Tool, ToolContext, tool_suggestions};
 use orbit_types::record::OrbitEvent;
 use orbit_types::tool::{McpToolDefinition, StoredTool, ToolParam};
+use std::path::Path;
 
 use crate::OrbitRuntime;
 

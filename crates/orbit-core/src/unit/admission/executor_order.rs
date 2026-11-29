@@ -7,14 +7,13 @@
 //! census they agree on which work only the requester can run. The census
 //! only orders: a census that cannot be read gives the canonical order.
 
-use std::borrow::Borrow;
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_store::contract::{
     ExecutorCapability, ExecutorCensus, ExecutorCensusEntry, census_dispatch_order,
 };
 use orbit_types::task::{ADMISSION_AFFINITY, ExecutorOsLimit, Task};
+use std::borrow::Borrow;
+use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 

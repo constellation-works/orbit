@@ -15,10 +15,9 @@ use orbit_store::contract::{LateLeafEffortWrite, LateLeafModelWrite};
 use orbit_types::tool::ToolSessionContext;
 use serde::Serialize;
 
+use super::refusal;
 use crate::OrbitRuntime;
 use crate::unit::distributed::ensure_distributed_mutation_available;
-
-use super::refusal;
 
 /// The longest model or crew name a late report may carry.
 const MODEL_NAME_LIMIT: usize = 200;

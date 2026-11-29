@@ -14,14 +14,15 @@ mod forwarders;
 
 mod permalink;
 
+use orbit_common::Env;
 use std::ops::{Deref, DerefMut};
 use std::sync::OnceLock;
 
-use orbit_common::Env;
-#[cfg(feature = "test-support")]
-pub use orbit_runtime::*;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use orbit_runtime::*;
+
+#[cfg(feature = "test-support")]
+pub use orbit_runtime::*;
 
 #[cfg(test)]
 mod tests;

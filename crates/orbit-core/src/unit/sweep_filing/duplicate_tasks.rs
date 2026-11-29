@@ -18,10 +18,6 @@
 //! decision is matched on that decision; only a task filed before it was
 //! typed is matched against one bullet of its per-alert evidence ledger.
 
-use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
-use std::rc::Rc;
-
 use orbit_common::security::redaction::redact_all;
 use orbit_common::{NotFoundKind, OrbitError};
 use orbit_types::task::{
@@ -29,6 +25,9 @@ use orbit_types::task::{
     TaskRelationType, TaskStatus, is_valid_orb_task_id,
 };
 use serde_json::{Value, json};
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 const MAX_EVIDENCE_FIELDS: usize = 6;
 const MAX_EVIDENCE_CHARS: usize = 160;

@@ -6,12 +6,11 @@
 //! dispatch it again on every pass. The snapshot withholds it until the
 //! dependency's commits reach the base, which is the engine's own question.
 
-use std::path::Path;
-
 use orbit_common::Env;
 use orbit_engine::{BaseSyncMode, fetch_remote_base, undelivered_dependency_for_admission};
 use orbit_types::task::Task;
 use orbit_types::workflow::ShipMode;
+use std::path::Path;
 
 use super::{BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::application::contracts::EngineHostPort;

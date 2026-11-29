@@ -4,10 +4,9 @@ use orbit_store::contract::{AdmissionIdentity, AdmissionLookup, AdmissionReceipt
 use orbit_store::maintenance::task_registry::{TaskRegistryStore, task_registry_path};
 use orbit_types::tool::ToolSessionContext;
 
+use super::refusal;
 use crate::OrbitRuntime;
 use crate::unit::distributed::contract::{session_machine_id, trusted_identity};
-
-use super::refusal;
 
 /// The receipt this owner recorded when it admitted `claim_id`'s claim.
 pub(crate) fn claim_receipt(

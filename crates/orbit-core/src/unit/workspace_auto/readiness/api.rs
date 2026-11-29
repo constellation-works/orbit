@@ -1,14 +1,12 @@
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::unit::workspace_auto::drains::workspace_drains;
+use std::collections::BTreeMap;
 
 use super::snapshot::{self, MAX_READINESS_LIMIT, ReadinessDepth, ReadinessDetail};
 use super::{drain_progress, hosts};
+use crate::OrbitRuntime;
+use crate::unit::workspace_auto::drains::workspace_drains;
 
 /// Host-wide facts one fleet read fetches once and hands to every workspace's
 /// row. A fact that could not be read is absent, and each row reads its own and

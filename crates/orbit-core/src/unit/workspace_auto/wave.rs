@@ -3,12 +3,11 @@
 //! Both build an [`AdmissionWave`] from the same snapshot and call
 //! [`AdmissionWave::select`]. A rule added here cannot land in only one of them.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_types::task::Task;
 use orbit_types::workflow::ResourceThrottle;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::application::job::PublishedResume;
 use crate::runtime::stored::locks::UnlockedContextPaths;

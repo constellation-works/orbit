@@ -11,9 +11,8 @@
 //! tags the `perf-review` auto-task files for a hard timing criterion. The
 //! admission snapshot carries no task descriptions, so tags are the only signal.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_types::task::{Task, TaskStatus};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether `task` is a perf task that needs the host-wide perf lane.
 pub(crate) fn needs_perf_lane(task: &Task) -> bool {

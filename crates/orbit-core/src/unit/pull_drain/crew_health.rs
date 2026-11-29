@@ -1,14 +1,13 @@
 //! Consecutive exclusion of a configured pool member, independent of whether
 //! any task happened to draw it in this pass.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::Utc;
 use orbit_store::contract::{FrictionAddParams, FrictionListFilter};
 use orbit_types::identity::{resolve_crew, same_crew_family};
 use orbit_types::record::FrictionStatus;
 use orbit_types::workflow::{CrewExclusion, CrewExclusionSource, CrewPoolExclusion};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::runtime::engine::crew::CrewAllowlist;

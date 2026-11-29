@@ -1,23 +1,11 @@
 //! Turn a host-collected repository security snapshot into ordinary backlog tasks.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_types::OrbitId;
 use orbit_types::task::{TaskComplexity, TaskHistoryEntry, TaskPriority, TaskStatus, TaskType};
 use orbit_types::workflow::{PipelineState, RunDeliveryObservation};
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::application::contracts::DEPENDABOT_TAG;
-use crate::application::task::{SourceGit, TaskAddParams, TaskAutomationPort};
-use crate::unit::sweep_filing::duplicate_tasks::{
-    DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
-    find_covering_task,
-};
-use crate::unit::sweep_filing::{
-    bounded_u64, digest, display, seeded_file_selectors, truncate_chars,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::code_groups;
 use super::code_groups::{
@@ -31,6 +19,16 @@ use super::codeql_bundle::{
 use super::duplicates::{
     CodeScanningDeferralChecker, CompletedRepairEnv, code_duplicate_candidate,
     dependabot_duplicate_candidate, duplicate_lookup_error, secret_duplicate_candidate,
+};
+use crate::OrbitRuntime;
+use crate::application::contracts::DEPENDABOT_TAG;
+use crate::application::task::{SourceGit, TaskAddParams, TaskAutomationPort};
+use crate::unit::sweep_filing::duplicate_tasks::{
+    DuplicateMatchKind, DuplicateTaskLookup, DuplicateTaskMatch, SnapshotDuplicateLookup,
+    find_covering_task,
+};
+use crate::unit::sweep_filing::{
+    bounded_u64, digest, display, seeded_file_selectors, truncate_chars,
 };
 
 const SUPPORTED_SCHEMA_VERSION: u64 = 2;

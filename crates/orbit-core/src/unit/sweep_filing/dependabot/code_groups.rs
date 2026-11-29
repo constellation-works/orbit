@@ -22,23 +22,21 @@
 //! after a group was filed becomes explicit delta work instead of silently
 //! widening a task somebody may already be running.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_types::task::{
     CodeScanningAlertEvidence, CodeScanningGroupEvidence, TaskComplexity, TaskDecision,
     TaskRelation, TaskRelationType, TaskStatus, TaskType,
 };
 use serde_json::{Value, json};
-
-use crate::application::contracts::CODE_SCANNING_TAG;
-use crate::application::task::TaskAddParams;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::filing::{
     CODE_GROUP_KEY_PREFIX, CODE_KEY_PREFIX, CODE_TITLE_PREFIX, alert_number,
     append_collection_bounds, field, line_suffix, priority_for_rank, repository_name,
     severity_rank,
 };
+use crate::application::contracts::CODE_SCANNING_TAG;
+use crate::application::task::TaskAddParams;
 use crate::unit::sweep_filing::{digest, display, seeded_file_selectors, truncate_chars};
 
 /// One leaf task has to stay executable, so a group is bounded both by how

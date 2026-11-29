@@ -17,23 +17,21 @@
 //! reads covering-task comments only for legacy rejected tasks without one,
 //! so a second run finds nothing left to consolidate.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_types::task::{
     CodeScanningAlertEvidence, Task, TaskHistoryEntry, TaskRelation, TaskRelationType, TaskStatus,
 };
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::application::task::TaskAddParams;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::code_groups::{
     CodeAlertGroup, CodeGroupTaskRequest, cause_key, code_group_task_params, evidence_to_alert,
     group_alert_numbers, group_bounds, group_code_alerts, group_paths,
 };
 use super::filing::{CODE_KEY_PREFIX, field};
+use crate::OrbitRuntime;
 use crate::application::contracts::CODE_SCANNING_TAG;
+use crate::application::task::TaskAddParams;
 use crate::unit::sweep_filing::bounded_u64;
 
 const DEFAULT_MAX_GROUPS: u64 = 10;

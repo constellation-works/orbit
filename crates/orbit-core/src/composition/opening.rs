@@ -1,13 +1,12 @@
 //! [`Opening`]: one workspace while composition assembles it, before it
 //! becomes the [`Core`] a surface holds.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use orbit_common::{Env, OrbitError};
 use orbit_types::task::{ExecutionLocation, HostOs};
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::core::{Core, core_for_command, core_for_service};
 use crate::ActorIdentity;

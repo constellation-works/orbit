@@ -293,11 +293,12 @@ pub mod test_support {
     }
 }
 
+use orbit_runtime::paths;
+
 /// The opaque handle a surface holds for one opened workspace.
 pub use composition::Core;
 /// What an app's `exec` returns when a command fails.
 pub use orbit_common::OrbitError as Error;
-
 // Crate-private shorthands the modules below name as `crate::…`.
 pub(crate) use app::search::{GlobalSearchKind, SearchRequest, SearchRequestProfile};
 pub(crate) use application::contracts::DrainEntryPoint;
@@ -322,8 +323,6 @@ pub(crate) use runtime::engine::ResolvedCrewProjection;
 pub(crate) use unit::backlog_forecast::BacklogForecastHistory;
 pub(crate) use unit::distributed::WorkspacePullRequest;
 pub(crate) use unit::workspace_auto::{FleetReadinessFacts, IDLE_WITH_WORK_DAYS, IdleWithWork};
-
-use orbit_runtime::paths;
 
 #[cfg(test)]
 #[path = "../tests/support/admission.rs"]

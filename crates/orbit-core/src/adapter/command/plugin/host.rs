@@ -1,11 +1,10 @@
 //! Host-level plugin operations that run outside of a workspace runtime.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_types::plugin::InstalledPlugin;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
+use std::path::Path;
 
 use crate::adapter::command::ToolEntryPoint;
 use crate::app::plugin::{global_only_config, global_only_config_with_env};

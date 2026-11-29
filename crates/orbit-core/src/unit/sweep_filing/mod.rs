@@ -13,14 +13,6 @@ mod duplicate_tasks;
 
 mod task_port;
 
-pub(crate) use ci_failure::filing::file_ci_failure_tasks;
-pub(crate) use dependabot::consolidate::consolidate_code_scanning_tasks;
-pub(crate) use dependabot::filing::file_dependabot_alert_tasks;
-pub(crate) use task_port::TaskPort;
-
-use std::collections::BTreeSet;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_common::security::redaction::redact_all;
@@ -31,8 +23,15 @@ use orbit_types::workflow::LandingObservationStatus;
 use orbit_types::workflow::handoff::LandingCompletedNote;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::OrbitRuntime;
+
+pub(crate) use ci_failure::filing::file_ci_failure_tasks;
+pub(crate) use dependabot::consolidate::consolidate_code_scanning_tasks;
+pub(crate) use dependabot::filing::file_dependabot_alert_tasks;
+pub(crate) use task_port::TaskPort;
 
 /// Hex characters of a signature digest kept in a tag. Full-width digests
 /// make a tag unreadable in a task list; this is a dedupe key, not a security

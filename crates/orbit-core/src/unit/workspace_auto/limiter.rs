@@ -1,10 +1,9 @@
 //! The forecast accuracy report with each selected drain's limiter shares.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::JobRunQuery;
+use std::collections::BTreeSet;
 
 use super::drains::DRAIN_JOB_NAME;
 use crate::OrbitRuntime;

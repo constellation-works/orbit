@@ -10,12 +10,11 @@ use orbit_types::identity::normalize_optional_attribution_label;
 use orbit_types::telemetry::AuditEventStatus;
 use serde_json::{Value, json};
 
+use super::ArtifactRedactionReport;
 use crate::OrbitRuntime;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };
-
-use super::ArtifactRedactionReport;
 
 #[derive(Debug)]
 pub(super) struct ArtifactTarget<'a> {

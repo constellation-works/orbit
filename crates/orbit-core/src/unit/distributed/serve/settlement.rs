@@ -7,11 +7,10 @@ use orbit_store::contract::{
 use orbit_types::tool::ToolSessionContext;
 use orbit_types::workflow::{ClaimFailureClass, ProviderFailureClass, ProviderFailureHold};
 
+use super::refusal;
 use crate::OrbitRuntime;
 use crate::unit::distributed::contract::is_remote;
 use crate::unit::distributed::ensure_distributed_mutation_available;
-
-use super::refusal;
 
 /// Settle a claim with the follower's durable settlement: a typed handoff
 /// or a failure. Anything else is a lifecycle operation the executor does

@@ -1,26 +1,23 @@
 //! Task eligibility and recorded admission-forecast projections.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_types::task::{ExecutorOsLimit, TaskStatus, unmet_task_dependencies_with_index};
 use orbit_types::workflow::PipelineState;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::drains::LiveLeafRun;
+use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
 use crate::OrbitRuntime;
+use crate::application::job::crew_pools::CapturedCrewPools;
 use crate::runtime::engine::crew::CrewAllowlist;
+use crate::runtime::host_resource::ResourceAdmission;
 use crate::runtime::host_signal::HOST_SHUTDOWN_SCHEDULED;
+use crate::runtime::host_signal::ScheduledShutdown;
 use crate::unit::admission::{
     AdmissionHolders, AdmissionSelection, BacklogSnapshot, BacklogTaskExclusionReason,
     CPU_LIGHT_BUDGET_FULL, ClaimHolders, DeferralReason, LightBudget, ResourceGate, is_cpu_light,
 };
 use crate::unit::distributed::RESOURCE_THROTTLED;
-
-use super::hosts::{self, FollowerEvidence, FollowerEvidenceStatus};
-
-use super::super::drains::LiveLeafRun;
-use crate::application::job::crew_pools::CapturedCrewPools;
-use crate::runtime::host_resource::ResourceAdmission;
-use crate::runtime::host_signal::ScheduledShutdown;
 
 pub(super) struct ReadinessProjection<'a> {
     pub(super) snapshot: &'a BacklogSnapshot,

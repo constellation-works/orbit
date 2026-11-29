@@ -1,11 +1,5 @@
 //! Frozen regression bundles and one generation of forecast-only work.
 
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-#[cfg(feature = "test-support")]
-use std::ffi::OsStr;
-use std::time::Instant;
-
 use chrono::{DateTime, Utc};
 use orbit_common::Env;
 use orbit_common::fs::selector::Selector;
@@ -14,13 +8,18 @@ use orbit_types::task::{
     TaskHistoryEntry, TaskRelationType, TaskStatus, is_no_diff_expected,
 };
 use serde_json::{Value, json};
-
-use crate::application::statistics::SplitMix64;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(feature = "test-support")]
+use std::ffi::OsStr;
+use std::time::Instant;
 
 use super::correction::{self, Correction, ScriptCorrection};
 use super::model::{self, Delivery, Draw, Item, Script};
 use super::outcomes::{AwayWait, Episode};
 use super::schedule::HORIZON_HOURS;
+use crate::application::statistics::SplitMix64;
+
 /// Count an isolated test fixture's server substitutes for
 /// [`MAX_GENERATED`]. Only dev-dependency builds with `test-support`
 /// recognize this variable.

@@ -13,14 +13,13 @@ use orbit_types::workflow::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
-use crate::unit::sweep_filing::bounded_error;
-use crate::unit::sweep_filing::ci_failure::evidence::DeferredFailure;
-
 use super::super::branch_observation::{claimed_entry, retain_owner_receipt};
 use super::super::cluster::FailureCluster;
 use super::super::fields::value_string;
 use super::CI_FAILURE_KEY_TAG_PREFIX;
+use crate::OrbitRuntime;
+use crate::unit::sweep_filing::bounded_error;
+use crate::unit::sweep_filing::ci_failure::evidence::DeferredFailure;
 
 /// Current failures split by checkout: the landing failures left to file, the
 /// task-branch failures retained on their owner, and the branch failures

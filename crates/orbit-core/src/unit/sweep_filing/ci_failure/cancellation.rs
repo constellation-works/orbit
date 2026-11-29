@@ -1,10 +1,9 @@
 //! Cancelled CI jobs that never reached a failed step, or that a workflow
 //! concurrency group cancelled: inconclusive, not filed.
 
-use std::collections::BTreeSet;
-
 use orbit_types::workflow::{CiErrorOperation, CiRetryableError};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::evidence::{run_id_key, run_id_value_key};
 

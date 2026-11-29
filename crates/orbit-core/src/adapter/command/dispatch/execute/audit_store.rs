@@ -1,10 +1,6 @@
 //! The audit-store dispatch core: builds the audit row for one tool call,
 //! persists it, and hands the outcome to success finalization.
 
-use std::cell::Cell;
-use std::ffi::OsStr;
-use std::time::Instant;
-
 use orbit_common::security::redaction::redact_all_json_with_keys;
 use orbit_common::{Env, NotFoundKind, OrbitError};
 use orbit_store::contract::{AuditEventInsertParams, AuditInvocationFields};
@@ -14,8 +10,9 @@ use orbit_types::plugin::PluginProvenance;
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
-
-use crate::redact_sensitive_env_text;
+use std::cell::Cell;
+use std::ffi::OsStr;
+use std::time::Instant;
 
 use super::super::audit::{
     AuditContext, audit_role_label_for_entry_point_with_env, mcp_audit_session_model,
@@ -26,6 +23,7 @@ use super::finalize::finalize_successful_dispatch;
 use crate::adapter::command::dispatch::callback::{
     current_decision_apply_attribution, take_callback_plugin_provenance,
 };
+use crate::redact_sensitive_env_text;
 
 /// Largest serialized redacted argument payload an invalid-input refusal row
 /// stores. Past it the row keeps only the top-level key names that fit (see

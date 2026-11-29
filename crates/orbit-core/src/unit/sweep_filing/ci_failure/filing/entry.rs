@@ -5,16 +5,15 @@
 use orbit_common::OrbitError;
 use serde_json::{Value, json};
 
-use crate::OrbitRuntime;
-use crate::application::task::TaskAddParams;
-use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
-
 use super::super::branch_observation::{note_branch_retention, retain_branch_observations};
 use super::OUTCOME_DEFERRED;
 use super::assess::{ClusterAssessments, assess_clusters};
 use super::file_clusters::{dependency_fold, file_clusters};
 use super::report::{current_failures_outcome, empty_clusters_outcome};
 use super::snapshot::{SnapshotPreparation, prepare_snapshot, register_clusters};
+use crate::OrbitRuntime;
+use crate::application::task::TaskAddParams;
+use crate::unit::sweep_filing::duplicate_tasks::DuplicateTaskLookup;
 
 pub(crate) fn file_ci_failure_tasks(
     runtime: &OrbitRuntime,

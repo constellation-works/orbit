@@ -1,5 +1,12 @@
 //! Monte Carlo scenario aggregation, including synthetic follow-up work.
 
+use orbit_common::Env;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+#[cfg(feature = "test-support")]
+use std::ffi::OsStr;
+use std::time::{Duration, Instant};
+
 use super::correction::{self, Correction};
 use super::dependencies::DependencyPlan;
 use super::model::Delivery;
@@ -9,12 +16,6 @@ use super::rework::{self, ForecastArrivalStream, GenerationLimit, RegressionRewo
 use super::schedule::{self, DrainStop, HORIZON_HOURS, Scenario, ScheduleState};
 use crate::application::statistics::SplitMix64;
 use crate::unit::admission::{ForecastAdmission, ForecastWait};
-use orbit_common::Env;
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
-#[cfg(feature = "test-support")]
-use std::ffi::OsStr;
-use std::time::{Duration, Instant};
 
 /// Milliseconds an isolated test fixture's server substitutes for
 /// [`ARRIVALS_COMPUTE_BUDGET`]. Only dev-dependency builds with `test-support`

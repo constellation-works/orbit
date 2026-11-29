@@ -28,13 +28,12 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::time::Instant;
 
-use crate::unit::admission::{
-    ForecastAdmission, ForecastDrain, ForecastPassScratch, ForecastTaskSet, ForecastWait,
-};
-
 use super::model::{Draw, Script, Step};
 use super::outcomes::{EpisodeOutcome, Follow, MAX_ATTEMPTS};
 use super::rework::ForecastGeneratedNode;
+use crate::unit::admission::{
+    ForecastAdmission, ForecastDrain, ForecastPassScratch, ForecastTaskSet, ForecastWait,
+};
 
 /// Every scenario stops at this many simulated hours (90 days); work still
 /// pending then has not drained.

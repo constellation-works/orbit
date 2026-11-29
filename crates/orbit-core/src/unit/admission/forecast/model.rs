@@ -1,13 +1,11 @@
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::Task;
 use resource_fit::ResourceFit;
-
-use crate::unit::admission::unknown_footprint::FootprintWait;
+use std::collections::BTreeMap;
 
 use super::resource_fit;
 use super::task_set::ForecastTaskSet;
+use crate::unit::admission::unknown_footprint::FootprintWait;
 
 /// Why a pending task did not start at a pass: the first gate that held it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

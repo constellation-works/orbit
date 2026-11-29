@@ -1,13 +1,10 @@
-use std::path::Path;
-use std::path::PathBuf;
-
 use orbit_common::Env;
 use orbit_engine::HostEnvironment;
 use orbit_engine::{DispatchError, ResolvedSandbox};
 use orbit_types::policy::{ResolvedFsProfile, UNRESTRICTED_FS_PROFILE};
 use orbit_types::workflow::ExecutorSandboxKind;
-
-use crate::OrbitRuntime;
+use std::path::Path;
+use std::path::PathBuf;
 
 #[cfg(target_os = "linux")]
 use super::provider_state::append_linux_provider_state_roots;
@@ -17,6 +14,7 @@ use super::runtime_grants::{
 };
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::worktree::{active_worktree_root, recovery_checkout_root};
+use crate::OrbitRuntime;
 
 pub(crate) fn resolve_executor_sandbox(
     runtime: &OrbitRuntime,

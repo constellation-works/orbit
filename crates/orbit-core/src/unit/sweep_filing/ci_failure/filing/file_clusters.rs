@@ -2,21 +2,13 @@
 //! walk every cluster once, reusing a covering owner or filing a new
 //! `proposed` task through `add_task`.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_types::task::{
     CiFailureExcerptSignature, CiFailureIdentity, TaskComplexity, TaskDecision, TaskPriority,
     TaskStatus, TaskType,
 };
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::application::contracts::CI_FAILURE_TAG;
-use crate::application::task::{CiSweepFilingEvidence, TaskAddParams};
-use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
-use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
-use crate::unit::sweep_filing::{bounded_error, digest, display};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::cluster::FailureCluster;
 use super::super::dependency_fold;
@@ -31,6 +23,12 @@ use super::CI_FAILURE_KEY_TAG_PREFIX;
 use super::assess::ClusterOwners;
 use super::branch::retain_compiler_observations;
 use super::snapshot::FilingSnapshot;
+use crate::OrbitRuntime;
+use crate::application::contracts::CI_FAILURE_TAG;
+use crate::application::task::{CiSweepFilingEvidence, TaskAddParams};
+use crate::unit::sweep_filing::ci_failure::log_signature::error_signature;
+use crate::unit::sweep_filing::duplicate_tasks::{DuplicateMatchKind, DuplicateTaskMatch};
+use crate::unit::sweep_filing::{bounded_error, digest, display};
 
 /// Which clusters fold into a sibling, and the owner each folded aggregate
 /// is described on.

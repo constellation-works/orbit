@@ -1,10 +1,6 @@
 //! [`Dispatch`] for [`EngineHost`]: each method delegates to a sibling
 //! helper grouped by concern, or adapts a type on the way through.
 
-use crate::app::resident;
-use std::collections::HashMap;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_engine::{
     Dispatch, DispatchError, ResolvedCliExecutor, ResolvedSandbox, ResolvedShellExecutor,
@@ -16,12 +12,14 @@ use orbit_types::workflow::{
     TagInstruction,
 };
 use serde_json::Value;
+use std::collections::HashMap;
+use std::path::Path;
 
+use super::EngineHost;
 use crate::OrbitRuntime;
 use crate::adapter::engine_host::actions::{cli_executor, dispatch, sandbox, task_context};
 use crate::adapter::engine_host::runtime_host::{agent, invocation, recovery};
-
-use super::EngineHost;
+use crate::app::resident;
 
 impl Dispatch for EngineHost<'_> {
     fn run_script_step(

@@ -26,14 +26,13 @@
 //! and makes every admitted footprint visible to pull grants until its gate
 //! reserves it; `reserve_locks` stays authoritative among local gates.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::fs::overlap_index::OverlapIndex;
 use orbit_store::contract::ExecutionClaim;
 use orbit_types::task::{Task, TaskStatus};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::claim_holder::claim_detail;
 use super::gap_fit::GapFit;

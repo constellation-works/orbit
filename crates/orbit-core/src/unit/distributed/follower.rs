@@ -42,8 +42,6 @@
 //! them: the CLI's parser declares [`PULL_START_CONFLICT_ARG_IDS`], and the
 //! dashboard asks [`PullStartOptionsSupplied::pull_start_refusal`].
 
-use std::collections::BTreeMap;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::PullDestination;
 use orbit_types::workflow::{
@@ -51,6 +49,7 @@ use orbit_types::workflow::{
     ValidationGates,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::pull_waiting::{OwnerAnswer, PullWaiting};
 use super::{ensure_distributed_mutation_available, probe_pull_contract};

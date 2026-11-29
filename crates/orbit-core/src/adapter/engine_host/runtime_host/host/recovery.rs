@@ -1,9 +1,6 @@
 //! [`Recovery`] for [`EngineHost`]: each method delegates to a sibling
 //! helper grouped by concern, or adapts a type on the way through.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_engine::{
     CompletionObservationAdmission, CrewConfig, DispatchError, FinalRecoveryAdmission,
@@ -12,12 +9,13 @@ use orbit_engine::{
 };
 use orbit_tools::{FsAuditLogger, ToolContext};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use super::EngineHost;
 use crate::adapter::engine_host::runtime_host::{
     activity_tools, auto_task, checkpoints, crew, invocation, recovery, recovery_evidence,
 };
-
-use super::EngineHost;
 
 impl Recovery for EngineHost<'_> {
     fn persist_final_recovery_evidence(

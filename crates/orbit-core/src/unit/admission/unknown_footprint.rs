@@ -24,18 +24,16 @@
 //! beside it. A single-slot run cannot race itself and an explicitly selected
 //! ship names its own work, so neither applies the rule.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_engine::DispatchError;
 use orbit_types::task::{Task, declares_no_footprint, footprint_rule_applies};
-
-use crate::OrbitRuntime;
-use crate::app::automation::FootprintPilots;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::auto_admission::{
     AdmissionConflict, ConflictProvenance, DeferralReason, DeferredAdmission,
 };
+use crate::OrbitRuntime;
+use crate::app::automation::FootprintPilots;
 
 /// The stand-in selector a whole-tree conflict names on both sides: the
 /// blocker declared no footprint, so every path is spoken for.

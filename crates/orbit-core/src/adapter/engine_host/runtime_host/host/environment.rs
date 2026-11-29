@@ -1,8 +1,6 @@
 //! [`HostEnvironment`] for [`EngineHost`]: each method delegates to a sibling
 //! helper grouped by concern, or adapts a type on the way through.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_engine::{HostEnvironment, RunSettings, RuntimeHostRunSettings};
 use orbit_store::contract::{InvocationQuery, InvocationRecord};
@@ -12,14 +10,14 @@ use orbit_types::record::OrbitEvent;
 use orbit_types::telemetry::ProviderLimitObservation;
 use orbit_types::workflow::JobRun;
 use serde_json::Value;
+use std::sync::Arc;
 
+use super::{EngineHost, private_vcs};
 use crate::OrbitRuntime;
 use crate::adapter::engine_host::runtime_host::{
     agent, crew, host_metadata, invocation, validation,
 };
 use crate::app::gc;
-
-use super::{EngineHost, private_vcs};
 
 impl RuntimeHostRunSettings for EngineHost<'_> {
     fn run_settings(&self) -> Arc<RunSettings> {

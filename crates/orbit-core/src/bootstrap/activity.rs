@@ -1,7 +1,6 @@
+use orbit_common::OrbitError;
 use std::borrow::Cow;
 use std::path::Path;
-
-use orbit_common::OrbitError;
 
 use crate::runtime::assets::DEFAULT_ACTIVITY_FILES;
 use crate::unit::managed_asset::{

@@ -4,7 +4,6 @@
 //! when unset, results omit `url` instead of guessing an origin.
 
 use std::path::Path;
-
 use url::Url;
 
 pub(super) fn build_task_permalink(global_root: &Path, task_id: &str) -> Option<String> {

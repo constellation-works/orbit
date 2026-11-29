@@ -1,8 +1,6 @@
 //! The request phase of a pass: probe the owner, then top the free slots up
 //! with pull requests until the ceiling, a stop or the breaker ends it.
 
-use std::cell::{Cell, RefCell};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
@@ -11,6 +9,7 @@ use orbit_store::contract::{
     DISTRIBUTED_DRAIN_PROTOCOL_SCHEMA,
 };
 use orbit_types::workflow::PipelineState;
+use std::cell::{Cell, RefCell};
 
 use super::crews::crew_window;
 use super::gate::{AdmissionGate, PassLedger};

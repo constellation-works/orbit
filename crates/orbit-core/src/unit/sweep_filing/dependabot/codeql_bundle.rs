@@ -16,17 +16,16 @@
 //! closes the prerequisite. The drift itself is raised once as an open
 //! friction record, which operator attention reports.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::process::Command;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::FrictionAddParams;
 use orbit_types::OrbitId;
 use orbit_types::record::FrictionStatus;
 use orbit_types::task::{TaskComplexity, TaskPriority, TaskStatus, TaskType};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
 
 use super::filing::field;
 use crate::OrbitRuntime;

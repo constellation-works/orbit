@@ -3,11 +3,10 @@
 //! while the open population stays small, so selecting by indexed status keeps
 //! a snapshot's envelope reads proportional to the open work.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_store::TaskV2Store;
 use orbit_types::task::{Task, TaskStatus, has_epic_tag, validate_orb_task_id};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::BacklogSnapshot;
 use super::ordering::MAX_TASK_PARENT_CHAIN_DEPTH;

@@ -37,20 +37,18 @@
 //! raw prediction. A row with no `base` object is an uncorrected prediction,
 //! and its stored quantiles are the base.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_store::contract::StoredBacklogForecast;
 use orbit_types::task::{Task, TaskStatus, complexity_bucket};
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-use crate::application::statistics::SplitMix64;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::model::{self, Draw, Script};
 use super::outcomes::TaskEpisodes;
 use super::usage::ForecastRun;
 use super::{scoring, usage};
+use crate::application::statistics::SplitMix64;
 
 /// Exponential half-life of a scored residual, in days.
 pub(super) const HALF_LIFE_DAYS: f64 = 14.0;
