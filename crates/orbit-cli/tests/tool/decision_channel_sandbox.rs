@@ -13,7 +13,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use assert_cmd::cargo::cargo_bin_cmd;
 use orbit_common::test_env;
@@ -734,6 +734,7 @@ case "$ORBIT_TOOL_NAME" in
     printf '\n' >>"$st/applied"
     if [ -p "$st/ready" ]; then
       printf 'ready\n' >"$st/ready"
+      if [ -e "$st/exit-after-ready" ]; then exit 1; fi
       read -r release <"$st/release"
       printf '{"ok":true,"output":{"summary":"settled result-1"}}\n'
     elif [ -e "$st/slow" ]; then
@@ -903,7 +904,7 @@ esac
         std::thread::spawn(move || submit_runtime.submit_decision_via_channel(submit_params));
     let reached = ready_rx.recv_timeout(Duration::from_secs(25)).is_ok();
     if !reached {
-        std::fs::write(&ready, "failed\n").expect("unblock checkpoint reader");
+        let _ = test_env::release_fixture_fifo(&ready, Instant::now() + Duration::from_secs(1));
         ready_thread.join().expect("ready thread");
         let result = submit.join().expect("submit thread");
         panic!("backend did not reach the checkpoint: {result:?}");
@@ -921,14 +922,14 @@ esac
     });
     let other_before_release = done_rx.recv_timeout(Duration::from_secs(1));
     let replay_before_release = replay_rx.recv_timeout(Duration::from_secs(1));
-    std::fs::write(&release, "release\n").expect("release backend");
-    let answered = submit
-        .join()
-        .expect("submit thread")
-        .expect("channel answer");
+    let released =
+        test_env::release_fixture_fifo(&release, Instant::now() + Duration::from_secs(1));
+    let answered = submit.join().expect("submit thread");
     other.join().expect("other channel thread");
     replay.join().expect("replay thread");
     ready_thread.join().expect("ready thread");
+    released.expect("release backend before deadline");
+    let answered = answered.expect("channel answer");
     assert!(reached, "backend did not reach the checkpoint");
     assert!(
         other_before_release
@@ -940,7 +941,7 @@ esac
         .expect_err("replay must be refused");
     assert_eq!(error.wire_code(), "token_consumed");
     std::fs::remove_file(state.join("ready")).unwrap();
-    std::fs::remove_file(release).unwrap();
+    std::fs::remove_file(&release).unwrap();
     let answered = serde_json::to_value(answered).expect("answer JSON");
     assert_eq!(answered["state"], "answered", "{answered}");
     let apply = &answered["resolution"]["apply"];
@@ -1050,4 +1051,58 @@ esac
             .expect("show JSON");
     assert_eq!(shown["apply_state"], "unknown", "{shown}");
     assert_eq!(applied_calls().len(), 3, "a timed-out apply never retries");
+
+    // Force the reader to disappear after its readiness signal, before the
+    // release attempt. The same bounded release used above must diagnose it.
+    std::fs::remove_file(state.join("slow")).unwrap();
+    let fourth = raise("result-4");
+    std::fs::write(state.join("exit-after-ready"), "").unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&ready)
+            .arg(&release)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let ready_reader = ready.clone();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let ready_thread = std::thread::spawn(move || {
+        let _ = ready_tx.send(std::fs::read_to_string(ready_reader));
+    });
+    let token = runtime.mint_decision_token("channel-a", &fourth).unwrap();
+    let submit_runtime = runtime.clone();
+    let submit = std::thread::spawn(move || {
+        submit_runtime.submit_decision_via_channel(DecisionSubmitParams {
+            channel: "channel-a".into(),
+            request_id: fourth,
+            answer_id: "accept".into(),
+            note: None,
+            token,
+            sender: None,
+            auth_results: None,
+            raw_message: None,
+            caller: DecisionSubmitCaller::Operator,
+        })
+    });
+    // Joining the supervised submit proves the backend has exited before the
+    // writer opens; joining the reader also reaps the readiness worker.
+    let signal = ready_rx.recv_timeout(Duration::from_secs(25));
+    if signal.is_err() {
+        let _ = test_env::release_fixture_fifo(&ready, Instant::now() + Duration::from_secs(1));
+    }
+    let result = submit.join().expect("submit thread");
+    ready_thread.join().expect("ready thread");
+    let signal = signal
+        .expect("backend readiness deadline")
+        .expect("ready signal");
+    assert_eq!(signal, "ready\n");
+    let deadline = Instant::now() + Duration::from_millis(100);
+    let error = test_env::release_fixture_fifo(&release, deadline).expect_err("reader exited");
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut,
+        "{error}; submit: {result:?}"
+    );
+    assert!(error.to_string().contains("no reader"), "{error}");
 }
