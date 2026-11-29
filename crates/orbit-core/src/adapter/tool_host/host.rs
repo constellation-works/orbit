@@ -1,6 +1,3 @@
-use crate::app::resident;
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_tools::{
     ActivityBinding, OrbitBuiltinAction, OrbitTaskScope, OrbitToolHost, ReservationOwnerContext,
@@ -8,8 +5,10 @@ use orbit_tools::{
 use orbit_types::telemetry::AuditEventStatus;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use crate::Core;
+use crate::app::resident;
 use crate::runtime::audit::system::{
     AuditRunAttribution, SystemAuditEvent, record_system_audit_event,
 };

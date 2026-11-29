@@ -1,5 +1,4 @@
-use std::path::Path;
-
+use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_common::text::floor_char_boundary;
 use orbit_engine::{DispatchError, WORKFLOW_RUN_FAILED_EVENT};
 use orbit_types::record::{Notice, NoticeKind};
@@ -9,8 +8,7 @@ use orbit_types::task::{
 };
 use orbit_types::workflow::FleetNoticeBrief;
 use serde_json::Value;
-
-use orbit_common::fs::selector::canonical_selector_in_workspace;
+use std::path::Path;
 
 use crate::OrbitRuntime;
 use crate::app::notice::{BRIEF_BODY_CHARS, BRIEF_MAX_ITEMS, BRIEF_READ_TIMEOUT_MS};

@@ -11,6 +11,10 @@ mod retired;
 #[cfg(feature = "test-support")]
 mod test_support;
 
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
 pub(crate) use manifest::{
     ConfinedAssetPath, record_managed_manifest_write, resolve_confined_asset_path,
 };
@@ -24,13 +28,9 @@ pub(crate) use reconcile::{
 };
 pub(crate) use retired::preserve_modified_retired_asset;
 pub(crate) use retired::retired_preservation_path;
+
 #[cfg(feature = "test-support")]
 pub use test_support::with_auto_task_manifest_read_hook;
-
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-
-use serde::{Deserialize, Serialize};
 
 pub(crate) const MANAGED_ASSET_MANIFEST_FILE: &str = ".orbit-managed-assets.json";
 

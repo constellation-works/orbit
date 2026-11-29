@@ -41,33 +41,32 @@
 //! archives one Orbit automation filed once its cited commits are proven on
 //! the base branch; the read-only readiness view only reports it.
 
-use std::borrow::Cow;
-use std::collections::BTreeMap;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_engine::DispatchError;
 use orbit_types::task::{NO_AUTO_APPROVE_TAG, NO_DRAIN_TAG, Task, TaskStatus};
 use orbit_types::workflow::{DrainHoldFinding, DrainWaitingTask};
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::application::task::{
-    NoDiffClosure, PILOT_VERIFIED_NO_DIFF, TaskAutomationPort, TaskListFilter, metadata_task,
-};
-use crate::runtime::engine::crew::normalized_task_crew;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 use super::drains::{drain_run_id, live_admissions_stop};
 use super::pilot_coordination::{
     PilotChild, is_decision_neutral, live_pilot_run, pilot_children, read_pilots, record_report,
     reusable_explicit_promotion, unresolved_pilot_failed_independently,
 };
-pub(crate) use super::pilot_coordination::{await_approval_pilot, record_proposed_approvals};
+use crate::OrbitRuntime;
 use crate::application::task::pilot::{
     DECISION_PENDING, ExplicitAssessmentReuse, FOOTPRINT_UNRESOLVED, UNRESOLVED_PILOT_EVENT,
     approval_disqualification, classify_explicit_assessment_reuse, held_classification,
     live_execution_claim_tasks, promote_reusable_assessment, unresolved_pilot_run_id,
 };
+use crate::application::task::{
+    NoDiffClosure, PILOT_VERIFIED_NO_DIFF, TaskAutomationPort, TaskListFilter, metadata_task,
+};
+use crate::runtime::engine::crew::normalized_task_crew;
+
+pub(crate) use super::pilot_coordination::{await_approval_pilot, record_proposed_approvals};
 
 /// Most proposed tasks one pass pilots; the rest wait for the next pass.
 const MAX_CANDIDATES_PER_PASS: usize = 10;

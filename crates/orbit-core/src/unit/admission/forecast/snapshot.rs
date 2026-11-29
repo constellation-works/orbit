@@ -1,8 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::{Task, TaskStatus, footprint_rule_applies};
+use std::collections::{BTreeMap, HashMap};
 
+use super::model::ForecastAdmission;
+use super::task_set::ForecastTaskSet;
 use crate::OrbitRuntime;
 use crate::runtime::stored::locks::{
     active_task_lock_holders, lock_context_files_for_task, lock_holder_index, task_lock_overlaps,
@@ -13,9 +14,6 @@ use crate::unit::admission::backlog_exclusion::{
 use crate::unit::admission::executor_order::owner_dispatch_order;
 use crate::unit::admission::surface_reservation::reserves_surface;
 use crate::unit::admission::unknown_footprint::{FootprintWait, footprint_waits};
-
-use super::model::ForecastAdmission;
-use super::task_set::ForecastTaskSet;
 
 /// Freeze the admission inputs for `tasks` (the forecast's initial and
 /// proposed tasks) at `now`. `workspace` is every workspace task, for

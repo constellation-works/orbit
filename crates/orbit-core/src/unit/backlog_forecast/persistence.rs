@@ -1,13 +1,11 @@
-use std::collections::HashMap;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::StoredBacklogForecast;
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
+use std::collections::HashMap;
 
 use super::{model, projection, scoring};
+use crate::OrbitRuntime;
 
 /// At most one stored forecast per workspace per this many minutes.
 pub(super) const STORE_INTERVAL_MINUTES: i64 = 60;

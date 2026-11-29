@@ -1,8 +1,6 @@
 //! The runtime reads behind a pull drain's settlement reports and crew
 //! window, and how an owner's answer to a pull is classified.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::{OrbitError, RemoteToolCode};
 use orbit_store::contract::{ClaimMutation, LocalPullPhase};
@@ -10,6 +8,7 @@ use orbit_types::identity::same_crew_family;
 use orbit_types::workflow::{
     CrewExclusion, CrewExclusionSource, PullAuthExclusion, PullCrewPreflight,
 };
+use std::collections::BTreeMap;
 
 use super::crew_window::{
     CapacityFailures, OwnerBusyReleases, OwnerBusyVerdict, PullCrewWindow, phase_guidance,

@@ -26,17 +26,15 @@
 //! one), and a pull follower's execution claim over its footprint, which the
 //! store's work-start guard refuses on every route.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
+use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
 use orbit_types::task::{Task, TaskHistoryEntry, declares_no_footprint};
+use std::collections::BTreeMap;
 
 use super::exclusions::clears_complexity_gate;
 use crate::OrbitRuntime;
 use crate::application::task::{TaskRecordUpdateParams, TaskRecords};
-use orbit_store::contract::{TaskLockConflict, TaskLockHolder};
-
 use crate::runtime::stored::locks::{workspace_orbit_dir, workspace_task_reservation_id};
 
 /// The history event recording which readiness gates and lock conflicts an

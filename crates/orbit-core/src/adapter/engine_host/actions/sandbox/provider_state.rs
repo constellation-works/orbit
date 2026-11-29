@@ -1,10 +1,9 @@
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-
 use orbit_common::Env;
 use orbit_common::fs::physical::canonicalize_existing_prefix_checked;
 use orbit_engine::DispatchError;
 use orbit_types::policy::ResolvedFsProfile;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use super::resolve::append_unique_modify_root;
 use super::runtime_paths::linux_path_inspection_error;

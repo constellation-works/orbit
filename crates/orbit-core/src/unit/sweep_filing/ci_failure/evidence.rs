@@ -1,14 +1,13 @@
 //! Evidence completeness: which findings may be filed now and which stay
 //! deferred, plus the audit and retryable-error shapes filing reports.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_common::OrbitError;
 use orbit_engine::ci_run_event::is_branch_event;
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::workflow::{CiErrorGap, CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::fields::{run_order, value_string};
 use super::log_signature::error_signature;

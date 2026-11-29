@@ -1,6 +1,5 @@
 //! Pending-admission reconciliation: carry each earlier admission forward
 //! through request, bind and launch, behind a fenced owner peer.
-use std::cell::RefCell;
 
 use orbit_common::OrbitError;
 use orbit_store::contract::{
@@ -8,6 +7,7 @@ use orbit_store::contract::{
     LocalPullAdmission, LocalPullMutation, LocalPullPhase, PullDestination, PullFailureStreak,
 };
 use orbit_types::workflow::ClaimFailureClass;
+use std::cell::RefCell;
 
 use super::failure::release_evidence;
 use super::{Bind, PullDrain, PullPeer, Reconciled, ReconciliationHold, SettleScope};

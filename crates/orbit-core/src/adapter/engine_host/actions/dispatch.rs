@@ -1,22 +1,20 @@
-use crate::app::gc;
-use crate::app::resident;
-use std::time::{Duration, Instant};
-
 use orbit_engine::DispatchError;
 use orbit_tools::{ToolCaller, ToolContext, WitnessedProgramGrant};
 use orbit_types::tool::McpCapability;
 use orbit_types::workflow::{CoreDeterministicAction, DeterministicAction};
 use serde_json::Value;
+use std::time::{Duration, Instant};
 
+use super::pipeline_actions::{invoke_and_wait, invoke_detached};
 use crate::OrbitRuntime;
+use crate::app::gc;
+use crate::app::resident;
 use crate::application::job::{pipeline_actions, script_attach};
 use crate::application::task::pilot as task_pilot;
 use crate::application::task::{blocked_recovery, escalation_triage_steps};
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
 use crate::unit::pull_drain;
 use crate::unit::{sweep_filing, workspace_auto};
-
-use super::pipeline_actions::{invoke_and_wait, invoke_detached};
 
 /// [ORB-11187] This activity resolves the *workspace's* shipping defaults —
 /// mode and base branch. Completion authority is deliberately not among them:

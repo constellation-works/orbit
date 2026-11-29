@@ -1,13 +1,15 @@
 //! Desktop auto-drain translation. Authorization remains at the tool chokepoint;
 //! scheduling, claims, stopping and settlement reuse the CLI/dashboard runtime.
-use crate::OrbitRuntime;
-use crate::app::tool_fields::optional_u32;
+
 use orbit_common::OrbitError;
 use orbit_common::protocol::tool_input::{
     optional_csv_or_string_list_alias, optional_string_list_alias,
 };
 use orbit_types::tool::{McpCapability, ToolSessionContext};
 use serde_json::{Value, json};
+
+use crate::OrbitRuntime;
+use crate::app::tool_fields::optional_u32;
 pub(super) fn readiness(
     runtime: &OrbitRuntime,
     session: &ToolSessionContext,

@@ -12,9 +12,6 @@
 //! (and read-only delivery steps that omit `workspace_path`) keep their
 //! existing primary-checkout routing.
 
-use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
-
 use orbit_common::fs::git::run_git;
 use orbit_engine::DispatchError;
 use orbit_tools::ToolContext;
@@ -25,6 +22,8 @@ use orbit_types::workflow::{
     ActivityV2Spec, JobRun, JobRunState, JobV2, JobV2StepBody, PipelineState, SuccessfulCheckpoint,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
 
 use crate::OrbitRuntime;
 

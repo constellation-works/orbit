@@ -1,8 +1,7 @@
 //! The workspace auto drain's side of the task-owned port [ORB-17936].
 
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
+use std::collections::BTreeSet;
 
 use super::drains::read_live_leaf_runs;
 use crate::OrbitRuntime;

@@ -6,11 +6,10 @@ use orbit_engine::{
     ReviewGate, StepRecoveryDecisionRead, StepRecoveryDecisionRequest, StepRecoveryDecisionSlot,
 };
 
+use super::EngineHost;
 use crate::OrbitRuntime;
 use crate::adapter::engine_host::runtime_host::{claims, recovery, validation};
 use crate::unit::landing;
-
-use super::EngineHost;
 
 impl ReviewGate for EngineHost<'_> {
     /// Orbit admits every step recovery here. Each one stays bounded by its

@@ -2,8 +2,6 @@
 //! reviewer's activity name does not identify its timing: join the captured
 //! admission and an executed step in the same workspace run.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-
 use chrono::Duration;
 use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskStatus};
@@ -12,6 +10,7 @@ use orbit_types::workflow::{
     ReviewTiming, ShipMode,
 };
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::OrbitRuntime;
 use crate::application::task::{TaskJobPort, TaskReviewPort};

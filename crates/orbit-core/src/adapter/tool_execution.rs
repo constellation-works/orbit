@@ -1,15 +1,14 @@
 //! Shared entry adapter for CLI, Web, tool-host, and engine-host tool calls.
 
-use crate::app::resident;
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::{redact_all_error, redact_sensitive_env_json};
 use orbit_tools::ToolContext;
 use orbit_types::record::OrbitEvent;
 use serde_json::Value;
+use std::path::Path;
 
 use crate::OrbitRuntime;
+use crate::app::resident;
 use crate::application::contracts::ToolInvocationPort;
 use crate::runtime::tool_exec::{
     CapabilityEnforcement, RegisteredToolAdmission, check_activity_tool_policy,

@@ -1,12 +1,12 @@
 //! Root resolution for registered tools in `orbit-runtime`'s `tool_exec.rs`,
 //! which needs a runtime composed by this crate.
 
+use orbit_tools::ToolContext;
 use std::path::{Path, PathBuf};
+use tempfile::TempDir;
 
 use crate::OrbitRuntime;
 use crate::runtime::tool_exec::populate_filesystem_policy_context;
-use orbit_tools::ToolContext;
-use tempfile::TempDir;
 
 struct GitRuntimeFixture {
     _root: TempDir,

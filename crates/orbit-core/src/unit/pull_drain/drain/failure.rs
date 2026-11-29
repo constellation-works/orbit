@@ -1,8 +1,5 @@
 //! The settlement a terminal leaf implies, and the release evidence the owner
 //! carries back to its task.
-use crate::OrbitRuntime;
-use crate::application::contracts::EngineHostPort;
-use std::path::Path;
 
 use orbit_common::text::floor_char_boundary;
 use orbit_store::contract::{
@@ -21,10 +18,13 @@ use orbit_types::workflow::{
     is_forge_unavailable, is_owner_busy, is_provider_limit, is_provider_refusal,
     is_task_blocked_by_agent,
 };
+use std::path::Path;
 
 use super::super::candidate::{
     SYNC_BASE_STEP, candidate_note, first_incomplete_step, preserved_candidate_with_carry,
 };
+use crate::OrbitRuntime;
+use crate::application::contracts::EngineHostPort;
 
 /// Largest failure excerpt a settlement carries. The whole diagnostic stays in
 /// the executor's run record; the owner's reader needs enough to decide.

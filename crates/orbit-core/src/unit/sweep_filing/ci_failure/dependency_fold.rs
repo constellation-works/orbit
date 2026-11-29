@@ -10,12 +10,11 @@
 //! remaining log. Anything else (own error anchor, timeout, script error,
 //! malformed or empty record) is not dependency-only and files normally.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_engine::ci_log_signature::{LineKind, classify_log_lines, log_payload};
 use orbit_tools::github_cli::strip_ansi_sequences;
 use orbit_types::workflow::{CiErrorOperation, CiErrorStage, CiRetryableError};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::cluster::FailureCluster;
 use super::evidence::{DeferredFailure, run_id_key, selected_diagnostic};

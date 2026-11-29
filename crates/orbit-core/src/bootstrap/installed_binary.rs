@@ -10,8 +10,6 @@
 //! installed executable (in the managed install directory) which state it
 //! supports, and refuses a migration that it could not keep writing through.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::generation::{
     CompatibilityIdentity, LedgerCompatibility, authority_root,
@@ -19,6 +17,7 @@ use orbit_common::fs::generation::{
 };
 use orbit_store::compose::compiled_compatibility;
 use orbit_store::migrate::layout::current_layout_version;
+use std::path::Path;
 
 /// One state ledger this process would migrate past the installed binary.
 struct Advance {

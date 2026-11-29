@@ -1,11 +1,10 @@
 //! The per-directory provenance manifest, and path confinement for managed assets.
 
+use orbit_common::OrbitError;
+use orbit_common::fs::io::{atomic_write_text, is_readonly_or_access_error};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
-
-use orbit_common::OrbitError;
-use orbit_common::fs::io::{atomic_write_text, is_readonly_or_access_error};
 
 use super::{
     MANAGED_ASSET_MANIFEST_SCHEMA_VERSION, ManagedAssetLayout, ManagedAssetManifest,

@@ -1,5 +1,4 @@
 //! Follower capability observations for owner readiness, never admission authority.
-use std::collections::BTreeMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use orbit_common::OrbitError;
@@ -10,6 +9,7 @@ use orbit_store::contract::{
 use orbit_types::identity::AcknowledgedHost;
 use orbit_types::task::{ExecutorOsLimit, TagLabelRequirements, Task};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 use crate::OrbitRuntime;
 

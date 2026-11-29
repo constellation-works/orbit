@@ -1,8 +1,7 @@
 //! Host services composed from global configuration and host stores.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
+use std::path::Path;
 
 /// Compose a serving-host resource monitor from global configuration only,
 /// without opening or repairing a workspace runtime.

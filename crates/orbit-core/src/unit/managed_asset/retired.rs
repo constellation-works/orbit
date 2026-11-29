@@ -1,11 +1,10 @@
 //! Preserving modified retired assets and reporting ambiguous legacy files.
 
+use orbit_common::OrbitError;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self};
 use std::path::{Path, PathBuf};
-
-use orbit_common::OrbitError;
 
 use super::ManagedAssetLayout;
 

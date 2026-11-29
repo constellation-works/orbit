@@ -8,8 +8,6 @@
 //! Same-task review reads must also reach the broker's running-reviewer
 //! check: the implementer shares the reviewer's worker binding (ORB-19359).
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_engine::PluginBrokerHandle;
 use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
@@ -18,6 +16,7 @@ use orbit_types::workflow::{
     REVIEW_REPORT_HISTORY_ARTIFACT,
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use super::super::review::{FOLLOWER, Fixture, GET, PUT};
 use super::broker::{SHOW, TaskOwner, refused};

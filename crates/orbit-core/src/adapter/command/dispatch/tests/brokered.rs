@@ -3,13 +3,6 @@
 //! the audit rows and secret store read back. The client is this test
 //! process, anchored by ancestry so no agent sandbox is needed.
 
-use crate::app::resident;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
-
 use orbit_common::OrbitError;
 use orbit_common::process::ancestry::process_start_key;
 use orbit_common::test_env::ScopedEnv;
@@ -19,6 +12,11 @@ use orbit_types::plugin::PluginSecretUpdateStatus;
 use orbit_types::policy::ResolvedFsProfile;
 use orbit_types::telemetry::{AuditEvent, AuditEventStatus};
 use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 use tempfile::TempDir;
 
 use super::super::brokered::RunDispatch;
@@ -27,6 +25,7 @@ use crate::OrbitRuntime;
 use crate::app::plugin::{
     PluginAddOptions, PluginEnableOptions, enable_plugin, install_plugin, set_plugin_secret,
 };
+use crate::app::resident;
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_SHIP_TOOL, BrokerDispatch, BrokerRequest, PeerAnchor, PluginBroker,
 };

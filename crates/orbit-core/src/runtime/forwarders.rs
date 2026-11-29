@@ -1,8 +1,6 @@
 //! Inherent forwarders to kernel methods, and kernel functions consumer crates
 //! call by path.
 
-use std::path::{Path, PathBuf};
-
 use orbit_common::OrbitError;
 use orbit_runtime::RuntimeKernel;
 use orbit_store::{InvocationQuery, InvocationRecord};
@@ -10,6 +8,7 @@ use orbit_types::record::OrbitEvent;
 use orbit_types::task::HostOs;
 use orbit_types::telemetry::ProviderLimitObservation;
 use orbit_types::tool::WorkerInvocation;
+use std::path::{Path, PathBuf};
 
 use super::OrbitRuntime;
 

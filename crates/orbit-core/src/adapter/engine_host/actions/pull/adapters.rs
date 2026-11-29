@@ -22,8 +22,6 @@
 //! bound run and phase against inside its own transaction, with the machine
 //! taken from the trusted session rather than from anything a follower sends.
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{
     AdmissionLookup, AdmissionReceipt, AdmissionRequest, ClaimMutation, ExecutionClaim,
@@ -33,6 +31,7 @@ use orbit_tools::DrainOwnerTransport;
 use orbit_types::tool::WorkerInvocation;
 use orbit_types::workflow::JobRunState;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use crate::OrbitRuntime;
 use crate::application::job::pipeline::WorkerLaunchError;

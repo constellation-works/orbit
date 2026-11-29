@@ -1,18 +1,16 @@
+use chrono::Duration;
+use resource_fit::{PassFit, ResourceFit};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::Duration;
-use resource_fit::{PassFit, ResourceFit};
-
+use super::model::{ForecastAdmission, ForecastPassScratch, ForecastWait};
+use super::task_set::ForecastTaskSet;
+use super::{ForecastHostEvidence, RESOURCE_RECHECK_HOURS, resource_fit};
 use crate::runtime::host_resource::profile::ProfileSource;
 use crate::unit::admission::surface_reservation::{MAX_SURFACE_RESERVATIONS, withhold_reserved_by};
 use crate::unit::admission::unknown_footprint::{
     FootprintGuard, FootprintWait, FootprintWave, whole_tree_holder,
 };
-
-use super::model::{ForecastAdmission, ForecastPassScratch, ForecastWait};
-use super::task_set::ForecastTaskSet;
-use super::{ForecastHostEvidence, RESOURCE_RECHECK_HOURS, resource_fit};
 
 /// The drain as one forecast pass sees it: the ready and running tasks, the
 /// running tasks' admission hours, the free and total slots, and the hour.

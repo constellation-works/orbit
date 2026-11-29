@@ -1,19 +1,12 @@
 //! `OrbitRuntime` tool entry methods: the CLI and in-process entry points and
 //! the runtime-backed dispatch that resolves identity, policy and capability.
 
-#[cfg(unix)]
-use crate::app::resident;
-use std::path::Path;
-
 use orbit_common::observability::audit_id::audit_execution_id;
 use orbit_common::{Env, NoticeRefusalCode, OrbitError};
 use orbit_tools::{ToolContext, ToolExecutionKind};
 use orbit_types::tool::{ToolSessionContext, is_tool_family_operation, tool_family};
 use serde_json::Value;
-
-use crate::OrbitRuntime;
-use crate::adapter::command::dispatch::is_notice_mutation;
-use crate::runtime::tool_exec::{CapabilityEnforcement, populate_filesystem_policy_context};
+use std::path::Path;
 
 use super::super::audit::{
     managed_run_context, reservation_owner_from_env, resolve_agent_identity_for_entry_point,
@@ -30,6 +23,11 @@ use super::audit_store::{
 #[cfg(unix)]
 use super::entry::broker_entry_point;
 use super::entry::{ToolEntryPoint, mark_tool_audit_recorded, tool_suggestion_context};
+use crate::OrbitRuntime;
+use crate::adapter::command::dispatch::is_notice_mutation;
+#[cfg(unix)]
+use crate::app::resident;
+use crate::runtime::tool_exec::{CapabilityEnforcement, populate_filesystem_policy_context};
 
 /// One tool command as its caller makes it: the tool, its input, the
 /// caller's identity overrides, the entry point and the invocation envelope.

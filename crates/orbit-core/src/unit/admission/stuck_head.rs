@@ -10,13 +10,12 @@
 //! stall's start, so a retried pass reuses the record a race or an earlier
 //! failure to persist the friction's id already filed.
 
-use std::fmt::Write as _;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_store::contract::FrictionAddParams;
 use orbit_types::record::FrictionStatus;
 use orbit_types::workflow::{GapFitHead, GapFitHeadMiss, GapFitHeadStall};
+use std::fmt::Write as _;
 
 use crate::OrbitRuntime;
 

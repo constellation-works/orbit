@@ -19,9 +19,8 @@
 //! evidence) is unforecastable for its own reason, with the same
 //! downstream effect.
 
-use std::collections::{BTreeMap, HashMap};
-
 use orbit_types::task::{Task, TaskReferenceIndex, TaskStatus};
+use std::collections::{BTreeMap, HashMap};
 
 /// The dependency graph of the forecast's tasks, per scenario.
 pub(super) struct DependencyPlan {

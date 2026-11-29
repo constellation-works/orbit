@@ -1,10 +1,9 @@
 //! Entry points for one tool call: where it arrived from, the audit flag its
 //! dispatch leaves on the thread, and the context used for recovery hints.
 
-use std::cell::Cell;
-
 use orbit_tools::ToolContext;
 use orbit_types::tool::ToolSessionContext;
+use std::cell::Cell;
 
 use super::super::audit::managed_run_context;
 use super::super::callback::read_activity_tool_policy_from_env;

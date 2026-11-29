@@ -1,13 +1,9 @@
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::StoredBacklogForecast;
 use orbit_types::task::{TaskStatus, UNSET_BUCKET};
 use serde_json::{Value, json};
-
-use crate::OrbitRuntime;
-use crate::runtime::host_resource::profile::ProfileSource;
+use std::collections::BTreeMap;
 
 use super::assembly::{ARRIVAL_DAYS, ForecastSimulationInputs};
 use super::cohorts::ForecastCohorts;
@@ -19,6 +15,8 @@ use super::persistence::STORE_INTERVAL_MINUTES;
 use super::review_modes::ReviewMode;
 use super::usage::GAP_BRIDGE_HOURS;
 use super::{assembly, correction, model, outcomes, schedule, simulation};
+use crate::OrbitRuntime;
+use crate::runtime::host_resource::profile::ProfileSource;
 
 pub(super) struct ForecastProjection<'a> {
     pub(super) runtime: &'a OrbitRuntime,

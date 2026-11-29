@@ -8,10 +8,9 @@ use orbit_store::contract::{
 use orbit_types::workflow::ClaimFailureClass;
 use orbit_types::workflow::handoff::{HandoffValidationLog, TaskHandoff};
 
+use super::{refusal, settlement};
 use crate::OrbitRuntime;
 use crate::application::contracts::EngineHostPort;
-
-use super::{refusal, settlement};
 
 /// The code leading the reason a claim ends with when the owner's own base
 /// run contradicts its leaf's known-red report [ORB-15566].

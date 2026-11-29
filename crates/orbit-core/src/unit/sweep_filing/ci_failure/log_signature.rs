@@ -4,19 +4,19 @@
 //! signature belong to CI collection (`orbit_engine::ci_log_signature`), which
 //! compares the same identity to decide whether a red run reproduced.
 
-use std::collections::BTreeSet;
-
 use orbit_engine::ci_log_signature::{
     ERROR_MARKERS, LineKind, diagnostic_anchor, is_error_marker_line, is_generic_trailer,
     is_run_command_payload, log_payload, normalize_signature,
 };
+use orbit_tools::github_cli::strip_ansi_sequences;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+use super::fields::{truncate_bytes, value_string};
+
 pub(super) use orbit_engine::ci_log_signature::{
     classify_log_lines, error_signature, is_libtest_stdout_header, signature_payload,
 };
-use orbit_tools::github_cli::strip_ansi_sequences;
-use serde_json::Value;
-
-use super::fields::{truncate_bytes, value_string};
 
 pub(super) struct FailedStepExcerpt {
     pub(super) body: String,

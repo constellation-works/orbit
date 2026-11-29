@@ -1,8 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::{Task, TaskReferenceIndex, TaskStatus};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::unknown_footprint::FootprintWait;
 use super::shared_base_repair::SharedBaseRepairWait;

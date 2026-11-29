@@ -15,10 +15,6 @@
 //! within the run's worktree; this process's environment describes the host,
 //! not the agent, and is never read for the call.
 
-use crate::app::resident;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use orbit_common::governance::decision::DecisionVerb;
 use orbit_common::governance::task::TaskVerb;
 use orbit_common::governance::workflow::WorkflowVerb;
@@ -28,9 +24,14 @@ use orbit_tools::{ActivityBinding, OrbitBuiltinAction, ToolContext};
 use orbit_types::tool::{McpCapability, ToolSessionContext, is_claimed_owner_tool};
 use orbit_types::workflow::tool_allowed;
 use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
+use super::audit::{AuditContext, brokered_agent_identity, brokered_role_label};
+use super::execute::{BrokeredAudit, ToolEntryPoint};
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::{ToolHostRun, build_orbit_tool_host};
+use crate::app::resident;
 use crate::runtime::authorization::is_resident_drain_status_call;
 use crate::runtime::plugin::broker::{
     BROKERED_RESIDENT_ANSWER_TOOL, BROKERED_RESIDENT_LAND_TOOL, BROKERED_RESIDENT_RAISE_TOOL,
@@ -39,9 +40,6 @@ use crate::runtime::plugin::broker::{
     BrokerRequest, EntryPoint, is_brokered_resident_completion, is_host_credentialed_read,
 };
 use crate::runtime::tool_exec::CapabilityEnforcement;
-
-use super::audit::{AuditContext, brokered_agent_identity, brokered_role_label};
-use super::execute::{BrokeredAudit, ToolEntryPoint};
 
 /// Executes a broker's requests for the one run it serves.
 pub(crate) struct RunDispatch {

@@ -1,13 +1,12 @@
 //! Archive and rejection holds, checked against the retained cause rather
 //! than treating a historical broad job/step key as proof of equivalence.
 
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_types::identity::is_automation_actor;
 use orbit_types::task::{TaskRelationType, TaskStatus, is_valid_orb_task_id};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 use super::cluster::FailureCluster;
 use super::filing::CI_FAILURE_KEY_TAG_PREFIX;

@@ -83,18 +83,17 @@
 //! excluded from the numerator, since its invocations cannot be attributed
 //! structurally.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use chrono::{DateTime, Duration, Utc};
-use serde::Serialize;
-
 use orbit_common::OrbitError;
 use orbit_store::contract::{ActivityInvocationCount, InvocationRunCoverage, JobRunOutcomeFact};
 use orbit_types::workflow::{JobActivityRoles, JobRunState};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub use crate::application::job::catalog::JobDefinitionReads;
 use crate::runtime::OrbitRuntime;
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
+
+pub use crate::application::job::catalog::JobDefinitionReads;
 
 /// Row cap for the per-run fact read backing the failure rate. Reaching it
 /// sets [`JobRunReliability::truncated`]; the cap is never applied silently.

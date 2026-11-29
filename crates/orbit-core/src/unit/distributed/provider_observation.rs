@@ -1,12 +1,11 @@
 //! Bounded, provider-classified invocation evidence shared by health and routing.
 //! A successful pipeline is not evidence that its recovery provider succeeded.
 
-use std::collections::HashMap;
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_store::V2AuditEventFilter;
 use orbit_types::workflow::{JobRun, ProviderFailureClass, V2AuditEvent, V2AuditEventKind};
+use std::collections::HashMap;
 
 use super::auth_failures::{SCAN_LIMIT, host_of};
 use crate::OrbitRuntime;

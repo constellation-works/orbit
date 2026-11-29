@@ -5,17 +5,15 @@
 //! runtime access, so the same inputs always give the same quantiles (the
 //! generator is seeded with a constant).
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use orbit_types::task::UNSET_BUCKET;
-
-use crate::application::statistics::SplitMix64;
-use crate::unit::admission::BacklogTaskExclusion;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 use super::outcomes::{AwayWait, Episode, EpisodeOutcome, Follow, MAX_ATTEMPTS, ReturnCurve};
 use super::review_modes::ReviewMode;
+use crate::application::statistics::SplitMix64;
+use crate::unit::admission::BacklogTaskExclusion;
 
 /// Bumped whenever the sampling or simulation changes what a stored
 /// forecast means, so calibration can tell versions apart. 4: review-mode

@@ -1,7 +1,5 @@
 //! Claimed recovery files its friction before admitting a validation retry.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
 use orbit_common::{Env, OrbitError};
 use orbit_engine::activity_job::{load_activity_asset, load_job_asset};
 use orbit_engine::test_support::impl_test_host;
@@ -11,6 +9,7 @@ use orbit_engine::{
 };
 use orbit_types::workflow::activity_job::{ActivityV2Spec, DeterministicSpec, V2AuditEventKind};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use crate::adapter::command::dispatch::claimed::owner::{
     ClaimedOwnerCall, ClaimedOwnerRoute, bridge_claimed_owner_call,

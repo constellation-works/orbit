@@ -40,8 +40,6 @@ pub(crate) use approvals::{
 pub(crate) use automation_port::AutomationPort;
 pub(crate) use classify::DrainLeafPort;
 pub(crate) use classify::classify_workspace_auto_tasks;
-#[cfg(feature = "test-support")]
-pub use classify::release_failure_hook::with_reservation_release_failure;
 pub(crate) use drains::{drain_auto_concurrency_mode, drain_concurrency_ceiling};
 pub(crate) use idle_with_work::drain_idle_with_work;
 pub use idle_with_work::{IDLE_WITH_WORK_DAYS, IdleWithWork};
@@ -58,3 +56,6 @@ pub(crate) use readiness::{
 };
 pub(crate) use task_port::TaskPort;
 pub(crate) use window::drain_window;
+
+#[cfg(feature = "test-support")]
+pub use classify::release_failure_hook::with_reservation_release_failure;

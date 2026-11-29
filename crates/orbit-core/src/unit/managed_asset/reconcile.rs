@@ -1,14 +1,15 @@
 //! Reconciling a managed directory against its embedded defaults, and operator opt-outs.
 
+use orbit_common::OrbitError;
+use orbit_common::fs::io::atomic_write_text;
+use orbit_common::security::release::sha256_hex;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use orbit_common::OrbitError;
-use orbit_common::fs::io::atomic_write_text;
-use orbit_common::security::release::sha256_hex;
-
+use super::manifest::{validate_managed_asset_name, write_confined_asset};
+use super::retired::{ambiguous_legacy_yaml_files, unsafe_preservation_component};
 use super::{
     ConfinedAssetPath, MANAGED_ASSET_MANIFEST_FILE, MANAGED_ASSET_MANIFEST_SCHEMA_VERSION,
     ManagedAssetAction, ManagedAssetLayout, ManagedAssetManifest, ManagedAssetOutcome,
@@ -16,9 +17,6 @@ use super::{
     load_managed_asset_manifest, preserve_modified_retired_asset, record_managed_manifest_write,
     resolve_confined_asset_path, retired_preservation_path, write_managed_asset_manifest,
 };
-
-use super::manifest::{validate_managed_asset_name, write_confined_asset};
-use super::retired::{ambiguous_legacy_yaml_files, unsafe_preservation_component};
 
 /// Where one managed-asset catalog lives on disk: its directory, the kind of
 /// asset it holds, and how each asset's file is named.

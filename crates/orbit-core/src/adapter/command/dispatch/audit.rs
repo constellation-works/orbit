@@ -1,8 +1,6 @@
 //! Audit correlation and agent identity: the trusted context and role label
 //! a tool call is recorded under.
 
-use std::ffi::OsStr;
-
 use orbit_common::{Env, OrbitError};
 use orbit_tools::ReservationOwnerContext;
 use orbit_types::identity::{
@@ -11,13 +9,13 @@ use orbit_types::identity::{
 use orbit_types::task::ReservationOwnerMetadata;
 use orbit_types::tool::ToolSessionContext;
 use serde_json::Value;
+use std::ffi::OsStr;
 
+use super::execute::ToolEntryPoint;
 use crate::runtime::run_input::{
     managed_dispatch_context_from_env, managed_run_context_from_env,
     managed_run_context_run_id_from_env,
 };
-
-use super::execute::ToolEntryPoint;
 
 /// Trusted audit-correlation fields at the MCP/CLI dispatch seam.
 #[derive(Debug, Default, Clone)]

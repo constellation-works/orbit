@@ -1,11 +1,10 @@
-use std::collections::BTreeSet;
-
 use orbit_common::OrbitError;
 use orbit_common::security::redaction::{
     is_high_confidence_single_token_credential, redact_all, redact_home_dir,
     redact_sensitive_env_text,
 };
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 use super::policy::{NestedArrayPolicy, NestedObjectPolicy, TextMode};
 use super::{ArtifactRedactionField, ArtifactRedactionKind, ArtifactRedactionReport};

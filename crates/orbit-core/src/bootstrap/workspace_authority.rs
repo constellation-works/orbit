@@ -43,9 +43,6 @@
 //! under it. An existing record is never replaced, and an unreadable or
 //! malformed one refuses every pending migration and every adoption.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
 use orbit_common::fs::file_lock::{FileLockGuard, FileLockOptions, acquire_exclusive_file_lock};
@@ -54,6 +51,8 @@ use orbit_store::migrate::layout::{
     SUPPORTED_LAYOUT_VERSION, current_layout_version, layout_ever_stamped,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use crate::bootstrap::installed_binary::verify_installed_binary_keeps_state;
 

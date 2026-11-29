@@ -4,11 +4,10 @@ use orbit_store::contract::StoredBacklogForecast;
 use orbit_types::task::TaskStatus;
 use serde_json::Value;
 
-use crate::OrbitRuntime;
-
 use super::options;
 use super::options::BacklogForecastHistory;
 use super::persistence::STORE_INTERVAL_MINUTES;
+use crate::OrbitRuntime;
 
 /// Forecast this workspace's backlog and score earlier stored forecasts.
 ///

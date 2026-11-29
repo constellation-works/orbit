@@ -7,10 +7,9 @@
 //! local drain fills, so `orbit run show` and the dashboard print the same
 //! `Still waiting` lines for both.
 
-use std::collections::BTreeMap;
-
 use orbit_store::contract::{AdmissionDiagnostic, AdmissionReceipt};
 use orbit_types::workflow::DrainWaitingTask;
+use std::collections::BTreeMap;
 
 /// Reason codes a pull drain records. The first, third, fourth and fifth are
 /// the codes a local drain's classifier uses for the same cause.

@@ -5,15 +5,14 @@
 //! surfaces, except for known no-diff holders, and name the claim behind each
 //! lock wait. Every claim still fences admission of its own task.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModes;
 use orbit_common::fs::selector::canonical_selector_in_workspace;
 use orbit_store::contract::{ExecutionClaim, claim_refusing_work_start};
 use orbit_types::task::{Task, is_no_diff_expected};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use crate::OrbitRuntime;
 

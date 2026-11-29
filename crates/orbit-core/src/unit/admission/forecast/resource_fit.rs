@@ -16,11 +16,10 @@
 //! would see the curve fall; once every running delivery is past its
 //! profile, only a completion can make room.
 
-use std::sync::Arc;
-
 use chrono::{DateTime, Duration, Utc};
 use orbit_types::task::Task;
 use orbit_types::workflow::GapFitHead;
+use std::sync::Arc;
 
 use super::super::gap_fit::{GapFit, GapFitMode, HeadWait, task_lookup};
 use super::ForecastTaskSet;

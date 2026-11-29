@@ -6,8 +6,6 @@ mod reconcile;
 mod refill_pass;
 mod settlement;
 
-use std::sync::Arc;
-
 use orbit_common::OrbitError;
 use orbit_runtime::JobRuns;
 use orbit_store::contract::{
@@ -16,6 +14,7 @@ use orbit_store::contract::{
 };
 use orbit_tools::DrainOwnerTransport;
 use orbit_types::workflow::BaselineRedHold;
+use std::sync::Arc;
 
 use crate::application::job::pipeline::WorkerLaunchError;
 

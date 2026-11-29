@@ -51,8 +51,6 @@
 //! leaves `review`, or pushes a new head, the cycle is no longer proven and
 //! the exclusion reads as an ordinary lock conflict again.
 
-use std::collections::BTreeMap;
-
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_common::fs::lock_mode::FootprintLockModes;
@@ -64,6 +62,7 @@ use orbit_types::task::{
 use orbit_types::workflow::{PR_AUTO_FIX_PUSHED_EVENT, PrAutoFixBaseRed, PrAutoFixHeadFailure};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 use super::{BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::OrbitRuntime;

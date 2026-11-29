@@ -1,6 +1,5 @@
 //! Generic coordination writes translated into owner claim transactions.
 
-use crate::app::experiment;
 use orbit_common::governance::agents::AgentsVerb;
 use orbit_common::governance::auto_task::AutoTaskVerb;
 use orbit_common::governance::automation::AutomationVerb;
@@ -22,6 +21,7 @@ use orbit_types::tool::{ToolSessionContext, WorkerInvocation};
 use serde_json::Value;
 
 use crate::OrbitRuntime;
+use crate::app::experiment;
 
 /// How a claimed worker's call crosses the owner boundary. One exhaustive
 /// classification, so a new tool family or verb must be placed here before the

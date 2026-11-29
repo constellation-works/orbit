@@ -1,6 +1,5 @@
-use std::cell::RefCell;
-
 use orbit_common::OrbitError;
+use std::cell::RefCell;
 
 type Failure = Box<dyn FnOnce() -> OrbitError>;
 

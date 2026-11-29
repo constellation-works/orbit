@@ -13,11 +13,10 @@
 //! The drain's classifier and the readiness diagnostic both take their answer
 //! from [`resource_gate`], so they cannot disagree about who starts.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use orbit_types::task::{NO_DIFF_EXPECTED_TAG, Task};
 use orbit_types::workflow::{AUTO_TASK_TAG_PREFIX, ResourceThrottle, auto_task_builds_by_design};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Readiness reason for a CPU-light leaf held only because every reserved
 /// light slot is taken.

@@ -3,10 +3,9 @@
 //! without a workspace runtime, a replaced file, a diagnostic probe) receives
 //! a [`StoreOpener`] built here.
 
-use std::path::Path;
-
 use orbit_common::OrbitError;
 use orbit_store::Store;
+use std::path::Path;
 
 use crate::application::store_opener::StoreOpener;
 

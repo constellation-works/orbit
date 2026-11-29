@@ -7,8 +7,6 @@ mod runtime;
 mod services;
 mod store;
 
-pub use orbit_store::compose::compiled_compatibility;
-
 pub use self::core::{
     Core, core_for_command, core_for_request, core_for_service, core_for_session,
 };
@@ -22,6 +20,7 @@ pub use crate::bootstrap::workspace_authority::{
     layout_migration_fenced_authorities, verify_workspace_layout_authority,
 };
 pub use crate::runtime::{captured_env, install_captured_env};
+pub use orbit_store::compose::compiled_compatibility;
 
 /// The environment the composition root hands down: the one `main` captured,
 /// or a fresh capture in a process that never ran `main`, such as a test

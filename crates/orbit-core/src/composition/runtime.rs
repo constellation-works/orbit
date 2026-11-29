@@ -1,10 +1,6 @@
 //! Runtime composition: root resolution, runtime construction and configuration
 //! initialization for [`OrbitRuntime`].
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
 use orbit_common::fs::generation::{
     Access, GenerationGuard, ParticipantRequest, ParticipantRole, process_handover,
     process_participation,
@@ -13,6 +9,9 @@ use orbit_common::{Env, OrbitError};
 use orbit_config::{ConfigRoots, ResolvedConfig};
 use orbit_store::compose::compiled_compatibility;
 use orbit_store::compose::global_policy_def_store;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::app::workspace::ProductProfile;
 use crate::bootstrap::global_defaults::global_defaults_are_current;

@@ -1,8 +1,7 @@
-use std::ffi::OsStr;
-
 use orbit_engine::{DispatchError, ResolvedCliExecutor, ResolvedShellExecutor};
 use orbit_types::workflow::ExecutorType;
 use orbit_types::workflow::activity_job::Provider;
+use std::ffi::OsStr;
 
 use crate::OrbitRuntime;
 use crate::application::executor::{declared_image_input, declared_inspection_args};
