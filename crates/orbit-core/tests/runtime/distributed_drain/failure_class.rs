@@ -538,7 +538,8 @@ fn an_upgrade_refused_agent_releases_the_claim_and_the_next_claim_resumes_it() {
 /// way stays a failure. The claim is released to the backlog either way.
 fn an_upgrade_quiesced_leaf_settles_outside_the_failure_count() {
     let (pair, drain, leaf, task) = claimed_sol();
-    pair.follower.record_upgrade_interruption_for_test(
+    orbit_core::app::run::record_upgrade_interruption_for_test(
+        &pair.follower,
         &leaf,
         4242,
         orbit_common::fs::generation::ParticipantRole::Drain,

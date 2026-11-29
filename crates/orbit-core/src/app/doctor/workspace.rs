@@ -91,7 +91,7 @@ pub(super) fn doctor_check_forge_remote(runtime: &OrbitRuntime) -> WorkspaceDoct
             "workspace is not registered for PR delivery; no forge remote needed".to_string(),
         );
     }
-    match runtime.pr_forge_refusal() {
+    match crate::app::run::pr_forge_refusal(runtime) {
         None => check(
             CHECK,
             WorkspaceDoctorStatus::Ok,

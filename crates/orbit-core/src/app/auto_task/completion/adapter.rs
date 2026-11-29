@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use super::super::step_observation::StepContext;
 use super::trust::{self, TrustedIdentity};
 use crate::OrbitRuntime;
-use crate::application::job::scripts::step::run_script_step;
+use crate::app::run::run_script_step;
 
 pub(super) fn run_adapter(
     runtime: &OrbitRuntime,

@@ -262,10 +262,12 @@ fn granted_variables_alone_reach_the_script_and_their_values_are_redacted_in_chi
 
     // Through a job run: the step output, the audit entry `orbit run show`
     // lists, and every file the run left in the workspace state.
-    let result = fixture
-        .runtime
-        .run_job_v2_from_yaml(&fixture.repo.join("envcheck-job.yaml"), json!({}))
-        .expect("run the job");
+    let result = orbit_core::app::run::run_job_v2_from_yaml(
+        &fixture.runtime,
+        &fixture.repo.join("envcheck-job.yaml"),
+        json!({}),
+    )
+    .expect("run the job");
     assert!(result.success, "{result:?}");
     let pipeline = result.pipeline.to_string();
     assert!(pipeline.contains("[REDACTED]"), "{pipeline}");

@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use orbit_types::workflow::TASK_PILOT_PIPELINE_JOB;
 
 use crate::OrbitRuntime;
+use crate::app::run::JobDrainPort;
 use crate::application::contracts::PilotTaskReservation;
-use crate::application::job::JobDrainPort;
 
 use super::preparation::active_task_pilot_preparations;
 

@@ -540,9 +540,9 @@ fn bundled_pr_submission_refuses_before_any_delivery_effect() {
         "default_input": {"results": [{"status": "failed"}]}
     }));
         std::fs::write(&inline_copy, serde_yaml::to_string(&inline).unwrap()).unwrap();
-        let foreground = runtime
-            .run_job_v2_from_yaml(&inline_copy, input.clone())
-            .unwrap_err();
+        let foreground =
+            orbit_core::app::run::run_job_v2_from_yaml(runtime, &inline_copy, input.clone())
+                .unwrap_err();
         assert!(
             foreground.to_string().contains("exactly one distinct task"),
             "{foreground}"
@@ -767,9 +767,12 @@ fn supported_local_contracts_commit_candidates() {
                 "spec": {"state": "enabled", "task_delivery": {"modes": ["local"]},
                     "steps": [{"id": "commit", "spec": {"type": "deterministic", "action": "git_commit", "config": {}}, "default_input": input}]}
             })).unwrap()).unwrap();
-            let result = runtime
-                .run_job_v2_from_yaml(&path, json!({"task_ids": ids}))
-                .unwrap();
+            let result = orbit_core::app::run::run_job_v2_from_yaml(
+                runtime,
+                &path,
+                json!({"task_ids": ids}),
+            )
+            .unwrap();
             assert!(result.success, "{:?}", result);
         }
         assert_eq!(git(&fixture.repo, &["status", "--porcelain=v1"]), "");

@@ -9,7 +9,7 @@ use super::pipeline_actions::{invoke_and_wait, invoke_detached};
 use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::resident;
-use crate::application::job::script_attach;
+use crate::app::run::attach_script_files;
 use crate::application::task::pilot as task_pilot;
 use crate::application::task::{blocked_recovery, escalation_triage_steps};
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
@@ -199,7 +199,7 @@ pub(crate) fn run_deterministic(
         // Attach an earlier script step's verified output files to a task,
         // by the set the dispatching run's own checkpoint holds.
         CoreDeterministicAction::AttachScriptFiles => {
-            script_attach::attach_script_files(runtime, input, owner_run_id(&tool_context))
+            attach_script_files(runtime, input, owner_run_id(&tool_context))
                 .map_err(|error| DispatchError::action_failed(action, error.to_string()))
         }
         // The admissible work for one drain iteration [ORB-10819]: the

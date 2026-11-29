@@ -58,7 +58,7 @@ use orbit_types::workflow::{JobRunState, JobTargetType};
 use serde_json::json;
 
 use crate::OrbitRuntime;
-use crate::application::job::{JobPullSettlementPort, ReviewAdmissionHook};
+use crate::app::run::{JobPullSettlementPort, ReviewAdmissionHook};
 
 /// `error_code` stamped on the diagnostic step recording a conflicting terminal
 /// outcome. Also the step's dedupe key: the conflict is recorded once per run,

@@ -88,13 +88,16 @@ impl Fixture {
     fn run(&self) -> String {
         format!(
             "{:?}",
-            self.runtime
-                .run_job_v2_from_yaml(&self.repo.join("sweep.yaml"), json!({}))
+            orbit_core::app::run::run_job_v2_from_yaml(
+                &self.runtime,
+                &self.repo.join("sweep.yaml"),
+                json!({})
+            )
         )
     }
 
     fn open(&self) -> Vec<DecisionRequest> {
-        self.runtime.open_script_grant_requests().unwrap()
+        orbit_core::app::run::open_script_grant_requests(&self.runtime).unwrap()
     }
 
     fn only_open(&self) -> (DecisionRequest, ScriptGrantRequest) {
@@ -110,8 +113,7 @@ impl Fixture {
     }
 
     fn current_digest(&self) -> String {
-        self.runtime
-            .script_grant_overview()
+        orbit_core::app::run::script_grant_overview(&self.runtime)
             .unwrap()
             .into_iter()
             .find(|script| script.name == SCRIPT)
@@ -412,9 +414,7 @@ fn a_stale_grant_raises_a_request_with_both_digests_and_the_diff() {
         "-qam",
         "Report a change",
     ]);
-    let overview = fx
-        .runtime
-        .script_grant_overview()
+    let overview = orbit_core::app::run::script_grant_overview(&fx.runtime)
         .unwrap()
         .into_iter()
         .find(|script| script.name == SCRIPT)
@@ -540,10 +540,13 @@ fn a_requested_timeout_above_the_default_ceiling_is_granted_by_answer_and_dashbo
     let fx = fixture();
     fx.write_manifest("  requests:\n    timeout_seconds: 7200\n");
     let digest = fx.current_digest();
-    let grant = fx
-        .runtime
-        .grant_script_from_dashboard(SCRIPT, &digest, HUMAN.to_string())
-        .unwrap();
+    let grant = orbit_core::app::run::grant_script_from_dashboard(
+        &fx.runtime,
+        SCRIPT,
+        &digest,
+        HUMAN.to_string(),
+    )
+    .unwrap();
     assert_eq!(grant.limits.timeout_max_seconds, 7200);
     let rerun = fx.run();
     assert!(
@@ -587,10 +590,13 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
     let fx = fixture();
     fx.write_manifest(&manifest);
     let digest = fx.current_digest();
-    let error = fx
-        .runtime
-        .grant_script_from_dashboard(SCRIPT, &digest, HUMAN.to_string())
-        .expect_err("the dashboard must refuse an unrepresentable timeout");
+    let error = orbit_core::app::run::grant_script_from_dashboard(
+        &fx.runtime,
+        SCRIPT,
+        &digest,
+        HUMAN.to_string(),
+    )
+    .expect_err("the dashboard must refuse an unrepresentable timeout");
     assert!(error.to_string().contains("nothing was granted"), "{error}");
     assert!(
         fx.runtime.verified_script_grant(SCRIPT).unwrap().is_none(),
@@ -605,10 +611,13 @@ fn an_unrepresentable_timeout_is_refused_by_answer_and_dashboard_and_grants_noth
         .unwrap();
     let before = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
     let digest = fx.current_digest();
-    let error = fx
-        .runtime
-        .grant_script_from_dashboard(SCRIPT, &digest, HUMAN.to_string())
-        .expect_err("the dashboard must refuse an unrepresentable timeout");
+    let error = orbit_core::app::run::grant_script_from_dashboard(
+        &fx.runtime,
+        SCRIPT,
+        &digest,
+        HUMAN.to_string(),
+    )
+    .expect_err("the dashboard must refuse an unrepresentable timeout");
     assert!(error.to_string().contains("nothing was granted"), "{error}");
     let after = fx.runtime.verified_script_grant(SCRIPT).unwrap().unwrap();
     assert_eq!(

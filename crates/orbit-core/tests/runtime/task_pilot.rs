@@ -493,13 +493,12 @@ fn all_held_pilot_run_succeeds_and_retains_every_holder_skip() {
         .collect::<Vec<_>>();
     let holder = workspace.hold(&ids);
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
-    let run = workspace
-        .runtime
-        .run_job_v2_from_yaml(
-            &job,
-            json!({"task_ids": ids, "workspace_path": workspace.repo, "base_branch": "main"}),
-        )
-        .unwrap();
+    let run = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({"task_ids": ids, "workspace_path": workspace.repo, "base_branch": "main"}),
+    )
+    .unwrap();
     assert!(run.success, "all-held selections are skips: {run:?}");
     assert_eq!(
         orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
@@ -672,17 +671,16 @@ fn all_in_progress_explicit_selection_succeeds_without_assessment() {
         .unwrap();
 
     let job = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/jobs/task_pilot_pipeline.yaml");
-    let run = workspace
-        .runtime
-        .run_job_v2_from_yaml(
-            &job,
-            json!({
-                "task_ids": [active.id],
-                "workspace_path": workspace.repo,
-                "base_branch": "main",
-            }),
-        )
-        .expect("all-in-progress selection should not fail prepare_task_pilot");
+    let run = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({
+            "task_ids": [active.id],
+            "workspace_path": workspace.repo,
+            "base_branch": "main",
+        }),
+    )
+    .expect("all-in-progress selection should not fail prepare_task_pilot");
     assert!(run.success, "all-in-progress selections skip: {run:?}");
     assert_eq!(
         orbit_core::app::run::show_job_run(&workspace.runtime, &run.run_id)
@@ -1448,7 +1446,7 @@ fn unproven_ownership_and_moved_pins_retain_every_pin() {
 }
 
 fn a_retrying_pilot_run_refuses_a_duplicate_explicit_pilot() {
-    use orbit_core::application::job::{TaskPilotRefusal, TaskPilotSubmitError};
+    use orbit_core::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
     use orbit_types::workflow::JobRunTrigger;
 
     let workspace = Workspace::new();
@@ -1477,10 +1475,13 @@ fn a_retrying_pilot_run_refuses_a_duplicate_explicit_pilot() {
         .unwrap();
     assert_eq!(changed, 1);
 
-    let error = workspace
-        .runtime
-        .submit_explicit_task_pilot(&task.id, Some("operator"), JobRunTrigger::cli())
-        .expect_err("a retrying pilot holds the task");
+    let error = orbit_core::app::run::submit_explicit_task_pilot(
+        &workspace.runtime,
+        &task.id,
+        Some("operator"),
+        JobRunTrigger::cli(),
+    )
+    .expect_err("a retrying pilot holds the task");
     match error {
         TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { run_id, task_id }) => {
             assert_eq!(run_id, run.run_id);

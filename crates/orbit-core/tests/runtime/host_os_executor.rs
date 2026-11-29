@@ -364,7 +364,7 @@ fn select_task_crew(runtime: &OrbitRuntime, task: &str) -> Result<Value, OrbitEr
     )
     .unwrap();
     let before = jobs.list_job_runs("task_auto_pipeline").unwrap().len();
-    let replay = runtime.replay_job_run(&source.run_id);
+    let replay = orbit_core::app::run::replay_job_run(runtime, &source.run_id);
     if replay.is_err() {
         assert_eq!(
             jobs.list_job_runs("task_auto_pipeline").unwrap().len(),
@@ -494,7 +494,7 @@ fn a_supported_explicit_run_crew_survives_discovery_and_replay() {
         "the original explicit submission dispatches a gate"
     );
     assert_eq!(original_children[0].input.as_ref().unwrap()["crew"], "sol");
-    let replay = linux.replay_job_run(&submitted.run_id).unwrap();
+    let replay = orbit_core::app::run::replay_job_run(&linux, &submitted.run_id).unwrap();
     assert!(replay.success, "{replay:?}");
     assert_eq!(
         admitted(&replay.pipeline["list_backlog"]),

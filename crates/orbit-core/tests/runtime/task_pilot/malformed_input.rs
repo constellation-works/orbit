@@ -424,17 +424,16 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
         "history": workspace.runtime.get_task_history(&target.id).unwrap(),
     });
     let reservation_before = std::fs::read(&reservations).ok();
-    let all_skipped = workspace
-        .runtime
-        .run_job_v2_from_yaml(
-            &assets.join("jobs/task_pilot_pipeline.yaml"),
-            json!({
-                "task_ids": [target.id],
-                "workspace_path": workspace.repo,
-                "base_branch": "main",
-            }),
-        )
-        .expect("all-non-assessable explicit selection should skip without failing");
+    let all_skipped = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &assets.join("jobs/task_pilot_pipeline.yaml"),
+        json!({
+            "task_ids": [target.id],
+            "workspace_path": workspace.repo,
+            "base_branch": "main",
+        }),
+    )
+    .expect("all-non-assessable explicit selection should skip without failing");
     assert!(all_skipped.success, "{all_skipped:?}");
     assert_eq!(all_skipped.pipeline["prepare"]["task_count"], 0);
     assert_eq!(all_skipped.pipeline["prepare"]["partitions"], json!([]));
@@ -512,17 +511,16 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
         .to_string(),
     )
     .unwrap();
-    let mixed = workspace
-        .runtime
-        .run_job_v2_from_yaml(
-            &assets.join("jobs/task_pilot_pipeline.yaml"),
-            json!({
-                "task_ids": [allowed.id, target.id],
-                "workspace_path": workspace.repo,
-                "base_branch": "main",
-            }),
-        )
-        .expect("mixed selection should assess eligible tasks and skip blocked ones");
+    let mixed = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &assets.join("jobs/task_pilot_pipeline.yaml"),
+        json!({
+            "task_ids": [allowed.id, target.id],
+            "workspace_path": workspace.repo,
+            "base_branch": "main",
+        }),
+    )
+    .expect("mixed selection should assess eligible tasks and skip blocked ones");
     assert!(mixed.success, "{mixed:?}");
     assert_eq!(mixed.pipeline["prepare"]["task_ids"], json!([allowed.id]));
     assert_eq!(
@@ -577,10 +575,12 @@ fn non_assessable_explicit_status_is_skipped_before_assessment() {
             "result": {"partition_index": 0, "observed_revision": revision, "observed_tree": tree,
                 "task_ids": [task.id], "tasks": [assessment(&task.id)]}
         }).to_string()).unwrap();
-        let outcome = workspace.runtime.run_job_v2_from_yaml(
+        let outcome = orbit_core::app::run::run_job_v2_from_yaml(
+            &workspace.runtime,
             &assets.join("jobs/task_pilot_pipeline.yaml"),
             json!({"task_ids": [task.id], "workspace_path": workspace.repo, "base_branch": "main"}),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(outcome.success, "{status}: {outcome:?}");
         assert_eq!(outcome.pipeline["apply"]["applied_count"], 1);
         let after = workspace.runtime.get_task(&task.id).unwrap();

@@ -185,9 +185,8 @@ model = "fixture-b"
     };
     let job =
         orbit_core::app::run::show_job_catalog_entry(&owner, BLOCKED_TASK_RECOVERY_JOB).unwrap();
-    let recovery = owner
-        .run_job_v2_from_yaml(&job.path, input.to_json())
-        .unwrap();
+    let recovery =
+        orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
     assert!(recovery.success, "{recovery:#?}");
     let prepared = &recovery.pipeline["prepare"]["recovery"];
     assert_eq!(prepared["run_id"], leaf);
@@ -364,9 +363,8 @@ model = "fixture-b"
             failed_run_id: view.episode.failed_run_id,
             observed: owner.final_recovery_revision(&task).unwrap(),
         };
-        let recovery = owner
-            .run_job_v2_from_yaml(&job.path, input.to_json())
-            .unwrap();
+        let recovery =
+            orbit_core::app::run::run_job_v2_from_yaml(&owner, &job.path, input.to_json()).unwrap();
         assert!(recovery.success, "{recovery:#?}");
         let prepared = &recovery.pipeline["prepare"]["recovery"];
         assert_eq!(prepared["failed_step_id"], "local_failure_step");

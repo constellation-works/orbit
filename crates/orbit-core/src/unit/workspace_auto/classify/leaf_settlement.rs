@@ -18,7 +18,7 @@
 use orbit_types::workflow::{ChildDispatchPhase, JobRun};
 
 use crate::OrbitRuntime;
-use crate::application::job::JobDrainLeafPort;
+use crate::app::run::JobDrainLeafPort;
 use crate::unit::workspace_auto::drains::{DRAIN_JOB_NAME, LEAF_JOB_NAME};
 
 /// Adapter binding [`JobDrainLeafPort`] to drain leaf settlement.

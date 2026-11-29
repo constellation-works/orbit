@@ -5,7 +5,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::{Task, TaskHistoryEntry};
 
 use crate::OrbitRuntime;
-use crate::application::job::JobAutoTaskPort;
+use crate::app::run::JobAutoTaskPort;
 
 pub(crate) struct JobPort<'a>(pub(crate) &'a OrbitRuntime);
 

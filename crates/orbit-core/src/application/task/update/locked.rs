@@ -690,7 +690,7 @@ impl OrbitRuntime {
     /// contribute nothing. A run that is terminal, carries no source-repair
     /// admission for this task, or was never linked by the system is not one.
     fn live_source_repair_owned_by(&self, task: &Task, owner: &str) -> Result<bool, OrbitError> {
-        let Some(run) = self.stored_job_run(owner)? else {
+        let Some(run) = crate::app::port::TaskJob(self).stored_job_run(owner)? else {
             return Ok(false);
         };
         if run.state.is_terminal() {

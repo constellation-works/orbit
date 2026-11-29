@@ -161,7 +161,7 @@ impl PullPeer for RoutedPullPeer<'_> {
             .flatten();
         if let (Some(leaf), Some(object)) = (leaf, input.as_object_mut()) {
             let attribution = leaf_attribution(&leaf);
-            let worktree = self.runtime.recorded_run_worktree(&leaf.run_id);
+            let worktree = crate::app::run::recorded_run_worktree(self.runtime, &leaf.run_id);
             if let Some(effort) = crate::app::agent::leaf_reported_effort(self.runtime, &leaf) {
                 object.insert(
                     "reasoning_effort".into(),

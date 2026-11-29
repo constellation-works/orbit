@@ -25,7 +25,7 @@ impl OrbitRuntime {
         let Some(run_id) = task.job_run_id.as_deref() else {
             return Ok(None);
         };
-        let Some(state) = self.stored_run_state(run_id)? else {
+        let Some(state) = crate::app::port::TaskJob(self).stored_run_state(run_id)? else {
             return Ok(None);
         };
         let Some(checkpoint) = state.failure_activity_checkpoint else {
@@ -72,14 +72,16 @@ impl OrbitRuntime {
         let Some(run_id) = task.job_run_id.as_deref() else {
             return Ok(false);
         };
-        Ok(self.stored_run_state(run_id)?.is_some_and(|state| {
-            ["push", "pr_open"].iter().any(|key| {
-                state
-                    .pipeline
-                    .get(*key)
-                    .is_some_and(|value| !value.is_null())
-            })
-        }))
+        Ok(crate::app::port::TaskJob(self)
+            .stored_run_state(run_id)?
+            .is_some_and(|state| {
+                ["push", "pr_open"].iter().any(|key| {
+                    state
+                        .pipeline
+                        .get(*key)
+                        .is_some_and(|value| !value.is_null())
+                })
+            }))
     }
 
     /// The candidate the next admission offers `task`: the latest claim
@@ -221,7 +223,7 @@ impl OrbitRuntime {
             if discarded_at.is_some_and(|at| run.created_at <= at) {
                 continue;
             }
-            if let Some(state) = self.stored_run_state(&run.run_id)? {
+            if let Some(state) = crate::app::port::TaskJob(self).stored_run_state(&run.run_id)? {
                 let published = ["push", "pr_open"].iter().any(|key| {
                     state
                         .pipeline
@@ -415,7 +417,7 @@ impl OrbitRuntime {
         let Some(run_id) = task.job_run_id.as_deref() else {
             return Ok(false);
         };
-        let Some(state) = self.stored_run_state(run_id)? else {
+        let Some(state) = crate::app::port::TaskJob(self).stored_run_state(run_id)? else {
             return Ok(false);
         };
         let Some(checkpoint) = state.failure_activity_checkpoint.as_ref() else {

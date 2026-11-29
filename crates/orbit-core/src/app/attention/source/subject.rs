@@ -342,7 +342,7 @@ pub(super) fn derive_subject_kind(
             if task.status != TaskStatus::Review {
                 return Ok(None);
             }
-            if let Some(hold) = runtime.current_review_hold(task, history)? {
+            if let Some(hold) = crate::app::run::current_review_hold(runtime, task, history)? {
                 let state = json!({
                     "waiting_on": hold.kind.as_str(),
                     "run_id": hold.run_id,

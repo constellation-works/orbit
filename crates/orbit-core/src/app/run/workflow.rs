@@ -209,7 +209,7 @@ fn show(runtime: &OrbitRuntime, input: Value, observed: bool) -> Result<Value, O
         .unwrap_or_else(|_| RunExecutionProgress::unavailable());
     // [ORB-13899] One run, so the invocation also gets its child's evidence:
     // live progress, and the output reference a failed step never checkpoints.
-    value["agent_invocation"] = serde_json::to_value(crate::application::job::agent_invoke_result(
+    value["agent_invocation"] = serde_json::to_value(crate::app::run::agent_invoke_result(
         &run,
         state.as_ref(),
         progress.provider_processes.last(),

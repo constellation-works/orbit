@@ -163,11 +163,14 @@ fn an_explicit_pilot_during_an_approve_proposed_drain_calls_the_provider_once() 
 
     // The operator's request, through the same submission `orbit task
     // repilot` uses. Its worker runs here and blocks in the provider.
-    let explicit = workspace
-        .runtime
-        .submit_explicit_task_pilot(&task.id, Some("operator"), JobRunTrigger::cli())
-        .unwrap()
-        .run_id;
+    let explicit = orbit_core::app::run::submit_explicit_task_pilot(
+        &workspace.runtime,
+        &task.id,
+        Some("operator"),
+        JobRunTrigger::cli(),
+    )
+    .unwrap()
+    .run_id;
     let explicit_worker = {
         let runtime = workspace.runtime.clone();
         let explicit = explicit.clone();

@@ -459,8 +459,8 @@ fn hydrate_workspace_rows(core: &Core, ids: &[String]) -> WorkspaceRowBatch {
     };
     let (delivery_attention, run_branches) = if read().next().is_some() {
         (
-            runtime.delivery_attention_map(read()),
-            runtime.local_run_branches(read()),
+            crate::app::run::delivery_attention_map(runtime, read()),
+            crate::app::run::local_run_branches(runtime, read()),
         )
     } else {
         (Ok(BTreeMap::new()), BTreeMap::new())

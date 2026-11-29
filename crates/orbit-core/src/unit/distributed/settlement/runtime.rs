@@ -614,7 +614,7 @@ pub fn pull_leaf_claim(
     rt: &OrbitRuntime,
     run_id: &str,
 ) -> Result<Option<PullLeafClaim>, orbit_common::OrbitError> {
-    let Some(admission) = rt.claimed_leaf_admission(run_id)? else {
+    let Some(admission) = crate::app::run::claimed_leaf_admission(rt, run_id)? else {
         return Ok(None);
     };
     let claim = admission

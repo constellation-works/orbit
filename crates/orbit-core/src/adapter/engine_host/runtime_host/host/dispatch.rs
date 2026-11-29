@@ -26,7 +26,7 @@ impl Dispatch for EngineHost<'_> {
         &self,
         request: &orbit_engine::ScriptStepRequest,
     ) -> orbit_engine::ScriptStepRun {
-        crate::application::job::script_step::run_script_step(self.runtime, request)
+        crate::app::run::run_script_step(self.runtime, request)
     }
 
     fn verify_script_output_set(
@@ -34,11 +34,7 @@ impl Dispatch for EngineHost<'_> {
         consumer_run_id: &str,
         set: &orbit_types::workflow::activity_job::ScriptOutputSet,
     ) -> Result<(), String> {
-        crate::application::job::script_outputs::verify_script_output_set(
-            self.runtime,
-            consumer_run_id,
-            set,
-        )
+        crate::app::run::verify_script_output_set(self.runtime, consumer_run_id, set)
     }
 
     fn run_deterministic(

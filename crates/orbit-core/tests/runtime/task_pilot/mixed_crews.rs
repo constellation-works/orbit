@@ -316,18 +316,17 @@ fn an_operator_mixed_crew_bundle_is_still_refused() {
     let before = [&haiku.id, &sol.id].map(|id| workspace.runtime.get_task(id).unwrap());
     let job = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("assets/jobs/task_pilot_pipeline.yaml");
-    let error = workspace
-        .runtime
-        .run_job_v2_from_yaml(
-            &job,
-            json!({
-                "task_ids": [haiku.id, sol.id],
-                "workspace_path": workspace.repo,
-                "base_branch": "main",
-            }),
-        )
-        .expect_err("a hand-assembled mixed bundle must be refused")
-        .to_string();
+    let error = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({
+            "task_ids": [haiku.id, sol.id],
+            "workspace_path": workspace.repo,
+            "base_branch": "main",
+        }),
+    )
+    .expect_err("a hand-assembled mixed bundle must be refused")
+    .to_string();
     assert!(
         error.contains(
             "task bundle mixes crews `haiku` and `sol`; split the bundle or assign one crew instead of inheriting workflow.default_crew"
@@ -444,7 +443,8 @@ fn a_non_pilot_job_refuses_mixed_crews_under_any_unproven_claim() {
         ),
     ];
     let start = |task_ids: Value, claim: &Value| {
-        workspace.runtime.run_job_v2_from_yaml(
+        orbit_core::app::run::run_job_v2_from_yaml(
+            &workspace.runtime,
             &probe,
             json!({"task_ids": task_ids, "state_automation": claim}),
         )
@@ -493,7 +493,7 @@ fn a_live_claim_admits_mixed_crews_only_in_its_own_pilot_run() {
         .global_root()
         .join("resources/jobs/task_pilot_pipeline.yaml");
     assert_refused_at_start(
-        workspace.runtime.run_job_v2_from_yaml(&job, input),
+        orbit_core::app::run::run_job_v2_from_yaml(&workspace.runtime, &job, input),
         "live claim in a fresh pilot run",
     );
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "");

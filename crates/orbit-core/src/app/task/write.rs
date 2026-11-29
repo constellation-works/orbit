@@ -25,7 +25,7 @@ use serde_json::{Map, Value};
 
 use crate::OrbitRuntime;
 use crate::app::resident::ResidentActionTicket;
-use crate::application::job::{TaskPilotRefusal, TaskPilotSubmitError};
+use crate::app::run::{TaskPilotRefusal, TaskPilotSubmitError};
 use crate::application::task::{
     ContextCreationAuthorization, ScreenedTaskWrite, TaskAddParams, TaskFieldProjection,
     TaskUpdateAuthority, TaskUpdateIdentity, TaskUpdateParams, TaskWriteResponsePolicy,
@@ -350,7 +350,7 @@ fn update_tool_task(
             // next automatic preparation pass, so do not submit a duplicate
             // run here. Selector-only edits are not enough to reopen a clean
             // assessment and must keep the live-pilot refusal.
-            let pilot_check = runtime.check_explicit_task_pilot(&id);
+            let pilot_check = crate::app::run::check_explicit_task_pilot(runtime, &id);
             let defer_to_next_pass = match &pilot_check {
                 Err(TaskPilotSubmitError::Refused(TaskPilotRefusal::PilotRunning { .. })) => {
                     let task = runtime.get_task(&id)?;
@@ -366,8 +366,7 @@ fn update_tool_task(
                 .ok_or_else(|| OrbitError::Execution("repilot update repeated its write".into()))?;
             let written = update_without_repilot(runtime, caller, input, operator)?;
             if !defer_to_next_pass {
-                runtime
-                    .submit_explicit_task_pilot(&id, None, trigger.clone())
+                crate::app::run::submit_explicit_task_pilot(runtime, &id, None, trigger.clone())
                     .map_err(|error| {
                         OrbitError::Execution(format!(
                             "Task edits were saved, but the pilot request failed: {error}"

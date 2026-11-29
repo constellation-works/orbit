@@ -48,7 +48,7 @@ pub(super) fn drain_keeper_items(
         DrainIntentState::Paused => {
             if want_paused
                 && now.signed_duration_since(intent.updated_at) > PAUSED_ATTENTION_AFTER
-                && runtime.standing_drain_work_waiting()?
+                && crate::app::run::standing_drain_work_waiting(runtime)?
             {
                 let reason = intent
                     .reason
@@ -79,8 +79,12 @@ pub(super) fn drain_keeper_items(
         }
         DrainIntentState::On => {
             if want_breaker {
-                let breaker =
-                    runtime.standing_drain_keeper_breaker(&settings, Some(&intent), now)?;
+                let breaker = crate::app::run::standing_drain_keeper_breaker(
+                    runtime,
+                    &settings,
+                    Some(&intent),
+                    now,
+                )?;
                 if breaker.open() {
                     items.push(keeper_item(
                         workspace,

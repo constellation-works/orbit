@@ -95,7 +95,7 @@ impl OrbitRuntime {
             seed: Some(format!("pilot-auto-effort:{run}:{round}:{index}")),
             forced,
         };
-        let resolved = self.auto_effort_crew_choice(crew, &subject);
+        let resolved = crate::app::port::TaskJob(self).auto_effort_crew_choice(crew, &subject);
         let draw = ActivityCrewDraw {
             crew: resolved.resolved.clone(),
             source: family

@@ -10,7 +10,7 @@ use crate::app::resident::ResidentRoutineStatusPort;
 use crate::app::review::{
     ReviewCandidateSizePort, ReviewDistributedPort, ReviewLandingDispatchPort,
 };
-use crate::application::job::{
+use crate::app::run::{
     JobAdmissionPort, JobAutoConcurrencyPort, JobAutoTaskPort, JobAutomationPort, JobDrainLeafPort,
     JobDrainPort, JobExperimentPort, JobPullSettlementPort, ReviewAdmissionHook,
 };
@@ -45,6 +45,7 @@ pub(crate) use super::review::{
     AutomationPort as AutomationReview, JobPort as JobReview, TaskPort as TaskReview,
 };
 pub(crate) use super::routine::ResidentRoutineStatus;
+pub(crate) use super::run::TaskPort as TaskJob;
 pub(crate) use crate::unit::admission::{
     DistributedPort as DistributedAdmission, JobPort as JobAdmission,
 };
@@ -71,6 +72,7 @@ const _: () = {
     const fn binds_task_automation<T: TaskAutomationPort>() {}
     const fn binds_task_distributed<T: TaskDistributedPort>() {}
     const fn binds_task_evolution<T: TaskEvolutionPort>() {}
+    const fn binds_task_job<T: crate::application::task::TaskJobPort>() {}
     const fn binds_task_notice<T: TaskNoticePort>() {}
     const fn binds_task_plugin_apply<T: TaskPluginApplyPort>() {}
     const fn binds_task_resident<T: TaskResidentPort>() {}
@@ -81,6 +83,7 @@ const _: () = {
     binds_task_automation::<TaskAutomation<'_>>();
     binds_task_distributed::<TaskDistributed<'_>>();
     binds_task_evolution::<TaskEvolution<'_>>();
+    binds_task_job::<TaskJob<'_>>();
     binds_task_notice::<TaskNotice<'_>>();
     binds_task_plugin_apply::<TaskPluginApply<'_>>();
     binds_task_resident::<TaskResident<'_>>();

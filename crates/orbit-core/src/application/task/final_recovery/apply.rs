@@ -726,7 +726,9 @@ impl OrbitRuntime {
         header: &str,
         step: &str,
     ) -> Result<Option<Plan>, OrbitError> {
-        let Some(reason) = self.published_requeue_identity_refusal(task, &request.run_id)? else {
+        let Some(reason) = crate::app::port::TaskJob(self)
+            .published_requeue_identity_refusal(task, &request.run_id)?
+        else {
             return Ok(None);
         };
         let diagnosis = format!(
@@ -811,12 +813,13 @@ impl OrbitRuntime {
             surface: None,
             caller: None,
         });
-        let published =
-            if matches!(plan.outcome, FinalRecoveryOutcome::Requeued) && !plan.readmitted {
-                self.published_owner_preservation(task, &request.run_id)?
-            } else {
-                None
-            };
+        let published = if matches!(plan.outcome, FinalRecoveryOutcome::Requeued)
+            && !plan.readmitted
+        {
+            crate::app::port::TaskJob(self).published_owner_preservation(task, &request.run_id)?
+        } else {
+            None
+        };
         let infra = plan
             .infra
             .as_ref()

@@ -1,7 +1,34 @@
 //! Run commands and their typed results. Only this module and its flows can
 //! construct a command, pairing its operation with the work it authorizes.
 
+mod activity_tool_requirements;
+mod admission_port;
+mod agent;
+mod auto_concurrency_port;
+
 mod auto;
+mod auto_task_port;
+mod automation_port;
+mod claimed;
+mod delivery;
+mod delivery_attention;
+mod drain_leaf_port;
+mod drain_port;
+mod exec;
+mod experiment_port;
+mod final_recovery;
+mod forge_hold_resume;
+mod orphan_adoption;
+mod pilot_submit;
+mod review_hold;
+mod review_hook;
+mod run_stage;
+mod run_worktree;
+mod script_step;
+mod standing_drain_keeper;
+mod task_port;
+mod triage_submit;
+mod upgrade_resume;
 
 mod catalog;
 
@@ -65,7 +92,7 @@ mod workflow;
 
 use std::marker::PhantomData;
 
-use super::exec::{self, App, DashboardRow, Operation};
+use super::exec::{self as app_exec, App, DashboardRow, Operation};
 use crate::{Core, OrbitError};
 use catalog::{catalog_reference_layers, resolve_ci_sweep_input};
 use pipeline::{
@@ -77,6 +104,18 @@ use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
 use resume::{plan_completion_repair_resume, resume_lineage_run_ids, submit_completion_repair_run};
 
+#[cfg(test)]
+pub(crate) use activity_tool_requirements::set_grant_classification_override;
+pub(crate) use activity_tool_requirements::{
+    DisallowGrant, IMPLEMENTING_ACTIVITY, agent_tool_grant_classification, classify_disallow_grant,
+    drops_disallowed_requirements, granted_tool_refusal, implementing_activity_disallow_list,
+    unliftable_required_tool_error,
+};
+pub(crate) use admission_port::{JobAdmissionPort, OPERATOR_READINESS_OVERRIDE_INPUT};
+pub use agent::{AgentInvokeResult, agent_invoke_result};
+pub(crate) use auto_concurrency_port::JobAutoConcurrencyPort;
+pub(crate) use auto_task_port::JobAutoTaskPort;
+pub(crate) use automation_port::JobAutomationPort;
 pub use catalog::{
     CatalogReferenceLayer, JobCatalogEntry, JobCatalogFilter, JobDefinitionReads,
     job_catalog_to_json_with_last_run,
@@ -89,8 +128,35 @@ pub(crate) use catalog::{
 };
 pub use catalog::{list_job_catalog_with_last_run, show_job_catalog_entry};
 pub use catalog_command::{JobCatalog, JobRunsPage};
+pub(crate) use claimed::{
+    ClaimedLeaf, authorize_claimed_leaf, captured_final_validation_commands,
+    claim_validation_gates, claimed_leaf_admission, claimed_leaf_in_final_recovery,
+    current_claimed_leaf, host_validation_gates, live_claimed_leaf, local_validation_gates,
+};
+pub(crate) use delivery::{
+    PrForgeCheck, pr_forge_refusal, resolve_admitted_delivery_route, resolve_delivery_route,
+    task_delivery_job_ids,
+};
+pub(crate) use delivery_attention::{
+    LANDING_REVIEW_SETTLE_STEP, StalledReviewDelivery, landing_review_gate_facts,
+    newest_single_task_delivery_run, stalled_review_deliveries,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use delivery_attention::{delivery_attention, delivery_attention_map};
 pub(crate) use drain::prepare_input;
+pub(crate) use drain_leaf_port::JobDrainLeafPort;
+pub(crate) use drain_port::{JobDrainPort, JobPullSettlementPort};
+pub use exec::V2JobRunResult;
+pub(crate) use exec::{
+    V2RunFinalizationOptions, finalize_v2_pipeline_run,
+    run_job_v2_from_yaml_with_run_id_and_resume, seed_v2_pipeline_run,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use exec::{replay_job_run_with_claim, submit_replay_run};
+pub(crate) use experiment_port::JobExperimentPort;
 pub(crate) use failure::failure_root_line;
+pub(crate) use final_recovery::{admit_run_final_recovery, apply_run_final_recovery};
+pub(crate) use forge_hold_resume::auto_resume_forge_held_runs;
 pub use history::{
     FailureRow, RUN_FAILURE_OUTCOMES, RunHistory, RunListFilter, RunListProfile, RunStateRefusal,
     RunStateSelector,
@@ -106,6 +172,16 @@ pub use metrics::{
     OrchestrationBucketSummary, OrchestrationModelSummary, OrchestrationSummary, OutcomeCounts,
     Rate, RatioSummary, RecoveryReliability, ReliabilityWindow, RuntimeReliability, TaskTokenSpend,
     TaskTokenTotals, TokenInputSummary,
+};
+pub(crate) use orphan_adoption::{AdoptionAuthority, adopt_orphaned_deliveries};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pilot_submit::submit_explicit_task_pilot;
+pub use pilot_submit::{
+    TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
+};
+pub(crate) use pilot_submit::{
+    check_decision_task_pilot, check_explicit_task_pilot, live_task_pilot_run,
+    submit_explicit_task_pilot_in_mode, validate_pilot_string_task_ids_input,
 };
 #[cfg(all(test, unix))]
 pub(crate) use pipeline::pipeline_worker_log_test_hook;
@@ -224,8 +300,36 @@ pub(crate) use resume::{
     submit_resident_delivery_recovery, unbound_publication_on_record_with,
     validate_source_repair_admission,
 };
+pub(crate) use review_hold::current_review_hold;
+pub use review_hold::{ReviewHold, ReviewHoldKind};
+pub(crate) use review_hook::ReviewAdmissionHook;
+pub(crate) use run_stage::job_run_stage;
+pub(crate) use run_worktree::{job_run_worktree, local_run_branches, recorded_run_worktree};
 pub use script::DashboardScriptGrant;
+pub use script_step::ScriptGrantOverview;
+pub(crate) use script_step::{
+    apply_script_grant_answer, attach_script_files, raise_script_grant_request, run_script_step,
+    script_sandbox_report, verify_script_output_set,
+};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use script_step::{grant_script_from_dashboard, script_grant_overview};
 pub use show::{RunDetail, ShownRun, WaitingTasks};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use standing_drain_keeper::standing_drain_keeper_view;
+pub(crate) use standing_drain_keeper::{
+    KeeperDecision, run_standing_drain_keeper_tick, standing_drain_keeper_breaker,
+    standing_drain_work_waiting,
+};
+pub(crate) use task_port::TaskPort;
+pub use triage_submit::{EscalationTriageRefusal, EscalationTriageSubmitError};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use triage_submit::{
+    escalation_triage_eligibility_json, submit_explicit_escalation_triage,
+};
+pub(crate) use upgrade_resume::{
+    auto_resume_upgrade_interrupted_runs, drain_upgrade_boundary, is_claimed_execution,
+    yield_run_at_step_boundary,
+};
 // Surface re-exports: what the CLI, dashboard and composition name from this subject.
 pub use crate::app::workspace::workspace_live_run_ids;
 pub use crate::application::change_watch::{RunStateStamp, TaskChangeStamp};
@@ -233,7 +337,6 @@ pub use crate::application::contracts::{
     ClaimedLeafStage, DrainClaimedLeaf, PULL_DRAIN_JOB, PullSettlementEntry, PullSettlementOutcome,
     SUPERVISOR_LOCAL_REVIEW_SCOPE,
 };
-pub use crate::application::job::{EscalationTriageSubmitError, agent_invoke_result};
 pub use crate::application::workflow::{CompletionPolicy, ShipMode, resolved_ship_mode};
 pub use crate::unit::crew_pool::TaskCrewBackfill;
 pub use crate::unit::distributed::{
@@ -276,12 +379,37 @@ pub use pipeline::{
 // Entry points a shipped build reaches only through `exec`; fixtures drive them directly.
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
+pub use delivery_attention::{delivery_attention, delivery_attention_map};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use exec::{
+    replay_job_run, replay_job_run_with_claim, run_job_v2_from_yaml, submit_replay_run,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pilot_submit::submit_explicit_task_pilot;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 #[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use resume::submit_resume_run;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use script_step::{
+    grant_script_from_dashboard, open_script_grant_requests, script_grant_overview,
+};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use standing_drain_keeper::standing_drain_keeper_view;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use triage_submit::{escalation_triage_eligibility_json, submit_explicit_escalation_triage};
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use upgrade_resume::record_upgrade_interruption_for_test;
 
 /// A run operation whose result has type `T`.
 pub struct Command<'a, T> {
@@ -365,7 +493,7 @@ impl<'a, T: 'a> App for RunApp<'a, T> {
 
 /// Authorize, audit and execute one run command.
 pub fn exec<'a, T: 'a>(core: &Core, command: Command<'a, T>) -> Result<Outcome<T>, Error> {
-    exec::run::<RunApp<'a, T>>(core, command)
+    app_exec::run::<RunApp<'a, T>>(core, command)
 }
 
 /// Allow this production Orbit binary to re-execute itself as a pipeline
@@ -374,3 +502,26 @@ pub fn exec<'a, T: 'a>(core: &Core, command: Command<'a, T>) -> Result<Outcome<T
 pub fn mark_process_as_pipeline_worker_binary() {
     pipeline::mark_process_as_pipeline_worker_binary();
 }
+
+/// Report a failed follow-up (diagnostic step, audit row, cancellation) that
+/// must not replace the outcome the caller is already returning. Discarding
+/// the result would leave the run without the record and without a trace of
+/// why.
+pub(crate) fn log_best_effort<T>(
+    operation: &'static str,
+    run_id: &str,
+    result: Result<T, orbit_common::OrbitError>,
+) {
+    if let Err(error) = result {
+        tracing::warn!(
+            target: "orbit.core.job_run",
+            run_id,
+            operation,
+            error = %error,
+            "best-effort run bookkeeping failed",
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests;

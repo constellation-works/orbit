@@ -430,10 +430,12 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
         .unwrap();
     }
     let job = assets.join("jobs/task_auto_pipeline.yaml");
-    let held = workspace
-        .runtime
-        .run_job_v2_from_yaml(&job, json!({"task_ids": [task.id], "mode": "local"}))
-        .expect_err("held named run must fail");
+    let held = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({"task_ids": [task.id], "mode": "local"}),
+    )
+    .expect_err("held named run must fail");
     assert!(
         held.to_string().contains(&task.id)
             && held.to_string().contains("active_pilot_preparation"),
@@ -447,10 +449,12 @@ fn local_auto_ship_and_readiness_wait_for_an_active_pilot_checkpoint() {
         format!("{audit:?}").contains("active_pilot_preparation"),
         "{audit:?}"
     );
-    let empty = workspace
-        .runtime
-        .run_job_v2_from_yaml(&job, json!({"mode": "local"}))
-        .unwrap();
+    let empty = orbit_core::app::run::run_job_v2_from_yaml(
+        &workspace.runtime,
+        &job,
+        json!({"mode": "local"}),
+    )
+    .unwrap();
     assert!(empty.success, "empty polling succeeds: {empty:?}");
     let wave = workspace.action(
         "classify_workspace_auto_tasks",

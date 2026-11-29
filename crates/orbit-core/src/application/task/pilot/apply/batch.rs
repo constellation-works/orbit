@@ -70,7 +70,12 @@ pub(crate) fn apply(
         .authority
         .run_id
         .as_deref()
-        .and_then(|run_id| runtime.stored_job_run(run_id).ok().flatten())
+        .and_then(|run_id| {
+            crate::app::port::TaskJob(runtime)
+                .stored_job_run(run_id)
+                .ok()
+                .flatten()
+        })
         .and_then(|run| run.resolved_crew);
     let round = envelope
         .prepared
@@ -82,7 +87,12 @@ pub(crate) fn apply(
         .authority
         .run_id
         .as_deref()
-        .and_then(|run_id| runtime.stored_run_state(run_id).ok().flatten())
+        .and_then(|run_id| {
+            crate::app::port::TaskJob(runtime)
+                .stored_run_state(run_id)
+                .ok()
+                .flatten()
+        })
         .map(|state| {
             partitions
                 .iter()

@@ -4,7 +4,7 @@ use orbit_common::OrbitError;
 use orbit_types::task::TaskStatus;
 
 use crate::OrbitRuntime;
-use crate::application::job::JobDrainPort;
+use crate::app::run::JobDrainPort;
 
 /// Restore missing PR references on this owner's review tasks from accepted
 /// follower handoffs, without changing claim or landing authority.

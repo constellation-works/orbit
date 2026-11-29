@@ -4,7 +4,7 @@
 //! them; CLI, web, and command adapters call that surface. Process entry
 //! and root bootstrap live outside this module.
 //!
-//! - Tasks, jobs, and delivery: `task`, `task_bundle`, `job`, `workflow`,
+//! - Tasks and delivery: `task`, `task_bundle`, `workflow`,
 //!   `operator_input`.
 //! - Automation: `seeding_policy`.
 //! - Agents and runs: `executor`, `vision_probe`, `statistics`.
@@ -19,7 +19,6 @@ pub mod change_watch;
 pub mod contracts;
 pub(crate) mod executor;
 pub(crate) mod host_labels;
-pub mod job;
 pub mod operator_input;
 
 pub(crate) mod pilot_note;

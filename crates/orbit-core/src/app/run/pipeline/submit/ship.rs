@@ -1,6 +1,6 @@
 use super::AutoDrainRequest;
 use crate::app::run::pipeline::*;
-use crate::application::job::{JobAdmissionPort, JobDrainPort, ReviewAdmissionHook};
+use crate::app::run::{JobAdmissionPort, JobDrainPort, ReviewAdmissionHook};
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 
@@ -245,7 +245,7 @@ pub fn submit_ship_run(
         input["__worker_containment_strict"] = json!(true);
     }
     if operator_override {
-        input[crate::application::job::OPERATOR_READINESS_OVERRIDE_INPUT] = json!(true);
+        input[crate::app::run::OPERATOR_READINESS_OVERRIDE_INPUT] = json!(true);
     }
     if ignore_dependency_delivery && !task_ids.is_empty() {
         input["dependency_delivery"] = json!("ignore");
@@ -258,7 +258,7 @@ pub fn submit_ship_run(
     // Validate explicit selections before inspecting runs or creating a
     // pipeline record. Auto mode intentionally carries no task ids: the
     // worker discovers eligible backlog tasks after it starts.
-    let forge = crate::application::job::delivery::PrForgeCheck::default();
+    let forge = crate::app::run::PrForgeCheck::default();
     let mut overridden = Vec::new();
     for task_id in task_ids {
         // A task the pipeline cannot start from (`blocked`, `review`,
@@ -325,8 +325,12 @@ pub fn submit_ship_run(
                 &format!("explicit ship task '{task_id}'"),
             )?;
         }
-        let route =
-            rt.resolve_admitted_delivery_route(std::slice::from_ref(&task), mode, &forge)?;
+        let route = crate::app::run::resolve_admitted_delivery_route(
+            rt,
+            std::slice::from_ref(&task),
+            mode,
+            &forge,
+        )?;
         if let Some(layer) = review
             && route.delivers_locally()
         {
@@ -511,7 +515,7 @@ pub(crate) fn in_flight_ship_run_for_tasks(
     if task_ids.is_empty() {
         return Ok(None);
     }
-    let delivery_jobs = rt.task_delivery_job_ids()?;
+    let delivery_jobs = crate::app::run::task_delivery_job_ids(rt)?;
     let runs = crate::app::run::list_job_runs(
         rt,
         crate::app::run::JobRunListParams {

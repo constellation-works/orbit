@@ -99,7 +99,7 @@ impl ProviderLimitWaits<'_> {
                 return Ok(None);
             };
             if crews.unrunnable_reason(task.crew.as_deref()).is_none()
-                || runtime
+                || crate::app::port::TaskJob(runtime)
                     .executor_pool_redraw(
                         task,
                         crews,
@@ -139,7 +139,7 @@ impl ProviderLimitWaits<'_> {
                 let chosen = if future.unrunnable_reason(task.crew.as_deref()).is_none() {
                     task.crew.clone().or_else(|| future.default_crew.clone())
                 } else {
-                    runtime
+                    crate::app::port::TaskJob(runtime)
                         .executor_pool_redraw(
                             task,
                             &future,
@@ -179,7 +179,7 @@ impl ProviderLimitWaits<'_> {
         let provider = self
             .configured_crew(&crew)
             .map(|crew| provider_account_label(&crew.assignment.provider, crew.account()));
-        let pool_drawn = runtime
+        let pool_drawn = crate::app::port::TaskJob(runtime)
             .recorded_crew_source(task)?
             .as_ref()
             .is_some_and(CrewSource::is_automatic);

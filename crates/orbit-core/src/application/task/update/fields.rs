@@ -235,7 +235,7 @@ impl OrbitRuntime {
         if let Some(crew) = &mut params.crew {
             *crew = self.canonical_task_crew_name(crew.as_deref())?;
             if crew.is_none() {
-                crew_assignment = self.creation_crew(
+                crew_assignment = crate::app::port::TaskJob(self).creation_crew(
                     params.complexity.or(task.complexity),
                     None,
                     params.tags.as_deref().unwrap_or(&task.tags),
@@ -247,7 +247,7 @@ impl OrbitRuntime {
                         .context_files
                         .as_deref()
                         .unwrap_or(&task.context_files),
-                    &mut || self.random_crew_draw_ticket(),
+                    &mut || crate::app::port::TaskJob(self).random_crew_draw_ticket(),
                 )?;
                 *crew = crew_assignment
                     .as_ref()
@@ -291,7 +291,8 @@ impl OrbitRuntime {
             if let Some(context_files) = &params.context_files {
                 rerated.context_files.clone_from(context_files);
             }
-            crew_redraw_history = self.rerated_crew(&mut rerated, complexity)?;
+            crew_redraw_history =
+                crate::app::port::TaskJob(self).rerated_crew(&mut rerated, complexity)?;
             if crew_redraw_history.is_some() {
                 params.crew = Some(rerated.crew);
                 crew_source = Some(rerated.crew_source);

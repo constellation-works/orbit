@@ -59,7 +59,7 @@ pub(super) fn persist_final_recovery_evidence(
         ));
     }
     if runtime.role().is_worker() {
-        let leaf = runtime.claimed_leaf_in_final_recovery(run_id)?;
+        let leaf = crate::app::run::claimed_leaf_in_final_recovery(runtime, run_id)?;
         if leaf.claim.task_id != task_id {
             return Err(refused("the task is not the claimed task"));
         }

@@ -61,7 +61,8 @@ impl OrbitRuntime {
         }
 
         if matches!(option.action, Some(DecisionAction::RePilot)) {
-            self.decision_pilot_preflight(task_id)
+            crate::app::port::TaskJob(self)
+                .decision_pilot_preflight(task_id)
                 .map_err(|error| refuse(&error))?;
         }
         let mut params = TaskUpdateParams::default();
@@ -154,7 +155,9 @@ impl OrbitRuntime {
         {
             // A run held on a read-only forge observation is not a requeue
             // source; its resume is the route that keeps the candidate.
-            if let Some(run_id) = self.held_forge_observation_resume(&task)? {
+            if let Some(run_id) =
+                crate::app::port::TaskJob(self).held_forge_observation_resume(&task)?
+            {
                 return Err(refuse(&format!(
                     "run `{run_id}` is held because completion could not read the forge \
                      (delivery_forge_observation_unavailable), and a requeue cannot adopt a held \
@@ -284,7 +287,7 @@ impl OrbitRuntime {
         self.update_task_as_human(task_id, params, actor)?;
         let explicit_pilot = matches!(option.action, Some(DecisionAction::RePilot));
         if explicit_pilot {
-            self.request_explicit_task_pilot(
+            crate::app::port::TaskJob(self).request_explicit_task_pilot(
                 task_id,
                 Some(actor_label),
                 orbit_types::workflow::JobRunTrigger::cli(),
@@ -323,12 +326,13 @@ impl OrbitRuntime {
                     Some(PilotAdmissionHold::StaleAssessment(_))
                 )
             {
-                self.request_explicit_task_pilot(
-                    task_id,
-                    Some(actor_label),
-                    orbit_types::workflow::JobRunTrigger::cli(),
-                )
-                .map_err(OrbitError::Execution)?;
+                crate::app::port::TaskJob(self)
+                    .request_explicit_task_pilot(
+                        task_id,
+                        Some(actor_label),
+                        orbit_types::workflow::JobRunTrigger::cli(),
+                    )
+                    .map_err(OrbitError::Execution)?;
             }
             Ok(())
         };

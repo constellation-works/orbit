@@ -1,5 +1,5 @@
 use super::super::{PipelineInvokeResult, SubmissionKind, SubmissionNotices};
-use crate::application::job::ReviewAdmissionHook;
+use crate::app::run::ReviewAdmissionHook;
 use crate::{OrbitError, OrbitRuntime};
 use serde_json::{Value, json};
 

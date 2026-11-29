@@ -264,13 +264,15 @@ impl OrbitRuntime {
     /// so one that starts nothing does not read as an empty backlog.
     pub fn host_os_backlog_waits(&self) -> Result<Vec<String>, OrbitError> {
         let limits = self.executor_host_os_limits()?;
-        let pools = self.crew_pools_for_input(&serde_json::Value::Null)?;
+        let pools =
+            crate::app::port::TaskJob(self).crew_pools_for_input(&serde_json::Value::Null)?;
         let mut waits = Vec::new();
         for task in self.list_task_metadata()? {
             if task.status != orbit_types::task::TaskStatus::Backlog {
                 continue;
             }
-            let wait = self.host_os_wait_for_task(&task, &pools, &limits);
+            let wait =
+                crate::app::port::TaskJob(self).host_os_wait_for_task(&task, &pools, &limits);
             if let Some(wait) = wait {
                 waits.push(format!("{} {wait}", task.id));
             }
@@ -325,10 +327,15 @@ impl OrbitRuntime {
             return Ok(Vec::new());
         }
         let limits = self.executor_host_os_limits()?;
-        let pools = self.crew_pools_for_input(&serde_json::Value::Null)?;
+        let pools =
+            crate::app::port::TaskJob(self).crew_pools_for_input(&serde_json::Value::Null)?;
         Ok(candidates
             .into_iter()
-            .filter(|task| self.host_os_wait_for_task(task, &pools, &limits).is_none())
+            .filter(|task| {
+                crate::app::port::TaskJob(self)
+                    .host_os_wait_for_task(task, &pools, &limits)
+                    .is_none()
+            })
             .map(|task| task.id)
             .collect())
     }

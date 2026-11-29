@@ -133,7 +133,7 @@ pub(in super::super) fn finalize_attention_item(
 pub(super) fn review_hold_attention_item(
     subject: &Subject<'_>,
     kind: AttentionKind,
-    hold: &crate::application::job::ReviewHold,
+    hold: &crate::app::run::ReviewHold,
 ) -> AttentionItem {
     // `next_tool` names the serving operation; store its family call.
     let mut hold_next = AttentionNext {

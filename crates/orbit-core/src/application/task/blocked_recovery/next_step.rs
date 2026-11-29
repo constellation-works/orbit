@@ -55,11 +55,14 @@ impl OrbitRuntime {
         let held_resume = if live_cancel {
             None
         } else {
-            self.held_forge_observation_resume(task).ok().flatten()
+            crate::app::port::TaskJob(self)
+                .held_forge_observation_resume(task)
+                .ok()
+                .flatten()
         };
         let resumable = !live_cancel
             && self.task_run_is_local(task)
-            && self
+            && crate::app::port::TaskJob(self)
                 .observed_job_run(&run_id)
                 .is_ok_and(|run| is_resumable(&run));
         let resume_command = held_resume

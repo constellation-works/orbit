@@ -263,8 +263,9 @@ fn pages(
     pages
         .into_iter()
         .map(|page| {
-            let delivery_attention = runtime.delivery_attention_map(page.items.iter())?;
-            let run_branches = runtime.local_run_branches(page.items.iter());
+            let delivery_attention =
+                crate::app::run::delivery_attention_map(runtime, page.items.iter())?;
+            let run_branches = crate::app::run::local_run_branches(runtime, page.items.iter());
             let detail_row = render
                 .detail
                 .and_then(|id| page.items.iter().find(|row| row.task.id == id));

@@ -1213,7 +1213,7 @@ Example input (task form, e.g. `orbit-research` result acceptance while its task
   plugin in the caller's workspace (title `Decisions raised by plugin <ns>`, tag
   `plugin-request:<ns>`, `system_created`), the same pattern as script grants' per-script
   holder (`script_grant_holder`,
-  `crates/orbit-core/src/application/job/scripts/grant_request.rs`). No agent dispatch
+  `crates/orbit-core/src/app/run/script_step/grant_request.rs`). No agent dispatch
   picks it up, and every decision and attention surface shows its requests unchanged.
   Each open subject on that holder is its own `DecisionRequested` member (§7.1).
   The holder is `someday`, outside the original four observed statuses, so the

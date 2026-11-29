@@ -148,9 +148,11 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
 
     let run =
         orbit_core::test_support::with_task_commit_lock_timeout(Duration::from_millis(250), || {
-            workspace
-                .runtime
-                .run_job_v2_from_yaml(&assets.join("jobs/task_pilot_pipeline.yaml"), input)
+            orbit_core::app::run::run_job_v2_from_yaml(
+                &workspace.runtime,
+                &assets.join("jobs/task_pilot_pipeline.yaml"),
+                input,
+            )
         })
         .expect("the shipped pilot pipeline settles the admission wait");
     assert!(run.success, "{run:?}");
@@ -177,7 +179,8 @@ fn pilot_reservation_contention_is_held_before_agent_work() {
     // survive its apply authority check as well, with no assessment writes.
     let sweep = orbit_core::test_support::with_task_commit_lock_timeout(
         Duration::from_millis(250),
-        || workspace.runtime.run_job_v2_from_yaml(
+        || orbit_core::app::run::run_job_v2_from_yaml(
+            &workspace.runtime,
             &assets.join("jobs/task_pilot_pipeline.yaml"),
             json!({"task_ids": [free.id], "workspace_path": workspace.repo,
                 "base_branch": "main", "promotion_authorized": true,

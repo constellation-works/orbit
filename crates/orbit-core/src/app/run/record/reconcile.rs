@@ -25,7 +25,7 @@ use super::owner::{
 };
 use super::worker_exit::{self, reconciled_worker_exit_clause, recorded_host_manager_stop};
 use crate::OrbitRuntime;
-use crate::application::job::log_best_effort;
+use crate::app::run::log_best_effort;
 use crate::runtime::audit::run::RunTrailBody;
 use crate::runtime::run::task_coupling::StaleTaskReservation;
 use crate::runtime::stored::locks::lease::{self, LeaseTokenGrant};

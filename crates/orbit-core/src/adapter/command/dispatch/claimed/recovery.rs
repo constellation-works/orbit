@@ -31,7 +31,7 @@ use serde_json::{Map, Value, json};
 
 use super::owner::{self, GET, PUT, TASK_SHOW, require_claimed_task};
 use crate::OrbitRuntime;
-use crate::application::job::claimed::ClaimedLeaf;
+use crate::app::run::ClaimedLeaf;
 use crate::runtime::tool_exec::CapabilityEnforcement;
 
 /// The before-PR gate's artifacts a claimed leaf's final recovery reads: the
@@ -62,9 +62,7 @@ fn recovering_leaf(
         .job_run_id
         .as_deref()
         .ok_or_else(|| "the run has no job-run authority".to_string())?;
-    runtime
-        .claimed_leaf_in_final_recovery(job_run_id)
-        .map_err(reason)
+    crate::app::run::claimed_leaf_in_final_recovery(runtime, job_run_id).map_err(reason)
 }
 
 /// The claimed leaf this run belongs to, while it holds its claim.
@@ -76,7 +74,7 @@ fn live_leaf(
         .job_run_id
         .as_deref()
         .ok_or_else(|| "the run has no job-run authority".to_string())?;
-    runtime.live_claimed_leaf(job_run_id).map_err(reason)
+    crate::app::run::live_claimed_leaf(runtime, job_run_id).map_err(reason)
 }
 
 fn reason(error: OrbitError) -> String {

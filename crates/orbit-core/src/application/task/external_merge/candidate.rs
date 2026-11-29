@@ -596,7 +596,7 @@ impl OrbitRuntime {
             let Some(owner_revision) = self.owner_publication_revision(&task)? else {
                 return Ok(None);
             };
-            let proof = self.stopped_publication_identity(&task)?;
+            let proof = crate::app::port::TaskJob(self).stopped_publication_identity(&task)?;
             return Ok(matching
                 .find(|merged| {
                     proof
@@ -612,7 +612,8 @@ impl OrbitRuntime {
         }
         if candidate.revoked.is_none()
             && candidate.backlog_delivery.is_none()
-            && let Some(proof) = self.stopped_publication_identity(task)?
+            && let Some(proof) =
+                crate::app::port::TaskJob(self).stopped_publication_identity(task)?
         {
             let number = proof.number.parse::<u64>().map_err(|_| {
                 super::refusal::refused(&task.id, "publication PR number is invalid")
@@ -720,7 +721,9 @@ impl OrbitRuntime {
         if candidate.revoked.is_some() || candidate.backlog_delivery.is_some() {
             return Ok(None);
         }
-        let Some(proof) = self.stopped_publication_identity(&candidate.task)? else {
+        let Some(proof) =
+            crate::app::port::TaskJob(self).stopped_publication_identity(&candidate.task)?
+        else {
             return Ok(None);
         };
         let mut differs = Vec::new();

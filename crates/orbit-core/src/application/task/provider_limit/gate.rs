@@ -240,7 +240,8 @@ impl OrbitRuntime {
             runtime: self,
             census,
             gate: self.provider_limit_gate(now),
-            pools: TaskJobPort::crew_pools_for_input(self, &serde_json::Value::Null)?,
+            pools: crate::app::port::TaskJob(self)
+                .crew_pools_for_input(&serde_json::Value::Null)?,
             os_limits: self.executor_host_os_limits()?,
             tag_label_requirements: self.tag_label_requirements().clone(),
             machine_id: self
@@ -285,7 +286,7 @@ impl OrbitRuntime {
         if crate::app::port::TaskExperiment(self).task_has_experiment_crew_pool(&task.id)? {
             return Ok(false);
         }
-        let source = self.recorded_crew_source(task)?;
+        let source = crate::app::port::TaskJob(self).recorded_crew_source(task)?;
         if source.as_ref().is_some_and(|source| source.is_automatic()) {
             return Ok(false);
         }
@@ -426,7 +427,8 @@ impl OrbitRuntime {
         if matches!(
             CrewSource::parse(source),
             CrewSource::Purpose(_) | CrewSource::Type { .. }
-        ) && let Some((pool, pool_source)) = self.assigned_pool_candidates(task)?
+        ) && let Some((pool, pool_source)) =
+            crate::app::port::TaskJob(self).assigned_pool_candidates(task)?
         {
             let permitted = pool
                 .into_iter()
@@ -461,7 +463,7 @@ impl OrbitRuntime {
             && !self.provider_limit_reassignment_overridden(task)?;
         if (gate.explicit_crews == ProviderLimitExplicitCrews::Pool || !explicit || auto_reassign)
             && let Some((pool, pool_source)) =
-                self.complexity_pool_members(task.complexity, pools)?
+                crate::app::port::TaskJob(self).complexity_pool_members(task.complexity, pools)?
         {
             let permitted = pool.into_iter().filter(drawable).collect::<Vec<_>>();
             skipped.extend(

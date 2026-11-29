@@ -355,7 +355,7 @@ pub(super) fn held_review_leaf(runtime: &OrbitRuntime, leaf: &JobRun) -> Option<
                 continue;
             }
         };
-        match runtime.current_review_hold(&task, &history) {
+        match super::current_review_hold(runtime, &task, &history) {
             Ok(Some(hold)) => tasks.push(HeldReviewTask {
                 task_id,
                 hold: hold.kind.as_str().to_string(),

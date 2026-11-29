@@ -19,7 +19,7 @@ use orbit_types::workflow::{
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::job::JobPullSettlementPort;
+use crate::app::run::JobPullSettlementPort;
 use crate::runtime::audit::run::{AuditStepOutcome, RunAuditStep};
 use crate::runtime::upgrade_handover::UPGRADE_QUIESCE_ERROR_CODE;
 
@@ -292,7 +292,7 @@ pub(crate) fn record_run_root_cause(rt: &OrbitRuntime, run_id: &str, cause: &Run
             Ok(())
         })
         .map(|_| ());
-    crate::application::job::log_best_effort("record run root cause", run_id, result);
+    crate::app::run::log_best_effort("record run root cause", run_id, result);
 }
 
 /// The failed descendants behind `run`, chosen and summarized by

@@ -117,7 +117,8 @@ impl OrbitRuntime {
         // The indexed envelope is enough to skip owner runs without a recorded
         // PR. The preservation check hydrates only tasks with a matching record.
         if task.github_pr_number().is_some()
-            && let Some(number) = self.preserved_owner_settlement_pr(task)?
+            && let Some(number) =
+                crate::app::port::TaskJob(self).preserved_owner_settlement_pr(task)?
         {
             return Ok(BacklogDelivery::OwnerPublication(number));
         }

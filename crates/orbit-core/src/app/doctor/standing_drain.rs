@@ -68,7 +68,7 @@ pub(super) fn standing_drain_row(runtime: &OrbitRuntime) -> WorkspaceDoctorResul
 /// The keeper's state and effective flags, with a leading space; empty while
 /// the keeper is off, so the off row reads as before.
 fn keeper_sentence(runtime: &OrbitRuntime) -> String {
-    let view = match runtime.standing_drain_keeper_view() {
+    let view = match crate::app::run::standing_drain_keeper_view(runtime) {
         Ok(view) => view,
         Err(error) => return format!(" Standing-drain keeper: unreadable ({error})."),
     };

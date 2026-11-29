@@ -172,7 +172,7 @@ impl OrbitRuntime {
             }));
         }
         if foreign.is_none() && refs.len() > 1 {
-            let proof = self.native_publication_identity(task)?;
+            let proof = crate::app::port::TaskJob(self).native_publication_identity(task)?;
             let number = proof
                 .number
                 .parse::<u64>()
@@ -249,7 +249,10 @@ impl OrbitRuntime {
         head: &str,
         status: &orbit_engine::PullRequestStatus,
     ) -> Option<String> {
-        let proof = self.stopped_publication_identity(task).ok().flatten()?;
+        let proof = crate::app::port::TaskJob(self)
+            .stopped_publication_identity(task)
+            .ok()
+            .flatten()?;
         if proof.head == head {
             return None;
         }

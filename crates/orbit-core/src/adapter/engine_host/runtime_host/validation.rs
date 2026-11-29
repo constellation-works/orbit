@@ -13,7 +13,7 @@ pub(super) fn attach_claim_validation_log(
     path: &str,
     content: Vec<u8>,
 ) -> Result<(), OrbitError> {
-    let leaf = runtime.current_claimed_leaf()?;
+    let leaf = crate::app::run::current_claimed_leaf(runtime)?;
     orbit_types::task::validate_relative_artifact_path(path)?;
     // The same preloaded payload the spoke connector sends: bytes are read
     // on the executor and cross the coordination seam path-free, so the

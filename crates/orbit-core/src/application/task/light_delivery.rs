@@ -70,7 +70,7 @@ pub(crate) fn review_skip_decisions(
     head: &str,
     tasks: &[Task],
 ) -> Result<Vec<LightDeliveryDecision>, OrbitError> {
-    let profiles = runtime
+    let profiles = crate::app::port::TaskJob(runtime)
         .candidate_validation_gates()
         .review_skip_tags()
         .clone();
@@ -111,7 +111,9 @@ pub(crate) fn light_delivery_decision(
         workspace,
         base,
         head,
-        runtime.candidate_validation_gates().light_delivery_paths(),
+        crate::app::port::TaskJob(runtime)
+            .candidate_validation_gates()
+            .light_delivery_paths(),
     )?;
     let tagged = tasks
         .iter()

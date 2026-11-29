@@ -320,15 +320,15 @@ pub(super) fn task_detail_json(
             task_riskiness_json(riskiness, &row.task),
         );
         stamp_human_crew_from_runtime(runtime, object);
-        if let Some(triage) = runtime.escalation_triage_eligibility_json(row)? {
+        if let Some(triage) = crate::app::run::escalation_triage_eligibility_json(runtime, row)? {
             object.insert("escalation_triage".to_string(), triage);
         }
         // Detail-only: the stage reads the run and its audit trail, which
         // list rows never pay for.
-        if let Some(stage) = runtime.job_run_stage(row)? {
+        if let Some(stage) = crate::app::run::job_run_stage(runtime, row)? {
             object.insert("job_run_stage".to_string(), stage);
         }
-        if let Some(worktree) = runtime.job_run_worktree(row)? {
+        if let Some(worktree) = crate::app::run::job_run_worktree(runtime, row)? {
             object.insert("job_run_worktree".to_string(), worktree);
         }
         // Detail-only: the piloted, reviewed and recovered hands read pilot

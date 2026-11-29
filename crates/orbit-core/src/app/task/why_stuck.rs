@@ -9,9 +9,7 @@ use serde_json::{Map, Value, json};
 
 use crate::app::run::failure_root_line;
 use crate::app::run::run_display_steps;
-use crate::application::job::delivery_attention::{
-    LANDING_REVIEW_SETTLE_STEP, landing_review_gate_facts,
-};
+use crate::app::run::{LANDING_REVIEW_SETTLE_STEP, landing_review_gate_facts};
 use crate::application::task::TaskRow;
 use crate::{JobRun, JobRunState, OrbitError, OrbitRuntime, Task, TaskStatus};
 
@@ -24,7 +22,7 @@ pub(super) fn attach_why_stuck(
     row: &TaskRow,
     detail: &mut Map<String, Value>,
 ) -> Result<(), OrbitError> {
-    let run = runtime.newest_single_task_delivery_run(&row.task.id)?;
+    let run = crate::app::run::newest_single_task_delivery_run(runtime, &row.task.id)?;
     if row.task.status != TaskStatus::Blocked && !held(&run) {
         return Ok(());
     }

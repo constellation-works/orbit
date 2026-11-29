@@ -113,7 +113,11 @@ pub(crate) fn delivery_resource_class(
         Some(class) => class,
         None => {
             let claimed_complexity = claimed
-                .then(|| rt.claimed_leaf_admission(&run.run_id).ok().flatten())
+                .then(|| {
+                    crate::app::run::claimed_leaf_admission(rt, &run.run_id)
+                        .ok()
+                        .flatten()
+                })
                 .flatten()
                 .and_then(|admission| admission.receipt)
                 .and_then(|receipt| receipt.task)

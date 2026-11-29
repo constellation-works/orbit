@@ -202,7 +202,7 @@ pub struct DashboardPageReads<'a> {
     /// The page's [`tasks_in_pilot_preparation`], filled on first use.
     pub preparing: Option<&'a OnceCell<BTreeSet<String>>>,
     /// The page's delivery-attention map from the same rows
-    /// ([`OrbitRuntime::delivery_attention_map`]); a task without an entry
+    /// (`delivery_attention_map`); a task without an entry
     /// has no attention.
     pub delivery_attention: Option<&'a BTreeMap<String, Value>>,
 }
@@ -546,7 +546,7 @@ pub fn active_task_triage_map(
     // lenient page read would treat unreadable JSON as absent and fall back to
     // submitted bindings. An unreadable state fails only this decoration, so
     // every task stays unmarked, the way `tasks_in_pilot_preparation` degrades.
-    let states = match runtime.stored_run_states_exact(&run_ids) {
+    let states = match crate::app::port::TaskJob(runtime).stored_run_states_exact(&run_ids) {
         Ok(states) => states,
         Err(error) => {
             tracing::warn!(%error, "task triage: active run states unreadable");
@@ -697,7 +697,7 @@ pub fn task_detail_with_dashboard_extras(
     let mut value = with_dashboard_extras_from(runtime, &row.task, object, page)?;
     let attention = match page.delivery_attention {
         Some(map) => map.get(&row.task.id).cloned(),
-        None => runtime.task_row_delivery_attention(row)?,
+        None => crate::app::port::TaskJob(runtime).task_row_delivery_attention(row)?,
     };
     if let Some(attention) = attention
         && let Some(object) = value.as_object_mut()

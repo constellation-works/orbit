@@ -57,7 +57,7 @@ pub(super) fn checkpoint_step(
 ) -> Result<(), orbit_engine::DispatchError> {
     super::checkpoints::checkpoint_step(runtime, checkpoint)?;
     // The step is durable, so this is a safe point to yield to an upgrade.
-    runtime.yield_run_at_step_boundary(checkpoint.run_id);
+    crate::app::run::yield_run_at_step_boundary(runtime, checkpoint.run_id);
     Ok(())
 }
 
@@ -132,7 +132,7 @@ pub(super) fn admit_final_recovery(
     run_id: &str,
     request: &orbit_engine::FinalRecoveryAdmissionRequest,
 ) -> Result<orbit_engine::FinalRecoveryAdmission, OrbitError> {
-    runtime.admit_run_final_recovery(run_id, request)
+    crate::app::run::admit_run_final_recovery(runtime, run_id, request)
 }
 
 pub(super) fn completion_policy_digest(
@@ -166,7 +166,7 @@ pub(super) fn apply_final_recovery(
     run_id: &str,
     application: &orbit_engine::FinalRecoveryApplication,
 ) -> Result<orbit_engine::FinalRecoveryApplied, OrbitError> {
-    runtime.apply_run_final_recovery(run_id, application)
+    crate::app::run::apply_run_final_recovery(runtime, run_id, application)
 }
 
 pub(super) fn allocate_step_recovery_decision(

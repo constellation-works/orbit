@@ -110,7 +110,7 @@ impl OrbitRuntime {
             if !visited.insert(run_id.clone()) {
                 continue;
             }
-            let run = self.stored_job_run(&run_id)?.ok_or_else(|| {
+            let run = crate::app::port::TaskJob(self).stored_job_run(&run_id)?.ok_or_else(|| {
                 invalid(
                     "linked review run is unavailable; completion cannot verify stopped execution",
                 )
@@ -125,7 +125,7 @@ impl OrbitRuntime {
                     "linked review run is not stopped; pending, running and retrying execution cannot be completed",
                 ));
             }
-            if let Some(state) = self.stored_run_state(&run_id)? {
+            if let Some(state) = crate::app::port::TaskJob(self).stored_run_state(&run_id)? {
                 pending.extend(
                     state
                         .child_dispatches

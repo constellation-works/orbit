@@ -13,7 +13,7 @@ use orbit_types::workflow::ResourceThrottle;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::job::{JobAutomationPort, JobDrainPort};
+use crate::app::run::{JobAutomationPort, JobDrainPort};
 
 /// The submission the notices describe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

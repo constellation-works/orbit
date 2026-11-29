@@ -323,10 +323,11 @@ pub(super) fn backlog_snapshot_in_mode(
     // dispatch it again, and fail again, on every pass. A task with no
     // `delivery:<job>` tag resolves to the default without a catalog read; the
     // checkout's remotes are read once, only if a task takes the PR route.
-    let forge = crate::application::job::delivery::PrForgeCheck::default();
+    let forge = crate::app::run::PrForgeCheck::default();
     let mut routed_locally = std::collections::BTreeSet::new();
     backlog.retain(|task| {
-        let (reason, error) = match runtime.resolve_admitted_delivery_route(
+        let (reason, error) = match crate::app::run::resolve_admitted_delivery_route(
+            runtime,
             std::slice::from_ref(*task),
             mode,
             &forge,

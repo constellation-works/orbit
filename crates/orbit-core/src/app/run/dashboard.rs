@@ -30,12 +30,10 @@ use crate::app::experiment::{
     self, ExperimentActor, ExperimentChange, ExperimentDefinitionInput, ExperimentProgress,
     ExperimentReadout, ExperimentView,
 };
+use crate::app::run::ScriptGrantOverview;
+use crate::app::run::{EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError};
 use crate::app::search::GlobalSearchResponse;
 use crate::application::change_watch::RunStateStamp;
-use crate::application::job::scripts::grant_request::ScriptGrantOverview;
-use crate::application::job::{
-    EscalationTriageSubmitError, TaskPilotSubmission, TaskPilotSubmitError,
-};
 use crate::application::task::{DecisionListProfile, DecisionListQuery, TerminalTaskDates};
 use crate::runtime::audit::run::RunAuditStep;
 use crate::runtime::engine::ConfiguredCrewRegistryProjection;
@@ -251,7 +249,7 @@ dashboard_reads! {
         |rt| crate::app::search::search_with_profile(rt, profile, request);
     /// Each workspace script's grant state.
     script_grant_overview() -> Vec<ScriptGrantOverview> = "script-grant-overview",
-        |rt| rt.script_grant_overview();
+        |rt| super::script_grant_overview(rt);
     /// Whether a task's pull request can be auto-fixed now.
     task_pr_auto_fix_readiness(task_id: &'a str, completion_done: bool) -> Value
         = "task-pr-auto-fix-readiness",
@@ -263,11 +261,11 @@ dashboard_reads! {
     /// Submit one task to the pilot.
     submit_task_pilot(task_id: &'a str, actor: Option<&'a str>, trigger: JobRunTrigger)
         -> Result<TaskPilotSubmission, TaskPilotSubmitError> = "task-pilot",
-        |rt| Ok(rt.submit_explicit_task_pilot(task_id, actor, trigger));
+        |rt| Ok(super::submit_explicit_task_pilot(rt, task_id, actor, trigger));
     /// Submit one task to escalation triage.
     submit_escalation_triage(task_id: &'a str, actor: Option<&'a str>, trigger: JobRunTrigger)
         -> Result<PipelineInvokeResult, EscalationTriageSubmitError> = "escalation-triage",
-        |rt| Ok(rt.submit_explicit_escalation_triage(task_id, actor, trigger));
+        |rt| Ok(super::submit_explicit_escalation_triage(rt, task_id, actor, trigger));
     /// Whether this checkout may write coordination tasks, and the machine
     /// identity its automation writes under.
     task_write_identity() -> Option<String> = "task-write-identity",

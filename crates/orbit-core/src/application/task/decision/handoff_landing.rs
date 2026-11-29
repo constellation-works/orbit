@@ -210,7 +210,8 @@ impl OrbitRuntime {
             .map_err(handoff_answer_refused)?;
         // Reuse the publication authenticator without persisting a requeue:
         // immutable owner/task/checkpoint chain, exact PR, remote and candidate.
-        self.failure_handoff_preservation(&task)
+        crate::app::port::TaskJob(self)
+            .failure_handoff_preservation(&task)
             .map_err(handoff_answer_refused)?;
         let hold = orbit_engine::candidate_completion_hold(
             self.env(),

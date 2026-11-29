@@ -15,7 +15,7 @@ use orbit_types::workflow::{HeldFailure, JobRun};
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
-use crate::application::job::log_best_effort;
+use crate::app::run::log_best_effort;
 
 /// Record that `run_id` deferred its work for `reason`, explained by
 /// `message`, with `detail` kept in the row's arguments. Best effort: the

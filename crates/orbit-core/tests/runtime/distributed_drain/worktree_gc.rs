@@ -292,7 +292,8 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
             let unrelated_task = local_done_task(&pair);
             let (unrelated_run, unrelated_path) = terminal_worktree(&pair, &[&unrelated_task]);
 
-            let delivered = runtime.run_job_v2_from_yaml(&job, input.clone()).unwrap();
+            let delivered =
+                orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone()).unwrap();
             assert!(delivered.success, "{delivered:?}");
             let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
                 .unwrap()
@@ -352,7 +353,9 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                         None,
                     )
                     .unwrap();
-                let delivered = runtime.run_job_v2_from_yaml(&job, input.clone()).unwrap();
+                let delivered =
+                    orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input.clone())
+                        .unwrap();
                 assert!(delivered.success, "{delivered:?}");
                 let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
                     .unwrap()
@@ -378,7 +381,8 @@ fn delivery_retains_a_shared_worktree_until_every_mapped_run_is_terminal() {
                     )
                     .unwrap();
             }
-            let delivered = runtime.run_job_v2_from_yaml(&job, input).unwrap();
+            let delivered =
+                orbit_core::app::run::run_job_v2_from_yaml(&runtime, &job, input).unwrap();
             assert!(delivered.success, "{delivered:?}");
             let state = orbit_core::app::run::read_run_state(&runtime, &delivered.run_id)
                 .unwrap()

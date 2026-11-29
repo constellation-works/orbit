@@ -139,9 +139,14 @@ fn detached_replay_recaptures_automatic_crews_and_preserves_explicit_choices() {
         .unwrap();
         let runtime = OrbitRuntime::from_roots(&global, &workspace).unwrap();
         let before = orbit_core::app::run::show_job_run(&runtime, &source.run_id).unwrap();
-        let replay = runtime
-            .submit_replay_run(&source.run_id, None, None, JobRunTrigger::dashboard())
-            .unwrap();
+        let replay = orbit_core::app::run::submit_replay_run(
+            &runtime,
+            &source.run_id,
+            None,
+            None,
+            JobRunTrigger::dashboard(),
+        )
+        .unwrap();
         let replay = jobs.get_job_run(&replay.run_id).unwrap().unwrap();
         let admitted = replay.input.unwrap();
         let expected = if selection_source == Some("explicit") {

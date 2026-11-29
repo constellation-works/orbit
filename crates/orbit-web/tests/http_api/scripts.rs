@@ -26,9 +26,11 @@ fn script_fixture(fixture: &Fixture) {
     )
     .unwrap();
     // The refused step raises the open grant request the view shows.
-    let _ = fixture
-        .runtime
-        .run_job_v2_from_yaml(&repo.join("sweep.yaml"), json!({}));
+    let _ = orbit_core::app::run::run_job_v2_from_yaml(
+        &fixture.runtime,
+        &repo.join("sweep.yaml"),
+        json!({}),
+    );
 }
 
 #[test]

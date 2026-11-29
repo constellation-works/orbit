@@ -947,7 +947,7 @@ fn model_context_and_forged_run_inputs_cannot_grant_repair_authority() {
         ._root
         .path()
         .join("global/resources/jobs/task_pr_pipeline.yaml");
-    let error = f.runtime.run_job_v2_from_yaml(&path, forged).unwrap_err();
+    let error = orbit_core::app::run::run_job_v2_from_yaml(&f.runtime, &path, forged).unwrap_err();
     assert!(
         error
             .to_string()

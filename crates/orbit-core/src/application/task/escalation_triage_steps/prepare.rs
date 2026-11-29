@@ -228,7 +228,7 @@ fn assessment_author(
     let Some(run_id) = &warnings.pilot_run_id else {
         return Ok(None);
     };
-    Ok(runtime
+    Ok(crate::app::port::TaskJob(runtime)
         .stored_run_state(run_id)?
         .as_ref()
         .and_then(|state| crate::app::port::TaskDistributed(runtime).pilot_assessment_crew(state)))
@@ -249,7 +249,8 @@ fn triager(
 ) -> Result<TriagerDraw, OrbitError> {
     let avoid = author.into_iter().collect::<Vec<_>>();
     if let Some(purpose) = subject.purpose()
-        && let Some((candidates, _)) = runtime.purpose_pool_members(purpose, true)?
+        && let Some((candidates, _)) =
+            crate::app::port::TaskJob(runtime).purpose_pool_members(purpose, true)?
     {
         let preferred = candidates
             .iter()
@@ -266,9 +267,10 @@ fn triager(
             preferred
         };
         let source = CrewSource::Purpose(purpose.as_str().to_string()).to_string();
-        let mut ticket = runtime
+        let mut ticket = crate::app::port::TaskJob(runtime)
             .seeded_crew_draw_tickets(format!("{ESCALATION_TRIAGE_JOB}:{}:{purpose}", task.id));
-        let draw = runtime.crew_pool_draw(candidates, &source, &mut *ticket)?;
+        let draw =
+            crate::app::port::TaskJob(runtime).crew_pool_draw(candidates, &source, &mut *ticket)?;
         return Ok(TriagerDraw {
             crew: draw.crew.name,
             tier: None,
@@ -285,7 +287,7 @@ fn triager(
             eligible_pool: assignment.eligible_pool,
         });
     }
-    let crew = runtime.inspection_default_crew(TRIAGE_TIER)?;
+    let crew = crate::app::port::TaskJob(runtime).inspection_default_crew(TRIAGE_TIER)?;
     Ok(TriagerDraw {
         crew: crew.name,
         tier: Some(TRIAGE_TIER),

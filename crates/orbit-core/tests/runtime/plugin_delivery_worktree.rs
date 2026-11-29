@@ -863,19 +863,18 @@ fn pr_mode_plugin_delivery_binds_worktree_and_completes_pr_ci_route_without_agen
     assert_eq!(route["job_name"], "syncproof_pr_delivery", "{route}");
     assert_eq!(route["plugin"], "syncproof", "{route}");
 
-    let result = fixture
-        .runtime
-        .run_job_v2_from_yaml(
-            &fixture.plugin_job_path("syncproof_pr_delivery"),
-            json!({
-                "task_ids": [&task_id],
-                "base_branch": "main",
-                "base_sync": "remote",
-                "completion": "done",
-                "canon_commit": "canon-abc123",
-            }),
-        )
-        .expect("run PR-mode plugin delivery job");
+    let result = orbit_core::app::run::run_job_v2_from_yaml(
+        &fixture.runtime,
+        &fixture.plugin_job_path("syncproof_pr_delivery"),
+        json!({
+            "task_ids": [&task_id],
+            "base_branch": "main",
+            "base_sync": "remote",
+            "completion": "done",
+            "canon_commit": "canon-abc123",
+        }),
+    )
+    .expect("run PR-mode plugin delivery job");
     assert!(result.success, "expected PR delivery success: {result:?}");
 
     let worktree_path = PathBuf::from(
@@ -1107,13 +1106,12 @@ fn missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before
         "No worktree task",
         &["delivery:syncproof_no_worktree_mutating"],
     );
-    let no_wt_error = fixture
-        .runtime
-        .run_job_v2_from_yaml(
-            &fixture.plugin_job_path("syncproof_no_worktree_mutating"),
-            json!({"task_ids": [&no_wt_task]}),
-        )
-        .expect_err("mutating delivery job without worktree_setup must fail closed");
+    let no_wt_error = orbit_core::app::run::run_job_v2_from_yaml(
+        &fixture.runtime,
+        &fixture.plugin_job_path("syncproof_no_worktree_mutating"),
+        json!({"task_ids": [&no_wt_task]}),
+    )
+    .expect_err("mutating delivery job without worktree_setup must fail closed");
     assert!(
         no_wt_error
             .to_string()
@@ -1124,13 +1122,12 @@ fn missing_mismatched_unowned_invalid_and_multi_task_bindings_fail_closed_before
     // Multi-task delivery run fails closed before invoking plugin.
     let batch_a = fixture.seed_task("Batch A", &["delivery:syncproof_batch_delivery"]);
     let batch_b = fixture.seed_task("Batch B", &["delivery:syncproof_batch_delivery"]);
-    let batch_error = fixture
-        .runtime
-        .run_job_v2_from_yaml(
-            &fixture.plugin_job_path("syncproof_batch_delivery"),
-            json!({"task_ids": [&batch_a, &batch_b]}),
-        )
-        .expect_err("multi-task delivery run must fail closed before mutating plugin call");
+    let batch_error = orbit_core::app::run::run_job_v2_from_yaml(
+        &fixture.runtime,
+        &fixture.plugin_job_path("syncproof_batch_delivery"),
+        json!({"task_ids": [&batch_a, &batch_b]}),
+    )
+    .expect_err("multi-task delivery run must fail closed before mutating plugin call");
     assert!(
         batch_error
             .to_string()
@@ -1197,10 +1194,12 @@ fn non_delivery_and_unbound_read_only_plugin_calls_keep_existing_routing() {
     let canonical_primary = std::fs::canonicalize(&fixture.repo).unwrap();
 
     // Non-delivery job calling a mutating plugin tool keeps primary-checkout routing.
-    let maintenance = fixture
-        .runtime
-        .run_job_v2_from_yaml(&fixture.plugin_job_path("syncproof_maintenance"), json!({}))
-        .expect("non-delivery mutating plugin job keeps primary checkout routing");
+    let maintenance = orbit_core::app::run::run_job_v2_from_yaml(
+        &fixture.runtime,
+        &fixture.plugin_job_path("syncproof_maintenance"),
+        json!({}),
+    )
+    .expect("non-delivery mutating plugin job keeps primary checkout routing");
     assert!(maintenance.success, "{maintenance:?}");
     assert_eq!(
         maintenance.pipeline["sync"]["workspace_root"],
@@ -1214,13 +1213,12 @@ fn non_delivery_and_unbound_read_only_plugin_calls_keep_existing_routing() {
     );
 
     // Read-only delivery job omitting workspace_path keeps existing routing.
-    let ro = fixture
-        .runtime
-        .run_job_v2_from_yaml(
-            &fixture.plugin_job_path("syncproof_read_only_delivery"),
-            json!({}),
-        )
-        .expect("read-only delivery job without workspace_path keeps existing routing");
+    let ro = orbit_core::app::run::run_job_v2_from_yaml(
+        &fixture.runtime,
+        &fixture.plugin_job_path("syncproof_read_only_delivery"),
+        json!({}),
+    )
+    .expect("read-only delivery job without workspace_path keeps existing routing");
     assert!(ro.success, "{ro:?}");
     assert_eq!(
         ro.pipeline["probe"]["workspace_root"],
@@ -1245,10 +1243,12 @@ fn setup_prefix_defaults_and_step_overrides_bind_plugin_worktree() {
         if let Some(prefix) = run_prefix {
             input["branch_prefix"] = json!(prefix);
         }
-        let result = fixture
-            .runtime
-            .run_job_v2_from_yaml(&fixture.plugin_job_path(job), input)
-            .expect("configured prefix must bind the setup worktree");
+        let result = orbit_core::app::run::run_job_v2_from_yaml(
+            &fixture.runtime,
+            &fixture.plugin_job_path(job),
+            input,
+        )
+        .expect("configured prefix must bind the setup worktree");
         assert!(result.success, "{result:?}");
         let path = result.pipeline["worktree"]["workspace_path"]
             .as_str()
@@ -1274,16 +1274,15 @@ fn setup_prefix_from_prior_step_output_binds_and_rejects_mismatches() {
             &format!("step-prefix-{prepared_prefix}"),
             &["delivery:syncproof_step_prefix_delivery"],
         );
-        let result = fixture
-            .runtime
-            .run_job_v2_from_yaml(
-                &fixture.plugin_job_path("syncproof_step_prefix_delivery"),
-                json!({
-                    "task_ids": [&task],
-                    "prepared_prefix": prepared_prefix,
-                }),
-            )
-            .expect("prior-step branch_prefix must bind the setup worktree");
+        let result = orbit_core::app::run::run_job_v2_from_yaml(
+            &fixture.runtime,
+            &fixture.plugin_job_path("syncproof_step_prefix_delivery"),
+            json!({
+                "task_ids": [&task],
+                "prepared_prefix": prepared_prefix,
+            }),
+        )
+        .expect("prior-step branch_prefix must bind the setup worktree");
         assert!(result.success, "{result:?}");
         let path = result.pipeline["worktree"]["workspace_path"]
             .as_str()

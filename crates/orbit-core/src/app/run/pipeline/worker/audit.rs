@@ -25,7 +25,7 @@ pub(super) fn record_worker_resource_limit(
     run: &JobRun,
     started_at: chrono::DateTime<Utc>,
     finished_at: chrono::DateTime<Utc>,
-    outcome: Result<&crate::application::job::V2JobRunResult, &OrbitError>,
+    outcome: Result<&crate::app::run::V2JobRunResult, &OrbitError>,
 ) {
     let failure = match outcome {
         Ok(result) if result.success => return,

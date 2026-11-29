@@ -110,7 +110,7 @@ impl OrbitRuntime {
         let Some(run_id) = task.job_run_id.as_deref() else {
             return Ok(None);
         };
-        let Some(run) = self.stored_job_run(run_id)? else {
+        let Some(run) = crate::app::port::TaskJob(self).stored_job_run(run_id)? else {
             // Not in this store: a follower's leaf, fenced by its settled claim.
             return Ok(None);
         };
@@ -120,7 +120,7 @@ impl OrbitRuntime {
         };
         if !run.state.is_terminal()
             || run.finished_at.is_none()
-            || (!foreign && !self.run_owner_stopped(&run))
+            || (!foreign && !crate::app::port::TaskJob(self).run_owner_stopped(&run))
         {
             return Ok(Some(format!(
                 "run `{run_id}` has not conclusively stopped, so its failure handoff may still \
