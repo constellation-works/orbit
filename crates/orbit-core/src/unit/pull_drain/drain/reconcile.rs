@@ -343,6 +343,7 @@ impl PullDrain<'_> {
                                     provider_refusal: false,
                                     owner_busy: false,
                                     delivery_hold: false,
+                                    os_requirement: None,
                                 });
                                 record = self
                                     .record_settlement(&record, ClaimMutation::Release(evidence))?;

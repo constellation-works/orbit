@@ -244,6 +244,11 @@ spec:
             type: string
           evidence:
             type: string
+          # The host OS a required check needs. A claimed leaf on another OS
+          # returns the task to the backlog limited to it.
+          requires_os:
+            type: string
+            enum: [linux, macos, windows]
   instruction: |
     A `resume_candidate` with failed_step_id `resident_source_repair` carries
     a resident's observations. Treat its output as evidence about the failed
@@ -357,7 +362,9 @@ spec:
        unresolvable conflict), never merely unfinished work — return
        `result.blocker` as `{kind, evidence}`:
        `kind` is a short token (an ASCII letter, then letters, digits, `_`,
-       `.`, `:` or `-`, at most 64 bytes); `evidence` is the reason. The run
+       `.`, `:` or `-`, at most 64 bytes); `evidence` is the reason. When
+       the blocker is a required check that runs only on another OS, add
+       `requires_os` (`linux`, `macos` or `windows`). The run
        stops and keeps the candidate. The same hold follows from a
        exit-0 `status: "failed"` envelope with non-empty `error.message`
        evidence and an `error.code` equal to `unresolved_policy_decision` or

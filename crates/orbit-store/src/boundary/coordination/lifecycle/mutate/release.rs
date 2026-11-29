@@ -3,8 +3,11 @@
 
 use chrono::{DateTime, Utc};
 use orbit_common::OrbitError;
-use orbit_types::task::TaskStatus;
-use orbit_types::workflow::{ClaimFailureClass, ReviewGateHistoryEvent, ReviewGateHistoryNote};
+use orbit_types::task::{HostOs, TaskDecision, TaskOsRequirement, TaskStatus};
+use orbit_types::workflow::{
+    AgentBlocker, ClaimFailureClass, OS_REQUIREMENT_REQUEUED_EVENT, ReviewGateHistoryEvent,
+    ReviewGateHistoryNote,
+};
 
 use super::super::super::TaskCommitBoundary;
 use super::super::codec::{
@@ -43,7 +46,13 @@ impl TaskCommitBoundary {
         };
         let released_at = Utc::now();
         let failure = self.release_failure(&decision.claim, value, released_at)?;
-        let block = self.release_block(&decision.claim, failure.as_ref(), released_at)?;
+        let os_requeue = failure
+            .as_ref()
+            .and_then(|failure| OsRequeue::of(failure, &decision.bundle.envelope.tags));
+        let block = match os_requeue {
+            Some(_) => None,
+            None => self.release_block(&decision.claim, failure.as_ref(), released_at)?,
+        };
         let failed_note =
             self.settle_release(auth, value, failure.as_ref(), &block, released_at, decision)?;
         match block {
@@ -60,7 +69,7 @@ impl TaskCommitBoundary {
                     decision,
                 );
             }
-            None => return_released_task(auth, value, reason, decision),
+            None => return_released_task(auth, value, reason, os_requeue, decision),
         }
         Ok(())
     }
@@ -145,6 +154,7 @@ impl TaskCommitBoundary {
             provider_limit: failure.provider_limit,
             owner_busy: failure.owner_busy,
             delivery_hold: failure.delivery_hold,
+            requires_os: failure.required_os(),
         });
         let settlement = ClaimSettlementRecord::of(
             ClaimSettlementKind::Release,
@@ -168,6 +178,41 @@ impl TaskCommitBoundary {
         state.landing_invalidated = true;
         *release = true;
         Ok(failed_note)
+    }
+}
+
+/// A release whose leaf's blocker named an OS its host does not run: the
+/// task's `os:` tags become that OS alone and it returns to the backlog.
+struct OsRequeue {
+    os: HostOs,
+    tags: Vec<String>,
+    blocker: AgentBlocker,
+}
+
+impl OsRequeue {
+    /// The requeue `failure` asks for, when the task may run on its OS: an
+    /// untagged task, or one whose `os:` tags already admit it. A task tagged
+    /// only for other hosts contradicts the blocker and blocks as before.
+    fn of(failure: &ClaimFailure, tags: &[String]) -> Option<Self> {
+        let blocker = failure.os_requirement.as_ref()?;
+        let os = blocker.requires_os?;
+        let requirement = TaskOsRequirement::from_tags(tags);
+        if !requirement.invalid.is_empty()
+            || !(requirement.any_of.is_empty() || requirement.any_of.contains(&os))
+        {
+            return None;
+        }
+        let mut tags = tags
+            .iter()
+            .filter(|tag| TaskOsRequirement::from_tags(std::slice::from_ref(tag)).is_unrestricted())
+            .cloned()
+            .collect::<Vec<_>>();
+        tags.push(os.tag());
+        Some(Self {
+            os,
+            tags,
+            blocker: blocker.clone(),
+        })
     }
 }
 
@@ -228,6 +273,7 @@ fn return_released_task(
     auth: &ClaimInvocation,
     value: &ClaimEvidence,
     reason: &str,
+    os_requeue: Option<OsRequeue>,
     decision: &mut ClaimDecision,
 ) {
     let ClaimDecision {
@@ -269,6 +315,20 @@ fn return_released_task(
     } else if let Some(hold) = &auth.provider_hold {
         params.status_note = Some(hold.text(reason));
         state.last_event = orbit_types::workflow::PROVIDER_FAILURE_HOLD_EVENT.into();
+    // A leaf whose required check needs another OS limits the task to
+    // that OS; its candidate is kept for the claim that host makes.
+    } else if let Some(requeue) = os_requeue {
+        params.status_note = Some(format!(
+            "a required check needs a {os} host: {reason}; the task is limited to `{tag}` and \
+             back in the backlog with its candidate kept",
+            os = requeue.os,
+            tag = requeue.os.tag(),
+        ));
+        params.tags = Some(requeue.tags);
+        params.status_decision = Some(TaskDecision::AgentBlocked {
+            blocker: requeue.blocker,
+        });
+        state.last_event = OS_REQUIREMENT_REQUEUED_EVENT.into();
     } else {
         params.status_note = Some(reason.to_string());
         state.last_event = "claim_released".into();

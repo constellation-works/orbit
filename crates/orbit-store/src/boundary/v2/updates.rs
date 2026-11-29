@@ -1145,7 +1145,7 @@ fn changed_document_names(
 /// The `tags_changed` event a write appends when it leaves different tags
 /// than it found, carrying both lists so a reader can replay the tags in
 /// force at any earlier time.
-fn tags_changed_event(
+pub(crate) fn tags_changed_event(
     bundle: &TaskBundleV2,
     actor: &str,
     at: chrono::DateTime<Utc>,

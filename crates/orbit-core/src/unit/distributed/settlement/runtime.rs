@@ -261,8 +261,7 @@ pub(crate) fn crew_window_from(
             continue;
         }
         if let Some(failure) = &evidence.failure
-            && failure.class.suppresses_host()
-            && !failure.delivery_hold
+            && claim_failure_suppresses_host(failure)
             && !is_stale_branch_release(evidence)
             && host_suppressed.is_none()
         {
@@ -760,4 +759,15 @@ pub(crate) fn claim_failure_excludes_crew(failure: &orbit_store::contract::Claim
         && !failure.provider_refusal
         && !failure.owner_busy
         && !failure.delivery_hold
+        && failure.os_requirement.is_none()
+}
+
+/// Whether the executing drain stops claiming work on its host for the rest
+/// of its window: the failure's class [says so][suppresses], and it is
+/// neither a task-scoped delivery hold nor a task's requirement of another
+/// OS, which only that task's `os:` tag answers.
+///
+/// [suppresses]: orbit_types::workflow::ClaimFailureClass::suppresses_host
+pub(crate) fn claim_failure_suppresses_host(failure: &orbit_store::contract::ClaimFailure) -> bool {
+    failure.class.suppresses_host() && !failure.delivery_hold && failure.os_requirement.is_none()
 }

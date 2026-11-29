@@ -17,8 +17,8 @@ pub use crew_window::{OwnerBusyBackoff, PullCrewWindow};
 pub(crate) use entries::settlement_refusal_backoff;
 pub use entries::{PendingPullSettlements, PullLeafClaim, RefusedPullSettlement};
 pub(crate) use runtime::{
-    claim_failure_excludes_crew, claimed_leaf_stage_for_task, crew_window_from,
-    is_delivery_refusal_code, is_owner_refusal, is_owner_transport_failure,
+    claim_failure_excludes_crew, claim_failure_suppresses_host, claimed_leaf_stage_for_task,
+    crew_window_from, is_delivery_refusal_code, is_owner_refusal, is_owner_transport_failure,
     leaf_reported_authentication, owner_refusal_code, pull_drain_admissions, pull_drain_occupancy,
 };
 pub use runtime::{

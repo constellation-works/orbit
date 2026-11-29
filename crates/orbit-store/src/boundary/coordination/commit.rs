@@ -8,6 +8,7 @@ use super::{
 };
 use crate::boundary::journal::JournalCommitOutcome;
 use crate::boundary::v2::sequencing::next_sequence;
+use crate::boundary::v2::tags_changed_event;
 use crate::boundary::v2_bundle::TaskBundleV2;
 use crate::contract::{
     TaskCommitJournalState, TaskCoordinationCommit, TaskCoordinationCommitOutcome,
@@ -19,8 +20,8 @@ use orbit_common::OrbitError;
 use orbit_common::fs::io::{FileLockProbe, hold_step, probe_file_lock};
 use orbit_types::task::{
     CONTEXT_CREATION_AUTHORIZED_EVENT, ContextCreationState, TASK_ARTIFACT_SCHEMA_VERSION,
-    TASK_EVENTS_FILE_NAME, TaskEventRowV2, TaskStatus, named_friction_targets,
-    pending_resolves_entries,
+    TASK_EVENTS_FILE_NAME, TaskEventRowV2, TaskStatus, named_friction_targets, normalize_task_tags,
+    pending_resolves_entries, validate_os_tags,
 };
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -380,6 +381,28 @@ impl TaskCommitBoundary {
             });
             next_event += 1;
         }
+        let tags = params
+            .tags
+            .clone()
+            .map(|tags| {
+                let tags = normalize_task_tags(tags);
+                validate_os_tags(&tags).map(|()| tags)
+            })
+            .transpose()?
+            .filter(|tags| *tags != bundle.envelope.tags);
+        if let Some(tags) = &tags {
+            events.push(TaskEventRowV2 {
+                event_id: format!("EV-{next_event:04}"),
+                ..tags_changed_event(
+                    bundle,
+                    &params.actor,
+                    now,
+                    bundle.envelope.tags.clone(),
+                    tags.clone(),
+                )
+            });
+            next_event += 1;
+        }
         let event_type = params
             .status_event
             .clone()
@@ -406,6 +429,9 @@ impl TaskCommitBoundary {
 
         let mut envelope = bundle.envelope.clone();
         envelope.status = target_status;
+        if let Some(tags) = tags {
+            envelope.tags = tags;
+        }
         envelope.updated_at = now;
         envelope.validate()?;
 

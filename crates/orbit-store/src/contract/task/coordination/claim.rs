@@ -378,9 +378,26 @@ pub struct ClaimFailure {
     /// state rather than blaming the executing host or its crew.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub delivery_hold: bool,
+    /// Set on an `environment` failure whose implementer declared, typed,
+    /// that a required check needs an OS the executing host does not run
+    /// ([`AgentBlocker::requires_os`](orbit_types::workflow::AgentBlocker::requires_os)
+    /// is set). The host and crew are not at fault: the owner limits the task
+    /// to that OS with its `os:` tag and returns it to the backlog with the
+    /// candidate kept. An owner that predates the field holds the task for
+    /// an operator, as it does any `environment` failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_requirement: Option<orbit_types::workflow::AgentBlocker>,
 }
 
 impl ClaimFailure {
+    /// The OS this failure's [`Self::os_requirement`] names, if any.
+    #[must_use]
+    pub fn required_os(&self) -> Option<orbit_types::task::HostOs> {
+        self.os_requirement
+            .as_ref()
+            .and_then(|blocker| blocker.requires_os)
+    }
+
     /// Whether a release for this failure counts against the task's release
     /// budget: its class is [budgeted](orbit_types::workflow::ClaimFailureClass::budgeted)
     /// and it is neither a provider usage limit nor a busy owner.

@@ -501,6 +501,7 @@ fn an_upgrade_refused_agent_releases_the_claim_and_the_next_claim_resumes_it() {
             evidence: "cannot record the pending generation switch: Operation not permitted \
                        (os error 1)"
                 .to_string(),
+            requires_os: None,
         };
         let error = format!(
             "{}\noriginal error before recovery: the review report was never recorded",
@@ -1592,6 +1593,7 @@ fn a_pending_decision_flag_on_a_release_stays_a_failure() {
             provider_refusal: false,
             owner_busy: false,
             delivery_hold: false,
+            os_requirement: None,
         }),
         ..ClaimEvidence::default()
     });
