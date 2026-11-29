@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = Path("crates/orbit-core/assets/auto_tasks")
 OUTPUT = ROOT / ASSETS / "body-history.json"
 SOURCES = ROOT / "crates/orbit-cli/tests/fixtures/auto-task-body-history/sources.json"
+SUBSTITUTED = SOURCES.with_name("substituted.json")
 PLACEHOLDER = "__ORBIT_BASE_BRANCH__"
 CORPUS_REFERENCE = re.compile(r"(?<![\w.-])docs/agents/corpus/([A-Za-z0-9_-]+)/")
 # A revision counts as landed only when reachable from an integration
@@ -180,6 +181,8 @@ def main():
         parser.exit(1, "body history check requires full Git history; fetch with --unshallow\n")
     history = json.loads(OUTPUT.read_text()) if OUTPUT.exists() else {}
     sources = json.loads(SOURCES.read_text()) if SOURCES.exists() else {}
+    substituted = json.loads(SUBSTITUTED.read_text()) if SUBSTITUTED.exists() else {}
+    substitutions = {}
     parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
     refs = integration_refs()
     snapshots = {}
@@ -189,6 +192,7 @@ def main():
         records = []
         originals = sources.get(name, {})
         snapshots[name] = {}
+        substitutions[name] = []
         current_path = ROOT / path
         current = record(current_path.read_text(), "") if current_path.exists() else None
         # Include each side's first-parent history at a merge head. In a PR
@@ -236,11 +240,13 @@ def main():
                 raw = originals.get(revision)
             if raw is None:
                 raise ValueError(f"missing source fixture for {name} at {revision}")
+            if fixture_fallback and not SUBSTITUTED.exists() and "<mapped-corpus-directory>" in raw:
+                raise ValueError(f"missing substitution metadata for {name} at {revision}")
             # A redacted fixture cannot reproduce the original digest. Keep
             # its already-recorded body entry when history is unavailable.
             candidate = next(
                 (old for old in history.get(name, [])
-                 if fixture_fallback and "<mapped-corpus-directory>" in raw
+                 if fixture_fallback and revision in substituted.get(name, [])
                  and old["revision"] == revision),
                 None,
             ) or record(raw, revision)
@@ -252,11 +258,15 @@ def main():
                 continue
             if not any(same_body(old, candidate) for old in records):
                 records.append(candidate)
-                snapshots[name][revision] = fixture_source(raw)
+                fixture = fixture_source(raw)
+                snapshots[name][revision] = fixture
+                if (fixture_fallback and revision in substituted.get(name, [])) or fixture != raw:
+                    substitutions[name].append(revision)
         records.sort(key=lambda item: (item["digest"], item["revision"]))
         history[name] = records
     stale = []
-    for path, value in ((OUTPUT, history), (SOURCES, snapshots)):
+    substitutions = {name: sorted(revisions) for name, revisions in substitutions.items() if revisions}
+    for path, value in ((OUTPUT, history), (SOURCES, snapshots), (SUBSTITUTED, substitutions)):
         rendered = json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
         if args.check:
             if not path.exists() or path.read_text() != rendered:
@@ -265,7 +275,7 @@ def main():
             path.write_text(rendered)
     if stale:
         parser.exit(1, "auto-task body history is stale: " + ", ".join(stale)
-                    + "\nRun python3 scripts/update-auto-task-body-history.py and commit both outputs.\n")
+                    + "\nRun python3 scripts/update-auto-task-body-history.py and commit all outputs.\n")
 
 
 if __name__ == "__main__":

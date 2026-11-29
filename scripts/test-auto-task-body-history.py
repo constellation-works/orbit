@@ -43,6 +43,8 @@ class BodyHistoryTests(unittest.TestCase):
         self.asset = self.root / ASSETS / "example.yaml"
         self.history = self.root / ASSETS / "body-history.json"
         self.sources = self.root / SOURCES
+        self.substituted = self.sources.with_name("substituted.json")
+        self.substituted.write_text("{}\n")
         self.asset.write_text("""schemaVersion: 1
 name: example
 schedule:
@@ -287,6 +289,7 @@ template:
         self.assertIn("docs/agents/corpus/decisions/example.md", sources[revision])
         self.run_generator("--check")
 
+        self.assertIn(revision, json.loads(self.substituted.read_text())["legacy"])
         self.git("add", ".")
         self.git("commit", "-qm", "Record generic source fixture")
         clone = self.root.parent / "shallow-corpus"
@@ -304,6 +307,37 @@ template:
              (clone / SOURCES).read_bytes()),
             before,
         )
+
+    def test_shallow_recomputes_literal_placeholder(self):
+        legacy = self.root / ASSETS / "legacy.yaml"
+        original = (
+            "schemaVersion: 1\nname: legacy\nschedule:\n  every_minutes: 60\n"
+            "template:\n  title: Literal <mapped-corpus-directory>\n"
+        )
+        legacy.write_text(original)
+        self.git("add", str(ASSETS / "legacy.yaml"))
+        self.git("commit", "-qm", "Ship literal placeholder")
+        revision = self.git("rev-parse", "HEAD").strip()
+        expected = self.record_for(original, revision)
+        legacy.write_text(original.replace("Literal", "Successor"))
+        self.git("add", str(ASSETS / "legacy.yaml"))
+        self.git("commit", "-qm", "Supersede literal placeholder")
+        self.run_generator()
+        history = json.loads(self.history.read_text())
+        entry = next(entry for entry in history["legacy"] if entry["revision"] == revision)
+        entry["digest"] = "0" * 64
+        self.history.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Seed stale fingerprint")
+        clone = self.root.parent / "shallow-literal"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+            check=True, capture_output=True, timeout=30,
+        )
+        self.run_generator(root=clone)
+        generated = json.loads((clone / ASSETS / "body-history.json").read_text())
+        self.assertIn(expected, generated["legacy"])
+        self.assertNotIn("0" * 64, [entry["digest"] for entry in generated["legacy"]])
 
     def test_deleted_entry_and_unreadable_blob_are_distinct(self):
         self.run_generator()
