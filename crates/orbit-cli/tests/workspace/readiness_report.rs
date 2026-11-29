@@ -108,6 +108,10 @@ impl Fixture {
     }
 
     fn orbit_in(&self, cwd: &Path, args: &[&str]) -> std::process::Output {
+        self.orbit_with(cwd, args, &[])
+    }
+
+    fn orbit_with(&self, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
         let mut command = cargo_bin_cmd!("orbit");
         test_env::clear_inherited_authority(|name| {
             command.env_remove(name);
@@ -117,6 +121,7 @@ impl Fixture {
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env_remove("ORBIT_HOME")
+            .envs(env.iter().copied())
             .timeout(test_env::FIXTURE_STEP_DEADLINE)
             .args(args)
             .output()
@@ -586,16 +591,66 @@ fn an_unregistered_checkout_is_refused_and_its_state_left_as_found() {
 }
 
 #[test]
+fn a_deregistered_checkout_with_retained_state_is_refused_as_unregistered_not_as_fresh() {
+    // A replica that was initialized, then removed from the registry only:
+    // its checkout and task-store state stay behind.
+    let replica = Fixture::new(
+        Some("https://github.com/example/readiness.git"),
+        &["--role", "replica", "--owner", OWNER_MACHINE],
+    );
+    assert!(replica.orbit(&["task", "list"]).status.success());
+    let removed = replica.orbit_with(
+        &replica.repo,
+        &["workspace", "remove", "readiness"],
+        &[("ORBIT_OPERATOR", "1")],
+    );
+    assert!(removed.status.success(), "{removed:?}");
+    assert!(
+        replica.repo.join(".orbit").exists(),
+        "registry-only removal keeps the checkout's local state"
+    );
+    let before = replica.state();
+    let output = replica.orbit(&["workspace", "readiness", "--json"]);
+    // The retained state lets the write-free open succeed, so the report's
+    // own refusal answers, not the fresh checkout's setup step.
+    assert_refused_with_role(&output, "unregistered");
+    let error: Value = serde_json::from_slice(&output.stderr)
+        .or_else(|_| serde_json::from_slice(&output.stdout))
+        .expect("one JSON error");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("orbit workspace init --role replica --owner <owner-machine-id>"),
+        "{error}"
+    );
+    assert_eq!(changed(&before, &replica.state()), Vec::<PathBuf>::new());
+
+    // A fresh checkout on the same host never reaches that refusal.
+    let fresh = replica.home.parent().expect("fixture root").join("fresh");
+    crate::git_repo::SeededRepo::new(&fresh)
+        .readme("fixture\n")
+        .build();
+    let output = replica.orbit_in(&fresh, &["workspace", "readiness", "--json"]);
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).expect("one JSON error");
+    assert_eq!(error["code"], "workspace_error", "{error}");
+}
+
+#[test]
 fn readiness_help_and_shipped_skill_describe_the_refusals_the_fixtures_assert() {
     // The help and the canonical skill (the plugin copy is checked against it
     // by `sync-plugin-skills.sh --check`) must claim the outcomes asserted
-    // above: the unregistered checkout's setup step and the owner's role.
+    // above: the fresh checkout's setup step, the deregistered checkout's
+    // `unregistered` role and the owner's role.
     let host = Fixture::new(None, &[]);
     let output = host.orbit(&["workspace", "readiness", "--help"]);
     assert!(output.status.success(), "{output:?}");
     let help = String::from_utf8_lossy(&output.stdout);
     assert!(help.contains("`not_replica_checkout`"), "{help}");
     assert!(help.contains("`orbit workspace init`"), "{help}");
+    assert!(help.contains("role `unregistered`"), "{help}");
+    assert!(help.contains("registration was removed"), "{help}");
     assert!(
         help.contains("orbit workspace init --role replica --owner <owner-machine-id>"),
         "{help}"
@@ -604,7 +659,8 @@ fn readiness_help_and_shipped_skill_describe_the_refusals_the_fixtures_assert() 
         include_str!("../../../orbit-core/assets/skills/orbit-setup/references/multi-host.md");
     assert!(skill.contains("`not_replica_checkout`"), "{skill}");
     assert!(skill.contains("(`owner`)"), "{skill}");
-    assert!(skill.contains("is not registered"), "{skill}");
+    assert!(skill.contains("never initialized"), "{skill}");
+    assert!(skill.contains("role\n`unregistered`"), "{skill}");
     assert!(
         skill.contains("orbit workspace init --role replica --owner <owner-machine-id>"),
         "{skill}"

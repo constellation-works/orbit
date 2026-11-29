@@ -60,9 +60,12 @@ dashboard's `GET /api/workspaces/<id>/replica-readiness`, which takes a
 registered workspace ID (an unknown ID is a 404).
 
 An owner checkout is refused with `not_replica_checkout` and its role
-(`owner`). A checkout that is not registered fails the write-free open before
-the report with a `workspace_error` that tells you to run `orbit workspace
-init`. Register a replica with
+(`owner`). A fresh checkout that was never initialized on this host fails the
+write-free open before the report with a `workspace_error` that tells you to
+run `orbit workspace init`. A checkout that was initialized and then removed
+from the registry (`orbit workspace remove` keeps the checkout's local state)
+still opens, so the report refuses it with `not_replica_checkout` and the role
+`unregistered`. Register a replica, or register it again, with
 `orbit workspace init --role replica --owner <owner-machine-id>`.
 
 From the dashboard, Observe › Fleet's membership table registers the same
