@@ -262,13 +262,23 @@ clock-driven reconciler anyway, so a restart of the host doesn't depend on resum
 
 ### 4.4 Drain concurrency
 
-Cloud runs do not count against the drain's slots. Today they would:
+The proposal keeps cloud runs out of the drain's local slots. If they were dispatched as
+local delivery leaves, they would use the current local limit: `max_active_leaf_runs`
+(default 5), which a live drain can change with
+`orbit run concurrency`. `task_auto_pipeline` declares `max_active_runs: 0`, so it has no
+independent job ceiling; the drain's live limit is the bound. Admission subtracts shared
+occupancy from that local ceiling:
 
-- `classify_workspace_auto_tasks` counts every live `task_auto_pipeline` run against
-  `max_active_leaf_runs` (default 5);
-- `task_auto_pipeline` declares `max_active_runs: 0`, so the job has no ceiling of its own
-  (`crates/orbit-core/assets/jobs/task_auto_pipeline.yaml`); the number of live runs is the drain's bound
-  (`crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml`, `orbit run auto --concurrency`).
+- A recognized live delivery leaf and its `task_auto_pipeline` wrapper occupy one slot
+  together. A detached leaf keeps that slot after its wrapper finishes.
+- A capacity-holding unsettled pull admission holds a slot until it settles when no live
+  leaf represents it; when a leaf is live, that leaf represents the admission's slot.
+- A legacy wrapper is counted as a fallback only when its work has no separately counted
+  live leaf or pull admission.
+
+This shared occupancy is why the current local limit is not a count of live
+`task_auto_pipeline` wrappers. See `crates/orbit-core/assets/jobs/task_auto_pipeline.yaml`
+and `crates/orbit-core/assets/jobs/workspace_auto_pipeline.yaml` for the job limits.
 
 A cloud task waiting six hours in `cloud_await_pr` would hold one of those slots while the
 host does nothing for it. Phase 1 therefore:
@@ -385,7 +395,7 @@ two-variant action; §4.2 onward is unchanged.
 | Today | Change |
 |---|---|
 | `task_gate_pipeline` modes: `pr`, `local` | Add `cloud` → `task_cloud_pipeline.yaml` |
-| Drain counts every live `task_auto_pipeline` run | Count local and cloud leaves separately; add `task_cloud_auto_pipeline` (§4.4) |
+| Drain allocates the local limit from shared delivery-leaf and pull-admission occupancy (§4.4) | Count local and cloud leaves separately; add `task_cloud_auto_pipeline` (§4.4) |
 | No `[cloud]` config | New `CloudConfig` in `orbit-config`, with doctor checks |
 | External refs: `github-pr` | Add `claude-cloud-session` (ID and URL, never the token) |
 | `summary.rs` derives from local `git status` | Add a PR-diff source |
