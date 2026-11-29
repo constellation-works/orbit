@@ -786,7 +786,8 @@ main.tasks-layout > .controls {
     grid-template-areas:
       "title title"
       "meta quick";
-    row-gap: var(--space-2);
+    /* Leave room for the action's 8px upper tap band below the title. */
+    row-gap: var(--space-10);
   }
   #tasks-body > .row.no-quick .task-quick-cell { display: flex; }
   #tasks-body[data-quick-actions="none"] > .row,
