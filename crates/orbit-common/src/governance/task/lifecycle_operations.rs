@@ -309,11 +309,15 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
     verb: TaskVerb::Repilot,
     cli_path: &["repilot"],
     tool_name: "orbit.task.repilot",
-    tool_description: "Request a new pilot assessment for a proposed or backlog task (operator on the owner, or live resident cycle with `dispatch` in its mandate's workspace). Rules and `full` fallback: the orbit skill's tool-surface-registry.md reference, section `Artifact and recovery tools`.",
+    tool_description: "Request a new pilot assessment for a proposed or backlog task (operator on \
+        the owner, or live resident cycle with `dispatch` in its mandate's workspace). A task \
+        tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused unless \
+        `force` is set. Rules and `full` fallback: the orbit skill's \
+        tool-surface-registry.md reference, section `Artifact and recovery tools`.",
     cli_about: "Explicitly request one new pilot assessment",
     cli_help: CliHelp {
         long_about: Some(
-            "Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria.",
+            "Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria. A task tagged no-diff-expected, no-diff-needed or no-pilot is refused unless --force is given.",
         ),
         ..CliHelp::NONE
     },
@@ -334,6 +338,13 @@ pub(super) const REPILOT: TaskOperation = TaskOperation {
             "Force full assessment.",
             CliArgKind::flag("full"),
             "Run a full assessment instead of re-checking the held one",
+        ),
+        both(
+            "force",
+            ParamType::Switch,
+            "Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot.",
+            CliArgKind::flag("force"),
+            "Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot",
         ),
     ]],
     at_least_one_of: &[],

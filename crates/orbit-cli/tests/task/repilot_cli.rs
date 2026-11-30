@@ -161,3 +161,85 @@ fn repilot_full_requests_a_full_assessment() {
         gate.release();
     }
 }
+
+/// A task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused
+/// with its own code by `repilot` and `update --repilot`; only `--force`
+/// pilots it, and the run carries the force to prepare.
+#[test]
+fn repilot_refuses_no_diff_tasks_unless_forced() {
+    if crate::workflow_gate::wait_if_requested() {
+        return;
+    }
+    if crate::isolated_test::run_in_child(
+        "repilot_cli::repilot_refuses_no_diff_tasks_unless_forced",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let gate = crate::workflow_gate::WorkflowGate::new();
+    let jobs = fixture.root.join("resources/jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    let job = serde_json::json!({
+        "schemaVersion": 2, "kind": "Job", "metadata": {"name": "task_pilot_pipeline"},
+        "spec": {"state": "enabled", "kind": "workflow", "steps": [gate.step("hold")]},
+    });
+    std::fs::write(jobs.join("task_pilot_pipeline.yaml"), job.to_string()).unwrap();
+    for tag in ["no-diff-expected", "no-diff-needed", "no-pilot"] {
+        let task = fixture.json(&[
+            "task",
+            "add",
+            "--title",
+            "No-diff repilot fixture",
+            "--complexity",
+            "low",
+            "--acceptance-criteria",
+            "Inspect the requirements",
+            "--tag",
+            tag,
+            "--json",
+        ]);
+        let id = task["id"].as_str().unwrap();
+        for args in [
+            vec!["task", "repilot", id, "--json"],
+            vec![
+                "task",
+                "update",
+                id,
+                "--description",
+                "Edited requirements",
+                "--repilot",
+                "--json",
+            ],
+        ] {
+            let refused = fixture
+                .command(&args)
+                .env("ORBIT_OPERATOR", "1")
+                .assert()
+                .failure()
+                .get_output()
+                .clone();
+            let refused: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+            assert_eq!(refused["code"], "task_pilot_no_diff_task", "{refused}");
+            assert!(refused.to_string().contains(tag), "{refused}");
+        }
+        // Neither refusal wrote the edit or started a run.
+        let shown = fixture.json(&["task", "show", id, "--json"]);
+        assert_ne!(shown["description"], "Edited requirements", "{shown}");
+
+        let output = fixture
+            .command(&["task", "repilot", id, "--force", "--json"])
+            .env("ORBIT_OPERATOR", "1")
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let submitted: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let run_id = submitted["run_id"].as_str().expect("submitted run id");
+        gate.wait_ready();
+        let shown = fixture.json(&["run", "show", run_id, "--json"]);
+        let input = &shown["run"]["input"];
+        assert_eq!(input["task_ids"], serde_json::json!([id]), "{shown}");
+        assert_eq!(input["force_no_diff"], serde_json::json!(true), "{shown}");
+        gate.release();
+    }
+}

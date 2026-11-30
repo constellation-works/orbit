@@ -611,7 +611,11 @@ impl Workspace {
             .collect::<Vec<_>>();
         let prepared = self.action(
             "prepare_task_pilot",
-            json!({"task_ids": task_ids, "workspace_path": self.repo, "base_branch": "main"}),
+            json!({
+                "task_ids": task_ids, "workspace_path": self.repo, "base_branch": "main",
+                // Fixture partitions may name a task tagged `no-diff-expected`.
+                "force_no_diff": true,
+            }),
         )?;
         let mut input = json!({
             "run_id": run_id,
@@ -638,7 +642,7 @@ impl Workspace {
     fn prepare_named(&self, run_id: &str, task_ids: &[String]) -> Value {
         let input = json!({
             "task_ids": task_ids, "workspace_path": self.repo,
-            "base_branch": "main", "run_id": run_id,
+            "base_branch": "main", "run_id": run_id, "force_no_diff": true,
         });
         self.action("prepare_task_pilot", input)
             .unwrap_or_else(|error| panic!("prepare {run_id}: {error}"))

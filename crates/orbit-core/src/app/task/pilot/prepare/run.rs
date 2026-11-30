@@ -81,6 +81,7 @@ pub(crate) fn prepare(
     }
     let explicit_mode = !explicit_task_ids.is_empty();
     let recheck_request = repilot::recheck_request(action, input)?;
+    let force_no_diff = repilot::force_no_diff(action, input)?;
     let run_id = repilot::pilot_run_id(input);
     let mut active_preparations = crate::app::port::TaskAutomation(runtime)
         .pilot_preparation_holders()
@@ -200,6 +201,13 @@ pub(crate) fn prepare(
             let reason = if runtime.is_human_crew(task.crew.as_deref()) {
                 // Operator work: no pilot assessment, warning or hold.
                 Some(HUMAN_CREW_EXCLUSION)
+            } else if !force_no_diff
+                && crate::app::task::pilot::pilot_exempt_tag(&task.tags).is_some()
+            {
+                // The result of a no-diff task lies outside the repository,
+                // so a footprint assessment buys nothing: skip it silently,
+                // whoever named it, unless an operator forced the pilot.
+                Some("no_diff_task")
             } else if active_preparations.contains_key(&task.id) {
                 Some("already_preparing")
             } else if child

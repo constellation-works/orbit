@@ -300,7 +300,9 @@ require operator capability; agent sessions are refused. `show`, `list` and
   re-checks holding findings and keeps fields untouched by the task's
   changes, falling back to a full assessment if the repository moved at its
   footprint, scope changed beyond a bounded edit, or the prior assessment is
-  too old or was a re-check; `full` forces a full assessment.
+  too old or was a re-check; `full` forces a full assessment. A task tagged
+  `no-diff-expected`, `no-diff-needed` or `no-pilot` is refused with
+  `task_pilot_no_diff_task` unless the operator sets `force`.
 - `orbit.task.recover` action `resume_delivery` (`orbit.task.resume_delivery`)
   continues a stopped delivery through an authenticated cycle with the
   `recover` right. The supplied `run_id` selects the route, not the task's

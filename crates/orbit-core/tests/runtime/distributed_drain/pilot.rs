@@ -17,6 +17,7 @@ fn prepare(pair: &Pair, task_id: &str) -> Value {
         "prepare_task_pilot",
         json!({
             "workspace_path": pair.owner_repo, "task_ids": [task_id], "base_branch": "main",
+            "force_no_diff": true,
         }),
     )
 }

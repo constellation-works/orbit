@@ -94,6 +94,11 @@
 #   `recheck_max_age_hours` (0 disables re-checks), its footprint paths
 #   changed since its source revision, or the title or description was
 #   rewritten or new context_files were added.
+# - An explicit selection excludes a task tagged `no-diff-expected`,
+#   `no-diff-needed` or `no-pilot` as `no_diff_task`, however the run was
+#   started: its result lies outside the repository, so a footprint, crew and
+#   complexity assessment buys nothing. Only the run's `force_no_diff` input
+#   (`orbit task repilot --force`, an operator request) pilots such a task.
 #
 # Crew resolution
 # - The pilot steps name `workflow.purpose_crews.task_pilot` as their
@@ -162,6 +167,7 @@ spec:
     state_automation: null
     source_revision: ""
     full_pilot: false
+    force_no_diff: false
     recheck_max_age_hours: 72
 
   steps:
@@ -176,6 +182,7 @@ spec:
         max_tasks: "{{ input.max_tasks }}"
         max_partition_size: "{{ input.max_partition_size }}"
         full_pilot: "{{ input.full_pilot }}"
+        force_no_diff: "{{ input.force_no_diff }}"
         recheck_max_age_hours: "{{ input.recheck_max_age_hours }}"
 
     - id: pilot_results

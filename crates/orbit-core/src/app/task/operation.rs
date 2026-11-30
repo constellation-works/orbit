@@ -96,12 +96,17 @@ pub(super) fn dispatch(
                 .get("full")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let force = input
+                .as_value()
+                .get("force")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let submission = crate::app::run::submit_explicit_task_pilot_in_mode(
                 runtime,
                 &id,
                 caller.agent.as_deref(),
                 trigger,
-                full,
+                crate::app::run::PilotRequestMode { full, force },
             )
             .map_err(OrbitError::from)?;
             Ok((

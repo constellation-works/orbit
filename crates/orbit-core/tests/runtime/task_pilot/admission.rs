@@ -18,7 +18,7 @@ fn backlog_task(workspace: &Workspace) -> Task {
     task_at_status(workspace, TaskStatus::Backlog)
 }
 
-fn hu(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
+pub(super) fn hu(workspace: &Workspace, task: &Task, params: TaskUpdateParams) {
     hu_by(workspace, task, params, "human:fixture");
 }
 fn hu_by(workspace: &Workspace, task: &Task, params: TaskUpdateParams, by: &str) {
@@ -229,7 +229,8 @@ fn assert_answered(request: &DecisionRequest, answer: &str) {
     assert_eq!(request.state, DecisionRequestState::Answered);
     assert_eq!(request.resolution.as_ref().unwrap().answer_id, answer);
 }
-fn to_backlog(workspace: &Workspace, task: &Task) {
+
+pub(super) fn to_backlog(workspace: &Workspace, task: &Task) {
     hu(
         workspace,
         task,
@@ -417,7 +418,7 @@ fn set_criteria(workspace: &Workspace, task: &Task, criteria: Vec<String>) {
     );
 }
 
-fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task {
+pub(super) fn task_at_status(workspace: &Workspace, status: TaskStatus) -> Task {
     workspace
         .runtime
         .add_task(TaskAddParams {
@@ -439,7 +440,7 @@ fn assess(workspace: &Workspace, task: &Task, finding: Option<&str>) {
     assess_disposition(workspace, task, finding, "selectors");
 }
 
-fn assess_disposition(
+pub(super) fn assess_disposition(
     workspace: &Workspace,
     task: &Task,
     finding: Option<&str>,
@@ -506,12 +507,10 @@ fn host_operational_holds_human_approved_work_until_a_current_operator_decision(
     for decision in ["approve-anyway", "clear", "evaluated"] {
         let workspace = Workspace::new();
         let task = task_at_status(&workspace, TaskStatus::Proposed);
-        // Even a no-diff task needs an operator decision for this disposition.
         hu(
             &workspace,
             &task,
             TaskUpdateParams {
-                tags: Some(vec!["no-diff-expected".into()]),
                 comment: Some(format!(
                     "task-pilot-admission: {decision}\nA prior decision cannot release a future assessment."
                 )),
@@ -712,7 +711,7 @@ fn legacy_note_only_host_operational_handoff_is_recovered_and_not_recorded_again
     );
 }
 
-fn assert_admission(workspace: &Workspace, task: &Task, reason: Option<&str>) {
+pub(super) fn assert_admission(workspace: &Workspace, task: &Task, reason: Option<&str>) {
     for input in [json!({}), json!({"task_ids": [task.id]})] {
         let output = workspace.action("list_backlog_tasks", input);
         if let Some(reason) = reason {

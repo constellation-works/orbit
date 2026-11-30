@@ -59,6 +59,10 @@ pub enum TaskPilotRefusal {
     DeliveryRunning { task_id: String, run_id: String },
     /// This checkout is a replica (follower); the owner machine pilots.
     ReplicaCheckout { owner: String },
+    /// The task carries a no-diff tag or `no-pilot`: its result lies outside
+    /// the repository or an operator skipped its pilot, so only a forced
+    /// request pilots it.
+    NoDiffTask { task_id: String, tag: String },
 }
 
 impl TaskPilotRefusal {
@@ -70,6 +74,7 @@ impl TaskPilotRefusal {
             Self::PilotRunning { .. } => TaskPilotRefusalCode::AlreadyRunning,
             Self::DeliveryRunning { .. } => TaskPilotRefusalCode::DeliveryRunning,
             Self::ReplicaCheckout { .. } => TaskPilotRefusalCode::ReplicaCheckout,
+            Self::NoDiffTask { .. } => TaskPilotRefusalCode::NoDiffTask,
         }
     }
 
@@ -98,12 +103,26 @@ impl fmt::Display for TaskPilotRefusal {
                 f,
                 "task {task_id} is admitted to delivery run {run_id}; wait for it to finish or cancel it"
             ),
+            Self::NoDiffTask { task_id, tag } => write!(
+                f,
+                "task {task_id} is tagged `{tag}`: no pilot assesses it. An operator can pilot it anyway with `orbit task repilot {task_id} --force`"
+            ),
             Self::ReplicaCheckout { owner } => write!(
                 f,
                 "this checkout is a replica of owner machine {owner}; run the pilot on the owner"
             ),
         }
     }
+}
+
+/// How an explicit pilot request differs from the ordinary one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct PilotRequestMode {
+    /// Force a full assessment even when the latest one could be re-checked.
+    pub(crate) full: bool,
+    /// Pilot a task tagged `no-diff-expected`, `no-diff-needed` or `no-pilot`,
+    /// which an ordinary request refuses. Only an operator surface sets it.
+    pub(crate) force: bool,
 }
 
 /// A failed explicit pilot submission.
@@ -399,17 +418,16 @@ pub fn submit_explicit_task_pilot(
     actor: Option<&str>,
     trigger: JobRunTrigger,
 ) -> Result<TaskPilotSubmission, TaskPilotSubmitError> {
-    submit_explicit_task_pilot_in_mode(rt, task_id, actor, trigger, false)
+    submit_explicit_task_pilot_in_mode(rt, task_id, actor, trigger, PilotRequestMode::default())
 }
 
-/// [`submit_explicit_task_pilot`], where `full` forces a full
-/// assessment even when the latest one could be re-checked.
-pub fn submit_explicit_task_pilot_in_mode(
+/// [`submit_explicit_task_pilot`] with a [`PilotRequestMode`].
+pub(crate) fn submit_explicit_task_pilot_in_mode(
     rt: &OrbitRuntime,
     task_id: &str,
     actor: Option<&str>,
     trigger: JobRunTrigger,
-    full: bool,
+    mode: PilotRequestMode,
 ) -> Result<TaskPilotSubmission, TaskPilotSubmitError> {
     if let Some(owner) = rt.replica_owner_machine() {
         return Err(TaskPilotSubmitError::Refused(
@@ -420,20 +438,25 @@ pub fn submit_explicit_task_pilot_in_mode(
     }
     let mut submitted = None;
     rt.stores().tasks().with_task_write_lock(task_id, &mut || {
-        submitted = Some(check_explicit_task_pilot(rt, task_id).and_then(|()| {
-            crate::app::run::submit_catalog_job_run(
-                rt,
-                TASK_PILOT_PIPELINE_JOB,
-                if full {
-                    json!({"task_ids": [task_id], "full_pilot": true})
-                } else {
-                    json!({"task_ids": [task_id]})
-                },
-                actor,
-                trigger.clone(),
-            )
-            .map_err(TaskPilotSubmitError::from)
-        }));
+        submitted = Some(
+            check_task_pilot_request(rt, task_id, false, mode.force).and_then(|()| {
+                let mut input = json!({"task_ids": [task_id]});
+                if mode.full {
+                    input["full_pilot"] = json!(true);
+                }
+                if mode.force {
+                    input["force_no_diff"] = json!(true);
+                }
+                crate::app::run::submit_catalog_job_run(
+                    rt,
+                    TASK_PILOT_PIPELINE_JOB,
+                    input,
+                    actor,
+                    trigger.clone(),
+                )
+                .map_err(TaskPilotSubmitError::from)
+            }),
+        );
         Ok(())
     })?;
     let invoke = submitted.ok_or_else(|| {
@@ -447,7 +470,7 @@ pub(crate) fn check_explicit_task_pilot(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), TaskPilotSubmitError> {
-    check_task_pilot_request(rt, task_id, false)
+    check_task_pilot_request(rt, task_id, false, false)
 }
 
 /// Decision recovery may return a blocked task to backlog before submission.
@@ -455,13 +478,14 @@ pub(crate) fn check_decision_task_pilot(
     rt: &OrbitRuntime,
     task_id: &str,
 ) -> Result<(), TaskPilotSubmitError> {
-    check_task_pilot_request(rt, task_id, true)
+    check_task_pilot_request(rt, task_id, true, false)
 }
 
 fn check_task_pilot_request(
     rt: &OrbitRuntime,
     task_id: &str,
     allow_blocked: bool,
+    force: bool,
 ) -> Result<(), TaskPilotSubmitError> {
     if let Some(owner) = rt.replica_owner_machine() {
         return Err(TaskPilotSubmitError::Refused(
@@ -478,6 +502,14 @@ fn check_task_pilot_request(
             TaskPilotRefusal::UnsupportedStatus {
                 task_id: task.id,
                 status: task.status,
+            },
+        ));
+    }
+    if !force && let Some(tag) = crate::app::task::pilot::pilot_exempt_tag(&task.tags) {
+        return Err(TaskPilotSubmitError::Refused(
+            TaskPilotRefusal::NoDiffTask {
+                tag: tag.to_string(),
+                task_id: task.id,
             },
         ));
     }

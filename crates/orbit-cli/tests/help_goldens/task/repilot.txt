@@ -1,4 +1,4 @@
-Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria.
+Explicitly request one new pilot assessment for a proposed or backlog task. Eligible tasks can also receive an automatic re-pilot after edits to their description or acceptance criteria. A task tagged no-diff-expected, no-diff-needed or no-pilot is refused unless --force is given.
 
 Usage: orbit task repilot [OPTIONS] <ID>
 
@@ -12,6 +12,9 @@ Options:
 
       --full
           Run a full assessment instead of re-checking the held one
+
+      --force
+          Pilot a task tagged no-diff-expected, no-diff-needed or no-pilot
 
   -h, --help
           Print help (see a summary with '-h')
