@@ -1047,11 +1047,18 @@ register the replica from here.
 when the host is reachable, the workspace has exactly one owner, and either the
 fleet has at most 3 hosts or at least 75% of the hosts in that host's name
 family already carry the workspace. A bar above the grid collects every
-suggestion. **Copy commands** copies them as one script grouped by host.
+suggestion. **Copy commands** copies them as one script with a block per host.
 **Review** lists them by host with checkboxes. **Copy N selected** copies
 the ones you keep, and **Open** goes to a suggestion's drawer. Copying never
-registers anything: run the script on each host, or register one workspace at
-a time from its drawer.
+registers anything. Run the same script on each host with `FLEET_HOST` set to
+that host's name as Fleet shows it, for example `FLEET_HOST=mac-mini-2 sh
+script.sh`. A host's block runs only when `FLEET_HOST` names it, so with the
+variable unset or naming another host the script registers nothing. Each line
+changes to the owner's checkout path and registers there, and does nothing if
+that directory is missing on the host. When Fleet could not read the owner's
+checkout path, the registration is a comment: change to the checkout on that
+host and run the command yourself. You can also register one workspace at a
+time from its drawer.
 
 After registering a replica from its drawer, the readiness report shows
 **Start pulling (1h)**, unless the target refuses the workspace with a typed
