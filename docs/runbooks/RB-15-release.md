@@ -199,8 +199,10 @@ object, removing a root type constraint, and inserting a provably disjoint
    required checks in step 6 are the merge gates on `agent-main`. Failures are
    queued for asynchronous remediation by the `qa-sweep` auto-task. The desktop
    jobs never block the CLI release, so a desktop failure does not hold steps 9
-   and 10 or the promotion. Continue with steps 9 and 10 once the CLI jobs above
-   (every bullet except the desktop one) are green.
+   and 10 or the promotion. Promotion waits for the applicable CLI checks: every
+   bullet except the desktop one. On a prerelease tag the Homebrew tap update is
+   skipped by design, since `bump-homebrew-tap` runs only when `prerelease` is
+   `false`; that skipped result is expected, not a failure.
 
 9. **Publish npm manually** from the merged commit:
 
@@ -210,6 +212,8 @@ object, removing a root type constraint, and inserting a provably disjoint
    # Enter the OTP from your authenticator when prompted.
    ```
 
+   Publish once the GitHub Release exists: the `publish-release` job of step 8
+   creates it, and the tap and installer smokes do not have to finish first.
    Manual publication cannot use GitHub OIDC provenance. Keep the interval
    between the GitHub Release and npm publish short; plugin MCP configs pin
    `@orbit-tools/cli@<version>`, so a marketplace or plugin install before npm
@@ -228,7 +232,8 @@ object, removing a root type constraint, and inserting a provably disjoint
    before npm publish and is expected to fail its version assertion; the
    post-publish versioned run must be green.
 
-   Once this versioned run is green, follow
+   Once this versioned run is green, and the applicable step 8 CLI checks are
+   green too, follow
    [RELEASING.md §10b](../../RELEASING.md#10b-promote-to-main) to open a
    promotion PR for the tagged release commit (not the moving `agent-main`
    tip) into `main`, and
