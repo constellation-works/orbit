@@ -637,6 +637,11 @@ pub(super) fn readiness_snapshot_with_detail(
     } else {
         None
     };
+    // Present only while no task pilot is enabled; with one, the payload is as
+    // it was.
+    if let Some(block) = super::task_pilot::task_pilot_block(&snapshot, limit) {
+        payload["task_pilot"] = block;
+    }
     // The drain card's three live-agent figures. Omitted when the runs cannot
     // be read, so an older client and a failed observation both leave the row
     // off. Fleet rows do not report it.

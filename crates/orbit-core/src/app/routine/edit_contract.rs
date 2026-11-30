@@ -15,6 +15,24 @@ pub struct RoutineEditOutcome {
     pub changed: bool,
 }
 
+/// Whether an enable or disable switched the workspace's task pilot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskPilotSwitch {
+    /// The last enabled preparation routine was disabled.
+    Off,
+    /// A preparation routine was enabled while none was.
+    On,
+}
+
+/// What `orbit routine enable|disable` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoutineEnabledOutcome {
+    /// `true` when the definition file was rewritten.
+    pub changed: bool,
+    /// The task-pilot switch this edit made, if it made one.
+    pub pilot: Option<TaskPilotSwitch>,
+}
+
 /// Why a routine definition edit wrote nothing. Each refusal has a stable
 /// [`code`](Self::code) and one operator-facing [`message`](Self::message).
 #[derive(Debug, Clone, PartialEq, Eq)]

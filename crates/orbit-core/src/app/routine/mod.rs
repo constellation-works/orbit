@@ -47,8 +47,9 @@ use serde_json::{Value, json};
 use super::exec::{self, App, DashboardOrigin, DashboardRow, Operation};
 use crate::Core;
 pub use crate::application::store_opener::StoreOpener;
-
-pub use edit_contract::{RoutineEditOutcome, RoutineEditRefusal};
+pub use edit_contract::{
+    RoutineEditOutcome, RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch,
+};
 pub use loader::{
     DiscoveredWorkspaces, OwnerOnlyRoutine, RetiredRoutine, RoutineLoadError,
     RoutineWorkspaceProvider, declares_any_routine_name,
@@ -245,7 +246,7 @@ pub enum ClockControlled {
 /// What a command produced.
 pub enum Outcome {
     /// What `enable`/`disable` changed.
-    EnabledSet(RoutineEditOutcome),
+    EnabledSet(RoutineEnabledOutcome),
     /// A dashboard write: what it did, or why the session was refused.
     Dashboard(DashboardWritten),
 }

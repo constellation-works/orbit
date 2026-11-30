@@ -854,6 +854,94 @@ fn routine_toggle_edits_and_audits_only_the_invoking_workspace() {
     );
 }
 
+/// Disabling the last enabled preparation routine prints what changes for
+/// admission and enabling one ends the off state; any other routine prints
+/// neither.
+#[test]
+fn routine_toggle_names_the_task_pilot_switch() {
+    if crate::isolated_test::run_in_child(
+        "routine_root::routine_toggle_names_the_task_pilot_switch",
+    ) {
+        return;
+    }
+    let temp = tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let repo = temp.path().join("pilot-switch");
+    fs::create_dir_all(&home).expect("create isolated home");
+    fs::create_dir_all(&repo).expect("create repo");
+    crate::git_repo::SeededRepo::new(&repo)
+        .readme("# pilot switch\n")
+        .build();
+    run_success(
+        &repo,
+        &home,
+        &[
+            "init",
+            "--non-interactive",
+            "--machine-name",
+            "pilot-switch-host",
+            "--task-prefix",
+            "PS",
+        ],
+        None,
+    );
+    run_success(
+        &repo,
+        &home,
+        &["workspace", "init", "--name", "pilot-switch"],
+        None,
+    );
+    let other = "other-routine";
+    fs::write(
+        repo.join(format!(".orbit/routines/{other}.yaml")),
+        format!(
+            "schemaVersion: 1\nname: {other}\nenabled: false\ntrigger:\n  \
+             cron: \"17 5 * * 1\"\n  missed_run: skip\ntarget: job:store_gc_pipeline\n"
+        ),
+    )
+    .expect("write another routine");
+    let toggle = |verb: &str, name: &str| -> String {
+        let mut command = cargo_bin_cmd!("orbit");
+        test_env::clear_inherited_authority(|name| {
+            command.env_remove(name);
+        });
+        let stdout = command
+            .current_dir(&repo)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("ORBIT_OPERATOR", "1")
+            .args(["routine", verb, name])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8_lossy(&stdout).into_owned()
+    };
+    let pilot = "task-pilot-pilot-switch";
+    let off = "Task pilot is off";
+    let on = "Task pilot is on";
+
+    for verb in ["enable", "disable"] {
+        let text = toggle(verb, other);
+        assert!(!text.contains(off) && !text.contains(on), "{text}");
+    }
+    let disabled = toggle("disable", pilot);
+    assert!(disabled.contains(off), "{disabled}");
+    assert!(disabled.contains("without file locks"), "{disabled}");
+    // Already off: nothing changed, so nothing to announce.
+    let again = toggle("disable", pilot);
+    assert!(!again.contains(off) && !again.contains(on), "{again}");
+    let enabled = toggle("enable", pilot);
+    assert!(enabled.contains(on), "{enabled}");
+    assert!(
+        enabled.contains("footprint and complexity rules"),
+        "{enabled}"
+    );
+    let again = toggle("enable", pilot);
+    assert!(!again.contains(off) && !again.contains(on), "{again}");
+}
+
 fn workspace_id(repo: &Path) -> String {
     let config: serde_yaml::Value = serde_yaml::from_slice(
         &fs::read(repo.join(".orbit/config.yaml")).expect("read workspace config"),

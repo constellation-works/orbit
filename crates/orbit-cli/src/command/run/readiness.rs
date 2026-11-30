@@ -67,6 +67,37 @@ fn validate_task_ids(task_ids: &[String]) -> Result<(), OrbitError> {
     Ok(())
 }
 
+/// `pilot: off` and the unprepared backlog tasks a drain admits without a
+/// file lock or an assessment; nothing while a task pilot is enabled.
+fn task_pilot_lines(block: &Value) -> Vec<String> {
+    if block["state"].as_str() != Some("off") {
+        return Vec::new();
+    }
+    let unprepared = &block["unprepared"];
+    let total = unprepared["total"].as_u64().unwrap_or(0);
+    let mut lines = vec![format!(
+        "Task pilot: off. A drain admits unprepared backlog tasks beside other work without file locks ({total} now)."
+    )];
+    for task in unprepared["tasks"].as_array().into_iter().flatten() {
+        let gaps = task["gaps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!(
+            "  {}: {gaps}",
+            task["task_id"].as_str().unwrap_or("-")
+        ));
+    }
+    let shown = unprepared["tasks"].as_array().map_or(0, Vec::len) as u64;
+    if shown < total {
+        lines.push(format!("  and {} more; use --limit N", total - shown));
+    }
+    lines
+}
+
 fn readiness_payload(payload: Value, formatter: &WaitingTaskFormatter) -> CommandOut {
     let lines = readiness_lines(&payload, formatter);
     Ok(Payload::blocks(payload, vec![Block::prose(lines.join("\n"))]).into())
@@ -115,6 +146,7 @@ fn readiness_lines(payload: &Value, formatter: &WaitingTaskFormatter) -> Vec<Str
     if let Some(line) = drain_keeper_line(&payload["drain_keeper"]) {
         lines.push(line);
     }
+    lines.extend(task_pilot_lines(&payload["task_pilot"]));
     if let Some(run_id) = capacity["pull_drain_run_id"].as_str() {
         let stopped = if capacity["pull_drain_admissions_stopped"].as_bool() == Some(true) {
             " (admissions stopped)"

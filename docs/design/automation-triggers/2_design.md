@@ -755,6 +755,10 @@ counts it as editing work in its wave. Declared selectors still lock. Task
 readiness reports the waiver source, the write warning uses the same gap text,
 and the local drain records an `admitted_unprepared` history event for a task
 admitted under the pilot-off rule ([spec](specs/unprepared-admission.md)).
+`orbit run readiness`, `GET /api/workflows/auto/readiness` and the dashboard Drain card
+report the pilot-off state and the unprepared backlog tasks the drain admits under it. A
+multi-slot drain prints one line at start, and `orbit routine disable` on the last enabled
+preparation routine and `orbit routine enable` on the first print what changes for admission.
 A live pilot's preparation reservation or successful checkpoint still holds
 its tasks until that run settles.
 

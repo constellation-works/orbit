@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::app::run::{JobAutoConcurrencyPort, JobDrainPort, ReviewAdmissionHook};
+use crate::application::task::TaskAutomationPort;
 
 /// Default `max_active_leaf_runs` ceiling when neither the run input nor the
 /// drain job definition's `default_input` records one.
@@ -279,12 +280,29 @@ pub fn auto_drain_submission_receipt(
             allowed_crews = recorded_auto_drain_allowed_crews(&run);
         }
     }
-    let notices = crate::app::run::pipeline::notices::submission_notices(
+    let mut notices = crate::app::run::pipeline::notices::submission_notices(
         rt,
         match source {
             AutoDrainSubmissionSource::Local => SubmissionKind::Drain,
             AutoDrainSubmissionSource::Pull { .. } => SubmissionKind::PullDrain,
         },
+    );
+    // The CLI profile records no limit in the receipt, so read the run's own.
+    let slots = if matches!(
+        (source, profile),
+        (
+            AutoDrainSubmissionSource::Local,
+            AutoDrainSubmissionProfile::Cli
+        )
+    ) {
+        let run = crate::app::run::show_job_run_observed(rt, &invoke.run_id)?;
+        recorded_auto_drain_limit(rt, &run)?
+    } else {
+        max_active_leaf_runs.clone()
+    };
+    notices.note_task_pilot_off(
+        crate::app::port::TaskAutomation(rt).task_pilot_state(),
+        slots.as_u64().unwrap_or(1),
     );
     let mut warnings = notices.warnings();
     if matches!(source, AutoDrainSubmissionSource::Pull { .. }) {

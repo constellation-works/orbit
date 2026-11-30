@@ -10,7 +10,7 @@ use orbit_core::application::task::TaskUpdateParams;
 use orbit_core::runtime::OrbitRuntime;
 use orbit_engine::Dispatch;
 use orbit_tools::ToolContext;
-use orbit_types::task::{TaskComplexity, TaskStatus};
+use orbit_types::task::{TaskComplexity, TaskPilotState, TaskStatus};
 use serde_json::{Value, json};
 
 use super::{
@@ -646,6 +646,43 @@ backend = "cli"
         "{written:#}"
     );
 
+    // The drain's surfaces say so: the readiness read reports the pilot off and
+    // the unprepared tasks it admits, and a multi-slot start prints one line.
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(2), 50, &[])
+            .unwrap();
+    assert_eq!(readiness["task_pilot"]["state"], "off", "{readiness:#}");
+    assert_eq!(
+        readiness["task_pilot"]["unprepared"],
+        json!({"total": 2, "tasks": [
+            {"task_id": bare, "gaps": ["missing_context_files", "unassessed_complexity"]},
+            {"task_id": editing, "gaps": ["unassessed_complexity"]},
+        ]}),
+        "{readiness:#}"
+    );
+    let line = String::from(
+        "Task pilot is off: backlog tasks with no context files run beside other work \
+         without file locks.",
+    );
+    let drain_notices = || {
+        orbit_core::app::run::submission_notices(
+            &runtime,
+            orbit_core::app::run::SubmissionKind::Drain,
+        )
+    };
+    let off = TaskPilotState::Off;
+    let mut notices = drain_notices();
+    notices.note_task_pilot_off(off, 1);
+    assert!(!notices.notes().contains(&line));
+    notices.note_task_pilot_off(off, 2);
+    assert!(notices.notes().contains(&line), "{notices:#?}");
+    let mut pull = orbit_core::app::run::submission_notices(
+        &runtime,
+        orbit_core::app::run::SubmissionKind::PullDrain,
+    );
+    pull.note_task_pilot_off(off, 2);
+    assert!(!pull.notes().contains(&line));
+
     let wave = classify_with(&runtime, &drain, 1);
     assert_eq!(wave["loose_task_ids"], json!([bare]), "{wave:#}");
     for slots in [2, 2] {
@@ -698,6 +735,13 @@ backend = "cli"
     );
 
     write_pilot(repo, MACHINE, true);
+    let readiness =
+        orbit_core::unit::workspace_auto::workspace_auto_readiness(&runtime, &[], Some(2), 50, &[])
+            .unwrap();
+    assert!(readiness.get("task_pilot").is_none(), "{readiness:#}");
+    let mut notices = drain_notices();
+    notices.note_task_pilot_off(TaskPilotState::Enabled, 2);
+    assert!(!notices.notes().contains(&line.to_string()), "{notices:#?}");
     let wave = classify_with(&runtime, &drain, 4);
     assert_eq!(wave["loose_task_ids"], json!([]), "{wave:#}");
     assert_eq!(
