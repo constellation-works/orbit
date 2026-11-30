@@ -213,6 +213,12 @@ A run that completed its checks records `doctor reported findings: <n> failure(s
 classes it as expected rather than unexpected; a doctor that errors before
 finishing records the error itself and stays unexpected.
 
+Typed task-pilot refusals (`task_pilot_already_running`,
+`task_pilot_delivery_running`, `task_pilot_replica_checkout`,
+`task_pilot_unsupported_status` and `task_pilot_human_crew`) are documented
+guards, so Incidents classes them as expected. The match is on the code, not on
+the prose around it.
+
 Incidents lists deferrals in their own `deferred` class, never as failures:
 any row carrying a provider's `[provider_limit]` usage-limit failure, and the
 `pipeline.run.deferred` row a run records when it stopped because its work
