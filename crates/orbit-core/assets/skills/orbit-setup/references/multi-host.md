@@ -104,6 +104,16 @@ that is already conflicting, the drawer offers no new registration and no
 suggestions. The replica cell still shows its readiness report, but Fleet
 withholds the pull command and **Start pulling (1h)** while the conflict
 remains.
+
+A registration can also be retired after it succeeds. Once Fleet has seen the
+target carry the workspace as a replica, a later probe that answers without the
+workspace retires the registration. If that probe arrives while Fleet is still
+reading the readiness report, the registration is retired when that read
+settles, even if the read succeeds, so the completed receipt and the report are
+not shown. The cell then returns to fresh registration: the command and
+**Register here** form again, where the row allows them. An offline or
+unreachable target does not count as removal.
+
 If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
 it also keeps the pull command and **Start pulling (1h)** only when that says
 nothing about the workspace: a host that does not serve the report, or a read
