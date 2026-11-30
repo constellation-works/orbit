@@ -114,19 +114,36 @@ function listing(machineId, onLoad) {
 }
 const checkoutOf = (machineId, workspaceId) => listings.get(machineId)?.rows.get(workspaceId)?.root || null;
 
-/// The batch script: one block per host, each line changing to the checkout
-/// (the owner's path, which the target resolves under its own home, as the
-/// register form assumes) and registering it there.
+const commented = text => String(text).split(/\r\n|\r|\n/).map(line => `# ${line}`).join('\n');
+
+/// The batch script. One copy serves every selected host, so each host's
+/// registrations sit behind a guard on `FLEET_HOST`: with it unset, or set to
+/// another host's name, the script runs nothing. A registration with a known
+/// checkout runs in a subshell that changes to it (the owner's path, which the
+/// target resolves under its own home, as the register form assumes) and
+/// registers there; if the change fails, nothing registers. One whose
+/// checkout is unknown is only a comment, so it can never run in the current
+/// or a previous directory.
 export function suggestionScript(items) {
   const byHost = new Map();
   for (const item of items) {
     if (!byHost.has(item.host.name)) byHost.set(item.host.name, []);
     byHost.get(item.host.name).push(item);
   }
-  return [...byHost].map(([name, list]) => [`# on ${name}`, ...list.map(({ row }) => {
-    const root = checkoutOf(row.owner.machine_id, row.id);
-    return root ? `cd ${shellArg(root).replace(/^'~\//, "~/'")} && ${registerCommand(row)}` : `# in the ${row.name} checkout:\n${registerCommand(row)}`;
-  })].join('\n')).join('\n\n');
+  const blocks = [...byHost].map(([name, list]) => {
+    const live = [];
+    const unresolved = [];
+    for (const { row } of list) {
+      const root = checkoutOf(row.owner.machine_id, row.id);
+      if (root) live.push(`  ( cd ${shellArg(root).replace(/^'~\//, "~/'")} && ${registerCommand(row)} )`);
+      else unresolved.push(commented(`${row.name}: checkout path unknown. Change to its checkout on ${name}, then run:\n${registerCommand(row)}`));
+    }
+    const lines = [commented(`on ${name}`)];
+    if (live.length) lines.push(`if [ "\${FLEET_HOST-}" = ${shellArg(name)} ]; then`, ...live, 'fi');
+    return [...lines, ...unresolved].join('\n');
+  });
+  const header = commented('Run on each host with FLEET_HOST set to that host\'s name, as in: FLEET_HOST=<name> sh script.sh\nA host\'s block runs only when FLEET_HOST names it, so nothing registers on another host.');
+  return [header, ...blocks].join('\n\n');
 }
 
 // ------------------------------------------------------------------ view state
@@ -204,7 +221,7 @@ function suggestionBar(model) {
   const counts = new Map();
   for (const { host } of model.suggestions) counts.set(host.name, (counts.get(host.name) || 0) + 1);
   const who = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], undefined, { numeric: true })).map(([name, n]) => `${name} ×${n}`).join(' · ');
-  const copy = fleetButton('Copy commands', 'Copy every suggested registration command as a script grouped by host', event => copyWithFeedback(event.currentTarget, suggestionScript(model.suggestions)));
+  const copy = fleetButton('Copy commands', 'Copy every suggested registration as a script, with a FLEET_HOST guard per host', event => copyWithFeedback(event.currentTarget, suggestionScript(model.suggestions)));
   const review = fleetButton('Review', 'Choose which suggested registrations to copy', () => openDrawer({ kind: 'suggestions' }, 'suggestions-review'), 'primary');
   review.dataset.key = 'suggestions-review';
   return el('div', { class: 'fleet-suggest-bar', role: 'region', 'aria-label': 'Suggested registrations' }, [
@@ -535,7 +552,7 @@ function suggestionsDrawer(model) {
   const live = new Set(items.map(suggestionKey));
   for (const key of [...reviewChecked]) if (!live.has(key)) reviewChecked.delete(key);
   const selected = () => items.filter(item => reviewChecked.has(suggestionKey(item)));
-  const copy = fleetButton('', 'Copy the selected registration commands as a script grouped by host', event => copyWithFeedback(event.currentTarget, suggestionScript(selected())), 'primary');
+  const copy = fleetButton('', 'Copy the selected registrations as a script, with a FLEET_HOST guard per host', event => copyWithFeedback(event.currentTarget, suggestionScript(selected())), 'primary');
   const sync = () => {
     const n = selected().length;
     copy.textContent = `Copy ${n} selected`;
@@ -577,7 +594,7 @@ function suggestionsDrawer(model) {
     title: `${plural(items.length, 'registration')} suggested`,
     tag: null,
     sections: [
-      drawerSection('By host', [el('p', { class: 'muted', text: 'Registration stays one workspace at a time: copy the script and run it, or open a form to register from here.' }), ...groups], [copy]),
+      drawerSection('By host', [el('p', { class: 'muted', text: 'Copy the script and run it on each host with FLEET_HOST set to that host\'s name; a host runs only its own block. A workspace whose checkout is unknown stays a comment. Or open a form to register from here.' }), ...groups], [copy]),
       el('details', { class: 'fleet-script' }, [el('summary', { text: 'Preview script' }), el('pre', { class: 'fleet-code', text: suggestionScript(items) })]),
     ],
   };
