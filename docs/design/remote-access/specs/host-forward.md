@@ -1,7 +1,7 @@
 ---
 type: design
 summary: "Spec: Orbit Web host forward — another registered host's dashboard API through this one"
-last_validated: 2026-11-29
+last_validated: 2026-11-30
 tags: [remote-access, host-registry]
 ---
 
@@ -37,16 +37,23 @@ Each step runs before the next, and every refusal happens before any SSH process
 
 ## Forwarding
 
-- The method, the still-encoded path, the query string (verbatim) and the body are passed through.
-- Request headers sent: `Accept`, `Accept-Encoding`, `Content-Type`, `Last-Event-ID`. `Host` and `Origin` are set to the remote's own loopback authority (`localhost:<remote-port>`), so the remote's origin guard admits the request as same-origin. Cookies and other headers are not sent.
-- Response headers returned from the remote: `Content-Encoding`, `Vary`, `Cache-Control`, and `x-audit-next-before`, the continuation cursor of the audit listing (present only when the remote sends it, including on a short page from a capped scan). Hop-by-hop headers are dropped.
-- Local response policy. The remote's identity check authenticates the destination, not its bytes, so the serving dashboard decides on its own what a forwarded response may do in a browser, whatever the remote sent or omitted:
+- For ordinary API requests, the method, still-encoded path, query string (verbatim) and body are passed through.
+- Request headers sent for ordinary requests: `Accept`, `Accept-Encoding`, `Content-Type` and `Last-Event-ID`. `Host` and `Origin` are set to the remote's own loopback authority (`localhost:<remote-port>`), so the remote's origin guard admits the request as same-origin. Cookies and other client headers are not sent.
+- Response headers returned for ordinary requests: `Content-Encoding`, `Vary`, `Cache-Control` and `x-audit-next-before`, the continuation cursor of the audit listing (present only when the remote sends it, including on a short page from a capped scan). Hop-by-hop headers are dropped.
+- Local response policy for ordinary responses. The remote's identity check authenticates the destination, not its bytes, so the serving dashboard decides on its own what a forwarded response may do in a browser, whatever the remote sent or omitted:
   - `Content-Security-Policy: sandbox; default-src 'none'` and `X-Content-Type-Options: nosniff` are always set. The remote's CSP is never forwarded.
   - A response whose `Content-Type` is inline-safe keeps the remote's `Content-Type` and `Content-Disposition`. Inline-safe is `text/event-stream` and the shared artifact allowlist the local artifact route uses (JSON, TOML, YAML, CSV, plain text, and PNG, JPEG, GIF and WebP images), compared case-insensitively without parameters.
   - Any other response, including HTML, SVG, XML, an unknown type and a missing `Content-Type`, is delivered as `Content-Type: application/octet-stream` with `Content-Disposition: attachment`. The bytes pass unchanged; the browser downloads them instead of rendering them on the dashboard's origin.
   - An artifact from a remote therefore downloads under the same sandbox policy as a local one, and JSON, event streams and safe artifacts work as before.
 - The remote status and decoded payload are preserved. Already-encoded bodies pass through unchanged; identity JSON may be gzip-encoded on the browser leg. Bodies are streamed, never buffered.
 - One loopback HTTP/1.1 connection per request, to the tunnel's local port.
+
+A framed `GET plugins/<namespace>/pages/<page>/` with valid IDs is handled
+specially: this dashboard requests the remote page's `/parts`, validates them,
+and writes the HTML with its own plugin-page kit and content security policy.
+It does not pass through the remote HTML or headers; refused parts return a
+`page_refused` diagnostic. The `/parts` endpoint itself remains an ordinary
+relayed API request.
 
 Dashboard JSON responses (`application/json`, including media-type parameters)
 use streaming gzip when the client accepts it, with `Vary: Accept-Encoding`.
