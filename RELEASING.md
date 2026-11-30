@@ -207,36 +207,52 @@ Acceptance criteria: Cargo (including `desktop/Cargo.toml`), npm, `server.json`,
 
 Don't commit until the human approves the task (`proposed → backlog`). Then start it.
 
-### 8. Commit
+### 8. Commit and open the release PR
+
+Keep the Cargo, npm, and `server.json` version bumps, lockfile refresh, and
+any smoke update together. Push the preparation commit to a release branch
+and open a pull request against `agent-main`:
 
 ```sh
+release_branch=release/vX.Y.Z
 git -c user.name='<agent>' -c user.email='<agent-email>' commit \
   --author='<agent> <agent-email>' \
   -m "chore: prepare v<X.Y.Z> release [<task-id>]
 
 <one or two sentences>"
+git push --set-upstream origin "HEAD:refs/heads/$release_branch"
+gh pr create --base agent-main --head "$release_branch"
 ```
 
 Use the commit identity of the agent running the release. `git log` shows each agent's canonical email.
 
-### 9. Tag
+### 9. Pass checks and merge the release PR
+
+The `agent-main` ruleset requires all four checks before merge:
+`Check / Clippy / Test`, `Test shard 1/3`, `Test shard 2/3`, and
+`Test shard 3/3`. Wait for all four to pass, then have a release operator
+merge the PR using squash or rebase. The ruleset blocks merge commits. Do not
+tag the release until the preparation PR has merged.
+
+### 10. Tag and publish
+
+After the PR merges, tag its merge commit on `agent-main`. This keeps the tag
+on the preparation commit even if later development commits reach the branch:
 
 ```sh
-git tag -a v<X.Y.Z> -m "v<X.Y.Z>
+release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+test -n "$release" &&
+git fetch origin &&
+git merge-base --is-ancestor "$release" origin/agent-main &&
+git tag -a v<X.Y.Z> "$release" -m "v<X.Y.Z>
 
 See CHANGELOG.md. Highlights:
 - ...
-- N breaking changes (...)"
+- N breaking changes (...)" &&
+git push origin v<X.Y.Z>      # the merged PR is already on origin, so CI resolves the tag
 ```
 
 Tags are always annotated. Keep the message short, because the CHANGELOG is the source of truth.
-
-### 10. Push and publish
-
-```sh
-git push origin agent-main    # pull first if it moved; never force-push a release commit
-git push origin v<X.Y.Z>      # branch first, so CI resolves the tag against a pushed commit
-```
 
 1. Watch the [release workflow](#release-ci) in Actions.
 2. Once the GitHub Release exists, publish npm from the release commit:
