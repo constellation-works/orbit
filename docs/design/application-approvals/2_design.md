@@ -442,15 +442,17 @@ application write never forces a transition.
 
 **Always refused**, whatever the consent says: every operation or input that carries an
 Operator floor in the governed-operation catalogue, including the input-dependent floors
-in `authorize_admitted_tool` (`crates/orbit-runtime/src/host/exec/tool_exec.rs`).
-Consent-time validation derives this from the catalogue, not from a list
+in `INPUT_DEPENDENT_OPERATION_FLOORS`, which `authorize_admitted_tool`
+(`crates/orbit-runtime/src/host/exec/tool_exec.rs`) applies when an input meets a row's
+trigger. Consent-time validation derives this from the catalogue, not from a list
 (`application_operator_floored`): a built-in whose governed row admits `Operator`, or an
-input field listed in `INPUT_DEPENDENT_OPERATION_FLOORS` whose operation does. Today that
-covers `orbit.routine.control`, `orbit.auto_task` action `mint` with `acknowledge_unconditional`,
-`orbit.auto_task` action `update` with `expected_enabled`, `orbit.auto_task.delete` and `reset`,
-`orbit.workflow.*` and pipeline dispatch, `granted_tools`, and every `application`
-command. Outside the ceiling table, `orbit.task.add` and lifecycle `force` are refused
-too. Also refused: `backlog` from `proposed`, `someday` or `blocked`, which is the
+input field listed in `INPUT_DEPENDENT_OPERATION_FLOORS` whose operation does, whatever the
+field's value. Today that covers `orbit.routine.control`, `orbit.auto_task` action `mint`
+with `acknowledge_unconditional`, `orbit.auto_task` action `update` with `expected_enabled`,
+`orbit.auto_task.delete` and `reset`, `orbit.workflow.*` and pipeline dispatch,
+`granted_tools`, `orbit.task.update` with `repilot`, and every `application` command.
+Outside the ceiling table, `orbit.task.add` and lifecycle `force` are refused too. Also
+refused: `backlog` from `proposed`, `someday` or `blocked`, which is the
 approval-for-dispatch transition.
 
 ### 4.5 Example: the office profile
