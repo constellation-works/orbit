@@ -105,7 +105,9 @@ diagnostics. A remote run missing locally proves nothing.
 Its recovery advice uses
 `orbit.task.recover` action `recover_claim`, with `claim_id` and `workspace` known; `needs` declares `reason`,
 `request_key`, `expected_phase` and `status` (a status the task lifecycle allows, such as blocked or backlog). Read `detail.phase` and inspect
-the claim before supplying operator inputs. Attention never executes recovery, resume or
+the claim before supplying operator inputs. The advice's summary says who may call it: an
+operator, or a resident cycle holding `recover` once the reservation has expired and the
+claiming host reports no live run. Attention never executes recovery, resume or
 cancellation. Generic resume advice preserves the action's ordinary admission guards.
 
 ## Host health

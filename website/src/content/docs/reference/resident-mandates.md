@@ -143,7 +143,7 @@ flag.
 | `merge` | Land a reviewed pull request. |
 | `plugin_upgrade` | Nothing yet. The right is recognized, but no resident cycle tool installs or upgrades a workspace plugin. |
 | `refresh` | Merge the base branch tip into a held or review delivery pull request head (conflict-free) and re-run its required checks. |
-| `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or for a review task whose failed or held delivery run left a published pull request that conflicts with its base. It also resumes a quota-held review task’s original run. |
+| `recover` | Start a recovery leaf for a blocked task’s preserved delivery, or for a review task whose failed or held delivery run left a published pull request that conflicts with its base. It also resumes a quota-held review task’s original run, reads the workspace's drain claims and recovers an abandoned claim. |
 | `promote_held` | Move eligible `no-auto-approve` proposals to `backlog` after a current pilot with no holds or warnings. |
 
 The effective authority is what the resident can act on now: the granted
@@ -226,6 +226,18 @@ by final recovery, has at least one answer, requires no human action, and both
 the request and every answer have routine or reversible risk. No answer may
 have an archive, reject or land action, even if its risk is reversible.
 Decision answers stay with the operator.
+
+`recover` also frees a task whose drain claim was abandoned. The cycle reads
+`orbit.drain.claims` for the mandate's own workspace, then calls
+`orbit.task.recover` with action `recover_claim`, `claim_id`, the
+`expected_phase` it read, `status` `blocked` or `backlog`, a `reason` and a
+`request_key`. Orbit admits it only for a claimed or running attempt whose
+reservation has expired, with no merge intent to reconcile and no live run on
+the claiming host. A run on this host must be absent or finished. Another
+host cannot be asked, so its claim must also have recorded nothing since the
+reservation expired. Anything else is refused as `resident_claim_live` or
+`resident_claim_recovery_refused` and stays with the operator. The task's
+history names the cycle's action key.
 
 Updating friction records (`orbit.friction` action `update`) in covered
 workspaces requires no granted right — observe-only cycles may record landing

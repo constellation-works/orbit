@@ -31,8 +31,9 @@ pub(crate) fn resident_cycle_granted_tools(
 }
 
 /// The tool families a right reaches: `dispatch` ships, re-pilots and requeues,
-/// `merge` lands, `refresh` refreshes, `recover` resumes a delivery and
-/// `answer_triage` answers a qualifying final-recovery triage request.
+/// `merge` lands, `refresh` refreshes, `recover` resumes a delivery or
+/// recovers an abandoned claim, and `answer_triage` answers a qualifying
+/// final-recovery triage request.
 /// Promotion uses tools every cycle already has; `plugin_upgrade` reaches no
 /// tool, so no cycle installs or upgrades a workspace plugin.
 fn tools_of_right(right: ResidentRight) -> &'static [&'static str] {

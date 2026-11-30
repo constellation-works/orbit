@@ -1483,12 +1483,14 @@ the probe reports the first refusal admission would raise by running the same or
   under both their dotted names and underscore aliases, including in an operator session.
   Their handlers remain active in the CLI/runtime tool registry. Owner-side diagnostic calls
   use `orbit tool run`: probe and receipt lookup are read-only, while the separate
-  `orbit.drain.claims` listing is operator-only ([§3.1](#31-attempt-ownership-and-recovery))
+  `orbit.drain.claims` listing is operator-only ([§3.1](#31-attempt-ownership-and-recovery)),
+  except for a live resident cycle holding `recover`
   and is not a public MCP tool or one of the six protocol operations. `orbit run settlements`
   lists only settled claims' failure and release settlements and needs no operator capability
   ([ORB-14439]). Handoff approval is dashboard-only; operators can also recover claims and
   revoke handoffs through the `orbit task recover-claim` and `orbit task revoke-handoff` CLI
-  commands and matching operator MCP tools.
+  commands and matching operator MCP tools. A resident cycle holding `recover` may recover an
+  abandoned claim through its broker ([mandate and authority](../resident-orchestrator/specs/mandate-and-authority.md#claim-recovery)).
 - Each settlement reports the crew and model its leaf run resolved, for attribution only
   ([ORB-17292]): a failure or release in its evidence's `crew` and `crew_model`, and every
   settlement, a typed handoff included, as the same two optional fields on the

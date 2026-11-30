@@ -111,8 +111,9 @@ pub(crate) use admission::pull_review_request_refusal;
 pub(crate) use fulfilment::run_review_evidence_fulfilment_tick;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use handoff::{
-    accepted_task_handoff, recover_claim_as_operator, repair_missing_handoff_pr_refs,
-    revoke_handoff_as_operator,
+    ClaimingHostRun, RESIDENT_RECOVER_REPLAY_SCOPE, abandoned_claim_evidence,
+    accepted_task_handoff, current_claim, recover_claim_as_operator,
+    repair_missing_handoff_pr_refs, resident_recovery_target, revoke_handoff_as_operator,
 };
 #[cfg(not(feature = "test-support"))]
 pub(crate) use switches::{ReviewSwitches, review_switches, review_switches_view};
@@ -135,9 +136,10 @@ pub use fulfilment::{
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use handoff::{
-    accept_task_handoff, accepted_task_handoff, approve_handoff_as_operator,
-    distributed_claim_console, distributed_claim_console_filtered, landing_start_requests,
-    recover_claim_as_operator, repair_missing_handoff_pr_refs, revoke_handoff_as_operator,
+    ClaimingHostRun, RESIDENT_RECOVER_REPLAY_SCOPE, abandoned_claim_evidence, accept_task_handoff,
+    accepted_task_handoff, approve_handoff_as_operator, current_claim, distributed_claim_console,
+    distributed_claim_console_filtered, landing_start_requests, recover_claim_as_operator,
+    repair_missing_handoff_pr_refs, resident_recovery_target, revoke_handoff_as_operator,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]

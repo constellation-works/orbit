@@ -2,17 +2,17 @@
 title: Resident Orchestrator — Decisions
 owner: claude
 created_date: 2026-07-17
-updated_date: 2026-11-27
+updated_date: 2026-11-29
 last_validated: 2026-11-27
 status: Draft
 feature: resident-orchestrator
 doc_role: decisions
 type: design
-summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, and bounds review-only recovery under `recover`"
+summary: "Why the rewrite owns coordination only, rides the clock, keeps loops out of chats and consoles, gates widening on the human, trusts only Orbit state, keeps evolution apart from friction, lets `dispatch` re-pilot and requeue, lets live cycles read drain status, lets cycles update friction without a right or re-homing, lets `refresh` merge base into a delivery PR without re-review, bounds review-only recovery under `recover`, and lets `recover` free an abandoned drain claim"
 tags: [resident-orchestrator]
 paths: ["crates/orbit-core/src/app/resident/**", "crates/orbit-core/assets/jobs/**"]
 related_features: [distributed-drain, routines, activity-job, human-decision-channel, fleet-notices]
-related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834]
+related_artifacts: [ORB-21229, ORB-12488, ORB-10815, ORB-10776, ORB-26832, ORB-26833, ORB-26834, ORB-30761]
 ---
 
 # Resident Orchestrator — Decisions
@@ -567,6 +567,36 @@ refused with nothing written.
 - Cost: one more review-state stop leaves the operator queue. Review-state stops
   for any other reason still need the operator.
 
+## Recover also frees an abandoned drain claim
+
+**Recorded:** 2026-11-29 · [ORB-30761] · approved by Daniel
+
+### Context
+
+A resident holding `recover` saw two `claim_stale` items whose claims, taken by
+another host, showed no activity and had expired reservations. Both
+`orbit.drain.claims` and `recover_claim` were operator-only, although the
+attention item's `next` named that call, so the tasks stayed claimed for about
+nine hours until a later drain on another host picked them up.
+
+### Decision
+
+`recover` also reads `orbit.drain.claims` and reaches `recover_claim` through the
+cycle's broker, in the mandate's own workspace. Core admits the recovery only for a
+`claimed` or `running` claim with no merge intent to reconcile, an expired
+reservation and no live run on the claiming host, and only to `blocked` or
+`backlog`. The owner has no route to ask another host about its runs, so a remote
+claiming host counts as unreachable past the reservation, and any claim event
+recorded after the expiry keeps the claim. A claim on this host needs its bound
+run absent or terminal. Every other recovery stays with the operator, as does
+the decision whenever the evidence is not conclusive.
+
+- Cost: a remote attempt that outlived its four-hour reservation and reported
+  nothing since can be fenced while still running. Its later settlement is
+  refused as stale and the work is redone. The bound is accepted because a leaf
+  that has been silent that long is almost always dead, and leaving the claim
+  costs hours of blocked work.
+
 ## Task References
 
 - [ORB-21229] — rewrote the resident-orchestrator design and recorded these decisions
@@ -578,6 +608,7 @@ refused with nothing written.
 - [ORB-26834] — add the `refresh` right to merge base into a held or review delivery pull request head and re-run required checks without re-review
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery
 - [ORB-29981] — let `recover` repair a review delivery whose pull request conflicts with its base
+- [ORB-30761] — let `recover` read the claim inspection and free an abandoned drain claim
 - [ORB-27598] — add the `promote_held` right for eligible `no-auto-approve` proposals with a clean pilot
 - [ORB-25951] — on-call whose chief ruling delegated and conditioned that change
 - [ORB-12488] — removed the epic pipeline and the earlier resident-orchestrator folder

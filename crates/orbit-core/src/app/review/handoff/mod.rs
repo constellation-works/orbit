@@ -8,6 +8,7 @@ mod candidate;
 mod console;
 mod console_json;
 mod repair;
+mod resident_recovery;
 
 pub(crate) use accept::accept_task_handoff_outcome;
 pub use accept::accepted_task_handoff;
@@ -22,3 +23,7 @@ pub use console::{
     recover_claim_as_operator, revoke_handoff_as_operator,
 };
 pub use repair::repair_missing_handoff_pr_refs;
+pub use resident_recovery::{
+    ClaimingHostRun, RESIDENT_RECOVER_REPLAY_SCOPE, abandoned_claim_evidence, current_claim,
+    resident_recovery_target,
+};

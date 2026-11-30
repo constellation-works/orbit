@@ -75,6 +75,7 @@ mod recovery;
 mod recovery_evidence;
 mod regression_attribution;
 mod requeue;
+mod resident_claim_recovery;
 mod scheduled;
 mod settlement;
 mod settlement_review;

@@ -37,9 +37,10 @@ pub enum RegisteredToolAdmission {
     /// The capability chokepoint still applies
     /// ([`RuntimeKernel::authorize_admitted_tool`]).
     Capability {
-        /// The run of a resident cycle reading drain status. Whether its
-        /// mandate covers this workspace is a resident use case, so the
-        /// caller answers it and passes the answer on.
+        /// The run of a resident cycle reading drain status or the claim
+        /// inspection. Whether its mandate covers this workspace (and, for
+        /// claims, grants `recover`) is a resident use case, so the caller
+        /// answers it and passes the answer on.
         resident_drain_status_run: Option<String>,
     },
 }
@@ -62,7 +63,7 @@ impl RuntimeKernel {
             return Ok(RegisteredToolAdmission::Admitted);
         }
         let resident_drain_status_run =
-            if crate::base::policy::is_resident_drain_status_call(name, input) {
+            if crate::base::policy::is_resident_drain_observation_call(name, input) {
                 resident_cycle_run_id(tool_context)
             } else {
                 None
@@ -83,7 +84,9 @@ impl RuntimeKernel {
     ///
     /// A live resident cycle may read drain readiness (`orbit.workflow.auto`
     /// action `status`) in its covered workspaces without operator
-    /// capability; controls and every other caller stay held to the row.
+    /// capability, and the claim inspection (`orbit.drain.claims`) when its
+    /// grant holds `recover`; controls and every other caller stay held to
+    /// the row.
     /// `resident_drain_status` is that answer for this call.
     pub fn authorize_admitted_tool(
         &self,

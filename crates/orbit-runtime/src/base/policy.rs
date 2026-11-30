@@ -38,19 +38,27 @@ pub(crate) const TASK_REQUEUE_OPERATION_ID: &str = "orbit.task.requeue";
 /// Canonical tool name of `orbit.task.recover` action `resume_delivery`.
 pub(crate) const TASK_RESUME_DELIVERY_OPERATION_ID: &str = "orbit.task.resume_delivery";
 
+/// Canonical tool name of `orbit.task.recover` action `recover_claim`.
+pub(crate) const TASK_RECOVER_CLAIM_OPERATION_ID: &str = "orbit.task.recover_claim";
+
+/// Canonical tool name of the owner's execution-claim inspection.
+pub(crate) const DRAIN_CLAIMS_OPERATION_ID: &str = "orbit.drain.claims";
+
 /// The operator-row tools a resident cycle reaches through its mandate's
 /// rights instead: ship, re-pilot and requeue under `dispatch`, land under
-/// `merge`, refresh under `refresh`, delivery recovery under `recover`, and a
-/// qualifying final-recovery triage answer under `answer_triage`. Every other
-/// operator row, the other recover actions included, holds a cycle to the
-/// operator capability.
-const RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS: [&str; 7] = [
+/// `merge`, refresh under `refresh`, delivery recovery and the recovery of an
+/// expired claim with no live run under `recover`, and a qualifying
+/// final-recovery triage answer under `answer_triage`. Every other operator
+/// row, the other recover actions included, holds a cycle to the operator
+/// capability.
+const RESIDENT_CYCLE_RIGHT_GATED_OPERATIONS: [&str; 8] = [
     WORKFLOW_SHIP_OPERATION_ID,
     WORKFLOW_LAND_OPERATION_ID,
     WORKFLOW_REFRESH_OPERATION_ID,
     TASK_REPILOT_OPERATION_ID,
     TASK_REQUEUE_OPERATION_ID,
     TASK_RESUME_DELIVERY_OPERATION_ID,
+    TASK_RECOVER_CLAIM_OPERATION_ID,
     DECISION_ANSWER_OPERATION_ID,
 ];
 
@@ -98,6 +106,18 @@ pub fn is_resident_drain_status_call(tool: &str, input: &serde_json::Value) -> b
             .get("action")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|action| action.trim() == "status")
+}
+
+/// The operator-row reads a live resident cycle may make in scope without the
+/// operator capability: drain status, and the owner's claim inspection, which
+/// the cycle's guard holds to the `recover` right.
+pub fn is_resident_drain_observation_call(tool: &str, input: &serde_json::Value) -> bool {
+    tool == DRAIN_CLAIMS_OPERATION_ID || is_resident_drain_status_call(tool, input)
+}
+
+/// Whether `tool` is the owner's claim inspection.
+pub fn is_drain_claims_read(tool: &str) -> bool {
+    tool == DRAIN_CLAIMS_OPERATION_ID
 }
 
 /// Routing hint for a nested client. The resident broker authenticates the

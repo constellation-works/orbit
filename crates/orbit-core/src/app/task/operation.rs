@@ -8,6 +8,7 @@ use super::write::TaskWriteOutput;
 use crate::OrbitRuntime;
 use crate::adapter::tool_host::input::parse_task_status;
 use crate::adapter::tool_host::json::serialize_error;
+use crate::app::review;
 use crate::unit::landing;
 use orbit_common::OrbitError;
 use orbit_common::governance::operation::OperationVerb;
@@ -228,6 +229,47 @@ pub(super) fn dispatch(
             let response = serde_json::to_value(&dispatch)
                 .map_err(serialize_error("serialize landing retry"))?;
             Ok((response, Some(dispatch.task_id)))
+        }
+        TaskVerb::RecoverClaim if resident_cycle_admitted => {
+            // The cycle's guard admitted the `recover` right; core decides
+            // whether the claim is abandoned enough for a resident.
+            let key = resident_action_key.unwrap_or_default();
+            let actor = orbit_types::identity::require_canonical_agent_family(
+                caller.agent.as_deref(),
+                caller.model.as_deref(),
+            )?
+            .ok_or_else(|| {
+                OrbitError::CapabilityDenied(
+                    "a resident claim recovery needs the cycle run's agent identity".into(),
+                )
+            })?;
+            let claim_id = input.required_string("claim_id")?;
+            let expected_phase = input.required_string("expected_phase")?;
+            let status_raw = input.required_string("status")?;
+            let status = parse_task_status("status", &status_raw)?;
+            let reason = input.required_string("reason")?;
+            let request_key = input.required_string("request_key")?;
+            review::resident_recovery_target(status)?;
+            runtime.ensure_coordination_task_write_permitted()?;
+            let claim = review::current_claim(runtime.resolve_execution_claims()?, &claim_id)?;
+            let host = review::ClaimingHostRun::of(
+                &claim,
+                runtime.automation_machine_identity(),
+                |run_id| runtime.stores().jobs().get_job_run(run_id),
+            )?;
+            let liveness = review::abandoned_claim_evidence(&claim, host, chrono::Utc::now())?;
+            let mut response = review::recover_claim_as_operator(
+                runtime,
+                &claim_id,
+                &expected_phase,
+                status,
+                &actor,
+                &format!("resident {key}: {}", reason.trim()),
+                (review::RESIDENT_RECOVER_REPLAY_SCOPE, &request_key),
+            )?;
+            response["task_id"] = Value::from(claim.claim.task_id.clone());
+            response["liveness"] = Value::from(liveness);
+            Ok((response, Some(claim.claim.task_id)))
         }
         TaskVerb::RecoverClaim => {
             if orbit_common::governance::authorization::agent_context_declared(

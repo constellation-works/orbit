@@ -1,15 +1,15 @@
 ---
 type: design
 summary: "Spec: the resident mandate artifact, the operator-only authority record, grant requests through a resident_authority decision, and free narrowing"
-last_validated: 2026-11-27
+last_validated: 2026-11-29
 title: Spec — Mandate and authority
 owner: claude
 status: Draft
 feature: resident-orchestrator
 tags: [resident-orchestrator, spec, security]
 related_features: [resident-orchestrator, human-decision-channel, granted-tools]
-related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834]
-last_updated: 2026-11-27
+related_artifacts: [ORB-21229, ORB-21242, ORB-26832, ORB-26833, ORB-26834, ORB-30761]
+last_updated: 2026-11-29
 ---
 
 # Spec: Mandate and authority
@@ -117,7 +117,7 @@ grantable to a resident in v1.
 | `plugin_upgrade` | none yet: no builtin tool installs or upgrades a plugin |
 | `refresh` | `orbit.workflow` action `refresh` [ORB-26834] (conflict-free base-branch merge commit into a held or review delivery pull request head, starting its required checks; lands nothing) |
 | `answer_triage` | brokered `orbit.decision.answer` for a block-triage request final recovery raised with no human action, every answer low risk (`routine` or `reversible`) and none archiving, rejecting or landing the task, answered only with its `recommended` answer. The answer's writer is the run's agent identity and its provenance is `resident <action key>`, so it never reads as a human's or enters the decision corpus. The tool stays inactive for every other agent |
-| `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset) |
+| `recover` | `orbit.task.recover` action `resume_delivery` [ORB-26835] (starts a review-only recovery leaf for a preserved candidate, or continues an unchanged PR completion after a verified GitHub core quota reset); `orbit.drain.claims` (the owner's claim inspection, read in covered workspaces) and `orbit.task.recover` action `recover_claim` for an abandoned claim in the mandate's own workspace (see [Claim recovery](#claim-recovery)) [ORB-30761] |
 
 A held proposal must be a bug, refactor or chore with a current pilot
 assessment free of holds and warnings. The `breaking-change`, `design` and
@@ -200,12 +200,44 @@ and both the request and every answer have routine or reversible risk. No answer
 may have an archive, reject or land action, even if its risk is reversible.
 The source-repair action never answers the request or applies its options. A
 resident granted `answer_triage` may answer this qualifying request with its
-recommended answer. Claim recovery, review reset and reconciliation, handoff retry
-and revocation, other decision answers, and general source-repair submission and
+recommended answer. Claim recovery outside [Claim recovery](#claim-recovery), review reset and reconciliation,
+handoff retry and revocation, other decision answers, and general source-repair submission and
 reconciliation retain operator authority. There is one
 attempted recovery per cycle, one resident reservation per task per rolling 24 hours
 across all mandates, and a 120-minute shared deadline for the leaf's agent activities.
 Ordinary source-repair and review budgets still apply.
+
+### Claim recovery
+
+A cycle holding `recover` reads `orbit.drain.claims` the way it reads drain status: the
+capability row is lifted for a live `resident_cycle_pipeline` run in its covered workspaces,
+the workspace check is the same, and a cycle without `recover` is refused as
+`resident_right_refused`. Any other caller, a finished cycle included, keeps the operator
+requirement (`capability_denied`).
+
+`orbit.task.recover` action `recover_claim` is right-gated like `resume_delivery`: a cycle
+reaches it only through its run's authenticated broker, which runs it on the host where the
+owner's claim journal is written; the guard checks the live cycle, the right and the
+workspace and keys the call on the ledger. Core then admits the recovery only when the owner
+can show the claim abandoned:
+
+- the claim is `claimed` or `running`, with no unresolved merge intent and no invalidated
+  landing (a handed-off or repair-pending claim stays with the operator);
+- its reservation has expired on the owner's clock;
+- the claiming host reports no live run. A claim executed on this host needs its bound run
+  absent from the local job store or terminal (or no bound run). The owner has no route to
+  ask another host about its runs, so that host counts as unreachable, and the claim must
+  then have recorded no event since its reservation expired;
+- the target status is `blocked` or `backlog`.
+
+A refusal answers `resident_claim_live` (reservation current, or evidence of a live run)
+or `resident_claim_recovery_refused` and changes nothing. An admitted recovery fences the
+attempt in the same store transaction as an operator's, under the replay scope
+`resident-recover`. The task's history records the run's agent identity as the actor and
+a reason prefixed `resident <action key>`, so the mandate and cycle are named on the task as
+well as on the mandate's ledger; the response carries the `liveness` evidence it used. An
+identical request replays its receipt. See
+[Recover also frees an abandoned drain claim](../4_decisions.md#recover-also-frees-an-abandoned-drain-claim).
 
 Only friction updates and `resume_delivery` may write in another catalog
 workspace on the same host. The guard verifies the live cycle on the mandate's
@@ -286,5 +318,6 @@ Designed by claude (claude-opus-5-5) for [ORB-21229]; built by [ORB-21242].
 - [ORB-26834] — add the `refresh` right and `orbit.workflow` action `refresh` to merge a base branch tip into a held or review delivery pull request head and re-run required checks without re-review
 - [ORB-26835] — add the `recover` right and bounded review-only recovery of a held delivery.
 - [ORB-27745] — warned on `resident`-tagged task writes without a valid `resident/mandate.json` and omitted them from `orbit.resident.list`
+- [ORB-30761] — let a cycle holding `recover` read `orbit.drain.claims` and recover an expired claim with no live run
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

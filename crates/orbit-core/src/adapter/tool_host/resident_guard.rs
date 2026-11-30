@@ -3,8 +3,9 @@
 //!
 //! The mapping is the rights table of the resident mandate-and-authority
 //! spec: `dispatch` starts or requeues runs and drains, `promote` moves a
-//! task to `backlog`, `merge` lands reviewed work, `answer_triage` answers a
-//! qualifying final-recovery triage request. Filing a `proposed` task,
+//! task to `backlog`, `merge` lands reviewed work, `recover` resumes a held
+//! delivery or recovers an expired claim with no live run, `answer_triage`
+//! answers a qualifying final-recovery triage request. Filing a `proposed` task,
 //! comments, artifacts, friction, decision requests, notices and the
 //! checkpoint need no right; everything else that writes is refused.
 
@@ -126,13 +127,13 @@ pub(super) fn resident_guard_class(action: OrbitBuiltinAction, input: &Value) ->
             TaskVerb::Update => task_update_class(input),
             TaskVerb::ArtifactPut => Open,
             TaskVerb::Requeue | TaskVerb::Repilot => Gated(Dispatch),
-            TaskVerb::ResumeDelivery => Gated(Recover),
+            // Core admits recovery only of an expired claim with no live run.
+            TaskVerb::ResumeDelivery | TaskVerb::RecoverClaim => Gated(Recover),
             TaskVerb::RetryHandoff | TaskVerb::ReconcileReview => Gated(Merge),
             TaskVerb::LocksReserve
             | TaskVerb::LocksRelease
             | TaskVerb::ReviewReset
             | TaskVerb::BlockTriage
-            | TaskVerb::RecoverClaim
             | TaskVerb::RevokeHandoff
             | TaskVerb::Reject
             | TaskVerb::Delete => Refused,

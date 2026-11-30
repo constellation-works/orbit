@@ -297,12 +297,14 @@ pub(crate) fn is_live_resident_cycle_run(rt: &OrbitRuntime, run_id: &str) -> boo
 }
 
 /// Whether `run_id` is a live resident cycle allowed to read drain status
-/// (`orbit.workflow.auto` action `status`) for the workspace `rt` and
+/// (`orbit.workflow.auto` action `status`), or with the `recover` right the
+/// claim inspection (`orbit.drain.claims`), for the workspace `rt` and
 /// `input` address. Returns `Ok(false)` when `run_id` is not a live cycle
 /// so non-resident and stale callers fall through to operator capability.
 pub(crate) fn resident_cycle_drain_status_allowed(
     rt: &OrbitRuntime,
     run_id: &str,
+    tool: &str,
     input: &Value,
 ) -> Result<bool, OrbitError> {
     let Some((home_ids, grant)) = live_cycle_home_grant(rt, run_id) else {
@@ -320,6 +322,11 @@ pub(crate) fn resident_cycle_drain_status_allowed(
         ));
     }
     ensure_named_workspaces_in_scope(rt, &covered, input)?;
+    // The claim inspection names every in-flight attempt and its host; a
+    // cycle reads it only to decide a claim recovery its grant allows.
+    if crate::runtime::authorization::is_drain_claims_read(tool) {
+        require_right(&grant, tool, ResidentRight::Recover)?;
+    }
     Ok(true)
 }
 

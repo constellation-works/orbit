@@ -550,7 +550,12 @@ impl RuntimeAttention<'_> {
                 continue;
             }
             let next = AttentionNext {
-                summary: "Recover the possibly stale claim after inspection".into(),
+                // Operator-only, except for a resident cycle holding
+                // `recover` once the reservation expired with no live run.
+                summary: "Recover the possibly stale claim after inspection (needs an operator, \
+                          or a resident cycle with `recover` once the reservation expired and \
+                          the claiming host reports no live run)"
+                    .into(),
                 tool: Some("orbit.task.recover".into()),
                 input: Some(
                     json!({"action": "recover_claim", "claim_id": claim.claim_id, "workspace": self.workspace.id}),

@@ -2,7 +2,7 @@
 type: design
 summary: Spec for idempotent owner-side task admission, request receipts, execution claims, and lifecycle invariants.
 last_validated: 2026-11-16
-last_updated: 2026-11-16
+last_updated: 2026-11-29
 title: Spec — orbit.task.pull
 owner: claude
 status: Draft
@@ -36,7 +36,9 @@ probe and receipt diagnostics remain available through `orbit tool run`; operato
 `orbit tool run orbit.drain.claims` for the separate claim inspection, which is off MCP. Handoff
 approval is dashboard-only. Recovery and revocation remain operator-only CLI commands and
 matching MCP tools — `orbit.task.recover` action `revoke_handoff` and `orbit.task.recover` action `recover_claim` — which managed
-runs cannot call.
+runs cannot call, except that a resident cycle holding `recover` may read the claim inspection and recover an
+abandoned claim (expired reservation, no live run on the claiming host) to `blocked` or `backlog`
+([mandate and authority](../../resident-orchestrator/specs/mandate-and-authority.md#claim-recovery)).
 
 ## Why This Exists
 
