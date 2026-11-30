@@ -68,6 +68,19 @@ if (selection === "--fixture-core") {
     reason: "No sustained resource pressure",
   };
   const workspace = { id: "ws_demo", name: "dashboard-demo", role: "owner", owner_machine_id: "hm_demo_local", status: "active" };
+  const unavailableHosts = [
+    ["build-box", "BOX"],
+    ["build-cache", "CACHE"],
+    ["build-linux", "LNX"],
+    ["build-macos", "MAC"],
+    ["release-runner", "REL"],
+    ["test-worker", "TEST"],
+  ].map(([name, taskPrefix], index) => ({
+    name, machine_id: `hm_demo_remote_${index + 1}`, ssh: `${name}.invalid`, task_prefix: taskPrefix,
+    local: false, legacy: false, reachable: false,
+    error: { code: "unreachable_destination", message: `ssh: Could not resolve hostname ${name}.invalid` },
+    binary_version: null, protocol_fingerprint: null, skew: false, skew_fields: [], workspaces: [],
+  }));
   await page.route("**/api/**", async (route) => {
     const { pathname } = new URL(route.request().url());
     let payload = [];
@@ -76,9 +89,9 @@ if (selection === "--fixture-core") {
         payload = [{ id: "ws_demo", name: "dashboard-demo", status: "active", is_default: true }];
         break;
       case "/api/hosts":
-        // An isolated demo registry: the serving host, and a remote whose
-        // address is intentionally unreachable (`.invalid`), so the view shows
-        // its real error reporting without publishing production host names.
+        // An isolated demo registry: one serving host and six intentionally
+        // unreachable `.invalid` remotes. Seven rows exercise Fleet's compact
+        // view, which puts unreachable hosts first, without publishing names.
         payload = {
           host_file: "~/.orbit/hosts.toml",
           legacy: false,
@@ -91,11 +104,7 @@ if (selection === "--fixture-core") {
               reachable: true, error: null, binary_version: "0.28.1", protocol_fingerprint: "e7525a3b5f1e", skew: false, skew_fields: [],
               workspaces: [workspace],
             },
-            {
-              name: "build-box", machine_id: "hm_demo_build", ssh: "build-box.invalid", task_prefix: "BOX", local: false, legacy: false,
-              reachable: false, error: { code: "unreachable_destination", message: "ssh: Could not resolve hostname build-box.invalid" }, binary_version: null, protocol_fingerprint: null, skew: false, skew_fields: [],
-              workspaces: [],
-            },
+            ...unavailableHosts,
           ],
         };
         break;
@@ -262,12 +271,13 @@ async function tall(height, fn) {
 }
 
 async function hostsShot() {
-  await open("fleet/hosts", "#fleet-body .fleet-host-card");
-  // Show the Fleet heading and host cards, but leave per-host diagnostics in
-  // the dialog, which can contain paths and other machine-local details.
+  const hostRows = page.locator("#fleet-body .fleet-host-card, #fleet-body .fleet-row");
+  await open("fleet/hosts", "#fleet-body .fleet-host-card, #fleet-body .fleet-row");
+  // Show the Fleet heading and host cards or compact rows, but leave per-host
+  // diagnostics in the dialog, which can contain machine-local details.
   const targets = [
     page.locator("#fleet-controls h1"),
-    ...await page.locator("#fleet-body .fleet-host-card").all(),
+    ...await hostRows.all(),
   ];
   const add = page.locator("#fleet-controls .host-add-open");
   if (await add.count()) targets.unshift(add);

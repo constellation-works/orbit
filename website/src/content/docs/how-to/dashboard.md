@@ -516,7 +516,7 @@ The **Drain** tab in the Tasks dock starts and watches a
 [delivery window](/how-to/continuous-delivery/): a time-bounded run that
 ships approved backlog tasks in parallel.
 
-![The Tasks dock's Drain pane, with an Auto-drain card showing the load throttle hold, and Start a window controls for 1 to 24 hours.](../../../assets/dashboard/dashboard-drain-card.png)
+![The Tasks dock's Drain pane with Drain, Notices, Residents and Log tabs, a load throttle hold, and Start a window length and parallel-task steppers.](../../../assets/dashboard/dashboard-drain-card.png)
 
 To start a window:
 
@@ -851,7 +851,7 @@ and auto-tasks are, see [Schedule recurring work](/how-to/recurring-work/).
 
 ### Routines
 
-![Automation → Routines: the filter toolbar above the Next hour timeline, the Active group listing every matching routine, and the Paused group collapsed. Active cards show each routine's switch, cadence, next fire, and last run.](../../../assets/dashboard/dashboard-automation.png)
+![Automation → Routines with the sweep clock, routine filter, Next hour timeline, two enabled routines, and the Paused group collapsed.](../../../assets/dashboard/dashboard-automation.png)
 
 Each routine's switch writes its `enabled` field; it does not start or stop
 the scheduler clock. Paused routines sit in the collapsed **Paused** group.
@@ -1151,10 +1151,11 @@ why a replica runs the owner's checks.
 
 ### Hosts, Drains and Remote access
 
-![Fleet: a local demo host and an unreachable remote shown as cards with health readings.](../../../assets/dashboard/dashboard-hosts.png)
+![Fleet's Hosts tab with Fleet tabs above compact host rows, unreachable hosts first and the local host last.](../../../assets/dashboard/dashboard-hosts.png)
 
-The screenshot shows a demo registry. `build-box.invalid` is an intentionally
-unreachable example.
+The screenshot shows a demo registry. Its `.invalid` SSH targets are
+intentionally unreachable examples; the six remote hosts appear before
+`local-demo`.
 
 **Hosts** shows each host as a card with its machine ID, SSH target, task
 prefix, and Orbit version, and with CPU, memory, disk, and I/O readings. With

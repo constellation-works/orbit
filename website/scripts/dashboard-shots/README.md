@@ -18,9 +18,11 @@ NODE_PATH="$PWD/.orbit/tmp/orbit-playwright/node_modules" \
 
 `--fixture-core` intercepts every dashboard API read, so the selected
 workspace can be `ws_demo` even when the local server has no such workspace,
-and the host file the pages show is an isolated demo registry: `local-demo`
-is local and `build-box` uses `build-box.invalid`, an intentionally
-unreachable example target, so Fleet shows its unreachable-host state.
+and the host file the pages show is an isolated demo registry. `local-demo` is
+local; six remote examples use `.invalid` targets and are intentionally
+unreachable. Seven hosts exercise Fleet's compact Hosts view, where unreachable
+rows sort before the local host, and show its Hosts, Workspaces, Drains and
+Remote access tabs.
 The page clock is pinned to 2026-10-08 07:26:47 PDT, so relative times and the
 refresh clock come out the same on every capture. For the Drain shot only, the
 fixture holds admissions on a CPU throttle, so the Tasks dock shows its throttle
@@ -86,9 +88,9 @@ pixels even when the capture script sanitizes text.
 | `dashboard-tasks.png` | 2880 × 1732 | The Tasks view with status filters, task cards, the Tasks dock's Drain, Notices, Residents and Log tabs, and host readings and clock in the rail foot | Quickstart, Use the Dashboard |
 | `dashboard-approve-ship.png` | 1744 × 988 | Task cards with **Approve**, **View run**, and **Ship** actions | First Task |
 | `dashboard-run-detail.png` | 2396 × 1892 | A synthetic successful `task_pr_pipeline` run, its Jobs › History back link, and 21-step timeline | First Task |
-| `dashboard-drain-card.png` | 720 × 1854 | The Tasks dock with its throttle status and 1–24 hour Start a window controls | Delivery Workflows, Use the Dashboard |
-| `dashboard-automation.png` | 2880 × 2092 | Automation → Routines with the sweep clock, filter, Next hour, Active group and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
-| `dashboard-hosts.png` | 2384 × 772 | Fleet heading and host cards with local health and an unreachable remote | Use the Dashboard |
+| `dashboard-drain-card.png` | 720 × 1750 | The Tasks dock's Drain, Notices, Residents and Log tabs, throttle status, and Start a window steppers | Delivery Workflows, Use the Dashboard |
+| `dashboard-automation.png` | 2880 × 2144 | Automation → Routines with the sweep clock, filter, Next hour, two enabled routines and collapsed Paused group | Use the Dashboard, Schedule Recurring Work |
+| `dashboard-hosts.png` | 2382 × 974 | Fleet tabs and compact Hosts rows, with six unreachable remotes before the local host | Use the Dashboard |
 
 The Tasks image was regenerated on 2026-11-28 from this checkout's dashboard
 assets (`crates/orbit-web/assets/dashboard`), not from the installed `orbit`
@@ -102,14 +104,11 @@ an earlier capture run, which stopped at the Approve and Ship shot because
 the old `#tasks-panel > .controls` selector no longer existed; that run did
 not regenerate the other images.
 
-The Fleet image was checked against the current dashboard on 2026-11-15 with
-synthetic workspace and host data. Only the Tasks image was regenerated in
-`website/src/assets/dashboard/` on 2026-11-28. The published approval, Drain
-and Automation images were not regenerated for that update. The `--fixture-core`
-option intercepts dashboard API reads and uses synthetic workspace and host
-data. The run-detail image is a
+The Drain, Automation and Fleet images were regenerated on 2026-11-29 from the
+same current dashboard assets using `--fixture-core`; the Automation fixture
+has two enabled routines and one paused routine. The run-detail image is a
 synthetic successful `task_pr_pipeline` sample with demo task and host labels;
-its dates and timing are illustrative. For live run-detail captures, the script
-replaces identifier-shaped task, friction and run labels in the capture DOM. Inspect
+its dates and timing are illustrative. For live run-detail captures, the
+script replaces identifier-shaped task, friction and run labels in the capture DOM. Inspect
 the rendered pixels for task titles, user names, host names and paths before
 publishing a live capture.
