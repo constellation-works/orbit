@@ -126,11 +126,12 @@ function hostCards(hosts, health, openHost) {
 function miniMeter(payload, resource, os, loading) {
   const reading = describeResource(payload, resource);
   const unknown = reading.value === '-';
-  const label = { cpu: 'CPU', memory: 'Memory', disk: 'Disk', io: 'I/O' }[resource];
+  const label = resource === 'cpu' && !unknown && !reading.utilization ? 'Load' : { cpu: 'CPU', memory: 'Memory', disk: 'Disk', io: 'I/O' }[resource];
   const detail = loading ? 'Reading telemetry…' : resource === 'io' && unknown && os === 'macos' ? 'unavailable on macOS' : reading.detail;
-  return el('span', { class: `fleet-mini ${reading.severity}`, 'aria-label': `${label}: ${unknown ? detail || 'unavailable' : reading.value + reading.suffix}` }, [
+  return el('span', { class: `fleet-mini ${resource === 'cpu' ? 'fleet-mini-cpu ' : ''}${reading.severity}`, 'aria-label': `${label}: ${unknown ? detail || 'unavailable' : reading.value + reading.suffix}` }, [
+    el('span', { class: 'fleet-mini-label', 'aria-hidden': 'true', text: label }),
     el('span', { class: `fleet-track${unknown ? ' unknown' : ''}`, 'aria-hidden': 'true' }, [el('span', { style: { width: `${reading.fill}%` } })]),
-    el('span', { class: 'mono', 'aria-hidden': 'true', text: unknown ? '—' : reading.value }),
+    el('span', { class: 'mono', 'aria-hidden': 'true', text: unknown ? '—' : reading.value + reading.suffix }),
   ]);
 }
 
@@ -145,15 +146,19 @@ function hostRows(hosts, health, openHost) {
     const payload = row.reachable && !row.checking ? reading?.resources : null;
     const loading = readingPending(reading);
     const [state, tone] = hostState(row, reading);
-    const button = el('button', { type: 'button', class: 'fleet-row', role: 'listitem', 'aria-haspopup': 'dialog', 'aria-label': `Inspect ${row.name}, ${state}` });
+    const telemetry = row.checking ? 'Probe in progress' : row.reachable === false ? 'Probe failed'
+      : !row.reachable ? 'Telemetry unavailable' : loading ? 'Reading telemetry…' : !payload ? 'Telemetry unavailable' : null;
+    const metrics = ['cpu', 'memory', 'disk', 'io'].map(resource => miniMeter(payload, resource, row.host_os, loading));
+    const details = telemetry || metrics.map(metric => metric.getAttribute('aria-label')).join(', ');
+    const button = el('button', { type: 'button', class: 'fleet-row', role: 'listitem', 'aria-haspopup': 'dialog', 'aria-label': `Inspect ${row.name}, ${state}, ${details}` });
     button.dataset.key = row.machine_id;
     button.addEventListener('click', () => openHost(row.machine_id));
     button.append(
       el('span', {}, [row.name, row.local ? el('span', { class: 'host-local', text: ' [local]' }) : null]),
       el('span', { class: `fleet-state ${tone}`, text: state }),
-      ...['cpu', 'memory', 'disk', 'io'].map(resource => miniMeter(payload, resource, row.host_os, loading)),
-      el('span', { class: 'mono muted', text: row.binary_version || '—' }),
-      el('span', { class: 'mono muted', text: row.task_prefix || '—' }),
+      ...(telemetry ? [el('span', { class: 'fleet-telemetry-state', text: telemetry })] : metrics),
+      el('span', { class: 'mono muted fleet-host-meta', text: row.binary_version || '—' }),
+      el('span', { class: 'mono muted fleet-host-meta', text: row.task_prefix || '—' }),
     );
     list.append(button);
   }
