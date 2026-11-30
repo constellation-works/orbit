@@ -10,9 +10,9 @@ How to cut an Orbit release. Follow the checklist top to bottom. Plugin, npm, si
 
 ## Branches
 
-- `agent-main` is the dev branch. Releases are prepared and tagged here.
+- `agent-main` is the dev branch. Normal releases are prepared and tagged here; hotfix releases use `main`.
 - `main` is the production branch. It only receives release merges and hotfixes.
-- Every release ends with a pull request that merges the tagged release commit into `main` with a merge commit, and a check that `main` holds exactly that commit, in the same session.
+- A normal release ends with a pull request that merges the tagged release commit into `main` with a merge commit, and a check that `main` holds exactly that commit, in the same session. Hotfixes land on `main` first and are back-ported to `agent-main`.
 
 ## Before you start
 
@@ -384,7 +384,30 @@ Use this for a critical fix on a released `main` that can't wait for the next cy
    ```
 
 2. Open a PR against `main` with the smallest possible fix. No refactors.
-3. Cut a patch release from `main` with checklist steps 1–10. Land the version bump and CHANGELOG section on `main` through a PR as well, then tag the merged commit and push the tag: `git tag -a v<X.Y.Z+1> <merged-commit>` and `git push origin v<X.Y.Z+1>`. Skip 10b, because the fix is already on `main`.
+3. Cut a patch release from `main`: run checklist steps 1–7 on a checkout of the updated `origin/main`, then use the following in place of steps 8–10. Stage the version bump and CHANGELOG section on the clean `main` checkout, and open their PR against `main`:
+
+   ```sh
+   release_branch=release/vX.Y.Z &&
+   git switch -c "$release_branch" &&
+   git -c user.name='<agent>' -c user.email='<agent-email>' commit \
+     --author='<agent> <agent-email>' \
+     -m "chore: prepare v<X.Y.Z> hotfix release [<task-id>]" &&
+   git push --set-upstream origin "$release_branch" &&
+   gh pr create --base main --head "$release_branch"
+   ```
+
+   Wait for the required checks and have a release operator merge the PR. After it merges, tag its merged SHA, checking that it is on the fetched `main` before creating the tag:
+
+   ```sh
+   release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+   test -n "$release" &&
+   git fetch origin &&
+   git merge-base --is-ancestor "$release" origin/main &&
+   git tag -a v<X.Y.Z> "$release" -m "v<X.Y.Z> hotfix release" &&
+   git push origin v<X.Y.Z>
+   ```
+
+   Follow step 10's publication checks after pushing the tag. Skip 10b and 10c, because the fix is already on `main`; back-port it next.
 4. Back-port to `agent-main` before the next promotion. Stage what `main` has beyond the last promotion on a branch cut from `agent-main`, and land it with an ordinary PR. The 10b gate refuses to promote until `agent-main` holds it. Use `origin/main` after the fetch: a local `main` can be behind the remote.
 
    ```sh

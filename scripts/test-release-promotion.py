@@ -536,6 +536,92 @@ class ReleaseTagTests(PromotionFixture):
         self.assertEqual(self.git(self.operator, "tag", "--list").stdout, "", "no local tag either")
 
 
+class ChecklistTagTests(PromotionFixture):
+    def setUp(self):
+        super().setUp()
+        self.build()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        stub = bin_dir / "gh"
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$MERGED_SHA"\n')
+        stub.chmod(0o755)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+
+    def tag_checklist(self, release, hotfix):
+        text = RELEASING.read_text(encoding="utf-8")
+        body = hotfix_section(text) if hotfix else section(text, "### 10. Tag and publish", 3)
+        script = fenced_block(body, "git tag -a", "checklist tag").replace("<X.Y.Z>", self.VERSION)
+        self.env["MERGED_SHA"] = release
+        self.log_before = len(self.push_log())
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="checklist tag", cwd=self.operator, env=self.env, text=True, capture_output=True,
+        )
+
+    def assert_tagged(self, release):
+        tag = f"v{self.VERSION}"
+        self.assertEqual(self.git(self.operator, "cat-file", "-t", tag).stdout.strip(), "tag")
+        self.assertEqual(self.rev(self.origin, f"{tag}^{{commit}}"), release)
+
+    def assert_no_tag(self):
+        tag = f"v{self.VERSION}"
+        self.assertEqual(self.pushes_since_promote(f"refs/tags/{tag}"), [])
+        self.assertFalse(self.ref_exists(f"refs/tags/{tag}"))
+        self.assertEqual(self.git(self.operator, "tag", "--list").stdout, "")
+
+    def test_hotfix_preparation_opens_pr_against_main(self):
+        self.git(self.operator, "checkout", "-B", "main", "origin/main")
+        (self.operator / "version.txt").write_text(f"{self.VERSION}\n")
+        self.git(self.operator, "add", "version.txt")
+        gh_log = self.root / "gh.log"
+        stub = self.root / "bin" / "gh"
+        stub.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" > {shlex.quote(str(gh_log))}\n")
+        text = RELEASING.read_text(encoding="utf-8")
+        script = fenced_block(hotfix_section(text), "gh pr create --base main", "hotfix preparation")
+        script = (script.replace("<agent> <agent-email>", "Release Agent <agent@example.com>")
+                  .replace("<agent-email>", "agent@example.com").replace("<agent>", "Release Agent")
+                  .replace("<task-id>", "ORB-0").replace("<X.Y.Z>", self.VERSION)
+                  .replace("vX.Y.Z", f"v{self.VERSION}"))
+        result = self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="hotfix preparation", cwd=self.operator, env=self.env, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assertEqual(gh_log.read_text().strip(), f"pr create --base main --head release/v{self.VERSION}")
+        self.assertEqual(self.rev(self.origin, f"release/v{self.VERSION}"), self.rev(self.operator, "HEAD"))
+        self.assertEqual(self.rev(self.origin, "main"), self.base)
+
+    def test_hotfix_tags_main_only_merged_sha(self):
+        self.land_hotfix_pull_request(path="version.txt", content=f"{self.VERSION}\n")
+        release = self.rev(self.origin, "main")
+        self.assertFalse(self.is_ancestor(release, "agent-main"))
+        result = self.tag_checklist(release, hotfix=True)
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assert_tagged(release)
+
+    def test_hotfix_rejects_sha_outside_main_before_tagging(self):
+        self.commit_file(self.operator, "dev.txt", DEVELOPMENT, "development")
+        outside = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "agent-main")
+        result = self.tag_checklist(outside, hotfix=True)
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assert_no_tag()
+
+    def test_normal_checklist_rejects_main_only_sha(self):
+        self.land_hotfix_pull_request()
+        result = self.tag_checklist(self.rev(self.origin, "main"), hotfix=False)
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        self.assert_no_tag()
+
+    def test_normal_checklist_tags_integration_sha(self):
+        self.commit_file(self.operator, "version.txt", f"{self.VERSION}\n", "release")
+        release = self.rev(self.operator, "HEAD")
+        self.git(self.operator, "push", "origin", "agent-main")
+        result = self.tag_checklist(release, hotfix=False)
+        self.assertEqual(result.returncode, 0, self.describe(result))
+        self.assert_tagged(release)
+
+
 class ReleasePromotionTests(PromotionFixture):
     def test_later_development_commit_is_not_promoted(self):
         self.build()
