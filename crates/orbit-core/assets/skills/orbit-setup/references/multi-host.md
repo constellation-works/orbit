@@ -79,8 +79,13 @@ alone does not guarantee a registration form: **Register here** appears only
 when exactly one owner reports its base branch and ship mode and the row has no
 ownership conflict. If the drawer says **Conflict**, resolve the owner claim
 first. If it says **Owner details unavailable**, make sure exactly one owner is
-reported with its base branch and ship mode, then reopen the cell. When
-available, the drawer's form checks the checkout path, shows what will be
+reported with its base branch and ship mode, then reopen the cell. That
+command-plus-form pair is the pre-submission state. Reopening the same
+still-unreported cell after submitting shows the in-flight or completed receipt
+under **Register here** without the terminal command and without a new
+registration: the receipt is retained even when the row is now conflicting or
+owner details are unavailable. When available, the drawer's form checks
+the checkout path, shows what will be
 written, registers on confirmation and then shows the readiness report. It
 needs the operator session (`orbit web serve --operator`), an existing checkout
 whose `origin` matches the owner's remote, and, to add the host entry for the
