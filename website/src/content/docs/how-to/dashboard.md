@@ -1117,11 +1117,14 @@ The screenshot shows a demo registry. `build-box.invalid` is an intentionally
 unreachable example.
 
 **Hosts** shows each host as a card with its machine ID, SSH target, task
-prefix, and Orbit version, and with CPU, memory, disk, and I/O readings. Past 6
-hosts, the cards become a table with one row per host, unreachable hosts first.
-A host shows `Reading telemetry…` until its first readings arrive, and an
-unreachable host shows its state instead of readings. A host that has not been
-probed is never read, so it shows `Telemetry unavailable` without waiting.
+prefix, and Orbit version, and with CPU, memory, disk, and I/O readings. With
+more than six hosts, the cards become compact rows showing the host name and
+state, health readings or their status, Orbit version, and task prefix;
+unreachable hosts appear first. Select a row to open its drawer for the machine
+ID and SSH target. A host shows `Reading telemetry…` until its first readings
+arrive, and an unreachable host shows its state instead of readings. A host
+that has not been probed is never read, so it shows `Telemetry unavailable`
+without waiting.
 **Drains** lists the live owner and pull drains across the hosts. It omits
 queued windows and any host whose drain reading is unavailable.
 `Checking drains…` is the tab's empty loading copy while any host reading is
@@ -1129,12 +1132,12 @@ still pending. Once reads settle, `No live drains.` appears if no live drain
 was reported; unavailable readings are omitted, so this empty state can appear
 even when some drain reads failed or a host was unreachable. **Remote access**
 holds the remote connections and refusals of this dashboard.
-Select a host to open its drawer, which shows facts (identity, reachability,
-protocol fingerprint, compatibility, workspaces), plain-language probe failure
-details with cause, the raw error under **Probe output**, and drain
-diagnostics. Health readings (CPU, memory, disk, and I/O) stay in the list;
-the drawer does not repeat them. Opening the page and **Reload** probe every
-host. **Reload** also rereads the registry.
+The drawer shows facts (identity, reachability, protocol fingerprint,
+compatibility, workspaces), plain-language probe failure details with cause,
+the raw error under **Probe output**, and drain diagnostics. Health readings
+(CPU, memory, disk, and I/O) stay in the list; the drawer does not repeat them.
+Opening the page and **Reload** probe every host. **Reload** also rereads the
+registry.
 
 - **Add host** takes an SSH target and an optional name. Saving probes the
   host and registers its identity, as `orbit host add` does. It writes
