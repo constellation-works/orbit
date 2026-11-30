@@ -97,7 +97,7 @@ log. Every tool takes the `workspace` selector described below.
 |---|---|---|
 | `orbit_experiment_pause` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | Pause a running experiment and stop new enrollment. Tasks already assigned keep their arm. |
 | `orbit_experiment_resume` | `{"workspace":"<selector>","id":"<ID-or-name>"}`; optional `reason` | Resume a paused experiment and allow enrollment again. Refused while 3 other experiments are running. |
-| `orbit_experiment_abandon` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay; runs and claims already admitted keep their captured treatment. |
+| `orbit_experiment_abandon` | `{"workspace":"<selector>","id":"<ID-or-name>","reason":"<reason>"}` | End a draft, running or paused experiment without a conclusion and stop enrollment. Fresh admissions receive no overlay. Runs and claims already admitted keep their captured treatment, except crew memory: it is delivered only while a running experiment has a memory arm, so abandoning the last such experiment stops memory on later owner and claimed dispatches. The captures stay stored. |
 
 The other operator verbs use the same pattern (`orbit_experiment_create`,
 `_update`, `_clone`, `_start`, `_reweight`, `_assign`, `_conclude`) and the same
@@ -162,9 +162,10 @@ memory overlay is `{"memory":{"roles":["implement"],"global":false}}`: `roles`
 lists `implement`, `review` or `recovery` (default `implement`); `global`
 (default false) adds the shared global space. Only one experiment per task may
 own memory. Memory has no switch or command of its own: it is stored and
-delivered only while a running experiment has a memory arm, and pausing or
-concluding stops it. In `shadow` the owner records the capture and delivers
-nothing; in `live` the assigned arm delivers it.
+delivered only while a running experiment has a memory arm. Pausing, concluding
+or abandoning the last such experiment stops delivery; the captured blocks stay
+stored and are not sent while no memory arm runs. In `shadow` the owner records
+the capture and delivers nothing; in `live` the assigned arm delivers it.
 
 Verify with `orbit experiment list [--status <status>]`,
 `orbit experiment show <id-or-name>` (arms and event log) and

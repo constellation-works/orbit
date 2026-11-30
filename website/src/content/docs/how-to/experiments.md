@@ -174,7 +174,9 @@ What ends or overrides a treatment:
 - **Pausing or retiring an arm** stops new enrollment. Tasks already assigned
   keep their treatment.
 - **Concluding or abandoning** stops the treatment for fresh admissions. Runs
-  already admitted keep the treatment they captured, including on resume.
+  already admitted keep the treatment they captured, including on resume,
+  except crew memory: it is delivered only while a running experiment has a
+  memory arm.
 - **An explicit crew** on the run or the task wins over an arm's crew
   overlay. Orbit then suppresses the arm's crew treatment for that admission,
   records the override on the run, and does not count it as delivered.
