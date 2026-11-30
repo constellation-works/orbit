@@ -90,8 +90,10 @@ After that comment commits, the task write calls `TaskEvolutionPort::project_tas
 under the task lock, passing only the comments that write appended
 (`app/task/update/locked.rs`). The projection ingests the costs of each checkpoint among them. An
 error propagates to the caller, and the comment stays committed. The key
-`(mandate, cycle, cost index)` makes a repeated ingestion idempotent, even for unsigned events. No
-production entry point re-reads older comments, so an interrupted projection has no shipped repair.
+`(mandate, cycle, cost index)` makes a repeated ingestion idempotent, even for unsigned events. Checkpoint
+admission may read stored comments (duplicate refusal and continuity), while production cost
+projection consumes only the newly appended comments and offers no shipped replay for older
+checkpoint costs, so an interrupted projection has no shipped repair.
 
 `reconcile_evolution_checkpoint` (`app::evolution`) is a free function that re-ingests every
 checkpoint comment of one task. It is re-exported only under the `test-support` feature and is
