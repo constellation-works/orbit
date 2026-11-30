@@ -218,6 +218,14 @@ fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
             "holds_promotion": true,
         },
         {
+            // The host's `2` is no criterion number, so this still names only criterion 1.
+            "text": concat!(
+                "Criterion 1 requires manual QA on dk-server-2 with a second registered host, ",
+                "which the single-host lane cannot supply."
+            ),
+            "holds_promotion": true,
+        },
+        {
             "text": concat!(
                 "Criterion 2 requires manual QA with another host, ",
                 "which the single-host lane cannot supply."
@@ -242,6 +250,64 @@ fn a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning() {
     assert!(
         warnings.contains("Criterion 2 requires manual QA"),
         "the pre-delivery multi-host criterion must still hold: {audit}"
+    );
+}
+
+fn a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion() {
+    let workspace = Workspace::new();
+    let task = workspace
+        .runtime
+        .add_task(TaskAddParams {
+            title: "Dashboard host routing".into(),
+            description: "Repair the README fixture.".into(),
+            acceptance_criteria: vec![
+                concat!(
+                    "After deployment to dk-server-2, manual dashboard QA with a second ",
+                    "registered host confirms routing."
+                )
+                .into(),
+                // Not literal manual QA, so attach cannot recreate its warning.
+                "Before delivery, select a real remote host in the picker and confirm routing."
+                    .into(),
+            ],
+            plan: "Inspect README.md.".into(),
+            status: Some(TaskStatus::Backlog),
+            complexity: TaskComplexity::Low,
+            context_files: vec!["file:README.md".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    let typed = json!([{
+        "criterion": 1, "host": HOST, "command": COMMAND,
+        "evidence": "Only the deployed dashboard on the host can route to a second host.",
+    }]);
+    // Warnings naming the post-deploy criterion and the pre-delivery one must
+    // keep holding, even though the first number alone names only criterion 1.
+    let agent_warnings = json!([
+        {
+            "text": concat!(
+                "Criterion 1 and criterion 2 require multi-host QA that this lane ",
+                "cannot perform."
+            ),
+            "holds_promotion": true,
+        },
+        {
+            "text": "Criterion 1 and 2 need a real remote host, which the lane cannot supply.",
+            "holds_promotion": true,
+        },
+    ]);
+    let applied = apply_with_warnings(&workspace, &task, typed, agent_warnings);
+    assert_eq!(applied["status"], "succeeded", "{applied}");
+    let comments = workspace.runtime.get_task_comments(&task.id).unwrap();
+    let audit: Value = super::pilot_audit(&workspace.runtime, &task.id, comments.last().unwrap());
+    let warnings = audit["assessment"]["utility_warnings"].to_string();
+    assert!(
+        warnings.contains("Criterion 1 and criterion 2 require multi-host QA"),
+        "a warning naming a pre-delivery criterion must keep holding: {audit}"
+    );
+    assert!(
+        warnings.contains("Criterion 1 and 2 need a real remote host"),
+        "a bare-number warning naming a pre-delivery criterion must keep holding: {audit}"
     );
 }
 
@@ -862,6 +928,7 @@ crate::scenario_table!(
     a_post_deploy_finding_is_recorded_without_holding_admission_scenarios,
     a_post_deploy_finding_is_recorded_without_holding_admission,
     a_typed_post_deploy_manual_qa_criterion_adds_no_multi_host_warning,
+    a_mixed_multi_host_warning_keeps_holding_for_its_pre_delivery_criterion,
     an_owed_post_deploy_criterion_settles_in_review_until_an_operator_records_it,
     a_reused_candidate_keeps_its_previous_runs_post_deploy_obligation,
     post_deploy_operator_measurements_do_not_hold_candidate_admission,
