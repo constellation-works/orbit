@@ -277,8 +277,11 @@ pub(super) const RESUME_DELIVERY: TaskOperation = TaskOperation {
         "whose stopped published PR conflicts with its base on the recorded head, via a cycle ",
         "with the `recover` right; the leaf may edit the candidate, targets review, and ",
         "validates per normal gates. An operator holding the override can call it without a ",
-        "cycle, for a held or failed run. A quota-held review task instead resumes its held run ",
-        "unchanged. Rules: the orbit skill's tool-surface-registry.md reference, section ",
+        "cycle, for a held or failed run. A resident call uses quota continuation when the exact ",
+        "run has a quota hold; a standalone operator call uses source-repair admission even for ",
+        "that run. Use `orbit job resume <run_id>` to continue held completion checkpoints; an ",
+        "operator call to this tool requests a separate source-repair leaf. Rules: the orbit skill's ",
+        "tool-surface-registry.md reference, section ",
         "`Artifact and recovery tools`."
     ),
     cli_about: "",
