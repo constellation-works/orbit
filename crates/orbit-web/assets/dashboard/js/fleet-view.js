@@ -134,9 +134,8 @@ function pullOutcomeUnknown(error) {
 // through the same forward and, once it is no longer live, turns the phase to
 // `settled`: the result stays as a receipt and Start returns, with no page
 // reload. A failed read leaves the phase as it was and the next poll retries;
-// the poll ends when the render it serves leaves the page, and the next render
-// of a `started` phase resumes it. A render also reads at once, so reopening
-// readiness or Reload does not wait for the next poll.
+// polling pauses while its disclosure is closed or its render leaves the page.
+// Reopening or re-rendering a `started` phase reads at once.
 const PULL_LIVE_STATES = new Set(['pending', 'running', 'retrying']);
 const PULL_POLL_MS = 15000;
 
@@ -150,8 +149,9 @@ function watchPull(state, target, workspaceId) {
   const runId = state.result?.run_id;
   const attempt = state.attempt;
   const current = () => state.phase === 'started' && state.attempt === attempt;
+  const visible = () => state.body?.isConnected && !state.body.closest('details:not([open])');
   const refresh = async () => {
-    if (!runId || state.reading || !current()) return;
+    if (!runId || state.reading || !current() || !visible()) return;
     state.reading = true;
     try {
       const seen = await readPullRun(target, workspaceId, runId);
@@ -168,16 +168,21 @@ function watchPull(state, target, workspaceId) {
       state.reading = false;
     }
   };
-  if (state.watching === attempt) { refresh(); return; }
+  if (state.watching === attempt) {
+    if (!state.reading) queueMicrotask(refresh);
+    return;
+  }
   state.watching = attempt;
   const poll = async () => {
+    if (state.watching !== attempt) return;
+    if (!current() || !visible()) { state.watching = null; return; }
     await refresh();
     if (state.watching !== attempt) return;
-    // The latest render owns the node; once it left the page, stop polling.
-    if (!current() || !state.body?.isConnected) { state.watching = null; return; }
+    if (!current() || !visible()) { state.watching = null; return; }
     setTimeout(poll, PULL_POLL_MS);
   };
-  poll();
+  // The control is built before its caller attaches it to the disclosure.
+  queueMicrotask(poll);
 }
 
 // A conflicting row offers no action: a replica is checked against its own
@@ -431,7 +436,8 @@ function registerForm(target, owner, source, workspaceId, register) {
   details.addEventListener('toggle', () => {
     if (details.open === state.open) return;
     state.open = details.open;
-    if (!details.open || state.root !== null || state.phase === 'loading') return;
+    if (!details.open) return;
+    if (state.root !== null || state.phase === 'loading') { state.show(); return; }
     run('loading', async () => {
       const listed = await fetchJson(`/api/on-id/${encodeURIComponent(owner.machine_id)}/workspaces`);
       const ownerRow = (Array.isArray(listed) ? listed : []).find(row => row.id === workspaceId);
