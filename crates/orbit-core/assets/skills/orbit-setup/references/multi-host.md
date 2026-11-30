@@ -89,11 +89,16 @@ owner, that host's SSH target for it.
 Registration does not start work. After it completes, use **Start pulling
 (1h)** below the readiness report to explicitly start a one-hour pull on the
 replica, unless that report is refused with a typed code (see below). For an
-existing replica, select its **replica** cell in the same
-view; its drawer’s readiness report has the same button. On a row with an ownership
-conflict, opening the replica drawer still shows its readiness report, but Fleet
-withholds the pull command and **Start pulling (1h)** until you resolve the owner
-claim.
+existing replica, select its **replica** cell in the same view; its drawer’s
+readiness report has the same button. If Fleet detects an ownership conflict
+after registration succeeds, the receipt and readiness result remain visible
+while Fleet withholds the pull command and **Start pulling (1h)**. Once the
+owner claim is resolved and Fleet no longer marks the row as conflicting, the
+controls return unless readiness has a typed refusal (see below). On a row
+that is already conflicting, the drawer offers no new registration and no
+suggestions. The replica cell still shows its readiness report, but Fleet
+withholds the pull command and **Start pulling (1h)** while the conflict
+remains.
 If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
 it also keeps the pull command and **Start pulling (1h)** only when that says
 nothing about the workspace: a host that does not serve the report, or a read
