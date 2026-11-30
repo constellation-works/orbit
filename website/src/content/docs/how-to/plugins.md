@@ -4,7 +4,8 @@ description: "Install an Orbit plugin on this machine, grant the permissions it 
 ---
 
 A plugin adds tools to Orbit on this machine. It can also ship activities, jobs,
-routines, skills and a settings section. Enabling a plugin starts nothing: the
+routines, skills, dashboard pages and a settings section. A plugin page can
+include actions that ask for confirmation before changing data. Enabling a plugin starts nothing: the
 routines and auto-tasks it ships stay off until you switch them on.
 
 To add Orbit itself to Claude Code or Codex, see
