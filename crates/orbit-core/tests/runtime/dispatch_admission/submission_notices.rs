@@ -490,11 +490,10 @@ fn tool_receipt_reports_notice_only_limit_failure_and_still_succeeds() {
 /// for the Tool pilot-off note, whether the catalog quotes it or not. An
 /// explicit integer override still wins over the catalog.
 fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
-    orbit_core::test_support::install_substitute_pipeline_worker(["sh", "-c", "exit 0"]);
-
     fn tool_pilot_note_present(catalog_literal: &str, explicit: Option<u32>) -> bool {
-        let (_root, runtime, _repo) = super::runtime();
-        let jobs = _root.path().join("home/.orbit/resources/jobs");
+        let (root, runtime, repo) = super::runtime();
+        let root = std::sync::Arc::new(root);
+        let jobs = root.path().join("home/.orbit/resources/jobs");
         orbit_common::fs::io::create_private_dir_all(&jobs).unwrap();
         let shipped = include_str!("../../../assets/jobs/workspace_auto_pipeline.yaml");
         let patched = shipped.replacen(
@@ -511,6 +510,14 @@ fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
             &patched,
         )
         .unwrap();
+        // Each launch owns its workers: the guard retains the workspace and
+        // settles the worker plus its startup observer before the root can go,
+        // on success and on unwind after launch.
+        let mut owned = crate::worker_fixture::install_owned_workers(
+            &root.path().join("release-workers"),
+            repo,
+        );
+        owned.retain_workspace(root.clone());
         let invoke = admit_local_drain_for_receipt_rebuild(&runtime, explicit);
         let receipt = orbit_core::test_support::auto_drain_submission_receipt(
             &runtime,
@@ -532,6 +539,7 @@ fn omitted_override_inherits_catalog_ceiling_for_tool_pilot_note() {
                 .any(|note| note.starts_with("Task pilot is off:")),
             "rendered note and receipt notes agree for catalog {catalog_literal} explicit {explicit:?}: {rendered:#}"
         );
+        owned.release_and_wait(std::slice::from_ref(&invoke.run_id));
         has_note
     }
 
