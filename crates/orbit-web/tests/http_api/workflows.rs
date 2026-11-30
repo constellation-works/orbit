@@ -1411,7 +1411,7 @@ wf_test!(auto_start_and_ship_report_the_submission_notices, {
     assert!(warnings[2].contains(UNSET_PASS), "{started}");
     chk!(started["resource_throttle"]["resources"] .as_array() .is_some_and(|resources| !resources.is_empty()) => "{started}");
     let notes = note_lines(&started);
-    chk!(notes.iter().any(|note| note.contains("workflow.required_validation_commands")) && notes.len() == 1 + usize::from(cfg!(target_os = "macos")) => "the drain notes the empty required-validation key, and a macOS host adds its worker-containment note: {started}");
+    chk!(notes.iter().any(|note| note.contains("workflow.required_validation_commands")) && notes.iter().any(|note| note.starts_with("Task pilot is off: ")) && notes.len() == 2 + usize::from(cfg!(target_os = "macos")) => "the drain notes the empty required-validation key and that the task pilot is off, and a macOS host adds its worker-containment note: {started}");
     assert!(started.get("validation_env_warning").is_none(), "{started}");
     let shipped = ok_post(
         &server,
@@ -1447,7 +1447,8 @@ wf_test!(auto_start_and_ship_report_the_validation_environment, {
         chk!(warning.contains("could not resolve the login-shell environment") => "{path}: {receipt}");
         chk!(warning_lines(&receipt).iter().any(|line| line == warning) => "{path}: {receipt}");
         let notes = note_lines(&receipt);
-        chk!(notes.iter().all(|note| !note.contains("workflow.required_validation_commands")) && notes.len() == usize::from(cfg!(target_os = "macos")) => "{path}: configured required validation needs no note, and a macOS host adds only its worker-containment note: {receipt}");
+        let pilot_off = usize::from(path == "auto");
+        chk!(notes.iter().all(|note| !note.contains("workflow.required_validation_commands")) && notes.iter().filter(|note| note.starts_with("Task pilot is off: ")).count() == pilot_off && notes.len() == pilot_off + usize::from(cfg!(target_os = "macos")) => "{path}: configured required validation needs no note, a drain notes that the task pilot is off, and a macOS host adds only its worker-containment note: {receipt}");
     }
 });
 fn run_input(fixture: &Fixture, started: &Value) -> Value {
