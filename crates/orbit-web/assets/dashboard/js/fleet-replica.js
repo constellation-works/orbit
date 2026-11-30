@@ -290,7 +290,7 @@ export function reconcileRegistrations(seen) {
   }
 }
 
-export function registerForm(target, owner, source, workspaceId, register, activate = false, conflict = false) {
+export function registerForm(target, owner, source, workspaceId, register, activate = false, conflict = false, onPhase = () => {}) {
   const key = `${target.machine_id}\u0000${workspaceId}`;
   const state = registrations.get(key) || { root: null, ownerSsh: '', phase: 'idle', machineId: target.machine_id, workspaceId };
   registrations.set(key, state);
@@ -356,6 +356,7 @@ export function registerForm(target, owner, source, workspaceId, register, activ
     return el('div', {}, lines);
   };
   state.show = () => {
+    onPhase(state.phase);
     const nodes = [];
     if (!allowed) nodes.push(el('p', { class: 'muted', text: `Read-only: ${register?.reason || 'registering requires the operator session'}` }));
     if (state.phase === 'loading') nodes.push(el('p', { class: 'muted', text: "Reading the owner's checkout…" }));
