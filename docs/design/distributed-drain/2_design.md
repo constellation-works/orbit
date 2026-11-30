@@ -1737,7 +1737,7 @@ seeded `ship_sweep` routine, `workspace_ship_pipeline`, the registry-driven `orb
 ship-sweep` CLI and its `workflow.auto_ship` opt-in have since been removed. Owner dispatch is an
 `orbit run auto` drain or an explicit `orbit run ship`; follower dispatch is a pull drain. A
 workspace that still holds the routine loads it as retired and never fires it, and a config that
-still sets `workflow.auto_ship` loads with a deprecation warning. Landing never depended on a
+still sets `workflow.auto_ship` loads with the ordinary unknown-key warning. Landing never depended on a
 sweep.
 
 [ORB-12500] put every entry point behind one decision, `unit::distributed::drain_entry_admission`,

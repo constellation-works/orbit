@@ -245,7 +245,8 @@ drain for a window, or run `orbit run ship` yourself. A drain without
 first.
 
 The `ship-sweep` routine and the `workflow.auto_ship` setting were removed. A
-workspace or config that still has one loads with a warning and never ships.
+config that still sets the key loads with the ordinary unknown-key warning and
+never ships.
 
 ## Scheduled credentials
 

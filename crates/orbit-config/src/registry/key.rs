@@ -124,12 +124,6 @@ pub(crate) const DEPRECATED_CONFIG_KEYS: &[(&str, &str)] = &[
         "workflow.regression_risk.record_sites",
         "ignored: regression.sites on regression_from links are always recorded; delete the key",
     ),
-    (
-        // compat-until: 2026-11-26 (b455a59fbce6)
-        "workflow.auto_ship",
-        "ignored: the ship sweep it opted into was removed; dispatch with `orbit run auto` \
-     drains or `orbit run ship`, and delete the key",
-    ),
     // compat-until: 2026-12-07 (a044751e2336)
     // [ORB-22803] The crew ladder was removed on 2026-11-07. Each key loads,
     // warns and is ignored; code-health-sweep deletes these entries after
