@@ -156,9 +156,15 @@ fn apply(
         DashboardAction::SettleMerged { id, actor } => runtime
             .settle_externally_merged_task_as(&id, Some(actor))
             .map(|settlement| outcome(Outcome::Settled(vec![settlement]))),
-        DashboardAction::PilotAdmission { id, record, actor } => runtime
-            .record_pilot_admission_as_human(&id, &record, actor.to_string())
-            .map(|task| outcome(Outcome::Task(Box::new(task)))),
+        DashboardAction::PilotAdmission { id, record, actor } => {
+            crate::app::task::pilot::record_pilot_admission_as_human(
+                runtime,
+                &id,
+                &record,
+                actor.to_string(),
+            )
+            .map(|task| outcome(Outcome::Task(Box::new(task))))
+        }
         DashboardAction::PostDeploy { id, record, actor } => runtime
             .record_post_deploy_as_human(&id, &record, actor.to_string())
             .map(|task| outcome(Outcome::Task(Box::new(task)))),

@@ -165,11 +165,12 @@ impl StoredFacts {
             tracing::warn!(task_id = %id, %error, "agent scorecards: task history unreadable");
             Vec::new()
         });
-        let comments = runtime.get_task_pilot_comments(id).unwrap_or_else(|error| {
-            complete = false;
-            tracing::warn!(task_id = %id, %error, "agent scorecards: task comments unreadable");
-            Vec::new()
-        });
+        let comments = crate::app::task::pilot::get_task_pilot_comments(runtime, id)
+            .unwrap_or_else(|error| {
+                complete = false;
+                tracing::warn!(task_id = %id, %error, "agent scorecards: task comments unreadable");
+                Vec::new()
+            });
         let classify = |entry: &TaskHistoryEntry| block_cause(entry, &history, settlements);
         let facts = task_facts(
             task,

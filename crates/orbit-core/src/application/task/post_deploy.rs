@@ -116,7 +116,7 @@ impl OrbitRuntime {
         // A handoff reaches here without the implement step's shape check.
         OwedCriterion::check_all(owed).map_err(OrbitError::PolicyDenied)?;
         let comments = self.get_task_comments(&task.id)?;
-        let typed = self.pilot_post_deploy(task, &comments)?;
+        let typed = crate::app::task::pilot::pilot_post_deploy(self, task, &comments)?;
         for claim in owed {
             let Some(requirement) = typed
                 .iter()

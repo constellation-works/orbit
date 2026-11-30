@@ -501,7 +501,7 @@ Cost: Every use needs a reusable pilot receipt and a separate grant.
 Proposals with stale or warning assessments wait for a fresh pilot or
 human approval.
 
-**Code anchors:** `crates/orbit-core/src/application/task/pilot/promotion.rs::resident_promotion_assessment`,
+**Code anchors:** `crates/orbit-core/src/app/task/pilot/promotion.rs::resident_promotion_assessment`,
 `crates/orbit-core/src/app/resident/guard.rs::resident_task_update_audit`.
 
 ## Residents may start review-only delivery recovery under recover

@@ -22,7 +22,7 @@ unit coverage, path existence, first-line `//!` doc comments, and one destinatio
    (`TaskV2Store` in `crates/orbit-store/src/boundary/v2/mod.rs`)
    as a canonical bundle plus registry rows; task and reservation changes
    commit through one boundary (see `docs/design-patterns/task_commit_boundary.md`).
-2. **Pilot.** `orbit-core`'s `crates/orbit-core/src/application/task/pilot/` prepares and applies the
+2. **Pilot.** `orbit-core`'s `crates/orbit-core/src/app/task/pilot/` prepares and applies the
    task-pilot assessment; an authorized `--approve-proposed` drain can
    promote an eligible task from `proposed` to `backlog`.
 3. **Dispatch.** `crates/orbit-core/src/unit/admission/` decides which backlog tasks automatic

@@ -6,8 +6,8 @@ use orbit_types::task::{Task, TaskComment, TaskDecision, TaskHistoryEntry, TaskS
 use serde_json::Value;
 
 use super::super::helpers::{SYSTEM_ACTOR_LABEL, is_automation_actor};
-use super::super::pilot::{HeldPilotWarnings, held_pilot_warnings};
 use crate::OrbitRuntime;
+use crate::app::task::pilot::{HeldPilotWarnings, held_pilot_warnings};
 use crate::application::task::TaskRow;
 
 use super::PILOT_WARNING_TRIAGED_EVENT;
@@ -74,10 +74,10 @@ impl OrbitRuntime {
         &self,
         task: &Task,
     ) -> Result<PilotWarningCandidacy, OrbitError> {
-        let comments = self.get_task_pilot_comments(&task.id)?;
+        let comments = crate::app::task::pilot::get_task_pilot_comments(self, &task.id)?;
         let history = self.get_task_history(&task.id)?;
         let dependencies = if task.status == TaskStatus::Proposed {
-            self.pilot_dependency_closure(task)?
+            crate::app::task::pilot::pilot_dependency_closure(self, task)?
         } else {
             Vec::new()
         };
@@ -94,8 +94,13 @@ impl OrbitRuntime {
         &self,
         row: &TaskRow,
     ) -> Result<PilotWarningCandidacy, OrbitError> {
-        let comments = self.observe_task_pilot_comments(&row.task.id, &row.comments)?;
-        let held = self.observe_held_pilot_warnings(&row.task, &comments)?;
+        let comments = crate::app::task::pilot::observe_task_pilot_comments(
+            self,
+            &row.task.id,
+            &row.comments,
+        )?;
+        let held =
+            crate::app::task::pilot::observe_held_pilot_warnings(self, &row.task, &comments)?;
         Ok(classify_pilot_warning_candidacy(held, &row.history))
     }
 }

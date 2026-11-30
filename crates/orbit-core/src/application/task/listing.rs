@@ -542,12 +542,19 @@ fn with_task_residual<T>(
                 let Some(row) = store.observe_listed_task_row(&task_id)? else {
                     continue;
                 };
-                runtime.observe_task_pilot_warning_findings(&row.task, &row.comments)
+                crate::app::task::pilot::observe_task_pilot_warning_findings(
+                    runtime,
+                    &row.task,
+                    &row.comments,
+                )
             } else {
                 let comments = runtime.get_task_comments(&task_id)?;
-                runtime.task_pilot_warning_findings(&metadata_task(task), &comments, &|id| {
-                    runtime.warning_prerequisite_is_done(id)
-                })
+                crate::app::task::pilot::task_pilot_warning_findings(
+                    runtime,
+                    &metadata_task(task),
+                    &comments,
+                    &|id| runtime.warning_prerequisite_is_done(id),
+                )
             };
             if !warnings.is_empty() {
                 ids.insert(task_id);

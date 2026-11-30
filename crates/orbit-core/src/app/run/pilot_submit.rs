@@ -27,7 +27,7 @@ use super::automation_port::JobAutomationPort;
 use crate::OrbitRuntime;
 use crate::app::run::JobRunListParams;
 use crate::app::run::PipelineInvokeResult;
-use crate::application::task::pilot_assessable_status;
+use crate::app::task::pilot::pilot_assessable_status;
 
 /// Bound on the live pilot runs scanned for one task; non-terminal runs are
 /// always among the newest rows.

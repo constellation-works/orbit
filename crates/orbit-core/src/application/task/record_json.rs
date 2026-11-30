@@ -79,7 +79,12 @@ impl OrbitRuntime {
                 object.insert("open_decisions".to_string(), open);
             }
         }
-        if let Some(notes) = self.pilot_notes_readout(&row.task.id, &row.comments, observational) {
+        if let Some(notes) = crate::app::task::pilot::pilot_notes_readout(
+            self,
+            &row.task.id,
+            &row.comments,
+            observational,
+        ) {
             object.insert("pilot_notes".into(), notes);
         }
         if let Some(url) = self.task_permalink_url(&row.task.id) {
@@ -144,15 +149,16 @@ impl OrbitRuntime {
         let resolvable_pilot_admission_hold = if task.status.is_terminal() {
             false
         } else {
-            match self.pilot_admission_hold_with_audit(
+            match crate::app::task::pilot::pilot_admission_hold_with_audit(
+                self,
                 task,
                 &row.comments,
                 &|| Ok(row.history.clone()),
                 &|receipt| {
                     if observational {
-                        self.observe_task_pilot_audit(&task.id, receipt)
+                        crate::app::task::pilot::observe_task_pilot_audit(self, &task.id, receipt)
                     } else {
-                        self.task_pilot_audit(&task.id, receipt)
+                        crate::app::task::pilot::task_pilot_audit(self, &task.id, receipt)
                     }
                 },
             ) {
@@ -187,9 +193,9 @@ impl OrbitRuntime {
             serde_json::json!(resolvable_pilot_admission_hold),
         );
         let warnings = if observational {
-            self.observe_task_pilot_warning_findings(task, &row.comments)
+            crate::app::task::pilot::observe_task_pilot_warning_findings(self, task, &row.comments)
         } else {
-            self.task_pilot_warning_findings(task, &row.comments, &|id| {
+            crate::app::task::pilot::task_pilot_warning_findings(self, task, &row.comments, &|id| {
                 task_is_done(self, Some(status_by_id), id)
             })
         };
@@ -327,11 +333,14 @@ pub(crate) fn task_show_field_json_with_row(
                     &comments_owned
                 }
             };
-            Ok(serde_json::json!(runtime.task_pilot_warning_findings(
-                task,
-                comments,
-                &|id: &str| task_is_done(runtime, status_by_id, id),
-            )))
+            Ok(serde_json::json!(
+                crate::app::task::pilot::task_pilot_warning_findings(
+                    runtime,
+                    task,
+                    comments,
+                    &|id: &str| task_is_done(runtime, status_by_id, id),
+                )
+            ))
         }
         "pilot_notes" => {
             let comments_owned;
@@ -342,9 +351,10 @@ pub(crate) fn task_show_field_json_with_row(
                     &comments_owned
                 }
             };
-            Ok(runtime
-                .pilot_notes_readout(&task.id, comments, false)
-                .unwrap_or(Value::Null))
+            Ok(
+                crate::app::task::pilot::pilot_notes_readout(runtime, &task.id, comments, false)
+                    .unwrap_or(Value::Null),
+            )
         }
         "os_requirement" => Ok(TaskOsReadout::new(runtime)?.requirement(task)),
         "placement_wait" => Ok(TaskOsReadout::new(runtime)?

@@ -14,8 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::OrbitRuntime;
 use crate::app::run::PublishedResume;
+use crate::app::task::pilot::PilotAdmissionHold;
 use crate::application::host_labels;
-use crate::application::task::{PilotAdmissionHold, standing_baseline_hold_from_history};
+use crate::application::task::standing_baseline_hold_from_history;
 use crate::runtime::run_input::recorded_task_ids;
 use crate::unit::crew_pool;
 use crate::unit::distributed::{
@@ -119,16 +120,17 @@ pub(crate) fn admit_pull_request(
             continue;
         }
         let comments = rt.get_task_comments(&task.id)?;
-        match rt.pilot_admission_hold_in(task, &comments, &load_history)? {
+        match crate::app::task::pilot::pilot_admission_hold_in(rt, task, &comments, &load_history)?
+        {
             Some(PilotAdmissionHold::StaleAssessment(detail)) => {
                 admission_holds.insert(task.id.clone(), detail);
             }
             Some(PilotAdmissionHold::HostOperational(hold)) => {
-                rt.record_host_operational_hold(&task.id, &hold)?;
+                crate::app::task::pilot::record_host_operational_hold(rt, &task.id, &hold)?;
                 admission_holds.insert(task.id.clone(), hold.detail());
             }
             Some(PilotAdmissionHold::OperatorValidation(hold)) => {
-                rt.record_operator_validation_hold(&task.id, &hold)?;
+                crate::app::task::pilot::record_operator_validation_hold(rt, &task.id, &hold)?;
                 admission_holds.insert(task.id.clone(), hold.detail());
             }
             Some(PilotAdmissionHold::FootprintUnresolved(detail)) => {
@@ -263,7 +265,9 @@ pub(crate) fn admit_pull_request(
             {
                 return Ok(Some(why));
             }
-            match rt.pilot_admission_hold_in(task, comments, &|| Ok(history.to_vec()))? {
+            match crate::app::task::pilot::pilot_admission_hold_in(rt, task, comments, &|| {
+                Ok(history.to_vec())
+            })? {
                 Some(PilotAdmissionHold::StaleAssessment(detail)) => Ok(Some(detail)),
                 Some(PilotAdmissionHold::HostOperational(hold)) => Ok(Some(hold.detail())),
                 Some(PilotAdmissionHold::OperatorValidation(hold)) => Ok(Some(hold.detail())),

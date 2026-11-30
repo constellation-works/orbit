@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use super::cycle::live_cycle_from_history;
 use super::due::cycle_grant;
 use crate::OrbitRuntime;
-use crate::application::task::pilot::auto_approval_opted_out;
+use crate::app::task::pilot::auto_approval_opted_out;
 use crate::runtime::workspace::catalog::{FederatedWorkspaceTarget, WorkspaceScope};
 
 std::thread_local! {
@@ -558,7 +558,7 @@ pub(crate) fn resident_task_update_audit(
         return Ok(None);
     }
     require_right(grant, tool, ResidentRight::PromoteHeld)?;
-    let assessment = rt.resident_promotion_assessment(task)?;
+    let assessment = crate::app::task::pilot::resident_promotion_assessment(rt, task)?;
     Ok(Some(format!(
         "Approved after task-pilot assessment {assessment} using the `promote_held` grant for resident action {}.",
         ticket.row.key,

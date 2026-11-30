@@ -451,16 +451,26 @@ impl OrbitRuntime {
                 caller: None,
             });
         }
-        if let Some(edit) = self.pilot_requirement_edit_history(&task, &params, &effective_label)? {
+        if let Some(edit) = crate::app::task::pilot::pilot_requirement_edit_history(
+            self,
+            &task,
+            &params,
+            &effective_label,
+        )? {
             append_history.push(edit);
         }
-        if let Some(edit) =
-            self.pilot_context_files_edit_history(&task, &params, &effective_label)?
-        {
+        if let Some(edit) = crate::app::task::pilot::pilot_context_files_edit_history(
+            self,
+            &task,
+            &params,
+            &effective_label,
+        )? {
             append_history.push(edit);
         }
         // Field validation admitted only an operator's skip [ORB-21238].
-        if let Some(skip) = self.pilot_skip_history(&task, &params, &effective_label)? {
+        if let Some(skip) =
+            crate::app::task::pilot::pilot_skip_history(self, &task, &params, &effective_label)?
+        {
             append_history.push(skip);
         }
         // Field validation admitted only an operator's waiver [ORB-25084].
@@ -501,8 +511,12 @@ impl OrbitRuntime {
             append_history.push(preserved);
         }
         if operator_write
-            && let Some(resolution) =
-                self.pilot_hold_resolution(&task, &params, &effective_label)?
+            && let Some(resolution) = crate::app::task::pilot::pilot_hold_resolution(
+                self,
+                &task,
+                &params,
+                &effective_label,
+            )?
         {
             append_history.push(resolution);
         }

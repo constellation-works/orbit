@@ -151,7 +151,8 @@ pub(crate) fn purpose_activity_crew(
     if purpose == CrewPurpose::TaskPilot
         && let Some(family) = frozen_activity_draw(rt, input, key)?
         && let Some(choice) = family.auto_effort.clone()
-        && let Some((partition_key, draw)) = rt.pilot_partition_draw(input, &family, &choice)
+        && let Some((partition_key, draw)) =
+            crate::app::task::pilot::pilot_partition_draw(rt, input, &family, &choice)
     {
         return frozen_activity_crew(rt, input, &partition_key, &mut |_| Ok(draw.clone()));
     }

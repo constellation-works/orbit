@@ -20,13 +20,14 @@ use super::{
     ensure_request_answerable,
 };
 use crate::OrbitRuntime;
+use crate::app::task::pilot::PilotAdmissionHold;
 use crate::application::task::TaskRecordUpdateParams;
 use crate::application::task::helpers::SYSTEM_ACTOR_LABEL;
 use crate::application::task::lifecycle::is_application_consent_actor;
 use crate::application::task::params::TaskUpdateParams;
 use crate::application::task::{
-    ApplyToolAllowlist, PilotAdmissionHold, TaskJobPort, TaskPluginApplyPort, TaskRecords,
-    TaskResidentPort, TaskReviewPort, TriageTarget,
+    ApplyToolAllowlist, TaskJobPort, TaskPluginApplyPort, TaskRecords, TaskResidentPort,
+    TaskReviewPort, TriageTarget,
 };
 
 /// Longest one-line apply outcome summary a `decision_applied` entry keeps.
@@ -464,7 +465,7 @@ impl OrbitRuntime {
                 // Refuse before the comment: a successful apply is what
                 // appends `decision_answered`, and these verdicts record no
                 // resolution for the hold.
-                if let Some(hold) = self.pilot_admission_hold(task_id)?
+                if let Some(hold) = crate::app::task::pilot::pilot_admission_hold(self, task_id)?
                     && !hold.accepts_decision_answer(verdict)
                 {
                     let message = if matches!(hold, PilotAdmissionHold::StaleAssessment(_)) {

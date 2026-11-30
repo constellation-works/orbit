@@ -9,7 +9,8 @@ use super::super::auto_admission::{DeferralReason, DeferredAdmission};
 use super::super::pass_error::PassError;
 use super::{BacklogTaskConflict, BacklogTaskExclusion, BacklogTaskExclusionReason};
 use crate::OrbitRuntime;
-use crate::application::task::{PilotAdmissionHold, schedule_hold_in};
+use crate::app::task::pilot::PilotAdmissionHold;
+use crate::application::task::schedule_hold_in;
 use crate::unit::crew_pool::{self, CapturedCrewPools};
 
 /// A ship's exclusion for a task the unknown-footprint rule withheld. A
@@ -261,8 +262,7 @@ pub(super) fn pilot_finding_exclusion(
     action: &str,
     task: &Task,
 ) -> Result<Option<BacklogTaskExclusion>, PassError> {
-    let hold = runtime
-        .pilot_admission_hold(&task.id)
+    let hold = crate::app::task::pilot::pilot_admission_hold(runtime, &task.id)
         .map_err(|error| PassError::store(action, "read pilot findings", error))?;
     Ok(pilot_hold_exclusion(runtime, task, hold))
 }

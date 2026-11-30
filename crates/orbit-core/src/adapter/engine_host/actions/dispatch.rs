@@ -10,7 +10,7 @@ use crate::OrbitRuntime;
 use crate::app::gc;
 use crate::app::resident;
 use crate::app::run::attach_script_files;
-use crate::application::task::pilot as task_pilot;
+use crate::app::task::pilot as task_pilot;
 use crate::application::task::{blocked_recovery, escalation_triage_steps};
 use crate::unit::admission::{list_backlog_tasks, scan_unresolved_work, workspace_ship_mode};
 use crate::unit::pull_drain;

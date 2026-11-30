@@ -56,7 +56,7 @@ use super::helpers::SYSTEM_ACTOR_LABEL;
 /// Compatibility reader for marker-only targetless pilot assessments. Called
 /// only when the latest applied event has no typed assessment receipt; retire
 /// with the dual-read/dual-write condition in this module's documentation.
-pub(super) fn no_target_pilot_assessment_marker(note: &str) -> Option<(TaskStatus, &str)> {
+pub(crate) fn no_target_pilot_assessment_marker(note: &str) -> Option<(TaskStatus, &str)> {
     let (_, marker) = note.split_once(" [no-target-assessed:")?;
     let (marker, _) = marker.split_once(']')?;
     let (status, fingerprint) = marker.split_once(':')?;
@@ -80,7 +80,7 @@ pub(crate) fn drain_approval_note_names(entry: &TaskHistoryEntry, run_id: &str) 
     entry
         .note
         .as_deref()
-        .is_some_and(|note| note.starts_with(&super::pilot::approval_note(run_id)))
+        .is_some_and(|note| note.starts_with(&crate::app::task::pilot::approval_note(run_id)))
 }
 
 /// The pilot receipt and hold an operator handoff entry written before its

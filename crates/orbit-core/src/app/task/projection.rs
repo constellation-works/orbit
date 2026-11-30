@@ -153,7 +153,13 @@ impl TaskListProjection {
         }
         object.insert(
             "pilot_warnings".into(),
-            json!(runtime.observe_task_pilot_warning_findings(task, &row.comments)),
+            json!(
+                crate::app::task::pilot::observe_task_pilot_warning_findings(
+                    runtime,
+                    task,
+                    &row.comments
+                )
+            ),
         );
         self.os_readout
             .as_ref()

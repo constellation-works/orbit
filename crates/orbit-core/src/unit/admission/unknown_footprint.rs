@@ -235,12 +235,13 @@ pub(crate) fn footprint_waits<'a>(
         let pilots = pilots.get_or_insert_with(|| FootprintPilots::load(runtime));
         let wait = match pilots.prepares_until(task).filter(|until| *until > now) {
             Some(until) => {
-                let assessed = runtime.task_pilot_assessed(&task.id).map_err(|error| {
-                    DispatchError::action_failed(
-                        action,
-                        format!("read task-pilot assessment of {}: {error}", task.id),
-                    )
-                })?;
+                let assessed = crate::app::task::pilot::task_pilot_assessed(runtime, &task.id)
+                    .map_err(|error| {
+                        DispatchError::action_failed(
+                            action,
+                            format!("read task-pilot assessment of {}: {error}", task.id),
+                        )
+                    })?;
                 if assessed {
                     FootprintWait::Exclusive
                 } else {

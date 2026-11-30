@@ -85,18 +85,19 @@ impl OrbitRuntime {
                     observational: false,
                 },
                 &|receipt| {
-                    self.task_pilot_audit_with_reader(id, receipt, &|path| match row
-                        .artifacts
-                        .iter()
-                        .find(|file| file.path == path)
-                    {
-                        Some(file) => self
-                            .stores()
-                            .task_artifacts()
-                            .read_manifest_artifact(id, file)
-                            .map(Some),
-                        None => Ok(None),
-                    })
+                    crate::app::task::pilot::task_pilot_audit_with_reader(
+                        self,
+                        id,
+                        receipt,
+                        &|path| match row.artifacts.iter().find(|file| file.path == path) {
+                            Some(file) => self
+                                .stores()
+                                .task_artifacts()
+                                .read_manifest_artifact(id, file)
+                                .map(Some),
+                            None => Ok(None),
+                        },
+                    )
                 },
             )?;
             Ok((requests, observed_at))
@@ -122,7 +123,7 @@ impl OrbitRuntime {
                 manifest: None,
                 observational: false,
             },
-            &|receipt| self.task_pilot_audit(&task.id, receipt),
+            &|receipt| crate::app::task::pilot::task_pilot_audit(self, &task.id, receipt),
         )
     }
 
@@ -147,7 +148,7 @@ impl OrbitRuntime {
                 manifest: Some(artifacts),
                 observational: true,
             },
-            &|receipt| self.observe_task_pilot_audit(&task.id, receipt),
+            &|receipt| crate::app::task::pilot::observe_task_pilot_audit(self, &task.id, receipt),
         )
     }
 
@@ -167,11 +168,16 @@ impl OrbitRuntime {
             observational,
         } = reads;
         let pilot_operation = if task.status == TaskStatus::Backlog
-            && self
-                .pilot_admission_hold_with_audit(task, comments, &|| Ok(history.to_vec()), audit)?
-                .is_some()
+            && crate::app::task::pilot::pilot_admission_hold_with_audit(
+                self,
+                task,
+                comments,
+                &|| Ok(history.to_vec()),
+                audit,
+            )?
+            .is_some()
         {
-            super::super::pilot::latest_pilot_operation_id(comments)
+            crate::app::task::pilot::latest_pilot_operation_id(comments)
         } else {
             None
         };
