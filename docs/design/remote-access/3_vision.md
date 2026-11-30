@@ -3,7 +3,7 @@ title: "Remote Access — Vision"
 owner: codex
 created_date: 2026-07-02
 updated_date: 2026-11-04
-last_validated: 2026-11-14
+last_validated: 2026-11-30
 status: Accepted
 feature: remote-access
 doc_role: vision
