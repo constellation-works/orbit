@@ -1,7 +1,7 @@
 ---
 type: context
 summary: "Release checklist: versioning, bumps, tagging, CI, promotion and hotfixes"
-last_validated: 2026-11-16
+last_validated: 2026-11-30
 ---
 
 # Releasing Orbit
@@ -307,7 +307,14 @@ Nothing printed means `main` holds content the promoted commit lacks, usually a 
 
 `agent-main` may be ahead of `main` by development commits landed since the tag; that is expected. `main` never becomes an ancestor of `agent-main`: each promotion merge is a commit `agent-main` lacks, so an ancestry check cannot pass. The tree check above is what confirms `main`.
 
-The `agent-main` ruleset is a repository ruleset (Settings → Rules), not classic branch protection. It blocks deletion and merge commits and requires the `Check / Clippy / Test` and `Test shard 1/3`, `Test shard 2/3`, and `Test shard 3/3` checks before merge. A failing required check blocks its PR and is fixed in that PR; `qa-sweep` validates recent changes by hand and does not triage CI results. Read it with `gh api repos/constellation-works/orbit/rules/branches/agent-main`. If `agent-main` goes missing from origin, an admin restores it with `git push origin origin/main:refs/heads/agent-main` and checks the ruleset again.
+The `agent-main` ruleset is a repository ruleset (Settings → Rules), not classic branch protection. It blocks deletion and merge commits and requires the `Check / Clippy / Test` and `Test shard 1/3`, `Test shard 2/3`, and `Test shard 3/3` checks before merge. A failing required check blocks merge of its PR, whatever its cause. Read it with `gh api repos/constellation-works/orbit/rules/branches/agent-main`. If `agent-main` goes missing from origin, an admin restores it with `git push origin origin/main:refs/heads/agent-main` and checks the ruleset again.
+
+The merge gate stays the same either way. What changes is who repairs the failure. Compare the failed check with the newest `agent-main` run of the same workflow (`gh run list --branch agent-main`, then `gh run view <run-id> --log-failed`). If the same check fails there with the same error, it is a confirmed shared-base failure. Otherwise it is candidate-caused, and you treat it that way until the base shows the same error.
+
+- **Candidate-caused:** commit the repair to the release branch, push it, and wait for all four checks to pass on the new head. Orbit's [PR auto-fix](docs/config/07-crew-recovery.md#pr-auto-fix-repairs) can repair such a failure on the PR branch when Orbit watches the PR.
+- **Confirmed shared-base failure:** do not change the release branch to get past it. Land the repair on `agent-main` in its own PR, then update the release branch onto the repaired tip and push, so the four checks run again. A release PR that Orbit watches holds with a `base_red` reason and runs no repair agent until the base's check passes. That hold is not a pass.
+
+`qa-sweep` validates recent changes by hand and does not triage CI results, so the release operator owns each failed check until the PR merges.
 
 ### 11. Mark the Orbit task done
 
