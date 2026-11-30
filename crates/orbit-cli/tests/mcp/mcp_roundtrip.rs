@@ -3840,6 +3840,12 @@ fn worktree_backed_activity_routes_task_and_search_by_advertised_workspace_argum
         assert_eq!(shown["title"], "Worktree routing regression");
     }
 
+    let rejected = client.call_tool_err(
+        "orbit_task_show",
+        json!({ "id": task_id, "workspace": "ws_not_registered" }),
+    );
+    assert_message_parts(&rejected, &["ws_not_registered"]);
+
     let summary = "Routed from a linked worktree";
     assert_summary_update(
         &mut client,

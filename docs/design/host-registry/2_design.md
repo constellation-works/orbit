@@ -133,13 +133,12 @@ MCP uses the same server-side registry selection for workspace-scoped calls. It 
 
 ### Binding
 
-The Core WorkspaceRuntimeBinding contains:
+The Core `WorkspaceRuntimeBinding` carries both identities:
 
-- `task_partition_id`, the `workspace_id` read from the selected checkout's .orbit/config.yaml;
-- the registered repo_root;
-- the effective ship mode from the logical workspace record.
+- `logical_workspace_id`, the registered catalog ID used to select the workspace;
+- `task_partition_id`, the `workspace_id` read from the selected checkout's `.orbit/config.yaml` and used to address its task partition.
 
-The config workspace ID can differ from the logical registry ID on legacy installations. ResolvedWorkspaceBinding preserves both instead of silently rewriting either identity.
+The config workspace ID can differ from the logical registry ID on legacy installations. The factory passes both IDs to Core without silently rewriting either; the binding also carries the registered repo root and effective ship mode.
 
 RegisteredRuntimeFactory also carries replica ownership into Core's coordination-write guard. Registry selects and describes local state; Core remains authoritative for command/tool validation and mutation.
 

@@ -19,16 +19,6 @@ const CONFIG_TOML_FILE: &str = "config.toml";
 const PIPELINE_WORKER_BOOTSTRAP_RETRY_DEADLINE: Duration = Duration::from_secs(15);
 const PIPELINE_WORKER_BOOTSTRAP_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Registered workspace metadata keeps the logical catalog ID distinct from the
-/// task/runtime ID stored in `.orbit/config.yaml`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedWorkspaceBinding {
-    pub logical_workspace_id: String,
-    pub runtime: WorkspaceRuntimeBinding,
-    pub role: Option<WorkspaceCheckoutRole>,
-    pub owner_machine_id: Option<String>,
-}
-
 /// One server-local workspace selected from the registry, before Core opens a
 /// runtime for it.
 #[derive(Debug, Clone)]
