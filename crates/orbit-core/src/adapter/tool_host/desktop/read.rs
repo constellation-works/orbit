@@ -173,8 +173,9 @@ fn task(
     let comments = number(input, "comments_offset", 0)?;
     let history = number(input, "history_offset", 0)?;
     let artifacts = number(input, "artifacts_offset", 0)?;
-    let snapshot =
-        runtime.desktop_task_snapshot_page(&id, comments, history, artifacts, limit, session)?;
+    let snapshot = crate::app::task::desktop_task_snapshot_page(
+        runtime, &id, comments, history, artifacts, limit, session,
+    )?;
     let mut value = serde_json::to_value(snapshot)
         .map_err(super::super::json::serialize_error("desktop task"))?;
     if let Some(url) = runtime.task_permalink_url(&id) {

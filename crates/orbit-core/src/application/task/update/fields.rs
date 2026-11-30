@@ -57,7 +57,7 @@ impl OrbitRuntime {
     ///
     /// `writer` is this caller's trusted class. Light-delivery tag additions
     /// consult it, not the process environment alone [ORB-16872].
-    pub(in crate::application::task) fn validate_and_normalize_task_field_edits(
+    pub(crate) fn validate_and_normalize_task_field_edits(
         &self,
         id: &str,
         task: &Task,

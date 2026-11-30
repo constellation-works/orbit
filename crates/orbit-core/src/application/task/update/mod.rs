@@ -6,4 +6,4 @@ mod locked;
 
 pub(crate) use artifacts::{admit_agent_artifact, admit_task_artifact};
 pub(crate) use entry::TaskFieldWriter;
-pub(in crate::application::task) use entry::task_field_writer;
+pub(crate) use entry::task_field_writer;

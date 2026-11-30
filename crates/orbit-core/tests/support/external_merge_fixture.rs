@@ -9,9 +9,8 @@ use orbit_common::OrbitError;
 use orbit_core::app::review::{DistributedClaimState, ExpectedCandidate};
 use orbit_core::app::routine::{DiscoveredWorkspaces, RoutineWorkspaceProvider};
 use orbit_core::app::routine::{RoutineMachineIdentity, SweepOptions, SweepOutcome};
-use orbit_core::application::task::{
-    EXTERNAL_MERGE_SETTLED_EVENT, ExternalMergeSettlement, TaskAddParams,
-};
+use orbit_core::app::task::{self, ExternalMergeSettlement};
+use orbit_core::application::task::{EXTERNAL_MERGE_SETTLED_EVENT, TaskAddParams};
 use orbit_core::runtime::OrbitRuntime;
 use orbit_core::runtime::task_pr_forge::{
     ForgePullRequest, LeasePullRequest, MergedPullRequest, PullRequestBlockers,
@@ -873,20 +872,15 @@ impl Fixture {
         self.forge.0.lock().unwrap().fail_merged = down;
     }
     pub(crate) fn settle_one(&self, task: &str) -> ExternalMergeSettlement {
-        self.runtime
-            .settle_externally_merged_task(task)
-            .expect("task settles")
+        task::settle_externally_merged_task(&self.runtime, task).expect("task settles")
     }
     pub(crate) fn settle_err(&self, task: &str, case: &str) -> String {
-        self.runtime
-            .settle_externally_merged_task(task)
+        task::settle_externally_merged_task(&self.runtime, task)
             .expect_err(case)
             .to_string()
     }
     pub(crate) fn settle_all(&self) -> Vec<ExternalMergeSettlement> {
-        self.runtime
-            .settle_externally_merged_tasks()
-            .expect("owner pass")
+        task::settle_externally_merged_tasks(&self.runtime).expect("owner pass")
     }
     pub(crate) fn assert_status(&self, task: &str, want: TaskStatus, case: &str) {
         assert_eq!(self.status(task), want, "{case}");

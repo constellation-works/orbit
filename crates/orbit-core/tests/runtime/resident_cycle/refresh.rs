@@ -8,6 +8,7 @@
 use chrono::Utc;
 use orbit_common::OrbitError;
 use orbit_core::app::resident;
+use orbit_core::app::task;
 use orbit_core::application::task::{TaskAddParams, TaskUpdateParams};
 use orbit_core::runtime::task_pr_forge::{
     BaseMergeInspection, ForgePullRequest, LeasePullRequest, MergedPullRequest,
@@ -978,9 +979,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
 
     // Before checks pass on the refreshed head, landing refuses.
     forge.set_checks(PR, &[], &["Check / Clippy / Test"], &[]);
-    let pending_err = fx
-        .runtime
-        .land_task_pull_request(&task_ok, Some("operator"))
+    let pending_err = task::land_task_pull_request(&fx.runtime, &task_ok, Some("operator"))
         .expect_err("pending checks on refreshed head must refuse landing")
         .to_string();
     assert!(
@@ -991,9 +990,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
 
     // Absent checks on the refreshed head must also refuse landing.
     forge.set_checks(PR, &[], &[], &[]);
-    let absent_err = fx
-        .runtime
-        .land_task_pull_request(&task_ok, Some("operator"))
+    let absent_err = task::land_task_pull_request(&fx.runtime, &task_ok, Some("operator"))
         .expect_err("refreshed head with no passed checks must refuse landing")
         .to_string();
     assert!(absent_err.contains("task_landing_refused"), "{absent_err}");
@@ -1002,9 +999,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     // Once required checks pass on `refresh2`, landing accepts the prior review
     // and merges `refresh2` cleanly!
     forge.set_checks(PR, &["Check / Clippy / Test"], &[], &[]);
-    let landed = fx
-        .runtime
-        .land_task_pull_request(&task_ok, Some("operator"))
+    let landed = task::land_task_pull_request(&fx.runtime, &task_ok, Some("operator"))
         .expect("refreshed head with clean base merges and passing checks must land");
     assert_eq!(landed.status, TaskStatus::Done);
     assert_eq!(landed.pull_request, PR);
@@ -1038,9 +1033,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         "chore: unreviewed edit",
     );
     forge.set_head(pr_bad, &extra_commit);
-    let err = fx
-        .runtime
-        .land_task_pull_request(&task_bad, Some("operator"))
+    let err = task::land_task_pull_request(&fx.runtime, &task_bad, Some("operator"))
         .expect_err("extra edit commit after reviewed head must be refused")
         .to_string();
     assert!(
@@ -1067,9 +1060,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         ],
     );
     forge.set_head(pr_bad, &dirty_merge);
-    let err = fx
-        .runtime
-        .land_task_pull_request(&task_bad, Some("operator"))
+    let err = task::land_task_pull_request(&fx.runtime, &task_bad, Some("operator"))
         .expect_err("merge commit with conflict resolution / extra edit must be refused")
         .to_string();
     assert!(
@@ -1105,9 +1096,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
         ],
     );
     forge.set_head(pr_bad, &non_base_merge);
-    let err = fx
-        .runtime
-        .land_task_pull_request(&task_bad, Some("operator"))
+    let err = task::land_task_pull_request(&fx.runtime, &task_bad, Some("operator"))
         .expect_err("merging a non-base branch must be refused")
         .to_string();
     assert!(
@@ -1129,9 +1118,7 @@ fn landing_accepts_conflict_free_refreshed_head_with_passing_checks_and_refuses_
     // A fresh review of the changed head does not waive its required checks.
     record_passing_review_certificate(&fx, &task_bad, &base0, &extra_commit);
     forge.set_checks(pr_bad, &[], &[], &["Check / Clippy / Test"]);
-    let err = fx
-        .runtime
-        .land_task_pull_request(&task_bad, Some("operator"))
+    let err = task::land_task_pull_request(&fx.runtime, &task_bad, Some("operator"))
         .expect_err("the reviewed changed head still has a failed required check")
         .to_string();
     assert!(

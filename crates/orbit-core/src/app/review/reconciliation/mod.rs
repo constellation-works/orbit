@@ -39,7 +39,7 @@ use orbit_types::workflow::{
 use serde_json::Value;
 
 use crate::OrbitRuntime;
-use crate::application::task::HandoffPullRequest;
+use crate::app::task::HandoffPullRequest;
 
 pub(crate) use run::{prepare, settle, validate};
 pub(crate) use submit::reconcile_review;

@@ -18,7 +18,7 @@ use orbit_types::workflow::{
 
 use crate::OrbitRuntime;
 use crate::app::review::crew::{configured_pool_members, pool_source};
-use crate::application::task::HandoffPullRequest;
+use crate::app::task::HandoffPullRequest;
 use crate::unit::crew_pool::seeded_crew_ticket;
 
 /// A merged foreign delivery whose head differs from its handed-off candidate.
@@ -84,13 +84,14 @@ pub(super) fn observe(runtime: &OrbitRuntime, task_id: &str) -> Result<Observati
             task.status
         )));
     }
-    let foreign = runtime.desktop_foreign_execution(&task)?.ok_or_else(|| {
-        refused(
-            "the task's linked run was not executed on another machine; reconciliation applies \
+    let foreign =
+        crate::app::task::desktop_foreign_execution(runtime, &task)?.ok_or_else(|| {
+            refused(
+                "the task's linked run was not executed on another machine; reconciliation applies \
              only to a recovered follower delivery; a local delivery uses its own run or an \
              explicit operator completion transition",
-        )
-    })?;
+            )
+        })?;
     foreign.ensure_stopped()?;
     let (number, accepted) = foreign.pull_request_handoff().ok_or_else(|| {
         refused(
@@ -99,7 +100,7 @@ pub(super) fn observe(runtime: &OrbitRuntime, task_id: &str) -> Result<Observati
         )
     })?;
     let accepted = accepted.clone();
-    let pull_request = runtime.observe_handoff_pull_request(number, &accepted)?;
+    let pull_request = crate::app::task::observe_handoff_pull_request(runtime, number, &accepted)?;
     let handoff = &accepted.handoff;
     if !pull_request.merged() {
         return Err(refused(format!(

@@ -67,6 +67,21 @@ use crate::runtime::run::task_coupling::FINAL_RECOVERY_REQUEUED_EVENT;
 use crate::runtime::task_pr_forge::TaskPrForge;
 
 impl OrbitRuntime {
+    /// [`Self::unsettled_task_claim_with`] over an already-read claim ledger:
+    /// `None` means the ledger could not be read.
+    pub(crate) fn unsettled_task_claim_with_claims(
+        task: &Task,
+        claims: Option<&[ClaimInspection]>,
+    ) -> Result<Option<ClaimInspection>, String> {
+        let Some(claims) = claims else {
+            return Err("its execution claims cannot be read".to_string());
+        };
+        Ok(claims
+            .iter()
+            .find(|claim| claim.claim.task_id == task.id && claim.claim.phase.is_unsettled())
+            .cloned())
+    }
+
     /// Close `task`'s open Orbit-authored PRs when this write moved it from
     /// `previous` into done, rejected or archived. `note` is the transition's
     /// status note: the landing on done, the reason otherwise. Returns false
@@ -171,6 +186,76 @@ impl OrbitRuntime {
                 Err(unreadable) => Some(unreadable),
             }
         })
+    }
+
+    /// Why a run of `task` may still be delivering one of its pull requests,
+    /// or `None` when none is live. The task's claims are not consulted.
+    pub(crate) fn live_task_run(&self, task: &Task) -> Option<String> {
+        if self.task_run_is_local(task)
+            && let Some(run_id) = task.job_run_id.as_deref()
+        {
+            match self.stores().jobs().get_job_run(run_id) {
+                Ok(Some(run)) if !run.state.is_terminal() => {
+                    return Some(format!("its run {run_id} is still {}", run.state));
+                }
+                Ok(_) => {}
+                Err(_) => return Some(format!("its run {run_id} cannot be read")),
+            }
+        }
+        // Pending, running and retrying are the live delivery states. Skipped
+        // is non-terminal but is not a delivery in progress.
+        match self.stores().jobs().list_job_runs_filtered(&JobRunQuery {
+            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.to_string()),
+            task_id: Some(task.id.clone()),
+            states: vec![
+                JobRunState::Pending,
+                JobRunState::Running,
+                JobRunState::Retrying,
+            ],
+            limit: Some(1),
+            include_steps: false,
+            ..JobRunQuery::default()
+        }) {
+            Ok(runs) => {
+                if let Some(run) = runs.first() {
+                    return Some(format!(
+                        "its task_pr_pipeline run {} is still {}",
+                        run.run_id, run.state
+                    ));
+                }
+            }
+            Err(_) => return Some("its task_pr_pipeline runs cannot be read".to_string()),
+        }
+        None
+    }
+
+    /// [`Self::accepted_handoff_pull_requests`] over an already-read claim
+    /// ledger: `None` (an unreadable ledger) contributes no PRs.
+    pub(crate) fn accepted_handoff_pull_requests_with_claims(
+        &self,
+        task_id: &str,
+        claims: Option<&[ClaimInspection]>,
+    ) -> BTreeMap<u64, String> {
+        let Some(claims) = claims else {
+            return BTreeMap::new();
+        };
+        let tasks = self.stores().tasks();
+        claims
+            .iter()
+            .filter(|claim| claim.claim.task_id == task_id)
+            .filter_map(|claim| {
+                tasks
+                    .find_accepted_handoff(&claim.claim.claim_id)
+                    .ok()
+                    .flatten()
+            })
+            .filter_map(|accepted| match accepted.handoff.candidate.delivery {
+                HandoffDelivery::PullRequest { number } => {
+                    Some((number, accepted.handoff.candidate.landing_branch))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The task's unsettled execution claim, if it has one, or why its claims
@@ -349,62 +434,6 @@ impl OrbitRuntime {
         self.live_task_delivery_with(task, false)
     }
 
-    /// Why a run of `task` may still be delivering one of its pull requests,
-    /// or `None` when none is live. The task's claims are not consulted.
-    pub(super) fn live_task_run(&self, task: &Task) -> Option<String> {
-        if self.task_run_is_local(task)
-            && let Some(run_id) = task.job_run_id.as_deref()
-        {
-            match self.stores().jobs().get_job_run(run_id) {
-                Ok(Some(run)) if !run.state.is_terminal() => {
-                    return Some(format!("its run {run_id} is still {}", run.state));
-                }
-                Ok(_) => {}
-                Err(_) => return Some(format!("its run {run_id} cannot be read")),
-            }
-        }
-        // Pending, running and retrying are the live delivery states. Skipped
-        // is non-terminal but is not a delivery in progress.
-        match self.stores().jobs().list_job_runs_filtered(&JobRunQuery {
-            job_id: Some(orbit_types::workflow::TASK_PR_PIPELINE_JOB.to_string()),
-            task_id: Some(task.id.clone()),
-            states: vec![
-                JobRunState::Pending,
-                JobRunState::Running,
-                JobRunState::Retrying,
-            ],
-            limit: Some(1),
-            include_steps: false,
-            ..JobRunQuery::default()
-        }) {
-            Ok(runs) => {
-                if let Some(run) = runs.first() {
-                    return Some(format!(
-                        "its task_pr_pipeline run {} is still {}",
-                        run.run_id, run.state
-                    ));
-                }
-            }
-            Err(_) => return Some("its task_pr_pipeline runs cannot be read".to_string()),
-        }
-        None
-    }
-
-    /// [`Self::unsettled_task_claim_with`] over an already-read claim ledger:
-    /// `None` means the ledger could not be read.
-    pub(super) fn unsettled_task_claim_with_claims(
-        task: &Task,
-        claims: Option<&[ClaimInspection]>,
-    ) -> Result<Option<ClaimInspection>, String> {
-        let Some(claims) = claims else {
-            return Err("its execution claims cannot be read".to_string());
-        };
-        Ok(claims
-            .iter()
-            .find(|claim| claim.claim.task_id == task.id && claim.claim.phase.is_unsettled())
-            .cloned())
-    }
-
     /// Whether the task's next run resumes the candidate its shelving kept:
     /// the last status the task held before it was shelved was `blocked` (a
     /// failure handoff's candidate and `[BLOCKED]` PR), or a final-recovery
@@ -471,35 +500,6 @@ impl OrbitRuntime {
         }
     }
 
-    /// [`Self::accepted_handoff_pull_requests`] over an already-read claim
-    /// ledger: `None` (an unreadable ledger) contributes no PRs.
-    pub(super) fn accepted_handoff_pull_requests_with_claims(
-        &self,
-        task_id: &str,
-        claims: Option<&[ClaimInspection]>,
-    ) -> BTreeMap<u64, String> {
-        let Some(claims) = claims else {
-            return BTreeMap::new();
-        };
-        let tasks = self.stores().tasks();
-        claims
-            .iter()
-            .filter(|claim| claim.claim.task_id == task_id)
-            .filter_map(|claim| {
-                tasks
-                    .find_accepted_handoff(&claim.claim.claim_id)
-                    .ok()
-                    .flatten()
-            })
-            .filter_map(|accepted| match accepted.handoff.candidate.delivery {
-                HandoffDelivery::PullRequest { number } => {
-                    Some((number, accepted.handoff.candidate.landing_branch))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     fn warn_pr_closure(
         &self,
         task_id: &str,
@@ -519,7 +519,7 @@ impl OrbitRuntime {
 
 /// An unsettled claim as a reason the task's delivery is still live, naming
 /// its bound run, else the run that admitted it.
-pub(super) fn unsettled_claim_reason(claim: &ClaimInspection) -> String {
+pub(crate) fn unsettled_claim_reason(claim: &ClaimInspection) -> String {
     let run_id = claim
         .bound_run
         .as_ref()

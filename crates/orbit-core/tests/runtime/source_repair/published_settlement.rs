@@ -149,10 +149,9 @@ fn final_recovery_publication_settles_through_both_entry_points() {
     for automatic in [false, true] {
         let f = requeued_publisher();
         let unmerged = runtime_with_merge(&f, None, None);
-        assert!(unmerged.settle_externally_merged_task(&f.task).is_err());
+        assert!(task::settle_externally_merged_task(&unmerged, &f.task).is_err());
         assert!(
-            unmerged
-                .settle_externally_merged_tasks()
+            task::settle_externally_merged_tasks(&unmerged)
                 .unwrap()
                 .is_empty()
         );
@@ -166,11 +165,11 @@ fn final_recovery_publication_settles_through_both_entry_points() {
         };
         let before = count();
         let settled = if automatic {
-            let mut settled = runtime.settle_externally_merged_tasks().unwrap();
+            let mut settled = task::settle_externally_merged_tasks(&runtime).unwrap();
             assert_eq!(settled.len(), 1);
             settled.pop().unwrap()
         } else {
-            runtime.settle_externally_merged_task(&f.task).unwrap()
+            task::settle_externally_merged_task(&runtime, &f.task).unwrap()
         };
         assert_eq!(settled.task_id, f.task);
         assert_eq!(settled.previous_status, TaskStatus::Backlog);
@@ -194,9 +193,14 @@ fn final_recovery_publication_settles_through_both_entry_points() {
 }
 
 fn assert_refused(runtime: &OrbitRuntime, id: &str, case: &str) {
-    assert!(runtime.settle_externally_merged_task(id).is_err(), "{case}");
     assert!(
-        runtime.settle_externally_merged_tasks().unwrap().is_empty(),
+        task::settle_externally_merged_task(runtime, id).is_err(),
+        "{case}"
+    );
+    assert!(
+        task::settle_externally_merged_tasks(runtime)
+            .unwrap()
+            .is_empty(),
         "{case}"
     );
     assert_eq!(
@@ -317,7 +321,7 @@ fn changes_during_forge_lookup_refuse_the_settlement_write() {
                 }
             })),
         );
-        let failure = runtime.settle_externally_merged_task(&f.task).unwrap_err();
+        let failure = task::settle_externally_merged_task(&runtime, &f.task).unwrap_err();
         assert!(failure.to_string().contains(refusal), "{failure}");
         assert_eq!(runtime.get_task(&f.task).unwrap().status, status);
     }

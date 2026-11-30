@@ -1189,7 +1189,7 @@ fn resident_recovery_leaf_publication_is_adopted_by_subsequent_observation() {
             ..Default::default()
         };
         let snapshot: DesktopTaskSnapshot =
-            f.runtime.desktop_task_snapshot(&f.task, &operator).unwrap();
+            task::desktop_task_snapshot(&f.runtime, &f.task, &operator).unwrap();
         assert_eq!(
             snapshot.reviewed_head.as_deref(),
             Some(new_head.as_str()),

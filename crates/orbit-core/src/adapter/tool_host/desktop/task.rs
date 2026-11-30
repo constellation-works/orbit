@@ -21,8 +21,10 @@ pub(in crate::adapter::tool_host) fn snapshot(
     input: Value,
 ) -> Result<Value, OrbitError> {
     let id = required_string(&input, &["id"], "id")?;
-    let mut value = serde_json::to_value(runtime.desktop_task_snapshot(&id, session)?)
-        .map_err(|error| OrbitError::Execution(format!("serialize desktop response: {error}")))?;
+    let mut value = serde_json::to_value(crate::app::task::desktop_task_snapshot(
+        runtime, &id, session,
+    )?)
+    .map_err(|error| OrbitError::Execution(format!("serialize desktop response: {error}")))?;
     if let Some(url) = runtime.task_permalink_url(&id) {
         value["url"] = serde_json::Value::String(url);
     }
@@ -43,7 +45,7 @@ pub(in crate::adapter::tool_host) fn write(
     }
     let request: DesktopTaskRequest = serde_json::from_value(input)
         .map_err(|error| OrbitError::InvalidInput(format!("invalid desktop operation: {error}")))?;
-    let outcome = runtime.desktop_task_write(request, agent, model, session);
+    let outcome = crate::app::task::desktop_task_write(runtime, request, agent, model, session);
     let written_task_id = outcome
         .as_ref()
         .ok()
@@ -55,7 +57,7 @@ pub(in crate::adapter::tool_host) fn write(
                 "refresh_error":orbit_common::security::redaction::redact_all(&reason)}))
         }
         Err(OrbitError::TaskRevisionConflict { task_id }) => {
-            let snapshot = runtime.desktop_task_snapshot(&task_id, session)?;
+            let snapshot = crate::app::task::desktop_task_snapshot(runtime, &task_id, session)?;
             Ok(serde_json::json!({
                 "conflict": {"code":"revision_conflict", "message":"Task changed. Review the fresh snapshot before submitting again."},
                 "snapshot": snapshot,

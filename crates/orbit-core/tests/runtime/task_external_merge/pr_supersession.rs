@@ -3,6 +3,8 @@
 //! `TaskPrForge::close_pull_request` explicitly keeps the head branch; the
 //! settlement uses only that operation and never deletes branches.
 
+use orbit_core::app::task;
+
 use super::*;
 
 #[test]
@@ -40,13 +42,12 @@ fn settlement_records_each_superseded_pr_and_keeps_unrelated_prs_open() {
         }
 
         if owner_pass {
-            let settlements = fx.runtime.settle_externally_merged_tasks().unwrap();
+            let settlements = task::settle_externally_merged_tasks(&fx.runtime).unwrap();
             assert_eq!(settlements.len(), 1);
             assert_eq!(settlements[0].pr_number, 12);
         } else {
             assert_eq!(
-                fx.runtime
-                    .settle_externally_merged_task(&task)
+                task::settle_externally_merged_task(&fx.runtime, &task)
                     .unwrap()
                     .pr_number,
                 12

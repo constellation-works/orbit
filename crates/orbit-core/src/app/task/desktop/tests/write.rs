@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use super::desktop::session;
+use crate::app::task;
 use crate::application::task::tests::task::{enter_isolated_child, test_runtime};
 use crate::application::task::{TaskAddParams, TaskUpdateParams};
 use crate::runtime::stored::friction::WorkspaceFrictions as FrictionStore;
@@ -190,8 +191,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     });
     *forge.open.lock().unwrap() = open_prs.to_vec();
     let operator = session(true);
-    let revision = runtime
-        .desktop_task_snapshot(&task.id, &operator)
+    let revision = task::desktop_task_snapshot(&runtime, &task.id, &operator)
         .expect("snapshot")
         .revision;
     let criterion = DesktopCriterionOutcome {
@@ -226,8 +226,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     };
 
     super::super::write::FAIL_SIDE_EFFECT_READ.with(|fail| fail.set(true));
-    let error = runtime
-        .desktop_task_write(request.clone(), None, None, &operator)
+    let error = task::desktop_task_write(&runtime, request.clone(), None, None, &operator)
         .expect_err("post-lock read fails once");
     assert!(
         matches!(&error, OrbitError::DesktopWriteAccepted { reason, .. }
@@ -241,18 +240,16 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     // A history read that fails on the replay drops nothing: the target stays
     // owed until a replay can read the completion's record.
     rewrite_receipt_notes(&runtime, &task.id, false);
-    crate::application::task::resolves::FAIL_HISTORY_READ.with(|fail| fail.set(true));
+    crate::application::task::FAIL_HISTORY_READ.with(|fail| fail.set(true));
     assert!(
-        runtime
-            .desktop_task_write(request.clone(), None, None, &operator)
+        task::desktop_task_write(&runtime, request.clone(), None, None, &operator)
             .expect("replay survives the failed read")
             .replayed
     );
     assert_eq!(friction_status(), FrictionStatus::Open);
 
     rewrite_receipt_notes(&runtime, &task.id, false);
-    let replay = runtime
-        .desktop_task_write(request.clone(), None, None, &operator)
+    let replay = task::desktop_task_write(&runtime, request.clone(), None, None, &operator)
         .expect("replay finishes the side effects");
     assert!(replay.replayed);
     assert_eq!(*forge.closed.lock().unwrap(), vec![12]);
@@ -290,12 +287,10 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     *forge.open.lock().unwrap() = open_prs.to_vec();
     rewrite_receipt_notes(&runtime, &task.id, false);
     let history = runtime.get_task_history(&task.id).unwrap();
-    let revision = runtime
-        .desktop_task_snapshot(&task.id, &operator)
+    let revision = task::desktop_task_snapshot(&runtime, &task.id, &operator)
         .unwrap()
         .revision;
-    let again = runtime
-        .desktop_task_write(request.clone(), None, None, &operator)
+    let again = task::desktop_task_write(&runtime, request.clone(), None, None, &operator)
         .expect("second replay");
     assert!(again.replayed);
     assert_eq!(again.snapshot.revision, revision);
@@ -317,8 +312,7 @@ fn completion_replay_finishes_side_effects_after_a_post_lock_read_failure() {
     rewrite_receipt_notes(&runtime, &task.id, true);
     let legacy_history = runtime.get_task_history(&task.id).unwrap();
     assert!(
-        runtime
-            .desktop_task_write(request, None, None, &operator)
+        task::desktop_task_write(&runtime, request, None, None, &operator)
             .unwrap()
             .replayed
     );

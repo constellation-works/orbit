@@ -125,7 +125,7 @@ pub(super) fn bind_source_publication_with(
         .to_string();
     let url = format!("https://github.com/{repository}/pull/{number}");
     task_pr_association(&task, number, &url)?;
-    let status = rt.read_pull_request_status(number)?;
+    let status = crate::app::task::read_pull_request_status(rt, number)?;
     if status.url.as_deref() != Some(&url)
         || status.number.map(|n| n.to_string()).as_deref() != Some(number)
         || status.state.as_deref() != Some("OPEN")

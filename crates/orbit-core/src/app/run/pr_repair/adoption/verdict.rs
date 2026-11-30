@@ -624,7 +624,8 @@ fn repair_or_hand_back(
     };
     if identity_guarded && published_sha.as_deref() != Some(blockers.head_sha.as_str()) {
         let audit = match (base.as_deref(), published_sha.as_deref()) {
-            (Some(base), Some(published)) => rt.audited_delivery_refreshes(
+            (Some(base), Some(published)) => crate::app::task::audited_delivery_refreshes(
+                rt,
                 task_id,
                 &number,
                 &head,

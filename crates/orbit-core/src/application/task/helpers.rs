@@ -160,7 +160,7 @@ pub(super) fn describe_optional_field_value(value: Option<&str>) -> String {
         .unwrap_or_else(|| "(none)".to_string())
 }
 
-pub(super) fn effective_actor_label(
+pub(crate) fn effective_actor_label(
     default_label: &str,
     agent: Option<&str>,
     model: Option<&str>,

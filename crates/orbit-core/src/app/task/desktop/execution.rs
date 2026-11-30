@@ -93,53 +93,6 @@ impl ForeignExecution {
     }
 }
 
-impl OrbitRuntime {
-    /// The owner-held evidence for `task`'s linked run when another machine
-    /// executed it; `None` when no run is linked or this machine ran it. An
-    /// unknown local identity never matches a recorded host.
-    pub(crate) fn desktop_foreign_execution(
-        &self,
-        task: &Task,
-    ) -> Result<Option<ForeignExecution>, OrbitError> {
-        let (Some(run_id), Some(location)) = (&task.job_run_id, &task.job_run_machine) else {
-            return Ok(None);
-        };
-        if self.automation_machine_identity() == Some(location.machine_id.as_str()) {
-            return Ok(None);
-        }
-        let bound = ClaimRun {
-            machine_id: location.machine_id.clone(),
-            run_id: run_id.clone(),
-        };
-        let tasks = self.stores().tasks();
-        let claim = tasks
-            .resolve_task_execution_claims(&task.id)?
-            .into_iter()
-            .find(|claim| claim.bound_run.as_ref() == Some(&bound));
-        let handoff = match &claim {
-            Some(claim) => tasks.find_accepted_handoff(&claim.claim.claim_id)?,
-            None => None,
-        };
-        if handoff.as_ref().is_some_and(|accepted| {
-            accepted.handoff.run_id != bound.run_id
-                || accepted.handoff.machine_id != bound.machine_id
-        }) {
-            return Err(invalid(
-                "the accepted handoff names a different run than the task's linked execution",
-            ));
-        }
-        Ok(Some(ForeignExecution {
-            run_id: bound.run_id,
-            host: location
-                .machine_name
-                .clone()
-                .unwrap_or_else(|| location.machine_id.clone()),
-            claim,
-            handoff,
-        }))
-    }
-}
-
 /// A handed-off pull request as the provider reports it now, checked against
 /// the handoff's repository, number, source branch and landing branch.
 pub(crate) struct HandoffPullRequest {
@@ -156,42 +109,84 @@ impl HandoffPullRequest {
     }
 }
 
-impl OrbitRuntime {
-    /// One pull request read from the provider by its exact identity, rather
-    /// than found in a bounded recent-PR listing. A failed lookup names its
-    /// cause.
-    pub(crate) fn read_pull_request_status(
-        &self,
-        selector: &str,
-    ) -> Result<PullRequestStatus, OrbitError> {
-        let response = self
-            .engine_host()
-            .run_private_vcs_operation(
-                "pr.status",
-                serde_json::json!({
-                    "pr": selector,
-                    "workspace_path": self.paths().repo_root.to_string_lossy(),
-                }),
-            )
-            .map_err(|error| {
-                invalid(&format!(
-                    "pull request {selector} could not be read from the provider: {error}"
-                ))
-            })?;
-        Ok(PullRequestStatus::from_status_response(&response))
+/// The owner-held evidence for `task`'s linked run when another machine
+/// executed it; `None` when no run is linked or this machine ran it. An
+/// unknown local identity never matches a recorded host.
+pub(crate) fn desktop_foreign_execution(
+    rt: &OrbitRuntime,
+    task: &Task,
+) -> Result<Option<ForeignExecution>, OrbitError> {
+    let (Some(run_id), Some(location)) = (&task.job_run_id, &task.job_run_machine) else {
+        return Ok(None);
+    };
+    if rt.automation_machine_identity() == Some(location.machine_id.as_str()) {
+        return Ok(None);
     }
+    let bound = ClaimRun {
+        machine_id: location.machine_id.clone(),
+        run_id: run_id.clone(),
+    };
+    let tasks = rt.stores().tasks();
+    let claim = tasks
+        .resolve_task_execution_claims(&task.id)?
+        .into_iter()
+        .find(|claim| claim.bound_run.as_ref() == Some(&bound));
+    let handoff = match &claim {
+        Some(claim) => tasks.find_accepted_handoff(&claim.claim.claim_id)?,
+        None => None,
+    };
+    if handoff.as_ref().is_some_and(|accepted| {
+        accepted.handoff.run_id != bound.run_id || accepted.handoff.machine_id != bound.machine_id
+    }) {
+        return Err(invalid(
+            "the accepted handoff names a different run than the task's linked execution",
+        ));
+    }
+    Ok(Some(ForeignExecution {
+        run_id: bound.run_id,
+        host: location
+            .machine_name
+            .clone()
+            .unwrap_or_else(|| location.machine_id.clone()),
+        claim,
+        handoff,
+    }))
+}
 
-    /// The accepted handoff's pull request, read by number. The provider's
-    /// answer must identify that delivery: its number, repository, source
-    /// branch and landing branch.
-    pub(crate) fn observe_handoff_pull_request(
-        &self,
-        number: u64,
-        accepted: &AcceptedHandoff,
-    ) -> Result<HandoffPullRequest, OrbitError> {
-        let status = self.read_pull_request_status(&number.to_string())?;
-        handoff_pull_request(number, accepted, &status)
-    }
+/// One pull request read from the provider by its exact identity, rather
+/// than found in a bounded recent-PR listing. A failed lookup names its
+/// cause.
+pub(crate) fn read_pull_request_status(
+    rt: &OrbitRuntime,
+    selector: &str,
+) -> Result<PullRequestStatus, OrbitError> {
+    let response = rt
+        .engine_host()
+        .run_private_vcs_operation(
+            "pr.status",
+            serde_json::json!({
+                "pr": selector,
+                "workspace_path": rt.paths().repo_root.to_string_lossy(),
+            }),
+        )
+        .map_err(|error| {
+            invalid(&format!(
+                "pull request {selector} could not be read from the provider: {error}"
+            ))
+        })?;
+    Ok(PullRequestStatus::from_status_response(&response))
+}
+
+/// The accepted handoff's pull request, read by number. The provider's
+/// answer must identify that delivery: its number, repository, source
+/// branch and landing branch.
+pub(crate) fn observe_handoff_pull_request(
+    rt: &OrbitRuntime,
+    number: u64,
+    accepted: &AcceptedHandoff,
+) -> Result<HandoffPullRequest, OrbitError> {
+    let status = read_pull_request_status(rt, &number.to_string())?;
+    handoff_pull_request(number, accepted, &status)
 }
 
 pub(super) fn handoff_pull_request(

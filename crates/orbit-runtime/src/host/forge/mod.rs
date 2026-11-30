@@ -5,12 +5,12 @@
 //! and an owner drain checks a dead delivery leaf's PR is still open before
 //! it adopts the leaf. When an operator merges a task's delivery PR outside
 //! Orbit, Core settles the task from that merge
-//! (`application::task::external_merge`). The blocked-task triage re-requests
+//! (`app::task::external_merge`). The blocked-task triage re-requests
 //! the failed checks on a blocked task's PR head. Those policies only need a few
 //! forge operations, so they reach them through [`TaskPrForge`] rather than
 //! the `gh` CLI directly: production uses [`GhTaskPrForge`], and fixtures
 //! inject a fake forge. A resident holding the merge right lands a task's
-//! delivery PR through it (`application::task::external_merge`). No operation
+//! delivery PR through it (`app::task::external_merge`). No operation
 //! deletes a branch.
 
 pub mod refresh;

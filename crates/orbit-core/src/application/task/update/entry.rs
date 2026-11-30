@@ -66,16 +66,16 @@ pub(super) struct LockedTaskUpdate {
     pub(super) status_note: Option<String>,
 }
 
-pub(in crate::application::task) struct ValidatedTaskFieldEdits {
-    pub(in crate::application::task) params: TaskUpdateParams,
+pub(crate) struct ValidatedTaskFieldEdits {
+    pub(crate) params: TaskUpdateParams,
     /// Set when this write assigned a crew explicitly or drew a replacement;
     /// the caller includes the draw source in the change history [ORB-12717].
-    pub(in crate::application::task) crew_assignment: Option<CreationCrewAssignment>,
-    pub(in crate::application::task) crew_source: Option<Option<CrewSource>>,
-    pub(in crate::application::task) crew_redraw_history: Option<TaskHistoryEntry>,
+    pub(crate) crew_assignment: Option<CreationCrewAssignment>,
+    pub(crate) crew_source: Option<Option<CrewSource>>,
+    pub(crate) crew_redraw_history: Option<TaskHistoryEntry>,
     /// Set when this write changes `granted_tools`: the stored grant it
     /// replaces and the run/claim state the change window admitted it in.
-    pub(in crate::application::task) granted_tools_change: Option<(Vec<String>, String)>,
+    pub(crate) granted_tools_change: Option<(Vec<String>, String)>,
 }
 
 /// Who is editing an existing task's fields [ORB-16872].
@@ -392,7 +392,7 @@ impl OrbitRuntime {
 /// family, is an agent writer. A bare label such as `human` is not: trusted
 /// in-process callers store that label in the model slot without attributing
 /// an agent.
-pub(in crate::application::task) fn task_field_writer(
+pub(crate) fn task_field_writer(
     operator_decision_authority: bool,
     canonical_agent: Option<&str>,
     canonical_model: Option<&str>,

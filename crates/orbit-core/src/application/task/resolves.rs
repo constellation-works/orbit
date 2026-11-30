@@ -351,7 +351,7 @@ fn pending_resolves_retries(history: &[TaskHistoryEntry]) -> BTreeMap<String, Un
 
 /// Retry work for a write that bypasses the store's history commit: the
 /// desktop completion's own atomic mutation appends these with its transition.
-pub(super) fn pending_resolves_history(task: &Task) -> Vec<TaskHistoryEntry> {
+pub(crate) fn pending_resolves_history(task: &Task) -> Vec<TaskHistoryEntry> {
     pending_resolves_entries(&task_friction_targets(task), SYSTEM_ACTOR_LABEL, Utc::now())
 }
 

@@ -51,9 +51,9 @@ impl OrbitRuntime {
                 "a workspace binding is required".into(),
             ));
         }
-        super::desktop::validation::bounded_text(&input.title, true)?;
-        super::desktop::validation::bounded_text(&input.description, false)?;
-        super::desktop::validation::criteria(&input.acceptance_criteria)?;
+        crate::app::task::bounded_text(&input.title, true)?;
+        crate::app::task::bounded_text(&input.description, false)?;
+        crate::app::task::criteria(&input.acceptance_criteria)?;
         input.title = redact_all(input.title.trim());
         input.description = redact_all(&input.description);
         for criterion in &mut input.acceptance_criteria {

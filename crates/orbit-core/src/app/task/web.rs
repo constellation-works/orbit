@@ -154,9 +154,10 @@ fn apply(
         DashboardAction::Archive { id, force } => runtime
             .archive_task_as_operator(&id, force)
             .map(|()| outcome(Outcome::Done)),
-        DashboardAction::SettleMerged { id, actor } => runtime
-            .settle_externally_merged_task_as(&id, Some(actor))
-            .map(|settlement| outcome(Outcome::Settled(vec![settlement]))),
+        DashboardAction::SettleMerged { id, actor } => {
+            super::settle_externally_merged_task_as(runtime, &id, Some(actor))
+                .map(|settlement| outcome(Outcome::Settled(vec![settlement])))
+        }
         DashboardAction::PilotAdmission { id, record, actor } => {
             crate::app::task::pilot::record_pilot_admission_as_human(
                 runtime,

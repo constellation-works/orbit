@@ -357,7 +357,7 @@ fn run_pre_admission_maintenance(
         skipped_workspaces,
         Some("sweep.external_merge_settlement_failed"),
         |workspace, runtime| {
-            let settled = runtime.settle_externally_merged_tasks()?;
+            let settled = task::settle_externally_merged_tasks(runtime)?;
             report
                 .external_merge_settlements
                 .extend(
@@ -382,7 +382,7 @@ fn run_pre_admission_maintenance(
         skipped_workspaces,
         Some("sweep.owner_auto_landing_failed"),
         |workspace, runtime| {
-            for landed in runtime.land_completion_authorized_tasks()? {
+            for landed in task::land_completion_authorized_tasks(runtime)? {
                 tracing::info!(
                     target: "orbit_core::application::routines::sweep",
                     workspace = %workspace.name,

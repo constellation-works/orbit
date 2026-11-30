@@ -227,7 +227,7 @@ pub(super) fn handoff_landing_review_ready_with(
         if security_review {
             return Ok(false);
         }
-        let base_branch = rt.delivery_target_branch(task);
+        let base_branch = crate::app::task::delivery_target_branch(rt, task);
         let pr_number = task
             .external_refs
             .iter()

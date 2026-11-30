@@ -12,7 +12,8 @@ use orbit_types::workflow::{REVIEW_GATE_ARTIFACT, ReviewCertificate};
 
 use super::{evidence, reconciliation, task_review_projection};
 use crate::OrbitRuntime;
-use crate::application::task::{HandoffPullRequest, OwnerQuestionEvidence, TaskReviewPort};
+use crate::app::task::HandoffPullRequest;
+use crate::application::task::{OwnerQuestionEvidence, TaskReviewPort};
 
 /// Review's implementation of the task-owned [`TaskReviewPort`], bound in
 /// `app::port`.

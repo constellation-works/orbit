@@ -1154,10 +1154,10 @@ class RelativeImportTests(unittest.TestCase):
         }
         self.check_files({
             **method,
-            "task/external_merge/candidate.rs":
+            "../app/task/external_merge/candidate.rs":
                 "fn probe() {\n    let attempt = tasks\n"
                 "        .landing_attempts()\n        .unwrap();\n}\n",
-            "task/external_merge/rescued.rs":
+            "../app/task/external_merge/rescued.rs":
                 "fn probe() {\n    if tasks.landing_attempts()?.iter().any(|attempt| {\n"
                 "        true\n    }) {}\n}\n",
             "../app/review/handoff/console.rs":
@@ -1166,8 +1166,8 @@ class RelativeImportTests(unittest.TestCase):
         self.check_rejected_exact_rows(self.root / "crates/orbit-core/src", [
             (relative, "impl OrbitRuntime {\n    fn probe(&self) {\n"
                        "        crate::unit::landing::landing_attempts(self);\n    }\n}\n", 3)
-            for relative in ("application/task/external_merge/candidate.rs",
-                             "application/task/external_merge/rescued.rs",
+            for relative in ("app/task/external_merge/candidate.rs",
+                             "app/task/external_merge/rescued.rs",
                              "app/review/handoff/console.rs")
         ], shared={"unit/landing/attempt.rs": method["../unit/landing/attempt.rs"]})
 

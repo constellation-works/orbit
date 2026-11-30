@@ -15,9 +15,7 @@ use crate::runtime::stored::locks::{
 };
 use crate::runtime::stored::task_access::ListedRow;
 
-pub(crate) use crate::runtime::stored::task_access::{
-    list_task_metadata_in, list_task_metadata_matching, metadata_task,
-};
+pub(crate) use crate::runtime::stored::task_access::{list_task_metadata_in, metadata_task};
 pub use orbit_store::contract::{
     TaskCandidateKey, TaskCandidateKeys, TaskCandidates, TaskListFilter, TaskListHydration,
     TaskPage, TaskRow,

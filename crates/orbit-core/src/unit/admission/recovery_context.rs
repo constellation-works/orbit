@@ -239,7 +239,7 @@ fn reconcile_task(runtime: &OrbitRuntime, metadata: &Task) -> Result<Option<Task
     let mut observed_branches = BTreeSet::new();
     let mut open_publication = false;
     for number in numbers {
-        let status = runtime.read_pull_request_status(&number)?;
+        let status = crate::app::task::read_pull_request_status(runtime, &number)?;
         if status.number.map(|value| value.to_string()).as_deref() != Some(number.as_str())
             || status.url.as_deref()
                 != Some(format!("https://{remote_identity}/pull/{number}").as_str())

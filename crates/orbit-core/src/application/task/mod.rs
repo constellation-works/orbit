@@ -16,12 +16,10 @@ pub(crate) mod contention;
 mod context_repair;
 mod context_widening;
 pub(crate) mod corpus_path;
-mod desktop;
 mod distributed_port;
 mod evolution_port;
 mod executor_host_os;
 mod experiment_port;
-mod external_merge;
 mod finding_verification;
 mod grants;
 mod handoff_claim;
@@ -84,19 +82,10 @@ pub(crate) use block_cause::{
     Anchor, BlockCause, SettledFailure, actor_kind, classify_block, entry_marks_run,
 };
 pub use contention::LockContentionReport;
-pub(crate) use desktop::HandoffPullRequest;
 pub(crate) use distributed_port::TaskDistributedPort;
 pub(crate) use distributed_port::execution_claim_phase_label;
 pub(crate) use evolution_port::TaskEvolutionPort;
 pub(crate) use experiment_port::TaskExperimentPort;
-pub use external_merge::{
-    AutoLanding, ExternalMergeSettlement, ExternalMergeSettlementProfile, FOLLOW_UP_OWNER_OPERATOR,
-    LANDING_FOLLOW_UP_EVENT, LandingFollowUp,
-};
-pub(crate) use external_merge::{
-    PullRequestMergeAttribution, audited_forge_merge, audited_private_vcs_merge,
-    settled_merge_commit,
-};
 pub(crate) use finding_verification::{
     AnalyzedFinding, InvalidFinding, VerdictWrite, crew_named_by, finding_fingerprint,
     latest_verification,
@@ -107,7 +96,7 @@ pub(crate) use finding_verification::{
 pub use finding_verification::{FindingVerdict, VerdictSource};
 pub(crate) use helpers::{
     SYSTEM_ACTOR_LABEL, TaskAttributionInput, assemble_task_attribution,
-    authoritative_recovery_outcome,
+    authoritative_recovery_outcome, effective_actor_label,
 };
 pub(crate) use job_port::{CrewPools, DeliveryCompletion, NativePublicationIdentity, TaskJobPort};
 pub use lifecycle::EXTERNAL_MERGE_SETTLED_EVENT;
@@ -115,8 +104,8 @@ pub(crate) use lifecycle::is_application_consent_actor;
 pub(crate) use lifecycle::live_local_run_owning;
 pub(crate) use lifecycle::{
     claim_recovery_targets, ensure_claim_recovery_target, ensure_completion_gates,
-    ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_task_has_execution_plan,
-    in_progress_transition_requires_plan, is_operator_rescue_close,
+    ensure_completion_run_stopped, ensure_post_deploy_criteria_met, ensure_status_change_allowed,
+    ensure_task_has_execution_plan, in_progress_transition_requires_plan, is_operator_rescue_close,
 };
 pub(crate) use lifecycle::{task_status_transition_allowed, task_status_transition_required_field};
 pub(crate) use lint::TaskLintReport;
@@ -142,6 +131,7 @@ pub(crate) use paths::context_workspace_root;
 pub(crate) use plugin_apply_port::TaskPluginApplyPort;
 pub(crate) use post_deploy::owed_criteria_json;
 pub use post_deploy::{PostDeployOperatorRecord, PostDeployRecordRefusal};
+pub(crate) use pr_closure::unsettled_claim_reason;
 pub use proposed::ProposedTaskInput;
 pub(crate) use provider_hold::AdmissionProviderPass;
 pub use pull_request_links::PullRequestLinks;
@@ -152,7 +142,7 @@ pub(crate) use records::TaskRecords;
 pub(crate) use resident_port::{DisabledCycleRoutine, ResidentMandateAttachment, TaskResidentPort};
 #[cfg(test)]
 pub(crate) use resolves::FAIL_HISTORY_READ;
-pub(crate) use resolves::pull_request_delivery;
+pub(crate) use resolves::{pending_resolves_history, pull_request_delivery};
 pub(crate) use retained_candidate::RetainedCandidate;
 pub(crate) use review_port::{OwnerQuestionEvidence, TaskReviewPort};
 pub(crate) use schedule::schedule_hold_in;
@@ -168,7 +158,7 @@ pub(crate) use terminal_dates::latest_status_entry_at;
 pub use transient_infra::TransientInfraBlockedTask;
 pub(crate) use transitions::DeferredApprovalEffects;
 pub use transitions::{InfraBlockedTask, TaskStartRequest};
-pub(crate) use update::{TaskFieldWriter, admit_agent_artifact};
+pub(crate) use update::{TaskFieldWriter, admit_agent_artifact, task_field_writer};
 pub(crate) use validation_tools::positive_validation_tools;
 pub(crate) use workspace_auto_port::TaskWorkspaceAutoPort;
 pub use write_response::{
