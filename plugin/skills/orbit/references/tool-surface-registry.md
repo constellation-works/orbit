@@ -307,14 +307,17 @@ require operator capability; agent sessions are refused. `show`, `list` and
   continues a stopped delivery through an authenticated cycle with the
   `recover` right, or for an operator holding the override with no cycle (see
   below). The supplied `run_id` selects the route, not the task's
-  state. Under the task lock, Orbit first looks for a quota hold recorded for
-  that exact run. If one exists, only the quota route is tried, and its
-  refusals are final: a hold that belongs to another task, a run whose
-  checkpoints no longer match the hold, GitHub core quota that cannot be
-  verified for the held account, or a hold that fails authentication. Source
-  repair is not tried then. Without a hold for that run, source-repair
-  admission runs. Review status does not pick a route. It qualifies a task for both, so
-  a task in `review` can take either one depending on the run supplied. The
+  state. For a resident-cycle call, Orbit checks under the task lock for a
+  quota hold recorded for that exact run. If one exists, only quota
+  continuation is tried, and its refusals are final: a hold that belongs to
+  another task, a run whose checkpoints no longer match the hold, GitHub core
+  quota that cannot be verified for the held account, or a hold that fails
+  authentication. Source repair is not tried then. Without a hold for that
+  run, resident source-repair admission runs. A standalone operator call
+  always uses source-repair admission, even when the exact run has a quota
+  hold, and may be refused with source-repair diagnostics. Review status does
+  not pick a route. It qualifies a task for source repair and, for a resident
+  call with an exact quota hold, quota continuation. The
   two routes:
   - Source repair starts a recovery leaf for a blocked task's preserved
     delivery, or for a task in `review` whose stopped published pull request
@@ -333,13 +336,18 @@ require operator capability; agent sessions are refused. `show`, `list` and
     does not apply, and review policy is not restricted. The leaf's
     reservation records the operator and the diagnosis as the audited reason,
     and counts against the pull request's repair budget. A caller without the
-    override is refused with a reason naming this command. Quota resume stays
-    resident-only; resume a quota-held run with `orbit job resume`.
-  - Quota resume applies only to a task already in `review` whose delivery run
-    is held on a GitHub core quota, once the quota has verifiably reset and the
-    original account has capacity. Pass the exact held `run_id`. Orbit continues
-    that run with the reviewed publication unchanged and completes it at `done`;
-    no source edits, no fresh validation or review, and no `land` call follows.
+    override is refused with a reason naming this command. To continue a
+    quota-held completion from its existing checkpoints after the quota
+    resets, use `orbit job resume <run_id>`. That continues the held
+    completion; an operator call to `orbit.task.resume_delivery` requests a
+    separate source-repair leaf and does not continue those completion
+    checkpoints.
+  - Resident quota continuation applies only to a task already in `review`
+    whose delivery run is held on a GitHub core quota, once the quota has
+    verifiably reset and the original account has capacity. Pass the exact held
+    `run_id`. Orbit continues that run with the reviewed publication unchanged
+    and completes it at `done`; no source edits, fresh validation or review, or
+    `land` call follows.
     It refuses a security task, an open decision (including a `block_triage`
     request), a run whose checkpoints changed, and a run that already has a
     resumed run.
