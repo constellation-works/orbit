@@ -139,3 +139,141 @@ fn a_brokered_cycle_with_recover_reaches_claim_recovery_on_its_ledger() {
     .expect_err("a plain agent");
     assert!(error.starts_with("capability denied:"), "{error}");
 }
+
+/// An execution claim this host made whose reservation lapsed an hour ago and
+/// that never bound a run: the abandoned attempt a resident may recover.
+fn record_abandoned_claim(fx: &Fixture, task_id: &str, claim_id: &str) {
+    // The task records the claim as its current pull, as the admission path
+    // does. It is written before the claim exists: history is refused while a
+    // claim is active.
+    fx.append_history(
+        task_id,
+        "pulled_by",
+        json!({"claim_id": claim_id}).to_string(),
+    );
+    let claim = json!({
+        "claim_id": claim_id,
+        "task_id": task_id,
+        "request_id": format!("req-{claim_id}"),
+        "executed_on": {"machine_id": "fixture-machine", "machine_name": null},
+        "run_context": {"run_id": "run-that-ended", "job_name": "test-job", "machine_name": null},
+        "footprint": ["file:abandoned.txt"],
+        "reservation_id": format!("res-{claim_id}"),
+        "reservation_expires_at": (Utc::now() - chrono::Duration::hours(1)).to_rfc3339(),
+        "phase": "claimed",
+    });
+    rusqlite::Connection::open(fx.runtime.global_root().join("orbit.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO task_coordination_rows(workspace_id, kind, row_id, payload_json, journal_id, created_at)
+             VALUES (?1, 'distributed-execution-claim-v1', ?2, ?3, 'fixture', ?4)",
+            rusqlite::params![
+                fx.runtime.workspace_id().unwrap(),
+                claim_id,
+                claim.to_string(),
+                Utc::now().to_rfc3339(),
+            ],
+        )
+        .unwrap();
+}
+
+fn recover_abandoned(
+    fx: &Fixture,
+    workspace: &str,
+    claim_id: &str,
+    reason: &str,
+) -> Result<Value, String> {
+    fx.agent_call(
+        "orbit.task.recover_claim",
+        json!({
+            "claim_id": claim_id,
+            "expected_phase": "claimed",
+            "status": "blocked",
+            "reason": reason,
+            "request_key": "resident-recover-once",
+            "workspace": workspace,
+            "model": "codex",
+        }),
+    )
+}
+
+/// A resident's real recovery of an abandoned claim, then the identical retry
+/// from the same cycle. The retry replays the recorded receipt rather than
+/// recovering again, and the same key with a different reason stays refused.
+#[test]
+fn a_real_recovery_repeated_in_its_cycle_replays_its_receipt() {
+    if !crate::dispatch_admission::isolated(
+        "resident_cycle::claim_recovery::a_real_recovery_repeated_in_its_cycle_replays_its_receipt",
+    ) {
+        return;
+    }
+    let fx = fixture();
+    let workspace = fx.runtime.workspace_id().unwrap();
+    let watched = fx.task("Watched");
+    let abandoned = fx.task("Abandoned");
+    // A claimed attempt belongs to a task the owner has in progress.
+    fx.runtime
+        .update_task_as_human(
+            &abandoned,
+            TaskUpdateParams {
+                plan: Some("Run the attempt until it is abandoned.".into()),
+                status: Some(orbit_types::task::TaskStatus::InProgress),
+                ..Default::default()
+            },
+            "human:daniel".into(),
+        )
+        .unwrap();
+    record_abandoned_claim(&fx, &abandoned, "resident-abandoned-claim");
+    let mandate = fx.mandate(&watched);
+    fx.grant(&mandate, &["recover"]);
+    let run = fx.cycle_run(&mandate, "resident-recover-replay");
+    fx.begin_cycle(&run, Utc::now());
+    let reason = "the claiming host stopped hours ago";
+
+    fx.as_brokered_cycle(&mandate, &run, || {
+        let recovered = recover_abandoned(&fx, &workspace, "resident-abandoned-claim", reason)
+            .expect("an abandoned claim is recovered");
+        assert_eq!(recovered["phase"], "revoked", "{recovered}");
+
+        let replayed = recover_abandoned(&fx, &workspace, "resident-abandoned-claim", reason)
+            .expect("an identical retry replays its receipt");
+        assert_eq!(replayed["claim_id"], recovered["claim_id"], "{replayed}");
+        assert_eq!(replayed["phase"], "revoked", "{replayed}");
+
+        let error = recover_abandoned(
+            &fx,
+            &workspace,
+            "resident-abandoned-claim",
+            "another reason",
+        )
+        .expect_err("a different reason under the same request key");
+        assert!(error.contains("mutation_mismatch"), "{error}");
+    });
+    assert_eq!(
+        fx.runtime.get_task(&abandoned).unwrap().status,
+        orbit_types::task::TaskStatus::Blocked
+    );
+
+    // The recovery reason names the mandate and cycle on the task itself.
+    let scope = format!("resident:{mandate}:rcy-{run}");
+    let named = fx
+        .runtime
+        .get_task_history(&abandoned)
+        .unwrap()
+        .iter()
+        .any(|entry| {
+            entry
+                .note
+                .as_deref()
+                .is_some_and(|note| note.contains(&scope))
+        });
+    assert!(named, "the task history names {scope}");
+
+    // The recovery and its replay hold distinct keys on the mandate's ledger,
+    // all under this cycle.
+    let cycle = format!("rcy-{run}");
+    let rows = recover_claim_rows(&fx, &mandate);
+    let keys: std::collections::BTreeSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+    assert!(keys.len() >= 2, "{rows:?}");
+    assert!(rows.iter().all(|row| row.cycle == cycle), "{rows:?}");
+}
