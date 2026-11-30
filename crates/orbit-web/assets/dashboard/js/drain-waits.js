@@ -202,6 +202,21 @@ export function drainPilotNote(payload) {
   return note;
 }
 
+// The Drain card's pilot-off state: no enabled preparation routine, so the
+// drain admits unprepared backlog tasks beside other work without file locks.
+// The server sends the block only while the pilot is off; null otherwise.
+export function drainTaskPilotOffNote(payload) {
+  const block = payload?.task_pilot;
+  if (!block || block.state !== "off") return null;
+  const total = Number(block.unprepared?.total) || 0;
+  const text = total > 0
+    ? `Task pilot off: ${total} unprepared backlog ${total === 1 ? "task runs" : "tasks run"} beside other work without file locks.`
+    : "Task pilot off: backlog tasks with no context files run beside other work without file locks.";
+  const note = el("p", { class: "operation-control-note drain-pilot-off-note", text });
+  note.setAttribute("role", "status");
+  return note;
+}
+
 // The readiness pools in the order the Backlog card lists them, each with the
 // words its dot stands for.
 export const DRAIN_POOLS = [

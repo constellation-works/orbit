@@ -2,11 +2,21 @@ use clap::Args;
 use orbit_cmd::registry_routines::routine_statuses;
 use orbit_common::OrbitError;
 use orbit_core::Core;
-use orbit_core::app::routine::{self, Command, Outcome, RoutineEditOutcome};
+use orbit_core::app::routine::{self, Command, Outcome, RoutineEnabledOutcome, TaskPilotSwitch};
 use serde_json::json;
 use std::path::Path;
 
 use crate::command::{CommandOut, Payload};
+
+/// Printed when a disable leaves no preparation routine enabled.
+const PILOT_OFF_NOTICE: &str = "Task pilot is off: a drain now admits backlog tasks with no \
+     context files beside other work without file locks, and admits tasks with unassessed \
+     complexity with their configured or default crew.";
+
+/// Printed when an enable ends the off state.
+const PILOT_ON_NOTICE: &str = "Task pilot is on: a drain applies the footprint and complexity \
+     rules again. Backlog tasks with no context files wait for the pilot, then run alone, and \
+     tasks with unassessed complexity wait for an assessment.";
 
 #[derive(Args)]
 pub struct RoutineEnableArgs {
@@ -56,20 +66,25 @@ fn set_enabled(global_root: &Path, core: Option<&Core>, name: String, enabled: b
             statuses,
         },
     )?;
-    let Outcome::EnabledSet(RoutineEditOutcome { changed }) = outcome else {
+    let Outcome::EnabledSet(RoutineEnabledOutcome { changed, pilot }) = outcome else {
         return Err(OrbitError::Execution(
             "routine enable/disable answered with another command's outcome".to_string(),
         ));
     };
     let state = if enabled { "enabled" } else { "disabled" };
-    let text = if changed {
+    let mut text = if changed {
         format!("{state} '{name}'")
     } else {
         format!("'{name}' is already {state}")
     };
-    Ok(Payload::detail(
-        json!({ "routine": name, "enabled": enabled, "changed": changed }),
-        text,
-    )
-    .into())
+    let mut doc = json!({ "routine": name, "enabled": enabled, "changed": changed });
+    if let Some(switch) = pilot {
+        let (key, notice) = match switch {
+            TaskPilotSwitch::Off => ("off", PILOT_OFF_NOTICE),
+            TaskPilotSwitch::On => ("on", PILOT_ON_NOTICE),
+        };
+        doc["task_pilot"] = json!(key);
+        text = format!("{text}\n{notice}");
+    }
+    Ok(Payload::detail(doc, text).into())
 }

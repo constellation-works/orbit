@@ -87,7 +87,7 @@ review coverage remains uncovered.
 | Alternatives, proposed YAML and future coordination | [Vision](./3_vision.md), [Design](./2_design.md) | [ORB-11315] authored the proposal (done) |
 | Review-policy relationship | [Review gate](../review-gate/2_design.md) | [ORB-11333] implemented coverage exclusions (done) |
 | Condition predicates | [Condition triggers](../condition-triggers/1_overview.md) | [ORB-19288] scoped the separate feature (done) |
-| Unprepared admission when the task pilot is off | [specs/unprepared-admission.md](./specs/unprepared-admission.md) | [ORB-30082] implements the waiver, task warnings and history. Drain and routine notices and dashboard cards are the next slice. |
+| Unprepared admission when the task pilot is off | [specs/unprepared-admission.md](./specs/unprepared-admission.md) | [ORB-30082] implements the waiver, task warnings and history; [ORB-30083] adds the drain readout and start line, the routine notices and the dashboard cards. |
 
 Execution waited until the OpenCode prerequisite [ORB-11295] landed as
 `8da5a925f` (PR 1382), an ancestor of the inspected checkout `c286142bce`.

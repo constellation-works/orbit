@@ -9,11 +9,17 @@
 //! enabled on this machine, or a host that runs no required validation. CLI,
 //! MCP and the dashboard all render the same [`SubmissionNotices`].
 
+use orbit_types::task::TaskPilotState;
 use orbit_types::workflow::ResourceThrottle;
 use serde_json::{Value, json};
 
 use crate::OrbitRuntime;
 use crate::app::run::{JobAutomationPort, JobDrainPort};
+
+/// The one line a multi-slot local drain prints at start while the task
+/// pilot is off.
+const TASK_PILOT_OFF_NOTE: &str = "Task pilot is off: backlog tasks with no context files \
+     run beside other work without file locks.";
 
 /// The submission the notices describe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +65,10 @@ pub struct SubmissionNotices {
     pub required_validation_note: Option<String>,
     /// macOS polling containment, or its explicit disablement.
     pub worker_containment_note: Option<String>,
+    /// That no task pilot is enabled, so a multi-slot drain runs backlog
+    /// tasks with no context files beside other work. Local drains of more
+    /// than one slot only; see [`Self::note_task_pilot_off`].
+    pub task_pilot_off_note: Option<String>,
 }
 
 impl SubmissionNotices {
@@ -85,6 +95,7 @@ impl SubmissionNotices {
             .clone()
             .into_iter()
             .chain(self.worker_containment_note.clone())
+            .chain(self.task_pilot_off_note.clone())
             .collect()
     }
 
@@ -107,6 +118,15 @@ impl SubmissionNotices {
         let notes = self.notes();
         if !notes.is_empty() {
             receipt["note"] = json!(notes.join("\n"));
+        }
+    }
+
+    /// Note that the task pilot is off for a local drain that admits up to
+    /// `slots` tasks at once. A single-slot drain, a pull drain and a
+    /// workspace with a pilot enabled add nothing.
+    pub fn note_task_pilot_off(&mut self, pilot: TaskPilotState, slots: u64) {
+        if self.kind == SubmissionKind::Drain && slots > 1 && pilot == TaskPilotState::Off {
+            self.task_pilot_off_note = Some(TASK_PILOT_OFF_NOTE.to_string());
         }
     }
 }
@@ -148,5 +168,6 @@ pub fn submission_notices(rt: &OrbitRuntime, kind: SubmissionKind) -> Submission
             .then(|| rt.required_validation_note())
             .flatten(),
         worker_containment_note,
+        task_pilot_off_note: None,
     }
 }

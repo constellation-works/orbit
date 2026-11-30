@@ -2,11 +2,13 @@
 //! field through the selection and atomic edit the dashboard toggle uses.
 
 use orbit_common::OrbitError;
+use orbit_types::task::TaskPilotState;
 
 use super::Statuses;
 use super::status::toggle_listed_routine;
-use super::{RoutineEditOutcome, RoutineEditRefusal};
+use super::{RoutineEditRefusal, RoutineEnabledOutcome, TaskPilotSwitch};
 use crate::OrbitRuntime;
+use crate::app::automation::FootprintPilots;
 
 /// Routine names are selected host-wide, but the audit row is recorded under
 /// the workspace the runtime is bound to (the `--workspace` selection, else
@@ -18,7 +20,7 @@ pub(super) fn set_enabled(
     name: &str,
     enabled: bool,
     statuses: Statuses,
-) -> Result<RoutineEditOutcome, OrbitError> {
+) -> Result<RoutineEnabledOutcome, OrbitError> {
     let shared_root = runtime.shared_root();
     let report = statuses()?;
     // Observe the definition's current source, state and target, then hand them
@@ -37,15 +39,18 @@ pub(super) fn set_enabled(
             )
         })
         .unwrap_or_default();
-    toggle_listed_routine(
+    // The same predicate admission reads, before and after the edit, so the
+    // notice names a switch this edit made and no other.
+    let before = FootprintPilots::load(runtime).state();
+    let edit = toggle_listed_routine(
         &report,
         name,
         Some((&source_workspace, &shared_root)),
         &target,
         expected_enabled,
         enabled,
-    )?
-    .map_err(|refusal| match refusal {
+    )?;
+    let edit = edit.map_err(|refusal| match refusal {
         RoutineEditRefusal::WorkspaceMismatch {
             ref source_workspace,
             ..
@@ -55,5 +60,15 @@ pub(super) fn set_enabled(
             refusal.code()
         )),
         other => other.into(),
+    })?;
+    let after = FootprintPilots::load(runtime).state();
+    let pilot = match (before, after) {
+        (TaskPilotState::Enabled, TaskPilotState::Off) => Some(TaskPilotSwitch::Off),
+        (TaskPilotState::Off, TaskPilotState::Enabled) => Some(TaskPilotSwitch::On),
+        _ => None,
+    };
+    Ok(RoutineEnabledOutcome {
+        changed: edit.changed,
+        pilot,
     })
 }

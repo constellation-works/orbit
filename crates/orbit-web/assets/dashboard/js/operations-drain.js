@@ -1,5 +1,5 @@
 import { captureWorkspaceVisit, compareWorkspacePickerOrder, requestPanel, el, fetchJson, formatDateTime, getHost, getServingHost, getWorkspaceRevision, postJson, isAggregateView, workspaceCatalogEntries, workspaceDisplayName, findRegisteredHost, hostWriteRefusal } from './common.js';
-import { drainCrewNote, drainPilotNote, setDrainReadiness, setDrainReadinessFailure } from './drain-waits.js';
+import { drainCrewNote, drainPilotNote, drainTaskPilotOffNote, setDrainReadiness, setDrainReadinessFailure } from './drain-waits.js';
 import { drainCheckout } from './drain-start.js';
 import { autoDrainForecast, captureBacklogForecastFocus, refreshBacklogForecast, restoreBacklogForecastFocus } from './operations-forecast.js';
 import { loadFleetSnapshot, paintRailDrainReading, repaintRailDrainFromFleet } from './operations-fleet.js';
@@ -717,6 +717,7 @@ function renderAutoDrain(payload, generation = drainScopeGeneration) {
     autoDrainProviderAuth(payload.provider_auth_failures),
     drainCrewNote(payload),
     drainPilotNote(payload),
+    drainTaskPilotOffNote(payload),
   ].filter(Boolean);
   // A follower scope keeps Start and Stop on the card, disabled, the way All
   // workspaces does. Only the board's own read-only reason replaces the body.

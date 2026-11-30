@@ -857,7 +857,11 @@ export function buildReadinessBlock(readiness, drain, workspace, task = null, co
   }
   wrap.appendChild(el("span", { class: "readiness-gap-count", text: `${gaps.length} ${gaps.length === 1 ? "gap" : "gaps"}` }));
   for (const gap of gaps) {
-    const severity = gap.waived === true ? "waived" : gap.severity === "blocking" ? "blocking" : "advisory";
+    // The pilot being off waives the gap for the whole workspace, so nothing
+    // is left to waive on the task and no Waive readiness button follows.
+    const severity = gap.waived === true
+      ? (gap.waived_by === "pilot_off" ? "task pilot off" : "waived")
+      : gap.severity === "blocking" ? "blocking" : "advisory";
     // The severity badge opens the message inline, so the message and Fix lines
     // run across the full width of the value column.
     wrap.appendChild(el("div", { class: "readiness-gap" }, [

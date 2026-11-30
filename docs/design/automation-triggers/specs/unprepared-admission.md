@@ -1,22 +1,23 @@
 ---
 type: design
 summary: "When no task pilot is enabled, automatic admission waives missing context files and unassessed complexity for backlog work"
-last_validated: 2026-11-28
+last_validated: 2026-11-29
 title: Spec — Unprepared admission when the task pilot is off
 owner: claude
 status: Draft
 feature: automation-triggers
 tags: [automation-triggers, spec, pilot, admission, readiness]
 related_features: [automation-triggers, distributed-drain, user-interface]
-related_artifacts: [ORB-30077, ORB-15191, ORB-25084]
-last_updated: 2026-11-28
+related_artifacts: [ORB-30077, ORB-30083, ORB-15191, ORB-25084]
+last_updated: 2026-11-29
 ---
 
 # Spec: Unprepared admission when the task pilot is off
 
 Status: [ORB-30082] implements slice 1, the waiver, task readiness messages and write
-warnings, forecast behavior and admission history. Slice 2 covers drain and routine notices
-and dashboard cards.
+warnings, forecast behavior and admission history. [ORB-30083] implements slice 2, the drain
+readiness readout and start line, the routine notices and the dashboard Readiness and Drain
+cards: the surfaces are built.
 
 When no task pilot is enabled for a workspace, automatic admission treats every backlog task
 as if the operator had waived its readiness gaps. A task with no `context_files` starts

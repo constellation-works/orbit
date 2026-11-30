@@ -8,6 +8,8 @@ mod projection;
 
 mod snapshot;
 
+mod task_pilot;
+
 pub use api::{
     FleetReadinessFacts, fleet_readiness_facts, workspace_auto_readiness, workspace_fleet_readiness,
 };
