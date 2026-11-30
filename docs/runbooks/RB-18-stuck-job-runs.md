@@ -2321,9 +2321,11 @@ but a later run may try the same head and blocker while budget remains.
 
 **A held `auto_fix_stopped` task.** The stopped leaf is `held`, not failed, so
 `orbit task update <id> --status backlog` refuses it (`is held, not a conclusively
-stopped failed delivery`), `orbit run cancel` takes only pending or running runs,
-and `orbit task requeue` takes only a blocked task. As the operator, resume it
-without a resident cycle:
+stopped failed delivery`), and `orbit task requeue` takes only a blocked task.
+`orbit run cancel` does not stop a held run: it reports `already_terminal` with
+final state `held`, exits 0 and leaves the run held, with only the request
+audited. It cancels pending, running and retrying runs. As the operator,
+resume it without a resident cycle:
 
 ```
 orbit tool run orbit.task.resume_delivery --input \
