@@ -11,10 +11,11 @@ struct FileHunk {
     after: Range<usize>,
 }
 
-/// Protect the postimage of each hunk, including context at a deletion seam.
-/// Each before/after image must be unique. Verify against each later version
-/// of the file descended from the covering commit so an edit followed by a restore
-/// cannot hide behind a disjoint net diff.
+/// Protect changed postimage lines, and three context lines at deletion seams.
+/// Insertions at changed-line boundaries are allowed, except at deletion seams.
+/// Contextual before/after images and surviving postimages must be unique.
+/// Verify each later version so an edit followed by a restore cannot hide
+/// behind a disjoint net diff.
 pub(super) fn covering_hunks_survive(
     env: &orbit_common::Env,
     workspace: &Path,
@@ -67,23 +68,16 @@ pub(super) fn covering_hunks_survive(
     }
 
     let parent = format!("{covering}^1");
+    let Some(changes) = file_hunks(env, workspace, &parent, covering, &pathspec, "--unified=0")?
+    else {
+        return Ok(false);
+    };
     let Some(guards) = file_hunks(env, workspace, &parent, covering, &pathspec, "--unified=3")?
     else {
         return Ok(false);
     };
-    if guards.is_empty() || guards.len() > MAX_COVERING_HUNKS {
-        return Ok(false);
-    }
-    if later_edits.iter().any(|edit| {
-        guards.iter().any(|guard| {
-            let guard = &guard.after;
-            if edit.is_empty() {
-                (guard.start..=guard.end).contains(&edit.start)
-            } else {
-                edit.start < guard.end && guard.start < edit.end
-            }
-        })
-    }) {
+    if changes.is_empty() || changes.len() > MAX_COVERING_HUNKS || guards.len() > MAX_COVERING_HUNKS
+    {
         return Ok(false);
     }
     let (Some(before), Some(after), Some(current)) = (
@@ -95,11 +89,46 @@ pub(super) fn covering_hunks_survive(
     };
     let before_offsets = line_offsets(&before);
     let after_offsets = line_offsets(&after);
+    let seams: Vec<_> = changes
+        .iter()
+        .filter(|change| change.before.len() > change.after.len())
+        .map(|change| {
+            let gap = change.after.end;
+            gap.saturating_sub(3)..gap.saturating_add(3).min(after_offsets.len() - 1)
+        })
+        .collect();
+    if later_edits.iter().any(|edit| {
+        changes.iter().any(|change| {
+            let guard = &change.after;
+            if edit.is_empty() {
+                guard.start < edit.start && edit.start < guard.end
+            } else {
+                edit.start < guard.end && guard.start < edit.end
+            }
+        }) || seams.iter().any(|guard| {
+            if edit.is_empty() {
+                (guard.start..=guard.end).contains(&edit.start)
+            } else {
+                edit.start < guard.end && guard.start < edit.end
+            }
+        })
+    }) {
+        return Ok(false);
+    }
     Ok(guards.iter().all(|guard| {
         hunk_image(&before, &before_offsets, &guard.before)
             .is_some_and(|image| unique_image(&before, image))
             && hunk_image(&after, &after_offsets, &guard.after)
-                .is_some_and(|image| unique_image(&after, image) && unique_image(&current, image))
+                .is_some_and(|image| unique_image(&after, image))
+    }) && seams.iter().all(|seam| {
+        hunk_image(&after, &after_offsets, seam).is_some_and(|image| unique_image(&current, image))
+    }) && changes.iter().all(|change| {
+        if change.after.is_empty() {
+            true
+        } else {
+            hunk_image(&after, &after_offsets, &change.after)
+                .is_some_and(|image| unique_image(&current, image))
+        }
     }))
 }
 
