@@ -268,6 +268,14 @@ export function submittedRegistration(machineId, workspaceId) {
   return (state?.phase === 'registering' || state?.phase === 'done') && state.sent ? state.sent : null;
 }
 
+/// Whether a pull start may have been accepted without a run to read: in
+/// flight, outcome unknown, or accepted with no run id. Such a guard outlives the
+/// registration, because removing a workspace keeps its local state and does not
+/// prove the submission failed (STD-03 §R31).
+function pullUnresolved(state) {
+  return state?.phase === 'starting' || state?.phase === 'unknown' || (state?.phase === 'started' && !state.result?.run_id);
+}
+
 /// Retires a finished registration once the target is seen to have lost it.
 /// `seen(machineId, workspaceId)` reports what the latest answering probe shows:
 /// `'replica'` when the target carries the workspace as a replica, `'absent'`
@@ -275,8 +283,10 @@ export function submittedRegistration(machineId, workspaceId) {
 /// A registration is first observed as a replica, and only a later absence
 /// retires it, so a target that has yet to report its registration (delayed
 /// reporting, a conflict, a repeated Not here) keeps its receipt. Retiring
-/// drops the receipt, readiness and pull state, so the cell offers a fresh
-/// registration and the old readiness and Start are withdrawn.
+/// drops the receipt and readiness, so the cell offers a fresh registration and
+/// the old readiness and Start are withdrawn. A pull start with an unresolved
+/// outcome is kept, so a re-registered cell still asks for the run-history check
+/// before it offers Start.
 export function reconcileRegistrations(seen) {
   for (const [key, state] of registrations) {
     if (state.phase !== 'registering' && state.phase !== 'done') continue;
@@ -285,7 +295,7 @@ export function reconcileRegistrations(seen) {
     else if (answer === 'absent' && state.observed && state.phase === 'done') {
       registrations.delete(key);
       readiness.delete(key);
-      pulls.delete(key);
+      if (!pullUnresolved(pulls.get(key))) pulls.delete(key);
     }
   }
 }
