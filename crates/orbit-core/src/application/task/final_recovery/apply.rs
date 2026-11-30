@@ -909,10 +909,35 @@ impl OrbitRuntime {
             return Ok(());
         };
         let now = Utc::now().max(blocked.at);
+        let mut answers = raise.answers.clone();
+        let task = self.get_task(task_id)?;
+        if self.handoff_receipt(&task)?.is_none()
+            && !self.run_published_through_pipeline(&task)?
+            && self.held_candidate_requeue(&task)?.is_none()
+            && self
+                .kept_claim_requeue(&task)
+                .is_ok_and(|kept| kept.is_none())
+            && let Err(error) = self.guard_uncommitted_requeue(&task)
+        {
+            for answer in &mut answers {
+                if answer.option.as_ref().is_some_and(|option| {
+                    !matches!(
+                        option.action,
+                        Some(
+                            DecisionAction::Reject | DecisionAction::Land | DecisionAction::Archive
+                        )
+                    )
+                }) {
+                    answer.consequence = format!(
+                        "This answer's backlog return is refused while the retained worktree needs attention. {error}"
+                    );
+                }
+            }
+        }
         let mut request = DecisionRequest::new(
             task_id.to_string(),
             DecisionGate::BlockTriage,
-            raise.answers.clone(),
+            answers,
             DecisionBinding::BlockEpisode {
                 episode: blocked
                     .at

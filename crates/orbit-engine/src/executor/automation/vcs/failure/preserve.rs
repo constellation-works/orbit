@@ -215,7 +215,7 @@ pub(super) fn preserve_agent_blocked_candidate<
         "blocker_kind": kind,
         "worktree": workspace_path,
         "recovery": format!(
-            "Leave the worktree in place. Save its changes with `git -C {worktree} add -A && git -C {worktree} diff --cached --binary HEAD > .orbit/tmp/{task_id}-salvage.patch`. Attach the patch with `orbit task artifact put {task_id} .orbit/tmp/{task_id}-salvage.patch` and name it in a task comment. Once the blocker is resolved and the run has stopped, requeue with `orbit task requeue {task_id} --reason '<why it can continue>'`; the next run starts fresh.",
+            "Leave the worktree in place. Inspect its changes, stage only the intended paths with `git -C {worktree} add -A -- <paths>`, then save them with `git -C {worktree} diff --cached --binary HEAD > .orbit/tmp/{task_id}-salvage.patch`. Attach the patch with `orbit task artifact put {task_id} .orbit/tmp/{task_id}-salvage.patch` and name it in a task comment. Once the blocker is resolved and the run has stopped, requeue with `orbit task requeue {task_id} --discard-candidate --reason '<why it can continue>'`; the next run starts fresh.",
             worktree = workspace_path.display(),
             task_id = task.id,
         ),

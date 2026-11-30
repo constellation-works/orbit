@@ -17,18 +17,18 @@ only once you know why it failed and that a rerun can succeed.
 A sandbox denial or provider failure is not inherently transient; repeated identical
 failures need a repair or configuration correction before another attempt.
 
-A task blocked by an implementer's blocker (`task_blocked_by_agent`) keeps its
+A task blocked by an implementer's blocker (`task_blocked_by_agent`), or during validation before its candidate was committed, can keep its
 candidate only as uncommitted files in the run's worktree. Resume refuses that held
 run and no later run reuses those files, so save them before you requeue. Once the
 blocker is resolved, leave the worktree in place and, from your checkout, save its
-changes with `git -C <worktree> add -A && git -C <worktree>
-diff --cached --binary HEAD > .orbit/tmp/<task-id>-salvage.patch`. Attach the patch
+intended paths with `git -C <worktree> add -A -- <paths>`, then save them with
+`git -C <worktree> diff --cached --binary HEAD > .orbit/tmp/<task-id>-salvage.patch`. Attach the patch
 with `orbit task artifact put <task-id> .orbit/tmp/<task-id>-salvage.patch`, name it
 in a task comment, then return the task to backlog with `orbit task
-requeue <task-id> --reason '<why it can continue>'`. The `orbit job resume` refusal
+requeue <task-id> --discard-candidate --reason '<why it can continue>'`. The `orbit job resume` refusal
 names the run's worktree and branch; the one-line blocker comment points to
 `orbit run show <run-id> --json`, whose `pr_failure_handoff` step output
-(`worktree`, `branch`, `recovery`) names them. Requeue waits until the run has
+(`worktree`, `branch`, `recovery`) names them. Plain requeue refuses when the recorded worktree is dirty or cannot be verified. Explicit discard records that the next run starts fresh. Requeue waits until the run has
 stopped, so retry it then.
 
 Every return from `blocked` to `backlog` is authenticated the same way.

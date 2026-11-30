@@ -391,6 +391,7 @@
         "application/task/tests/records.rs::cas_failure_leaves_no_companion_edits_behind",
         "application/task/tests/records.rs::concurrent_status_change_cannot_split_a_cas_guarded_write",
         "application/task/tests/resolves.rs::landing_keeps_every_named_target_through_a_failed_history_read",
+        "application/task/tests/retained_candidate.rs::stopped_uncommitted_candidates_refuse_plain_requeue",
         "application/task/tests/retained_candidate.rs::truncated_candidate_status_marks_the_omitted_count_as_a_lower_bound",
         "application/task/tests/selector_match.rs::windows_style_query_paths_match_canonical_selectors",
         "application/task/tests/transient_infra.rs::transient_infra_deferral_redacts_the_authentication_error",
