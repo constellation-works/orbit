@@ -135,16 +135,15 @@ fn explicit_submission_refuses_exempt_tasks() {
             }
             other => panic!("{exempt}: expected the no-diff refusal, got {other}"),
         }
+        let expected = format!(
+            "{}: task {} is tagged `{exempt}`: no pilot assesses it. An operator can pilot it anyway with `orbit task repilot {} --force`",
+            TaskPilotRefusalCode::NoDiffTask,
+            task.id,
+            task.id
+        );
         assert_eq!(
             orbit_common::OrbitError::from(refused).to_string(),
-            format!(
-                "{}: {}",
-                TaskPilotRefusalCode::NoDiffTask,
-                format!(
-                    "task {} is tagged `{exempt}`: no pilot assesses it. An operator can pilot it anyway with `orbit task repilot {} --force`",
-                    task.id, task.id
-                )
-            )
+            expected
         );
 
         assert_eq!(pilot_runs(&workspace), 0, "{exempt}");
