@@ -133,6 +133,21 @@ pub(super) const DASHBOARD_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../assets/dashboard/js/fleet-view.js"),
     ),
     (
+        "/static/js/fleet-membership.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/fleet-membership.js"),
+    ),
+    (
+        "/static/js/fleet-replica.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/fleet-replica.js"),
+    ),
+    (
+        "/static/js/fleet-health.js",
+        JS,
+        include_bytes!("../assets/dashboard/js/fleet-health.js"),
+    ),
+    (
         "/static/js/hosts.js",
         JS,
         include_bytes!("../assets/dashboard/js/hosts.js"),

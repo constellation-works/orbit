@@ -1,7 +1,9 @@
 // Observe › Fleet: serving-host registry, probes and guarded registry mutations.
 import { captureFocus, el, escCloseButton, fetchJson, getHost, onWorkspaceChange, pinnedInfoHint, setRegisteredHosts, requestJson, requestPanel } from './common.js';
-import { fetchHostResourcePayloadFor } from './host-resources.js';
-import { fleetButton, fleetFacts, fleetHostCards, fleetMembership, fleetDrainSection, fleetRemoteAccessSections } from './fleet-view.js';
+import { readHealth, settledReading } from './fleet-health.js';
+import { fleetButton, fleetFacts, fleetHosts, fleetLiveDrains, fleetDrainSection, fleetRemoteAccessSections } from './fleet-view.js';
+import { fleetWorkspaces, hostAvailability, resetMembershipView, workspacesBadge } from './fleet-membership.js';
+import { recordRoutedHref } from './router.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -12,12 +14,52 @@ const LIVE_FIELDS = ["reachable", "error", "binary_version", "protocol_fingerpri
 
 let selectScope = () => {};
 let selectedHost = null;
+/// Fleet's tabs, in strip order; the selected one rides in the address as
+/// `#fleet/<tab>`, so a link or a reload keeps it.
+export const FLEET_TABS = ["hosts", "workspaces", "drains", "remote-access"];
+const TAB_LABELS = { hosts: "Hosts", workspaces: "Workspaces", drains: "Drains", "remote-access": "Remote access" };
+let fleetTab = "workspaces";
+/// Below this content width the membership grid gives way to its list and
+/// the tab strip drops neutral counts.
+const NARROW_WIDTH = 640;
+let narrow = false;
 let dialog = null;
 let noticeTimer = null;
+
+/// The router's view of the tab: a known name selects it, anything else keeps
+/// the current one. Returns the selected tab.
+export function setFleetTab(name) {
+  if (FLEET_TABS.includes(name) && name !== fleetTab) {
+    fleetTab = name;
+    render();
+  }
+  return fleetTab;
+}
+
+function selectTab(name) {
+  if (name === fleetTab) return;
+  fleetTab = name;
+  const hash = `#fleet/${name}`;
+  if (window.location.hash !== hash) {
+    window.history.pushState(window.history.state, "", hash);
+    recordRoutedHref();
+  }
+  render();
+  document.getElementById(`fleet-tab-${name}`)?.focus();
+}
 
 export function initFleetView(context) {
   selectScope = context.selectScope;
   onWorkspaceChange(resetHostsView);
+  // The membership grid and the tab strip follow the content width, not the
+  // window, so a narrow pane beside the rail gets the list too.
+  const body = $("fleet-body");
+  if (body && typeof ResizeObserver === "function") {
+    new ResizeObserver(() => {
+      const next = body.clientWidth > 0 && body.clientWidth < NARROW_WIDTH;
+      if (next !== narrow && lastPayload && !editing) render();
+    }).observe(body);
+  }
   // Expire a displayed sample even while the next network read is pending.
   setInterval(() => {
     if (document.hidden || !document.querySelector('.tab-pane[data-tab="fleet"].active')) return;
@@ -73,6 +115,7 @@ export function resetHostsView() {
   editing = null;
   notice = "";
   health = new Map();
+  resetMembershipView();
 }
 
 export async function fetchAndRenderHosts({ probe = probeNext } = {}) {
@@ -165,6 +208,7 @@ function withLiveFields(row) {
 function render() {
   const body = $("fleet-body");
   if (!body || !lastPayload) return;
+  narrow = body.clientWidth > 0 && body.clientWidth < NARROW_WIDTH;
   if (!editable()) editing = null;
   const restoreBody = captureFocus(body);
   const restoreControls = captureFocus($("fleet-controls"));
@@ -196,19 +240,84 @@ function editable() {
   return lastPayload?.host_edit?.authorized === true;
 }
 
+function openHost(id) {
+  selectedHost = id;
+  renderDialog();
+}
+
+// Page-level content sits above the tab strip, because it is true whichever
+// tab is open: the registry banners and one line naming unreachable hosts.
 function view(payload) {
   const hosts = (payload.hosts || []).map(withLiveFields);
   const nodes = [];
   if (payload.load_error) nodes.push(loadErrorBanner(payload));
   if (!editable()) nodes.push(el("div", { class: "settings-callout warn", text: `Read-only: ${payload.host_edit?.reason || "registry editing requires operator capability"}` }));
   if (notice) nodes.push(el("div", { class: "host-notice", role: "status" }, [notice, fleetButton("Dismiss", "Dismiss this registry result", () => { notice = ""; render(); })]));
-  nodes.push(fleetHostCards(hosts, health, id => { selectedHost = id; renderDialog(); }));
-  nodes.push(fleetMembership(hosts, payload.workspace_register));
-  nodes.push(fleetDrainSection(hosts, health, selectScope));
-  const local = hosts.find(row => row.local);
-  const selected = getHost() || local?.name || "the serving host";
-  nodes.push(...fleetRemoteAccessSections(remoteAccess?.host === getHost() ? remoteAccess : null, selected));
+  const down = hosts.filter(row => hostAvailability(row) === "down");
+  if (down.length) nodes.push(downNotice(down));
+  nodes.push(tabStrip(hosts));
+  nodes.push(el("div", { class: "fleet-panel", id: "fleet-panel", role: "tabpanel", "aria-labelledby": `fleet-tab-${fleetTab}` }, tabContent(payload, hosts)));
   return nodes;
+}
+
+function downNotice(down) {
+  const unreachable = down.every(row => row.reachable === false);
+  const parts = [el("span", { class: "fleet-down-lead", text: `${down.length} ${down.length === 1 ? "host" : "hosts"} ${unreachable ? "unreachable" : "unavailable"}` })];
+  for (const row of down) {
+    const link = el("button", { type: "button", class: "fleet-link", "aria-haspopup": "dialog", "aria-label": `${row.name}: open probe details`, text: row.name });
+    link.dataset.key = `down:${row.machine_id}`;
+    link.addEventListener("click", () => openHost(row.machine_id));
+    parts.push(el("span", { class: "muted", "aria-hidden": "true", text: "·" }), link);
+  }
+  return el("div", { class: "fleet-down-notice", role: "status" }, parts);
+}
+
+function tabStrip(hosts) {
+  const badge = workspacesBadge(hosts);
+  const drains = fleetLiveDrains(hosts, health);
+  const counts = {
+    hosts: { text: String(hosts.length) },
+    workspaces: badge.suggestions
+      ? { text: String(badge.suggestions), long: " suggested", tone: "accent", description: `${badge.suggestions} registrations suggested` }
+      : { text: String(badge.workspaces), tone: badge.conflicts ? "warning" : null, description: badge.conflicts ? `${badge.conflicts} with an owner conflict` : null },
+    drains: drains.items.length && !drains.pending ? { text: String(drains.items.length), long: " live" } : null,
+    "remote-access": null,
+  };
+  const strip = el("div", { class: "subtabs fleet-tabs", role: "tablist", "aria-label": "Fleet sections" });
+  for (const key of FLEET_TABS) {
+    const count = counts[key];
+    const selected = key === fleetTab;
+    const label = key === "remote-access" ? [el("span", { text: "Remote" }), el("span", { class: "fleet-tab-long", text: " access" })] : [TAB_LABELS[key]];
+    const button = el("button", {
+      type: "button", role: "tab", id: `fleet-tab-${key}`, class: `subtab${selected ? " active" : ""}`,
+      "aria-selected": String(selected), "aria-controls": "fleet-panel", tabindex: selected ? "0" : "-1",
+      "aria-label": count ? null : TAB_LABELS[key],
+      "aria-description": count?.description || null,
+    }, [
+      ...label,
+      count ? el("span", { class: `badge mono fleet-tab-count${count.tone ? "" : " plain"}`, "data-tone": count.tone || null }, [count.text, count.long ? el("span", { class: "fleet-tab-long", text: count.long }) : null]) : null,
+    ]);
+    button.addEventListener("click", () => selectTab(key));
+    button.addEventListener("keydown", event => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      selectTab(FLEET_TABS[(FLEET_TABS.indexOf(key) + step + FLEET_TABS.length) % FLEET_TABS.length]);
+    });
+    strip.append(button);
+  }
+  return strip;
+}
+
+function tabContent(payload, hosts) {
+  if (fleetTab === "hosts") return [fleetHosts(hosts, health, openHost)];
+  if (fleetTab === "drains") return [fleetDrainSection(hosts, health, selectScope)];
+  if (fleetTab === "remote-access") {
+    const local = hosts.find(row => row.local);
+    const selected = getHost() || local?.name || "the serving host";
+    return fleetRemoteAccessSections(remoteAccess?.host === getHost() ? remoteAccess : null, selected);
+  }
+  return fleetWorkspaces(hosts, { register: payload.workspace_register, openHost, rerender: render, narrow });
 }
 
 function renderDialog() {
@@ -222,6 +331,8 @@ function renderDialog() {
     dialog = el("dialog", { class: "fleet-dialog dialog-surface", id: "fleet-dialog", "aria-labelledby": "fleet-dialog-title" });
     document.body.append(dialog);
     dialog.addEventListener("cancel", event => { event.preventDefault(); if (!editing?.pending) closeFleetDialog(); });
+    // A click on the backdrop lands on the dialog itself.
+    dialog.addEventListener("click", event => { if (event.target === dialog && !editing?.pending) closeFleetDialog(); });
   }
   const restore = captureFocus(dialog);
   const openDetails = new Set([...dialog.querySelectorAll("details[open]")].map(node => node.querySelector("summary")?.textContent));
@@ -255,6 +366,11 @@ function renderDialog() {
       ];
       if (cause) {
         items.push(el("p", { class: "fleet-dialog-cause", text: `Cause: ${cause}` }));
+      }
+      // The raw probe output stays behind a disclosure; the line above says
+      // what failed in plain words.
+      if (typeof row.error.message === "string" && row.error.message.trim()) {
+        items.push(el("details", { class: "fleet-probe-output" }, [el("summary", { text: "Probe output" }), el("pre", { class: "fleet-code", text: row.error.message })]));
       }
       content.append(el("section", { class: "fleet-dialog-section" }, items));
     }
@@ -299,8 +415,8 @@ function closeFleetDialog() {
   selectedHost = null;
   editing = null;
   dialog?.close();
-  const card = [...document.querySelectorAll('.fleet-host-card')].find(node => node.dataset.key === id);
-  (card || document.querySelector('.host-add-open'))?.focus();
+  const opener = [...document.querySelectorAll('#fleet-body [data-key]')].find(node => [id, `host:${id}`, `down:${id}`].includes(node.dataset.key));
+  (opener || document.querySelector('.host-add-open'))?.focus();
 }
 
 function loadErrorBanner(payload) {
@@ -354,15 +470,6 @@ function hostErrorCause(error) {
   }
 }
 
-// A row that needs no resource read has its reading now. Such a row is not
-// waiting on the fan-out, so loadHealth publishes it before any read starts.
-function settledReading(row) {
-  if (row.checking) return { kind: "checking" };
-  if (row.reachable === false) return { kind: "unreachable" };
-  if (row.reachable == null) return { kind: "unprobed" };
-  return null;
-}
-
 async function loadHealth() {
   const token = ++healthEpoch;
   const payload = lastPayload;
@@ -392,86 +499,6 @@ async function loadHealth() {
   if (token !== healthEpoch) return;
   health = new Map(entries);
   render();
-}
-
-async function readHealth(row) {
-  const settled = settledReading(row);
-  if (settled) return settled;
-  const workspaces = Array.isArray(row.workspaces) ? row.workspaces : [];
-  const [resources, drains] = await Promise.all([
-    fetchHostResourcePayloadFor(row.name, { shareSelected: true, identity: row }).then(
-      (body) => ({ resources: body, resourcesError: null }),
-      (error) => ({ resources: null, resourcesError: error.message || "resources unavailable" }),
-    ),
-    readDrains(row.name, workspaces),
-  ]);
-  return { kind: "ready", receivedAt: Date.now(), ...resources, drains, workspaceCount: workspaces.length };
-}
-
-async function readDrains(hostName, workspaces) {
-  if (!workspaces.length) return [];
-  let items;
-  let failure;
-  try {
-    const payload = await fetchJson(`/api/on/${encodeURIComponent(hostName)}/fleet/drains`);
-    if (!Array.isArray(payload?.items)) throw new Error("drain unavailable");
-    items = new Map(payload.items.map((item) => [item.workspace_id, item]));
-  } catch (error) {
-    // Older remote dashboards may predate the aggregate endpoint entirely.
-    if (error.status === 404) return Promise.all(workspaces.map((workspace) => readLegacyDrain(hostName, workspace)));
-    failure = error.message || "drain unavailable";
-  }
-  return Promise.all(workspaces.map((workspace) => {
-    const id = workspace.id;
-    const item = items?.get(id);
-    // An older remote aggregate cannot describe concurrent drain/pull state.
-    // Keep its existing readiness API as the compatibility path for that row.
-    if (item && !item.error && item.phase !== "unavailable" && item.drain_phase === undefined) {
-      return readLegacyDrain(hostName, workspace);
-    }
-    // Missing or malformed rows remain unknown, never silently idle.
-    const error = failure || item?.error || (!item?.drain_phase || typeof item.pull_active !== "boolean"
-      || typeof item.pull_admissions_stopped !== "boolean" ? "drain unavailable" : null);
-    return {
-      id,
-      name: workspace.name || id,
-      phase: error ? null : item.drain_phase,
-      pull: !error && item.pull_active,
-      pullStopped: !error && item.pull_admissions_stopped,
-      ownerStopped: item?.owner_admissions_stopped,
-      runId: item?.drain_run_id,
-      pullRunId: item?.pull_drain_run_id,
-      work: item?.owner_running_tasks,
-      pullWork: item?.pull_running_tasks,
-      queued: item?.queued_drains || [],
-      holds: item?.holds || [],
-      topWait: item?.top_wait_reason,
-      pilotWarning: item?.task_pilot_warning,
-      error,
-    };
-  }));
-}
-
-async function readLegacyDrain(hostName, workspace) {
-  const drain = { id: workspace.id, name: workspace.name || workspace.id, phase: null, pull: false, pullStopped: false, error: null };
-  try {
-    const payload = await fetchJson(`/api/on/${encodeURIComponent(hostName)}/workflows/auto/readiness?workspace=${encodeURIComponent(workspace.id)}`);
-    const capacity = payload?.capacity;
-    if (!capacity) throw new Error("drain unavailable");
-    drain.phase = capacity.drain_phase || (capacity.drain_run_id ? "draining" : "idle");
-    drain.pull = Boolean(capacity.pull_drain_run_id);
-    drain.pullStopped = capacity.pull_drain_admissions_stopped === true;
-    drain.ownerStopped = capacity.admissions_stopped === true;
-    drain.runId = capacity.drain_run_id;
-    drain.pullRunId = capacity.pull_drain_run_id;
-    drain.work = capacity.running_admitted_workers;
-    drain.pullWork = capacity.wrapper_leaf_runs;
-    drain.queued = capacity.queued_drains || [];
-    drain.holds = [capacity.admissions_stopped || drain.pullStopped ? "admissions stopped" : null, capacity.resource_throttle?.reason].filter(Boolean);
-  } catch (error) {
-    drain.error = error.message || "drain unavailable";
-  }
-  return drain;
 }
 
 function reachableCell(row) {

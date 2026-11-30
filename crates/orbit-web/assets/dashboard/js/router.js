@@ -918,6 +918,10 @@ function setActiveTabImpl(ctx, raw, opts = {}) {
     hash = pageRoute
       ? `#plugins/${encodeURIComponent(pageRoute.namespace)}/${encodeURIComponent(pageRoute.page)}${pageRoute.query ? `?${pageRoute.query}` : ""}`
       : "#plugins";
+  } else if (top === "fleet") {
+    // `#fleet/<tab>` names Fleet's tab; a bare `#fleet` keeps the current one.
+    const sub = ctx.setFleetTab ? ctx.setFleetTab(segments[1]) : null;
+    hash = sub ? `#fleet/${sub}` : "#fleet";
   } else {
     hash = `#${top}`;
   }
