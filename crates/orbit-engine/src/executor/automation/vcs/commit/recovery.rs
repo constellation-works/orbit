@@ -20,7 +20,7 @@ use super::super::git::{
 };
 use super::author::recovery_author;
 use super::git_ops::{
-    ensure_named_branch, ensure_no_unmerged_changes, git_commit_as, stage_paths,
+    ensure_named_branch, ensure_no_unmerged_changes, git_commit_as, git_rm_cached_nul, stage_paths,
     staged_changed_files,
 };
 use super::message::recovery_commit_message;
@@ -690,36 +690,6 @@ fn format_retained_index_header(notes: &[RetainedIndexNote]) -> Vec<u8> {
         header.extend_from_slice(b")\n");
     }
     header
-}
-
-fn git_rm_cached_nul(
-    process_env: &orbit_common::Env,
-    workspace_path: &Path,
-    paths: &[Vec<u8>],
-    env: &[(&str, &str)],
-) -> Result<(), orbit_common::OrbitError> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let mut rm_input = Vec::new();
-    for path in paths {
-        append_pathspec(&mut rm_input, b":(literal)", path);
-    }
-    git_output_bytes_with_env_and_stdin(
-        process_env,
-        workspace_path,
-        &[
-            "rm",
-            "--cached",
-            "-q",
-            "--ignore-unmatch",
-            "--pathspec-from-file=-",
-            "--pathspec-file-nul",
-        ],
-        &rm_input,
-        env,
-    )?;
-    Ok(())
 }
 
 fn git_add_nul(
