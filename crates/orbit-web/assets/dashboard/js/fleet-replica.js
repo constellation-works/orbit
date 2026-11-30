@@ -268,9 +268,31 @@ export function submittedRegistration(machineId, workspaceId) {
   return (state?.phase === 'registering' || state?.phase === 'done') && state.sent ? state.sent : null;
 }
 
+/// Retires a finished registration once the target is seen to have lost it.
+/// `seen(machineId, workspaceId)` reports what the latest answering probe shows:
+/// `'replica'` when the target carries the workspace as a replica, `'absent'`
+/// when the target answered without it, anything else when it cannot tell.
+/// A registration is first observed as a replica, and only a later absence
+/// retires it, so a target that has yet to report its registration (delayed
+/// reporting, a conflict, a repeated Not here) keeps its receipt. Retiring
+/// drops the receipt, readiness and pull state, so the cell offers a fresh
+/// registration and the old readiness and Start are withdrawn.
+export function reconcileRegistrations(seen) {
+  for (const [key, state] of registrations) {
+    if (state.phase !== 'registering' && state.phase !== 'done') continue;
+    const answer = seen(state.machineId, state.workspaceId);
+    if (answer === 'replica') state.observed = true;
+    else if (answer === 'absent' && state.observed && state.phase === 'done') {
+      registrations.delete(key);
+      readiness.delete(key);
+      pulls.delete(key);
+    }
+  }
+}
+
 export function registerForm(target, owner, source, workspaceId, register, activate = false, conflict = false) {
   const key = `${target.machine_id}\u0000${workspaceId}`;
-  const state = registrations.get(key) || { root: null, ownerSsh: '', phase: 'idle' };
+  const state = registrations.get(key) || { root: null, ownerSsh: '', phase: 'idle', machineId: target.machine_id, workspaceId };
   registrations.set(key, state);
   const allowed = register?.authorized === true;
   const body = el('div', { class: 'fleet-register', 'aria-live': 'polite' });

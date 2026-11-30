@@ -4,7 +4,7 @@
 // writes except the register form and the pull start the drawer opens.
 import { captureFocus, copyWithFeedback, el, escCloseButton, fetchJson } from './common.js';
 import { FLEET_COMPACT_AFTER, fleetButton, fleetFacts, fleetSection } from './fleet-view.js';
-import { registerForm, replicaPanel, submittedRegistration, shellArg } from './fleet-replica.js';
+import { reconcileRegistrations, registerForm, replicaPanel, submittedRegistration, shellArg } from './fleet-replica.js';
 
 /// A fleet of at most this many hosts suggests every registrable gap.
 export const SUGGEST_SMALL_FLEET = 3;
@@ -183,6 +183,7 @@ export function closeMembershipDrawer() {
 /// `workspace_register`), `openHost(machineId)`, `rerender()` and `narrow`.
 export function fleetWorkspaces(hosts, ctx) {
   const model = membershipModel(hosts);
+  retireLostRegistrations(model);
   latest = { model, ctx };
   for (const item of model.suggestions) listing(item.row.owner.machine_id, ctx.rerender);
   const nodes = hosts.length <= 1 ? [singleHost(model, ctx)] : [
@@ -193,10 +194,25 @@ export function fleetWorkspaces(hosts, ctx) {
   return nodes.filter(Boolean);
 }
 
+/// What a submitted registration's target shows now: a replica, absent (the
+/// target answered a probe without the workspace) or unknown (it has not
+/// answered, or carries the workspace another way). Every Fleet render runs
+/// this on its fresh probe data, whichever tab is open, so a replica seen and
+/// later gone is noticed even when the Workspaces tab is not showing.
+function retireLostRegistrations(model) {
+  reconcileRegistrations((machineId, workspaceId) => {
+    if (!answered(model.availability.get(machineId))) return 'unknown';
+    const role = model.byId.get(workspaceId)?.members.get(machineId)?.role;
+    if (role === 'replica') return 'replica';
+    return role ? 'unknown' : 'absent';
+  });
+}
+
 /// The Workspaces tab badge: the suggestion count when there is one, else the
 /// workspace count.
 export function workspacesBadge(hosts) {
   const model = membershipModel(hosts);
+  retireLostRegistrations(model);
   return { suggestions: model.suggestions.length, workspaces: model.rows.length, conflicts: model.conflicts.length };
 }
 
