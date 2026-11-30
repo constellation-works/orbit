@@ -1354,7 +1354,7 @@
   },
   {
     "name": "orbit.experiment.abandon",
-    "description": "Abandon a draft, running or paused experiment. Stops enrollment. Fresh admissions get no overlay from this experiment; other running experiments keep theirs. Admitted runs and claims keep captured treatment, except crew memory stops if no running memory arm remains. Operators only; agents refused.",
+    "description": "Abandon a draft, running or paused experiment. Stops enrollment. Fresh admissions get no overlay from it; other running experiments keep theirs. Admitted runs and claims keep captured treatment, except crew memory stops when no running experiment has any memory arm. Operators only; agents refused.",
     "enabled": true,
     "active": true,
     "status": "active",
