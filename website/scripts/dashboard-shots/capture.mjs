@@ -285,7 +285,15 @@ async function hostsShot() {
   ];
   const add = page.locator("#fleet-controls .host-add-open");
   if (await add.count()) targets.unshift(add);
-  await shot("dashboard-hosts", targets, 0);
+  const boxes = (await Promise.all(targets.map((target) => target.boundingBox()))).filter(Boolean);
+  const contentBottom = Math.max(...boxes.map((box) => box.y + box.height));
+  const viewport = page.viewportSize();
+  const logBar = await page.locator("#log-statusbar").boundingBox();
+  const logBarHeight = logBar ? viewport.height - logBar.y : 0;
+  const neededHeight = Math.ceil(contentBottom + logBarHeight + 1);
+  await tall(Math.max(HEIGHT, neededHeight), async () => {
+    await shot("dashboard-hosts", targets, 0);
+  });
 }
 
 // A pull-request run: its header and step timeline. Without a run id, the

@@ -75,9 +75,11 @@ This regression does not replace the rendered-pixel inspection below.
 
 The browser viewport is 1440 × 900 CSS pixels at device scale factor 2, and
 taller for Automation (1100), the task list and run detail (1600), and the
-Tasks dock (1800) so their panels fit. Every crop stops above the log ticker
+Tasks dock (1800) so their panels fit. The Fleet viewport grows as needed to
+fit every host card or compact row. Every crop stops above the log ticker
 along the bottom edge, which prints host paths. The Fleet crop includes the
-page heading and host cards; per-host diagnostics stay in the details dialog.
+page heading and the full Hosts list; per-host diagnostics stay in the details
+dialog.
 Before committing, look at
 each image for anything that shouldn't be public, including production task,
 friction or run identifiers, a task title or a user name. Inspect the rendered
