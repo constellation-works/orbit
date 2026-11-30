@@ -104,7 +104,7 @@ def tag_script(text, version, release):
 def preparation_script(text, version):
     """Return the Step 8 commit-push-open block with its placeholders filled in."""
     body = section(text, "### 8. Commit and open the release PR", 3)
-    block = fenced_block(body, "gh pr create --base agent-main", "release preparation")
+    block = fenced_block(body, 'git switch -c "$release_branch"', "release preparation")
     return (
         block.replace("<agent> <agent-email>", "Release Agent <agent@example.com>")
         .replace("<agent-email>", "agent@example.com")
@@ -114,6 +114,13 @@ def preparation_script(text, version):
         .replace("<X.Y.Z>", version)
         .replace("vX.Y.Z", f"v{version}")
     )
+
+
+def recovery_script(text, version):
+    """Return the Step 8 recovery block with the release version filled in."""
+    body = section(text, "### 8. Commit and open the release PR", 3)
+    block = fenced_block(body, "git ls-remote --heads origin", "release recovery")
+    return block.replace("<X.Y.Z>", version).replace("vX.Y.Z", f"v{version}")
 
 
 class GitFixtureCase(unittest.TestCase):
@@ -386,8 +393,25 @@ class PromotionFixture(GitFixtureCase):
         self.assertFalse(self.ref_exists(f"refs/heads/{branch}"), f"promotion must not push {branch}")
 
 
+# `gh` stub. `pr list` prints 1 when a pull request exists, else 0. `pr create` opens
+# one unless GH_STUB_MODE is `fail` (refuses, opens nothing) or `created-then-fail`
+# (opens it but exits nonzero, as a lost response would).
+GH_STUB = """#!/bin/sh
+printf '%s\\n' "$*" >> "$GH_STUB_LOG"
+case "$2" in
+  list) if [ -e "$GH_STUB_PR" ]; then echo 1; else echo 0; fi ;;
+  create)
+    case "$GH_STUB_MODE" in
+      fail) exit 1 ;;
+      created-then-fail) : > "$GH_STUB_PR"; exit 1 ;;
+    esac
+    : > "$GH_STUB_PR" ;;
+esac
+"""
+
+
 class ReleasePreparationTests(PromotionFixture):
-    """Step 8: commit the bump on a release branch, push it, open the PR."""
+    """Step 8: commit the bump on a release branch, push it, open the PR, recover after a failure."""
 
     def setUp(self):
         super().setUp()
@@ -396,9 +420,12 @@ class ReleasePreparationTests(PromotionFixture):
         bin_dir.mkdir()
         self.gh_log = self.root / "gh.log"
         stub = bin_dir / "gh"
-        stub.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> {shlex.quote(str(self.gh_log))}\n')
+        stub.write_text(GH_STUB)
         stub.chmod(0o755)
         self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+        self.env["GH_STUB_LOG"] = str(self.gh_log)
+        self.env["GH_STUB_PR"] = str(self.root / "pull-request-exists")
+        self.env["GH_STUB_MODE"] = "ok"
         self.branch = f"release/v{self.VERSION}"
         # An unrelated local commit that the old block pushed as the release branch.
         self.commit_file(self.operator, "unrelated.txt", "local\n", "unrelated local commit")
@@ -421,8 +448,24 @@ class ReleasePreparationTests(PromotionFixture):
             capture_output=True,
         )
 
+    def recover(self):
+        script = recovery_script(RELEASING.read_text(encoding="utf-8"), self.VERSION)
+        self.log_before = len(self.push_log())
+        # No `-e`: the documented block must stop itself, not rely on the shell.
+        return self_test_hang.run(
+            ["bash", "-o", "pipefail", "-c", script],
+            step="release recovery",
+            cwd=self.operator,
+            env=self.env,
+            text=True,
+            capture_output=True,
+        )
+
     def gh_calls(self):
         return self.gh_log.read_text().splitlines() if self.gh_log.exists() else []
+
+    def pr_creates(self):
+        return [call for call in self.gh_calls() if call.startswith("pr create")]
 
     def upstream(self, branch):
         result = self.git(self.operator, "rev-parse", "--abbrev-ref", f"{branch}@{{upstream}}", check=False)
@@ -473,6 +516,85 @@ class ReleasePreparationTests(PromotionFixture):
         self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), stale)
         self.assertEqual(self.gh_calls(), [])
         self.assert_agent_main_tracks_integration()
+
+    def test_recovery_after_failed_push_publishes_the_same_commit(self):
+        self.stage_bump()
+        # The push cannot reach origin, but the commit before it succeeds.
+        self.git(self.operator, "config", "remote.origin.pushurl", str(self.root / "unreachable.git"))
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        commit = self.rev(self.operator, "HEAD")
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"))
+        self.assertEqual(self.gh_calls(), [])
+        self.git(self.operator, "config", "--unset", "remote.origin.pushurl")
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.operator, "HEAD"), commit, "recovery must reuse the commit")
+        self.assertEqual(self.rev(self.operator, "HEAD^"), self.unrelated)
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), commit)
+        self.assertEqual(len(self.pushes_since_promote(f"refs/heads/{self.branch}")), 1)
+        self.assertEqual(self.upstream(self.branch), f"origin/{self.branch}")
+        self.assertEqual(self.pr_creates(), [f"pr create --base agent-main --head {self.branch}"])
+        self.assert_agent_main_tracks_integration()
+
+    def test_recovery_after_failed_pull_request_opens_it_without_a_new_push(self):
+        self.stage_bump()
+        self.env["GH_STUB_MODE"] = "fail"
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        commit = self.rev(self.operator, "HEAD")
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), commit)
+        self.env["GH_STUB_MODE"] = "ok"
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.operator, "HEAD"), commit, "recovery must reuse the commit")
+        self.assertEqual(self.pushes_since_promote(f"refs/heads/{self.branch}"), [], "origin already has the commit")
+        self.assertEqual(self.pr_creates(), [f"pr create --base agent-main --head {self.branch}"] * 2)
+
+    def test_recovery_recognizes_a_pull_request_whose_creation_reported_failure(self):
+        self.stage_bump()
+        self.env["GH_STUB_MODE"] = "created-then-fail"
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+        commit = self.rev(self.operator, "HEAD")
+        self.env["GH_STUB_MODE"] = "ok"
+
+        recovered = self.recover()
+
+        self.assertEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.operator, "HEAD"), commit, "recovery must reuse the commit")
+        self.assertEqual(self.pushes_since_promote(f"refs/heads/{self.branch}"), [])
+        self.assertEqual(len(self.pr_creates()), 1, "the existing pull request must not be opened again")
+
+    def test_recovery_stops_when_origin_holds_other_history(self):
+        self.stage_bump()
+        self.git(self.other, "checkout", "-b", "stale", "origin/main")
+        self.commit_file(self.other, "stale.txt", "stale\n", "stale release branch")
+        stale = self.rev(self.other, "HEAD")
+        self.git(self.other, "push", "origin", f"HEAD:refs/heads/{self.branch}")
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+
+        recovered = self.recover()
+
+        self.assertNotEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertEqual(self.rev(self.origin, f"refs/heads/{self.branch}"), stale, "recovery must not force-push")
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_recovery_refuses_when_no_release_commit_exists(self):
+        # Empty index: the commit fails, so there is no release commit to recover.
+        result = self.prepare()
+        self.assertNotEqual(result.returncode, 0, self.describe(result))
+
+        recovered = self.recover()
+
+        self.assertNotEqual(recovered.returncode, 0, self.describe(recovered))
+        self.assertFalse(self.ref_exists(f"refs/heads/{self.branch}"), "recovery must not push without the release commit")
+        self.assertEqual(self.gh_calls(), [])
 
 
 class ReleaseTagTests(PromotionFixture):

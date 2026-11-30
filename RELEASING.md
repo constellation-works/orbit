@@ -229,7 +229,30 @@ git push --set-upstream origin "$release_branch" &&
 gh pr create --base agent-main --head "$release_branch"
 ```
 
-If the block stops, fix the cause and rerun it with `git switch` in place of `git switch -c`. A rejected push means `origin/release/vX.Y.Z` already exists; inspect it rather than force-pushing.
+If the block stops before the commit succeeds, fix the cause (usually a missing staged bump) and rerun it. If `release/vX.Y.Z` already exists locally, use `git switch` in place of `git switch -c`.
+
+If the commit succeeded, do not rerun the block. `git commit` then fails with `nothing to commit`, and a new commit would not match the SHA you may already have pushed. Run this recovery block instead. It reuses the release commit: it stops unless `HEAD` carries the release commit's subject, pushes the branch only when origin lacks it, and opens the PR only when none exists:
+
+```sh
+release_branch=release/vX.Y.Z &&
+test "$(git branch --show-current)" = "$release_branch" &&
+git log -1 --format=%s | grep -q '^chore: prepare v<X.Y.Z> release \[' &&
+remote=$(git ls-remote --heads origin "refs/heads/$release_branch" | cut -f1) &&
+if [ -z "$remote" ]; then
+  git push --set-upstream origin "$release_branch"
+elif [ "$remote" != "$(git rev-parse HEAD)" ]; then
+  echo "origin/$release_branch is at $remote, not HEAD: inspect it, do not force-push" >&2
+  false
+fi &&
+existing=$(gh pr list --base agent-main --head "$release_branch" --state all --json number --jq length) &&
+if [ "$existing" = 0 ]; then
+  gh pr create --base agent-main --head "$release_branch"
+else
+  echo "a pull request for $release_branch already exists; check its state with gh pr view"
+fi
+```
+
+A rejected push means `origin/release/vX.Y.Z` already exists with other history. The recovery block stops there rather than force-pushing; inspect the remote branch before deciding anything.
 
 Use the commit identity of the agent running the release. `git log` shows each agent's canonical email.
 
