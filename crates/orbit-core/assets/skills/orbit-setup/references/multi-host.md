@@ -74,12 +74,17 @@ orbit workspace init --role replica --name <original-workspace-name> --owner <ow
 ```
 
 From the dashboard, open **Observe › Fleet › Workspaces** and select the
-workspace’s **Not here** or **Suggested** cell for the target host. Its drawer
-offers a form that checks the checkout path, shows what will be written,
-registers on confirmation and then shows the readiness report. It needs the operator
-session (`orbit web serve --operator`), an existing checkout whose `origin`
-matches the owner's remote, and, to add the host entry for the owner, that
-host's SSH target for it.
+workspace’s **Not here** or **Suggested** cell for the target host. **Not here**
+alone does not guarantee a registration form: **Register here** appears only
+when exactly one owner reports its base branch and ship mode and the row has no
+ownership conflict. If the drawer says **Conflict**, resolve the owner claim
+first. If it says **Owner details unavailable**, make sure exactly one owner is
+reported with its base branch and ship mode, then reopen the cell. When
+available, the drawer's form checks the checkout path, shows what will be
+written, registers on confirmation and then shows the readiness report. It
+needs the operator session (`orbit web serve --operator`), an existing checkout
+whose `origin` matches the owner's remote, and, to add the host entry for the
+owner, that host's SSH target for it.
 
 Registration does not start work. After it completes, use **Start pulling
 (1h)** below the readiness report to explicitly start a one-hour pull on the
