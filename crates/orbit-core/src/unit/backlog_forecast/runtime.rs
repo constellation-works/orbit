@@ -29,12 +29,24 @@ pub fn backlog_forecast(
     super::calculate::calculate_backlog_forecast(rt, &options, Utc::now())
 }
 
-/// [`backlog_forecast`], except that the canonical query serves the
-/// newest stored snapshot (`served_from: "stored"`) when it is complete,
-/// from the current model and at most two store intervals old. Its
-/// calibration is frozen at store time. `refresh`, any other query, or no
-/// such snapshot computes live; a live canonical read still stores only
-/// when the hourly slot is free.
+/// Forecast this workspace's backlog, or serve its newest stored snapshot.
+///
+/// `history` either takes the completions of the last `lookback_days`
+/// (7–180, default 30), reaching back to at least the newest 50, or the
+/// newest `history_tasks` (1–5000) whatever their age; giving both is
+/// invalid input. `concurrency` (1–64) defaults to the drain concurrency
+/// ceiling, and `arrivals` is `on` or `off` (default `off`). Any other
+/// arrivals value, or a limit outside its range, is invalid input.
+///
+/// The canonical query has the default lookback and no `history_tasks`,
+/// `concurrency` or arrivals; only the canonical forecast is stored. For it,
+/// when `refresh` is false and the newest stored forecast is complete (it
+/// carries its snapshot), from the current model and less than two store
+/// intervals (120 minutes) old, that snapshot is served with
+/// `served_from: "stored"`, and its calibration is the one scored at store
+/// time. Otherwise the forecast is computed live. A live canonical read
+/// stores its forecast only when no stored forecast is newer than one store
+/// interval (60 minutes).
 pub fn serve_backlog_forecast(
     rt: &OrbitRuntime,
     history: BacklogForecastHistory,
