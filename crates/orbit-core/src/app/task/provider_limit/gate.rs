@@ -226,12 +226,24 @@ pub(crate) fn provider_limit_waits(
     rt: &OrbitRuntime,
     now: DateTime<Utc>,
 ) -> Result<super::ProviderLimitWaits<'_>, OrbitError> {
+    let machine_id = rt
+        .automation_machine_identity()
+        .unwrap_or("unregistered")
+        .to_string();
     let census = rt
         .stores()
         .tasks()
         .recorded_executor_census()?
         .into_iter()
-        .filter(|row| row.fresh(now) && row.seen_at <= now)
+        .filter(|row| {
+            row.fresh(now)
+                && row.seen_at <= now
+                && (row.machine_id != machine_id
+                    || matches!(
+                        rt.stores().jobs().get_job_run(&row.run_id),
+                        Ok(Some(run)) if !run.state.is_terminal()
+                    ))
+        })
         .collect();
     Ok(super::ProviderLimitWaits {
         runtime: rt,
@@ -240,10 +252,7 @@ pub(crate) fn provider_limit_waits(
         pools: crate::app::port::TaskJob(rt).crew_pools_for_input(&serde_json::Value::Null)?,
         os_limits: rt.executor_host_os_limits()?,
         tag_label_requirements: rt.tag_label_requirements().clone(),
-        machine_id: rt
-            .automation_machine_identity()
-            .unwrap_or("unregistered")
-            .to_string(),
+        machine_id,
         now,
     })
 }
