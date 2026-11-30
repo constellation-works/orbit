@@ -2,7 +2,7 @@
 title: Crew Memory — Design
 owner: claude
 created_date: 2026-11-08
-updated_date: 2026-11-27
+updated_date: 2026-11-30
 last_validated: 2026-11-09
 status: Accepted
 feature: crew-memory
@@ -235,5 +235,7 @@ Each slice is one task, filed only after this design is accepted:
 - [ORB-23066] — adds `--until` to the scorecards, used for the settled reviewer window
 - [ORB-26501] — removes the external surface and keeps the machinery dormant (§1)
 - [ORB-10736] — retired the native project-learning subsystem
+- [ORB-27813] — retires the `crew_memory_dream` routine from the shipped default routines
+- [ORB-24978] — brings the live dream mint back under 25 s by reading the dreaming tasks once per fire
 
 > Resolve any task above with `orbit task show <ID>` or `git log --grep=<ID>`.

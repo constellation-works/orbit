@@ -2,7 +2,7 @@
 title: Corpus Issue Recency — Design
 owner: codex
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-11-30
 last_validated: 2026-11-29
 status: Draft
 feature: corpus-issue-recency
@@ -14,7 +14,7 @@ tags: [corpus-issue-recency]
 
 # Corpus Issue Recency — Design
 
-This historical proposal describes a recency order for generated indexes and
+This historical proposal ([ORB-30470]) describes a recency order for generated indexes and
 for the former activity dispatch reader.
 
 ## 1. Occurrence Source and Publication
