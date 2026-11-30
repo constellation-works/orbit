@@ -283,7 +283,7 @@ An agent answer without both is malformed and escalates as `unknown`. Orbit reco
 provider Orbit observed for the judging agent as `fault_judged_by`, never from the agent's
 answer; it is `null` when no provider was observed. The packet strips model, provider and crew keys from its
 evidence and masks the run's crew and model names. The audit is the `recovery-fault-audit`
-auto-task, demoted from the shipped defaults by [ORB-27816]; a workspace that keeps its copy runs it. It samples through the blind `final_recovery` task field
+auto-task, demoted from the shipped defaults by [ORB-27816]; a workspace that keeps its copy preserves its enabled state, so a retained disabled copy schedules no new audits. It samples through the blind `final_recovery` task field
 and skips decisions judged by its own family. Until R2 records seasons, every decision
 counts in `season-0`.
 
