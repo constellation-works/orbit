@@ -860,15 +860,14 @@ function workspacePath(path, workspace) {
   return `${path}${sep}workspace=${encodeURIComponent(workspace)}`;
 }
 
-// The host a run link names when none is given: the selected host, an explicit
-// serving-host marker, or the serving host by name. The marker remains
-// available when a failed host listing clears `servingHost`, so a remembered
-// remote cannot capture the link.
+// The host a run link names when none is given: the selected host, or the
+// serving host. With no remote selected the page shows the serving host, by
+// name once `/api/hosts` has named it and otherwise by the empty marker, so a
+// failed host listing (bare URL or `host=`) cannot let a remembered remote
+// capture a copied link.
 function selectedRunHost() {
   if (currentHost) return currentHost;
-  const query = new URLSearchParams(window.location.search);
-  if (query.has("host") && query.get("host") === "") return "";
-  return servingHost ? servingHost.name : null;
+  return servingHost ? servingHost.name : "";
 }
 
 // A dashboard address for `hash`, scoped by `host`, `workspace` (the reserved
