@@ -303,6 +303,17 @@ template:
         self.assertNotIn("docs/agents/corpus/retired-kind/", sources[revision])
         self.assertIn("docs/agents/corpus/decisions/example.md", sources[revision])
         self.run_generator("--check")
+        original_history = self.history.read_bytes()
+        damaged = json.loads(original_history)
+        entry = next(item for item in damaged["legacy"] if item["revision"] == revision)
+        entry["digest"] = "0" * 64
+        damaged["legacy"].sort(key=lambda item: (item["digest"], item["revision"]))
+        self.history.write_text(json.dumps(damaged, indent=2, sort_keys=True) + "\n")
+        paths = (self.history, self.sources, self.substituted)
+        before_check = tuple(path.read_bytes() for path in paths)
+        self.assertIn("stale", self.run_generator("--check", code=1).stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), before_check)
+        self.history.write_bytes(original_history)
 
         self.assertIn(revision, json.loads(self.substituted.read_text())["legacy"])
         self.git("add", ".")
@@ -316,12 +327,25 @@ template:
             (clone / ASSETS / "body-history.json").read_bytes(),
             (clone / SOURCES).read_bytes(),
         )
+        self.run_generator("--check", root=clone)
         self.run_generator(root=clone)
         self.assertEqual(
             ((clone / ASSETS / "body-history.json").read_bytes(),
              (clone / SOURCES).read_bytes()),
             before,
         )
+        history_path = clone / ASSETS / "body-history.json"
+        history = json.loads(history_path.read_text())
+        entry = next(item for item in history["legacy"] if item["revision"] == revision)
+        entry["digest"] = "0" * 64
+        history["legacy"].sort(key=lambda item: (item["digest"], item["revision"]))
+        history_path.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n")
+        paths = (history_path, clone / SOURCES, clone / SOURCES.with_name("substituted.json"))
+        changed = tuple(path.read_bytes() for path in paths)
+        failure = self.run_generator("--check", root=clone, code=1)
+        self.assertIn(revision, failure.stderr)
+        self.assertIn("make historical revision", failure.stderr)
+        self.assertEqual(tuple(path.read_bytes() for path in paths), changed)
 
     def test_shallow_recomputes_literal_placeholder(self):
         legacy = self.root / ASSETS / "legacy.yaml"

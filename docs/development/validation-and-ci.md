@@ -67,8 +67,12 @@ asks for it. Keep the brief's evidence artifacts and execution summary.
   vendored standards integrity (`docs/standards/check.sh`), doc links and
   indexes, the skill mirror check, and the body-history check
   (`python3 scripts/update-auto-task-body-history.py --check`). It validates
-  saved source fixtures for revisions missing from shallow Git history and
-  recomputes the revisions available locally.
+  intact saved source fixtures for revisions missing from shallow Git history and
+  recomputes the revisions available locally. Substituted fixtures cannot reproduce
+  the original digest: shallow checks compare their record, fixture and marker
+  against a committed integration ref (or HEAD without one). A mismatch reports
+  the historical revision to fetch. This comparison does not independently verify
+  the baseline itself; full history is needed for that.
   The QA inventory uses `--check --static`
   to omit its fixture self-tests and explicitly request offline metadata. Cargo
   is used

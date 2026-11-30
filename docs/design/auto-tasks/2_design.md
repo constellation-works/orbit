@@ -654,8 +654,15 @@ regenerates the CLI history source fixtures and substitution metadata; commit
 all generated files together. Run
 `python3 scripts/update-auto-task-body-history.py --check` to verify the history
 and fixtures without changing them. Revisions absent from a shallow checkout
-are verified from their saved source fixtures; available revisions are still
-recomputed from Git history. `make ci-guards` runs this check through
+are verified from intact saved source fixtures; available revisions are still
+recomputed from Git history. For substituted fixtures, the original digest cannot
+be reconstructed: shallow check accepts the record, fixture and substitution
+marker only when they match an available committed integration ref, or HEAD if
+no integration ref exists. This verifies candidate changes against that snapshot,
+not the snapshot's historical correctness. If they differ or no snapshot is
+available, the diagnostic names the historical revision to fetch; full history
+is needed to independently verify substituted metadata, including changes already
+committed in the baseline. `make ci-guards` runs this check through
 `scripts/ci-guardrails.sh --static`, including in CI, so it catches stale
 history before publication. The CI guardrails checkout also fetches full
 history (`fetch-depth: 0`), which lets the check recompute all available

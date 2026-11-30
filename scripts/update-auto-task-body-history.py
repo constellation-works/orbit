@@ -184,6 +184,16 @@ def main():
     parents = git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
     refs = integration_refs()
     snapshots = {}
+    # A substituted source cannot reproduce the original digest. In check mode,
+    # compare all three inputs with an available committed integration snapshot
+    # (or HEAD when there is no integration ref), never with the candidate itself.
+    baselines = []
+    if args.check:
+        for ref in refs or ["HEAD"]:
+            values = [source(path.relative_to(ROOT), ref)
+                      for path in (OUTPUT, SOURCES, SUBSTITUTED)]
+            if all(values):
+                baselines.append(tuple(json.loads(value) for value in values))
     names = set(history) | {asset.stem for asset in (ROOT / ASSETS).glob("*.yaml")}
     for name in sorted(names):
         path = (ASSETS / f"{name}.yaml").as_posix()
@@ -248,6 +258,17 @@ def main():
                  and old["revision"] == revision),
                 None,
             ) or record(raw, revision)
+            if args.check and fixture_fallback and revision in substituted.get(name, []):
+                if not any(
+                    candidate in baseline_history.get(name, [])
+                    and baseline_sources.get(name, {}).get(revision) == raw
+                    and revision in baseline_substituted.get(name, [])
+                    for baseline_history, baseline_sources, baseline_substituted in baselines
+                ):
+                    raise ValueError(
+                        f"cannot verify substituted metadata for {name} at {revision}; "
+                        f"make historical revision {revision} available and rerun --check"
+                    )
             # A current body needs no entry until superseded. Compare with the
             # candidate checkout in both modes, so an uncommitted successor
             # still requires the last landed body. Retain any current entry
