@@ -13,6 +13,7 @@ fn claims(fx: &Fixture, workspace: &str) -> Result<Value, String> {
     fx.agent_call("orbit.drain.claims", json!({"workspace": workspace}))
 }
 
+#[cfg(unix)]
 fn recover_claim(fx: &Fixture, workspace: &str, status: &str) -> Result<Value, String> {
     fx.agent_call(
         "orbit.task.recover_claim",
@@ -28,6 +29,7 @@ fn recover_claim(fx: &Fixture, workspace: &str, status: &str) -> Result<Value, S
     )
 }
 
+#[cfg(unix)]
 fn recover_claim_rows(fx: &Fixture, mandate: &str) -> Vec<ResidentActionRow> {
     fx.runtime
         .get_task_history(mandate)
@@ -142,6 +144,7 @@ fn a_brokered_cycle_with_recover_reaches_claim_recovery_on_its_ledger() {
 
 /// An execution claim this host made whose reservation lapsed an hour ago and
 /// that never bound a run: the abandoned attempt a resident may recover.
+#[cfg(unix)]
 fn record_abandoned_claim(fx: &Fixture, task_id: &str, claim_id: &str) {
     // The task records the claim as its current pull, as the admission path
     // does. It is written before the claim exists: history is refused while a
@@ -177,6 +180,7 @@ fn record_abandoned_claim(fx: &Fixture, task_id: &str, claim_id: &str) {
         .unwrap();
 }
 
+#[cfg(unix)]
 fn recover_abandoned(
     fx: &Fixture,
     workspace: &str,
@@ -200,6 +204,7 @@ fn recover_abandoned(
 /// A resident's real recovery of an abandoned claim, then the identical retry
 /// from the same cycle. The retry replays the recorded receipt rather than
 /// recovering again, and the same key with a different reason stays refused.
+#[cfg(unix)]
 #[test]
 fn a_real_recovery_repeated_in_its_cycle_replays_its_receipt() {
     if !crate::dispatch_admission::isolated(
