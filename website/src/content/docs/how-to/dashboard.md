@@ -1083,10 +1083,15 @@ After registering a replica from its drawer, the readiness report shows
 **Start pulling (1h)**, unless the target refuses the workspace with a typed
 code (see below). Registration does not start a drain. To start one on an
 existing replica, open its **replica** cell and use the same button below its
-readiness report; **Check again** rereads the report. On a row with an
-ownership conflict, the drawer offers no registration and no suggestions. The
-replica cell still shows its readiness report, but Fleet withholds the pull
-command and **Start pulling (1h)** until you resolve the owner claim.
+readiness report; **Check again** rereads the report. If Fleet detects an
+ownership conflict after registration succeeds, the receipt and readiness
+result remain visible while Fleet withholds the pull command and **Start
+pulling (1h)**. Once the owner claim is resolved and Fleet no longer marks the
+row as conflicting, the controls return unless readiness has a typed refusal
+(see below). On a row that is already conflicting, the drawer offers no new
+registration and no suggestions. The replica cell still shows its readiness
+report, but Fleet withholds the pull command and **Start pulling (1h)** while
+the conflict remains.
 If the report cannot be read, Fleet shows the reason. On a non-conflicting row,
 it also keeps the pull command and **Start pulling (1h)** only when that says
 nothing about the workspace: a host that does not serve the report, or a read
