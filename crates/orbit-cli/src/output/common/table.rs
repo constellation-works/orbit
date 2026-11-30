@@ -86,7 +86,11 @@ impl Column {
     }
 
     /// Allow this column to be hidden under terminal width pressure.
-    #[allow(dead_code)] // Available for commands that opt into optional columns.
+    #[cfg(test)]
+    #[allow(
+        dead_code,
+        reason = "Used by output integration tests, but compiled by binary unit tests too"
+    )]
     #[must_use]
     pub fn optional(mut self) -> Self {
         self.optional = true;

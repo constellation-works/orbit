@@ -4,9 +4,10 @@
 
 use orbit_common::OrbitError;
 use orbit_store::Tx;
+#[cfg(feature = "test-support")]
+use orbit_store::contract::CrewMemoryProposalDecision;
 use orbit_store::contract::{
-    CrewMemoryEventRow, CrewMemoryProposalDecision, CrewMemoryProposalOutcome,
-    CrewMemoryProposalRow, CrewMemoryRevisionRow,
+    CrewMemoryEventRow, CrewMemoryProposalOutcome, CrewMemoryProposalRow, CrewMemoryRevisionRow,
 };
 
 /// Append `revision` as its key's next revision and `event` with that number.
@@ -48,7 +49,7 @@ pub fn open_proposal(
 /// appends its global revision. The tuple's number is the expected current
 /// global revision (0 if empty); a stale read is refused rather than
 /// overwriting intervening operator work.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn decide_proposal(
     tx: &Tx<'_>,
     decision: &CrewMemoryProposalDecision,

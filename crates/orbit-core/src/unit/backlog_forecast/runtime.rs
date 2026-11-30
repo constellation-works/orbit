@@ -18,7 +18,7 @@ use crate::app::task;
 /// outside 7–180 days, history counts outside 1–5000, both together,
 /// concurrency outside 1–64 and arrivals other than `on` or `off` are
 /// invalid inputs.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn backlog_forecast(
     rt: &OrbitRuntime,
     history: BacklogForecastHistory,

@@ -437,6 +437,7 @@ fn a_confined_bound_plugin_runs_the_digest_and_submission_end_to_end() {
 fn a_plugin_request_retires_an_open_task_approval() {
     let probe = orbit_exec::probe_landlock();
     if !probe.available {
+        // Expose the unavailable native boundary in test output instead of silently passing.
         #[allow(clippy::print_stdout)]
         {
             println!("skipping the native Landlock run: {}", probe.detail);
@@ -802,6 +803,7 @@ fn readiness_timeout() -> io::Error {
 fn an_answered_plugin_request_runs_its_apply_tool_once() {
     let probe = orbit_exec::probe_landlock();
     if !probe.available {
+        // Expose the unavailable native boundary in test output instead of silently passing.
         #[allow(clippy::print_stdout)]
         {
             println!("skipping the native Landlock run: {}", probe.detail);

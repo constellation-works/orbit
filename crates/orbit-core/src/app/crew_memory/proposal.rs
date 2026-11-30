@@ -2,26 +2,28 @@
 //! memory is dormant, so no surface decides a proposal: an open one lapses
 //! after four weeks, and the read shows it closed then.
 
-use crate::app::experiment;
-use std::collections::BTreeSet;
-
 use chrono::{Duration, Utc};
 use orbit_common::OrbitError;
 use orbit_store::contract::CrewMemoryProposalRow;
+#[cfg(feature = "test-support")]
 use serde_json::{Value, json};
+#[cfg(feature = "test-support")]
+use std::collections::BTreeSet;
 
 use crate::OrbitRuntime;
+#[cfg(feature = "test-support")]
+use crate::app::experiment;
 
 /// How many closed proposals the read returns after merging
 /// virtual expiries and decisions by effective close time.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 const RECENTLY_CLOSED_LIMIT: usize = 20;
 
 /// The weeks a proposal stays open before it expires.
 const PROPOSAL_OPEN_WEEKS: i64 = 4;
 
 /// One recently closed board row before the limit is applied.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 struct ClosedBoardEntry {
     /// `expires_at` for a still-open lapsed proposal, `decided_at` for a
     /// decision. A missing decision time sorts after every timestamp.
@@ -38,7 +40,7 @@ struct ClosedBoardEntry {
 /// newest first, with the proposal id descending when they tie, and only
 /// the twenty most recent remain. Nothing records a withdrawal. Unless a
 /// running experiment has a memory arm both lists are empty.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 pub fn crew_memory_proposal_board(rt: &OrbitRuntime) -> Result<Value, OrbitError> {
     if !experiment::crew_memory_experiment_running(rt) {
         return Ok(json!({
@@ -115,7 +117,7 @@ pub(super) fn unexpired_crew_memory_proposals(
 /// Newest effective close first. A missing decision time sorts last because
 /// `None` is less than `Some`. Id descending matches the store's
 /// `ORDER BY decided_at DESC, id DESC`.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 fn recently_closed_order(left: &ClosedBoardEntry, right: &ClosedBoardEntry) -> std::cmp::Ordering {
     right
         .closed_at
@@ -128,7 +130,7 @@ fn proposal_lapsed(row: &CrewMemoryProposalRow, now: chrono::DateTime<Utc>) -> b
 }
 
 /// One proposal as the read shows it, without the similarity count.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 fn proposal_view(proposal: &CrewMemoryProposalRow) -> Result<Value, OrbitError> {
     let evidence: Vec<String> = serde_json::from_str(&proposal.evidence_json)
         .map_err(|error| OrbitError::Store(format!("invalid proposal evidence: {error}")))?;
@@ -147,7 +149,7 @@ fn proposal_view(proposal: &CrewMemoryProposalRow) -> Result<Value, OrbitError> 
 /// Open proposals with the number of other proposing keys whose open notes
 /// have token Jaccard overlap of at least 0.5. Similarity never changes
 /// status or selects a decision.
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 fn open_proposal_views(proposals: &[CrewMemoryProposalRow]) -> Result<Vec<Value>, OrbitError> {
     let tokens: Vec<_> = proposals
         .iter()
@@ -173,7 +175,7 @@ fn open_proposal_views(proposals: &[CrewMemoryProposalRow]) -> Result<Vec<Value>
         .collect()
 }
 
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 fn proposal_tokens(text: &str) -> BTreeSet<String> {
     text.split(|character: char| !character.is_alphanumeric())
         .filter(|token| !token.is_empty())
@@ -181,7 +183,7 @@ fn proposal_tokens(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-#[cfg_attr(not(feature = "test-support"), allow(dead_code))]
+#[cfg(feature = "test-support")]
 fn similar_proposal_tokens(left: &BTreeSet<String>, right: &BTreeSet<String>) -> bool {
     !left.is_empty() && left.intersection(right).count() * 2 >= left.union(right).count()
 }

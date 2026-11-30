@@ -23,6 +23,7 @@ mod isolated_test;
 #[path = "../support/routine_runs.rs"]
 mod routine_runs;
 /// The CLI's short UTC time form, so expected human text follows the clock.
+// Each test binary uses only part of the shared production timestamp module.
 #[allow(dead_code)]
 #[path = "../../src/output/common/timestamp.rs"]
 mod short_time;
