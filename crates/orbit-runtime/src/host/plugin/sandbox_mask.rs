@@ -54,7 +54,7 @@ pub fn plugin_masked_trees(global_root: &Path) -> [PathBuf; 5] {
         plugin_state_root(global_root),
         plugin_secret_store_dir(global_root),
         decision_channel_store_dir(global_root),
-        global_root.join(crate::host::application_consent::APPLICATION_CONSENT_PATH),
+        global_root.join(orbit_common::fs::path::APPLICATION_CONSENT_WITNESS_DIR),
         global_root.join(orbit_tools::GITHUB_RUN_LOG_CACHE_DIR),
     ]
 }
