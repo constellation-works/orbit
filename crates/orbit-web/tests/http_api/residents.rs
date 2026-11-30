@@ -1202,3 +1202,35 @@ fn resident_routine_resolves_catalog_id_when_partition_id_differs() {
         },
     );
 }
+
+#[test]
+fn resident_list_builds_at_most_one_routine_report_per_request() {
+    isolated(
+        "residents::resident_list_builds_at_most_one_routine_report_per_request",
+        || {
+            let fixture = Fixture::new();
+            resident_fixture(&fixture);
+            let trace = fixture.path("routine-status-trace");
+            let server = fixture.server_with_envs(
+                true,
+                &[("ORBIT_TEST_ROUTINE_STATUS_TRACE", trace.as_os_str())],
+            );
+            for path in [
+                format!("/api/residents{WS}"),
+                format!("/api/residents{WS}&all=true"),
+            ] {
+                let before = fs::read_to_string(&trace)
+                    .unwrap_or_default()
+                    .lines()
+                    .count();
+                let response = json_ok(server.get(&path));
+                assert!(response["routine"].is_object(), "{response}");
+                let after = fs::read_to_string(&trace)
+                    .unwrap_or_default()
+                    .lines()
+                    .count();
+                assert_eq!(after - before, 1, "{path}");
+            }
+        },
+    );
+}
