@@ -220,7 +220,14 @@ function retireLostRegistrations(model) {
 export function workspacesBadge(hosts) {
   const model = membershipModel(hosts);
   retireLostRegistrations(model);
-  return { suggestions: model.suggestions.length, workspaces: model.rows.length, conflicts: model.conflicts.length };
+  const host = model.hosts[0];
+  const unavailable = model.hosts.length <= 1 && (!host || !answered(model.availability.get(host.machine_id)));
+  return {
+    suggestions: model.suggestions.length,
+    workspaces: unavailable ? null : model.rows.length,
+    unavailable,
+    conflicts: model.conflicts.length,
+  };
 }
 
 function glyph(state) {
@@ -231,6 +238,7 @@ function glyph(state) {
 
 function singleHost(model, ctx) {
   const host = model.hosts[0];
+  const unavailable = !host || !answered(model.availability.get(host.machine_id));
   const list = el('div', { class: 'card card-flush fleet-rows fleet-local-rows', role: 'list' }, [
     el('div', { class: 'fleet-row-head', 'aria-hidden': 'true' }, ['Workspace', 'Role', 'Base · ship', 'Checkout'].map(text => el('span', { text }))),
   ]);
@@ -249,9 +257,20 @@ function singleHost(model, ctx) {
     );
     list.append(button);
   }
-  if (!model.rows.length) list.append(el('p', { class: 'fleet-empty', text: 'No workspaces reported.' }));
+  if (!model.rows.length) {
+    list.append(el('p', {
+      class: 'fleet-empty',
+      text: unavailable ? 'Workspace catalog unavailable.' : 'No workspaces reported.',
+    }));
+  }
   list.append(el('p', { class: 'fleet-empty', text: 'No other hosts. Replicas appear here once a host is added.' }));
-  return fleetSection('Workspaces', list, { summary: `${plural(model.rows.length, 'workspace')}${host ? ` on ${host.name}` : ''}`, collapse: false });
+  const summary = unavailable
+    ? 'Unavailable'
+    : plural(model.rows.length, 'workspace');
+  return fleetSection('Workspaces', list, {
+    summary: `${summary}${host ? ` on ${host.name}` : ''}`,
+    collapse: false,
+  });
 }
 
 // ------------------------------------------------------------ suggestions

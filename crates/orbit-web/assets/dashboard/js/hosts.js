@@ -317,7 +317,9 @@ function tabStrip(hosts) {
     hosts: { text: String(hosts.length) },
     workspaces: badge.suggestions
       ? { text: String(badge.suggestions), long: " suggested", tone: "accent", description: `${badge.suggestions} registrations suggested` }
-      : { text: String(badge.workspaces), tone: badge.conflicts ? "warning" : null, description: badge.conflicts ? `${badge.conflicts} with an owner conflict` : null },
+      : badge.unavailable
+        ? { text: "—", description: "Workspace count unavailable" }
+        : { text: String(badge.workspaces), tone: badge.conflicts ? "warning" : null, description: badge.conflicts ? `${badge.conflicts} with an owner conflict` : null },
     drains: drains.items.length && !drains.pending ? { text: String(drains.items.length), long: " live" } : null,
     "remote-access": null,
   };
