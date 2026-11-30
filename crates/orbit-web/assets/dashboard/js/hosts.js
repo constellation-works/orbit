@@ -34,16 +34,25 @@ export function setFleetTab(name) {
   if (FLEET_TABS.includes(name) && name !== fleetTab) {
     const closed = closeMembershipDrawer();
     fleetTab = name;
+    dismissedReveals.clear();
     render();
     if (closed) $(`fleet-tab-${name}`)?.focus();
   }
   return fleetTab;
 }
 
+/// Tabs whose full-name reveal Escape dismissed. The strip rebuilds its
+/// buttons on every render, so a render-scoped flag would let a refresh
+/// resurrect a dismissed bubble under still focus; the set keeps the
+/// dismissal until the pointer or keyboard focus leaves the tab, and a tab
+/// change clears it because focus moved.
+const dismissedReveals = new Set();
+
 function selectTab(name) {
   if (name === fleetTab) return;
   closeMembershipDrawer();
   fleetTab = name;
+  dismissedReveals.clear();
   const hash = `#fleet/${name}`;
   if (window.location.hash !== hash) {
     window.history.pushState(window.history.state, "", hash);
@@ -330,15 +339,30 @@ function tabStrip(hosts) {
     // A refresh rebuilds the strip; the key lets focus find its tab again.
     button.dataset.key = `tab:${key}`;
     button.dataset.fullName = fullName;
+    if (dismissedReveals.has(key)) button.dataset.revealDismissed = "true";
     button.addEventListener("click", () => {
       selectTab(key);
       $(`fleet-tab-${key}`)?.focus();
     });
     button.addEventListener("mouseenter", () => placeTabReveal(button));
     button.addEventListener("focus", () => requestAnimationFrame(() => placeTabReveal(button)));
+    // An Escape dismissal lasts until the pointer or keyboard focus leaves the
+    // tab, so a later hover or focus shows the full name again.
+    const clearDismissal = () => {
+      dismissedReveals.delete(key);
+      delete button.dataset.revealDismissed;
+    };
+    button.addEventListener("blur", clearDismissal);
+    button.addEventListener("mouseleave", clearDismissal);
     button.addEventListener("keydown", event => {
       if (event.key === "Escape" && button.dataset.reveal) {
-        button.blur();
+        // Keep keyboard focus on the tab so the Left and Right handlers on
+        // this same button still select the adjacent tab. Hiding the bubble
+        // through `data-reveal-dismissed` (rather than blur) also closes the
+        // hover-driven reveal when the pointer stays over the tab.
+        event.preventDefault();
+        dismissedReveals.add(key);
+        button.dataset.revealDismissed = "true";
         return;
       }
       const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
