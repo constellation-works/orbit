@@ -279,8 +279,10 @@ Moves the [lifecycle table](/concepts/tasks/#transition-rules) allows still
 ask for the evidence they need, such as a plan or completion summary. Every
 other status sits under **force (off-table)**, except on a task assigned to a
 [human crew](/reference/config/#human-crews). There the status control lists
-every other status directly, with no off-table group and no confirmation, and
-the server records the operator's move as a human-crew bypass. Picking an
+every other status directly, with no off-table group and no forced
+confirmation, and the server records the operator's move as a human-crew
+bypass. Moving to `blocked`, `archived`, or `rejected` still asks for
+confirmation first, on a human-crew task as on any other task. Picking an
 off-table status on any other task asks for confirmation, then applies an
 operator override, as `orbit task update <id> --status <status> --force` does.
 A task that is already **done** or **archived** keeps the table and the
