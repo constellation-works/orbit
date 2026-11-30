@@ -147,7 +147,7 @@ gates.
 
 | You see | Meaning |
 |---|---|
-| `?host=` in the URL | The selected host, so a copied link opens the same host. Without it, the browser reuses the last host you picked. |
+| `?host=<name>` in the URL | Selects that host and takes precedence over the browser's remembered choice. An empty `?host=` selects the serving host. With no `host` parameter, the browser restores a remembered remote only after host discovery succeeds and confirms that host is still registered. If discovery fails, the dashboard opens on the serving host and keeps the remembered choice for a later visit. |
 | A version note above the panels | The host runs a different Orbit version or protocol than the serving host. This is a warning: views and actions follow what that host supports. |
 | One error state in place of every panel | The host cannot be shown. The state names an error code: `unknown_host` (the `?host=` value is not registered), `unreachable_destination`, `process_timeout`, `host_identity_mismatch`, or `host_too_old`. **Retry** tries again. |
 | `Read-only on <host>: <reason>` | Writes to another host need an [operator session](#authorization) on the serving dashboard. |
