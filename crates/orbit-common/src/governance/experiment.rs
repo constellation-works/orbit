@@ -341,7 +341,7 @@ const ABANDON: OperationSpec<ExperimentVerb> = OperationSpec {
     tool_name: "orbit.experiment.abandon",
     tool_description: concat!(
         "Abandon a draft, running or paused experiment without a conclusion. ",
-        "It enrolls no new tasks. Fresh admissions get no overlay. ",
+        "It enrolls no new tasks. Fresh admissions get no overlay from the abandoned experiment; other running experiments keep theirs. ",
         "Admitted runs and claims keep their captured treatment, except crew memory, ",
         "which stops once no running experiment has a memory arm. ",
         "Operator only: agents are refused.",
