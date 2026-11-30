@@ -1045,8 +1045,13 @@ register the replica from here.
 
 **Suggested registrations.** Fleet suggests registering a workspace on a host
 when the host is reachable, the workspace has exactly one owner, and either the
-fleet has at most 3 hosts or at least 75% of the hosts in that host's name
-family already carry the workspace. A bar above the grid collects every
+fleet has at most 3 hosts or at least 75% of its answering peers in the
+same name family already carry the workspace. A name family removes a trailing
+`-<number>` from a host name. The target itself and peers that
+are down, offline, pending or unprobed are excluded from that fraction. With
+no answering peers in the family, Fleet makes no suggestion for a larger
+fleet. The owner must also report a base branch and ship mode, and the row
+must have no ownership conflict. A bar above the grid collects every
 suggestion. **Copy commands** copies them as one script with a block per host.
 **Review** lists them by host with checkboxes. **Copy N selected** copies
 the ones you keep, and **Open** goes to a suggestion's drawer. Copying never
@@ -1075,8 +1080,9 @@ that failed or timed out. On a Conflict row, an uncoded error appears with the
 owner-claim note above, and Fleet offers neither pull control. When the target
 refuses the workspace with a typed code (`not_replica_checkout`,
 `unknown_workspace` or `workspace_unavailable`, such as a checkout that was
-removed or went inactive since the grid loaded), Fleet shows only the refusal
-reason and withholds both controls. A target on an older build answers an
+removed or went inactive since the grid loaded), Fleet shows the refusal
+reason and withholds both controls; a Conflict drawer also retains the
+owner-claim note. A target on an older build answers an
 unknown workspace with its message but no code. On a non-conflicting row, Fleet
 cannot tell that refusal from a failed read, so it keeps the pull command and
 **Start pulling (1h)** until that target is updated.
@@ -1132,7 +1138,8 @@ host. **Reload** also rereads the registry.
   confirmation. A `host_in_use` refusal lists the replica checkouts and pull
   drains that depend on the host and offers a separate force confirmation,
   which removes their route.
-- **Show** in the drawer switches the dashboard to that host.
+
+Use the host picker to switch the dashboard to a registered host.
 
 Add host, Rename and Remove need an [operator session](#authorization).
 Without one, the page is read-only.

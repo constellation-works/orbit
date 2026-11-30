@@ -620,8 +620,9 @@ The readiness owner preflight has one five-second budget for SSH, discovery
 and both protocol probes. If it times out, check the owner's SSH route and
 drain service and retry readiness. The other rows still report their results.
 
-The dashboard registers the same replica from Observe › Fleet: a `not
-registered` cell's form sends `POST /api/workspaces` to that host through the
+The dashboard registers the same replica from **Observe › Fleet › Workspaces**:
+select the target host’s **Not here** or **Suggested** cell to open its drawer.
+The drawer’s form sends `POST /api/workspaces` to that host through the
 host forward (dry run first), and can add the host entry for the owner when
 given its SSH target. Route and refusals:
 [host commands](../design/host-registry/specs/host-commands.md#replica-registration-and-the-owners-host-entry).

@@ -339,10 +339,8 @@ operation `orbit workspace init --role replica` runs, as the governed dashboard 
 
 The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize in place and retain host/workspace context.
 
-- It shows the local host first, labelled as the host this dashboard edits, followed by every
-  entry. Each row has reachability, version, protocol, the skew flag and workspace roles. An
-  unreachable host shows its error class and is never hidden.
-- Host cards open diagnostic dialogs with the full protocol, compatibility, workspace roles, health and probe errors. Add (SSH target, optional name), Rename and Remove open dialogs naming the serving registry. Local entries cannot be renamed or removed.
+- The **Hosts** tab includes the local host and every registered entry. Cards show identity and reachability; above six hosts the table puts unreachable hosts first. An unreachable host remains visible with its error state.
+- The **Workspaces** tab opens membership cells in drawers. The **Hosts** tab shows cards, or a table above six hosts; selecting a host opens its diagnostic drawer with protocol, compatibility, workspace roles, probe errors and drain diagnostics. Health readings stay in the list. Add (SSH target, optional name), Rename and Remove open editors naming the serving registry. Local entries cannot be renamed or removed.
 - A remove refused with `host_in_use` lists the dependents and offers an explicit force
   confirmation.
 - Keyboard and focus behave as in [user-interface 2_design §6](../../user-interface/2_design.md#6-top-level-navigation).
@@ -360,8 +358,7 @@ The view is Observe › Fleet (`#fleet`). Legacy `#config/hosts` links normalize
   Other hosts read resources independently, and every panel refresh rereads drain state.
   A missing workspace row shows drain unavailable rather than idle. Older remote
   hosts without the aggregate or its independent drain/pull fields retain the
-  per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. Cards show CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic dialog retains drain state and the throttle verdict; Show switches the
-  dashboard to that host. Unreachable or unprobed hosts are not asked for health readings,
+  per-workspace readiness compatibility path until they are upgraded. The serving host is answered locally. The Hosts list shows CPU load/utilization, memory, disk and I/O (Linux PSI full avg60), with stale or unavailable readings left unknown. The diagnostic drawer shows drain warnings; use the host picker to switch the dashboard to a host. Unreachable or unprobed hosts are not asked for health readings,
   and a failed reading is shown without suppressing other hosts. These readings remain view
   state and do not change the host file.
 

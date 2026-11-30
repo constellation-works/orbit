@@ -100,8 +100,8 @@ the next page continues it. To verify colours, open the **Workspaces** chip:
 each pill matches its entry's colour there, which is the key. The rail picker
 has no colours; use it for order only.
 
-**Observe › Fleet**'s **Drains** section lists drain rows across registered
-hosts and their workspaces. The workspace picker does not filter Fleet.
+**Observe › Fleet › Drains** lists live drain rows across registered
+hosts and their workspaces when their drain readings are available. The workspace picker does not filter Fleet.
 
 The Tasks dock's **Drain** pane holds the **Auto-drain** card and, beside it,
 the quick-start card **Start a window**. For a replica checkout target, the
@@ -153,10 +153,11 @@ dashboard must not depend on the serving machine.
   history entry's host; an entry without `?host=` is the serving host.
 - Every panel, action, log tail and resource chip follows the selected host,
   and the workspace picker lists its workspaces. **Observe › Fleet** keeps
-  editing the serving host's `hosts.toml`. Each reachable registered host has a
-  card with load, memory, disk, I/O and admission state, and the **Drains**
-  section lists its drains and pull drains. Select a card, then **Show** in its
-  dialog, to switch to that host. An unreachable host's card shows its error
+  editing the serving host's `hosts.toml`. The **Hosts** tab shows host cards,
+  or a table when there are more than six hosts, with load, memory, disk and
+  I/O readings. **Drains** lists live drains and pull drains whose readings
+  are available. Select a host to open its diagnostic drawer; use the host
+  picker to switch the dashboard to it. An unreachable host shows its state
   instead of readings.
 - Version or protocol skew shows a persistent banner and is never refused. An
   unreachable host replaces the panels with one state carrying a code
@@ -254,7 +255,7 @@ The trusted host and login keys are read once at startup; restart
 `orbit web serve` after changing them. A saved host list with no login keeps
 the server from starting: add a login, then restart.
 
-1. In **Observe › Fleet**, the **Remote access** card's policy matches the names
+1. In **Observe › Fleet › Remote access**, the policy matches the names
    and logins you set, with no warning. If it says saved keys differ from the
    running policy, restart.
 2. The **Serve** fact routes this name to this dashboard's port. A warning means
