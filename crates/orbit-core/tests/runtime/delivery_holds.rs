@@ -513,14 +513,15 @@ fn completion_outcome(
         .iter()
         .any(|row| row.run_id == run.run_id)
     );
-    let metrics = fx
-        .runtime
-        .pipeline_reliability(&ReliabilityWindow::ending_at(
+    let metrics = orbit_core::app::run::pipeline_reliability(
+        &fx.runtime,
+        &ReliabilityWindow::ending_at(
             "fixture",
             Utc::now() + Duration::seconds(1),
             Duration::minutes(10),
-        ))
-        .unwrap();
+        ),
+    )
+    .unwrap();
     assert_eq!(
         metrics.job_runs.overall.held,
         u64::from(refusal.is_some()),

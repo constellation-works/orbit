@@ -78,6 +78,8 @@ mod read;
 
 mod record;
 
+mod reliability;
+
 mod resume;
 
 mod script;
@@ -85,6 +87,8 @@ mod script;
 mod show;
 
 mod submission;
+
+mod summary;
 
 mod task_labels;
 
@@ -396,6 +400,9 @@ pub use pilot_submit::submit_explicit_task_pilot;
 pub use pr_repair::{start_task_pr_auto_fix, task_pr_auto_fix_readiness};
 #[cfg(feature = "test-support")]
 pub use record::with_run_root_cause_write_hook;
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use reliability::pipeline_reliability;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use resume::submit_resume_run;

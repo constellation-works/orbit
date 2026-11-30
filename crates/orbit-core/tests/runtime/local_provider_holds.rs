@@ -898,14 +898,15 @@ fn local_provider_outcome(detail: &str, class: Option<ProviderFailureClass>) {
         job_run_to_json(&stored, Some(&state))["state"],
         expected.to_string()
     );
-    let reliability = fx
-        .runtime
-        .pipeline_reliability(&ReliabilityWindow::ending_at(
+    let reliability = orbit_core::app::run::pipeline_reliability(
+        &fx.runtime,
+        &ReliabilityWindow::ending_at(
             "fixture",
             Utc::now() + Duration::seconds(1),
             Duration::minutes(10),
-        ))
-        .unwrap();
+        ),
+    )
+    .unwrap();
     assert_eq!(
         reliability.job_runs.overall.held,
         u64::from(class.is_some())

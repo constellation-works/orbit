@@ -1,20 +1,20 @@
-use super::{Command, Operation};
+use super::reliability::pipeline_reliability_sharing_reads;
+use super::summary::aggregate;
+use super::{Command, JobDefinitionReads, Operation};
 use crate::app::run::JobRunListParams;
-use crate::metric::aggregate;
-use crate::metric::reliability::JobDefinitionReads;
 
-pub use crate::metric::cost::{
-    ManagedExecutionCost, MetricsWindow, NormalizedTokenSummary, OrchestrationBucketKind,
-    OrchestrationBucketSummary, OrchestrationModelSummary, OrchestrationSummary, TaskTokenSpend,
-    TaskTokenTotals,
-};
-pub use crate::metric::reliability::{
+pub use super::reliability::{
     ActivityCount, ActivityRole, BucketGranularity, BucketOutcomeRow, JobOutcomeRow,
     JobRunReliability, MIN_CONFIDENT_SAMPLE, OutcomeCounts, Rate, RecoveryReliability,
     ReliabilityWindow, RuntimeReliability,
 };
-pub use crate::metric::{
+pub use super::summary::{
     DoubleReadSummary, KnowledgeStatsSummary, RatioSummary, TokenInputSummary,
+};
+pub use orbit_runtime::run::cost::{
+    ManagedExecutionCost, MetricsWindow, NormalizedTokenSummary, OrchestrationBucketKind,
+    OrchestrationBucketSummary, OrchestrationModelSummary, OrchestrationSummary, TaskTokenSpend,
+    TaskTokenTotals,
 };
 
 impl<'a> Command<'a, ManagedExecutionCost> {
@@ -32,7 +32,7 @@ impl<'a> Command<'a, Vec<Result<RuntimeReliability, crate::OrbitError>>> {
         Self::new(Operation::command("run", "reliability"), move |first| {
             let definitions = JobDefinitionReads::default();
             Ok(super::fleet::read(first, others, |runtime| {
-                runtime.pipeline_reliability_sharing_reads(window, &definitions)
+                pipeline_reliability_sharing_reads(runtime, window, &definitions)
             }))
         })
     }

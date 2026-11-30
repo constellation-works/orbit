@@ -1,3 +1,13 @@
+//! Cross-run aggregation of the historical knowledge metrics persisted on
+//! each job run, rendered by the dashboard's knowledge page through
+//! `Command::knowledge_metrics`.
+//!
+//! The persisted [`orbit_types::workflow::KnowledgeRunMetrics`] type and the
+//! `JobRun::knowledge_metrics` field stay in `orbit-types`. The v1
+//! pack-compression path was dropped with the tool, and no builtin feeds the
+//! read-token counters any more, so [`aggregate`] serves historical records:
+//! it still reads persisted `double_read_rate` values from old job runs.
+
 use orbit_types::workflow::JobRun;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;

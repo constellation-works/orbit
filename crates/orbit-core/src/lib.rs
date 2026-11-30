@@ -77,9 +77,6 @@ pub mod composition;
 #[allow(dead_code, unused_imports)]
 pub(crate) mod composition;
 
-#[path = "metrics/mod.rs"]
-pub(crate) mod metric;
-
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod runtime;
