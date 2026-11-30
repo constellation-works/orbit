@@ -236,8 +236,15 @@ reservation has expired, with no merge intent to reconcile and no live run on
 the claiming host. A run on this host must be absent or finished. Another
 host cannot be asked, so its claim must also have recorded nothing since the
 reservation expired. Anything else is refused as `resident_claim_live` or
-`resident_claim_recovery_refused` and stays with the operator. The task's
-history names the cycle's action key.
+`resident_claim_recovery_refused` and stays with the operator.
+
+The recovered task's history note starts with the prefix
+`resident:<mandate>:<cycle>`, which names the mandate and cycle, followed by the
+caller's reason. The call's own action key, `resident:<mandate>:<cycle>:<n>`,
+stays on the mandate's ledger and is not written to the task's history. A retry
+in the same cycle with identical arguments replays the recorded receipt instead
+of recovering again. Reusing the same `request_key` with a different reason is
+refused as `mutation_mismatch`.
 
 Updating friction records (`orbit.friction` action `update`) in covered
 workspaces requires no granted right — observe-only cycles may record landing
