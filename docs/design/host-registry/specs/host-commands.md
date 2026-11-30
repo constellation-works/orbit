@@ -180,10 +180,17 @@ when the remote reports it; `--no-probe` uses the stored snapshot.
   another identity is reachable and carries `host_identity_mismatch` as its error.
   `error.message` does not repeat `error.code`.
 - The local row's `workspaces` is this machine's workspace catalog. A catalog file that does
-  not exist lists none; one that cannot be read or is malformed also lists none but carries
-  `workspace_catalog_unreadable` as its error, so no consumer reads the empty list as an absence. The
+  not exist lists none, with no error: the catalog is readable and holds no membership for this host.
+  One that cannot be read or is malformed also lists none, but its row carries an `error` whose
+  `code` is `workspace_catalog_unreadable`, so the empty list means unknown, not absent. The
   message names the cause: a malformed document, or a schema version newer than this build supports
-  (upgrade Orbit).
+  (upgrade Orbit). A reader tells the two apart by checking the row's `error` before it takes an empty
+  `workspaces` list as no membership.
+- Fleet's dashboard treats this row as unknown, not absent. It keeps a registration receipt for the
+  serving host while the row carries an `error`, so the receipt is not retired as a lost registration.
+  That is Fleet's own handling and the scope of this statement. It does not show that other readers of
+  `orbit host list --json` make the same distinction; a reader that treats an empty list as an absence
+  must check `error` first.
 - With or without a probe, an active acknowledgement appears as `offline` in JSON
   and as acknowledged offline with its reason in the table. A probe that confirms
   the registered identity adds a responded indication. An unreachable probe on a

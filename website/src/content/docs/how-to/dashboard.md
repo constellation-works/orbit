@@ -1023,8 +1023,11 @@ Fleet has four tabs: **Hosts**, **Workspaces** (the default), **Drains** and
 **Remote access**. The address keeps the selected tab (`#fleet/hosts`,
 `#fleet/workspaces`, `#fleet/drains` or `#fleet/remote-access`), so a reload
 or a shared link opens the same tab. Banners about the whole page, and a notice
-naming each unreachable host, sit above the tabs. Select a name in the notice to
-open that host's drawer.
+naming each host whose membership Fleet cannot read, sit above the tabs. The
+notice says **unreachable** when those hosts did not answer, and **unavailable**
+when at least one answered but reported an error instead of its membership, as
+the serving host does when its workspace catalog cannot be read. Select a name in
+the notice to open that host's drawer.
 
 ### Workspaces
 
@@ -1032,7 +1035,8 @@ open that host's drawer.
 checkouts across hosts.
 
 - **One host.** A plain list of this host's workspaces, with role, base branch,
-  ship mode and checkout.
+  ship mode and checkout. If the serving host's workspace list cannot be read,
+  the list shows `Workspace catalog unavailable.` in place of its rows.
 - **Several hosts.** A grid with one row per workspace and one column per host.
   Each cell holds one symbol, explained by the legend: owner, replica,
   suggested, conflict, unknown or not here. Search by workspace or host name,
@@ -1043,12 +1047,18 @@ checkouts across hosts.
   to `ci-runner-5` sit under one `ci-runner` heading and show only their
   numbers. Hover a column to see its full name. The header, the workspace
   column and the counts stay in place while you scroll. A count of `?` means
-  that host did not answer.
+  Fleet cannot read that host's membership: the host did not answer, or it is
+  the serving host and its workspace list could not be read.
 - **A host marked offline** shows `offline` under its name. Its cells show the
   unknown symbol unless it reported membership, as the cells of a host not yet
   probed do.
 - **An unreachable host** shows a marked heading and a hatched column. Its
   probe error is only in its host drawer, under **Probe output**.
+- **A serving host whose workspace list cannot be read** is marked like an
+  unreachable host: its column is hatched with no per-cell symbol, its count is
+  `?`, and the notice above the tabs names it as unavailable. Its host drawer
+  shows the cause under **Probe failure**, and the membership of its cells is
+  unknown, not absent.
 
 Select a cell to open its drawer at the side of the page. For a host that does
 not have the workspace, the drawer shows the `orbit workspace init --role
