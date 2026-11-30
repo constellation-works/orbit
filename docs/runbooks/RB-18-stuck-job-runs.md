@@ -1967,12 +1967,15 @@ reuses its uncommitted files. Once the blocker is resolved, keep the candidate
 before anything else:
 
 1. Leave the worktree in place.
-2. From your checkout, save the changes:
-   `git -C <worktree> add -A && git -C <worktree> diff --cached --binary HEAD > .orbit/tmp/<task-id>-salvage.patch`.
+2. From your checkout, inspect its changes and stage only the intended paths:
+   `git -C <worktree> add -A -- <paths>`, then save them with
+   `git -C <worktree> diff --cached --binary HEAD > .orbit/tmp/<task-id>-salvage.patch`.
 3. Attach the patch with `orbit task artifact put <task-id> .orbit/tmp/<task-id>-salvage.patch`,
    and name it in a task comment, which the next run's prompt carries.
 4. Once the run has stopped, return the task to backlog with `orbit task requeue <task-id>
-   --reason '<why it can continue>'`. Requeue is refused while the run still runs. The next run
+   --discard-candidate --reason '<why it can continue>'`. Requeue is refused while the run still
+   runs, and a plain requeue refuses while the recorded worktree stays dirty or cannot be
+   verified; explicit discard records that the next run starts fresh. The next run
    starts fresh from the base.
 
 The refusal from `orbit job resume` repeats these steps with the run's own
