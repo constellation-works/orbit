@@ -127,6 +127,10 @@ pub mod test_support {
     pub use crate::app::review::fulfilment_test_support::with_review_evidence_completion;
     /// Replaced with the run id in every argv entry of a substitute worker.
     pub use crate::app::run::RUN_ID_PLACEHOLDER;
+    /// Rebuild an auto-drain receipt for an already-admitted run, for
+    /// deterministic regression tests of post-admission catalog failures
+    /// [ORB-31111].
+    pub use crate::app::run::auto_drain_submission_receipt;
     /// Substitute the detached pipeline worker program for this whole test
     /// process. Any test that submits a pipeline run (ship, resume, auto, job)
     /// must install one: a test harness has no production entry-point marker,

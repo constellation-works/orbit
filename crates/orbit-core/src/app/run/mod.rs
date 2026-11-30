@@ -96,9 +96,8 @@ use super::exec::{self as app_exec, App, DashboardRow, Operation};
 use crate::{Core, OrbitError};
 use catalog::{catalog_reference_layers, resolve_ci_sweep_input};
 use pipeline::{
-    auto_drain_submission_receipt, normalize_pipeline_wait_poll_interval,
-    normalize_pipeline_wait_timeout, resolve_ship_mode, ship_submission_receipt,
-    unset_crew_env_warning, worker_resource_limit_evidence,
+    normalize_pipeline_wait_poll_interval, normalize_pipeline_wait_timeout, resolve_ship_mode,
+    ship_submission_receipt, unset_crew_env_warning, worker_resource_limit_evidence,
 };
 use pr_repair::{auto_fix_stopped, unrepaired_check_repair};
 use resume::{OUT_OF_RUN_AUTO_FIX_KEY, shelving_run_id};
@@ -183,6 +182,8 @@ pub(crate) use pilot_submit::{
 pub use pilot_submit::{
     TaskPilotRefusal, TaskPilotSubmission, TaskPilotSubmissionDashboardView, TaskPilotSubmitError,
 };
+#[cfg(not(feature = "test-support"))]
+pub(crate) use pipeline::auto_drain_submission_receipt;
 #[cfg(all(test, unix))]
 pub(crate) use pipeline::pipeline_worker_log_test_hook;
 pub use pipeline::{
@@ -361,6 +362,9 @@ pub use orbit_runtime::host_resource::{HostResourceMonitor, HostResourceStatus};
 pub use orbit_runtime::scripts::{ScriptGrantOptions, ScriptGrantState, ScriptStatus};
 pub use orbit_store::contract::LandedDiffStats;
 
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use pipeline::auto_drain_submission_receipt;
 #[cfg(all(feature = "test-support", unix))]
 #[doc(hidden)]
 pub use pipeline::with_pipeline_worker_log_open_hook;

@@ -5,6 +5,7 @@ mod pipeline_run;
 mod ship;
 mod ship_receipt;
 
+#[cfg(not(feature = "test-support"))]
 pub(crate) use auto_drain_receipt::auto_drain_submission_receipt;
 pub use auto_drain_receipt::{
     AutoDrainRequest, AutoDrainSubmissionProfile, AutoDrainSubmissionReceipt,
@@ -22,3 +23,6 @@ pub use ship::{
 pub(crate) use ship::{canonical_allowed_crews, in_flight_ship_run_for_tasks, resolve_ship_mode};
 pub(crate) use ship_receipt::ship_submission_receipt;
 pub use ship_receipt::{ShipSubmissionProfile, ShipSubmissionReceipt};
+
+#[cfg(feature = "test-support")]
+pub use auto_drain_receipt::auto_drain_submission_receipt;
